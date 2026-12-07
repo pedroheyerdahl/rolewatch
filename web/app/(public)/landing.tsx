@@ -2,6 +2,7 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
+import { LanguageLink } from '../../components/locale-provider';
 import { Popup } from '../../components/popup';
 import { WorkspaceIcon } from '../../components/workspace-icon';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../lib/auth-mode';
@@ -107,27 +108,20 @@ export default async function Landing({
               <WorkspaceIcon name="globe" />
             </summary>
             <ul className="popup-panel">
-              {(Object.keys(landingPaths) as LandingLocale[]).map((language) => {
-                const option = (
-                  <>
+              {(Object.keys(landingPaths) as LandingLocale[]).map((language) => (
+                <li key={language}>
+                  <LanguageLink
+                    href={`${landingPaths[language]}${campaignSuffix}`}
+                    language={language}
+                    current={language === locale}
+                  >
                     {landingCopy[language].languageName}
                     <svg className="language-flag" aria-hidden="true" focusable="false">
                       <use href={`/landing/language-flags.svg#${language}`} />
                     </svg>
-                  </>
-                );
-                return (
-                  <li key={language} lang={language}>
-                    {language === locale ? (
-                      <span aria-current="page">{option}</span>
-                    ) : (
-                      <a href={`${landingPaths[language]}${campaignSuffix}`} hrefLang={language}>
-                        {option}
-                      </a>
-                    )}
-                  </li>
-                );
-              })}
+                  </LanguageLink>
+                </li>
+              ))}
             </ul>
           </Popup>
           <Link className="brand" href={landingPaths[locale]} prefetch={false}>

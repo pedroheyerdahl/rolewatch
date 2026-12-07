@@ -9,6 +9,8 @@ import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
 import { JOB_VIEWS, WorkspaceSidebar } from './workspace-sidebar';
 import type { WorkspaceAccount } from './account-menu';
+import { useT } from './locale-provider';
+import { workspaceMessages } from '../lib/workspace-messages';
 import { RetryAlert } from './workflow-feedback';
 
 const SETTINGS_TABS = {
@@ -28,6 +30,7 @@ function useSettingsTab(pathname: string) {
 }
 
 export function SettingsHeader() {
+  const t = useT(workspaceMessages);
   const pathname = usePathname();
   const { tab, guidedSetup } = useSettingsTab(pathname);
   const setupHeading = useRef<HTMLHeadingElement>(null);
@@ -44,16 +47,16 @@ export function SettingsHeader() {
         <div>
           {guidedSetup && (
             <Link className="guided-setup-back" href="/inbox">
-              Back to first search
+              {t('Back to first search')}
             </Link>
           )}
           <h1 ref={setupHeading} tabIndex={guidedSetup ? -1 : undefined}>
-            {guidedSetup ? tab.setupTitle : tab.label}
+            {t(guidedSetup && tab.setupTitle ? tab.setupTitle : tab.label)}
           </h1>
         </div>
       </header>
       {!guidedSetup && (
-        <nav className="workspace-tabs" aria-label="Settings">
+        <nav className="workspace-tabs" aria-label={t('Settings')}>
           {Object.values(SETTINGS_TABS).map((item) => (
             <Link
               key={item.href}
@@ -61,7 +64,7 @@ export function SettingsHeader() {
               aria-current={item === tab ? 'page' : undefined}
               prefetch={false}
             >
-              {item.label}
+              {t(item.label)}
             </Link>
           ))}
         </nav>
@@ -81,6 +84,7 @@ export default function Workspace({
   signOutAction?: () => Promise<void>;
   children: ReactNode;
 }) {
+  const t = useT(workspaceMessages);
   const pathname = usePathname();
   const { tab, guidedSetup } = useSettingsTab(pathname);
   const isProfile = tab === SETTINGS_TABS.profile;
@@ -97,7 +101,7 @@ export default function Workspace({
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
-        Skip to content
+        {t('Skip to content')}
       </a>
       <WorkspaceSidebar
         pathname={pathname}
@@ -110,7 +114,7 @@ export default function Workspace({
       <main id="main-content" className="app-main" tabIndex={-1}>
         {(countsQuery.isLoadingError || (isJobQueue && countsQuery.isRefetchError)) && (
           <RetryAlert
-            error="Couldn’t load inbox counts."
+            error={t('Couldn’t load inbox counts.')}
             onRetry={() => void countsQuery.refetch()}
           />
         )}

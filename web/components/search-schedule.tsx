@@ -1,11 +1,14 @@
 'use client';
 
+import { useT } from './locale-provider';
+import { settingsMessages } from '../lib/settings-messages';
+
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import { toggleValue } from './input-controls';
 import { Popup } from './popup';
-import { RetryAlert, SavedNotice } from './workflow-feedback';
+import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
 import { WorkspaceIcon } from './workspace-icon';
 
 type Frequency = 'paused' | 'daily' | 'weekly';
@@ -15,7 +18,15 @@ type Schedule = {
   weekdays?: number[];
   timezone: string | null;
 };
-const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const days = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+] as const;
 const timeZones = Intl.supportedValuesOf('timeZone');
 
 function zoneSearchText(value: string) {
@@ -37,6 +48,7 @@ function TimeZonePicker({
   disabled: boolean;
   onSelect: (zone: string) => void;
 }) {
+  const t = useT(settingsMessages);
   const [search, setSearch] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const options = useRef<HTMLDivElement>(null);
@@ -47,7 +59,7 @@ function TimeZonePicker({
 
   return (
     <div className="schedule-zone">
-      <span>Time zone</span>
+      <span>{t('Time zone')}</span>
       <Popup
         className="location-picker"
         onToggle={(event) => {
@@ -56,7 +68,7 @@ function TimeZonePicker({
         }}
       >
         <summary
-          aria-label={`Time zone: ${zone}`}
+          aria-label={t('Time zone: {zone}', { zone })}
           aria-disabled={disabled || undefined}
           onClick={(event) => {
             if (disabled) event.preventDefault();
@@ -69,8 +81,8 @@ function TimeZonePicker({
           <input
             ref={input}
             type="search"
-            aria-label="Search time zones"
-            placeholder="Search time zones"
+            aria-label={t('Search time zones')}
+            placeholder={t('Search time zones')}
             value={search}
             onChange={(event) => {
               event.stopPropagation();
@@ -87,7 +99,7 @@ function TimeZonePicker({
           <div
             className="location-picker-list"
             role="group"
-            aria-label="Time zones"
+            aria-label={t('Time zones')}
             tabIndex={-1}
             ref={options}
             onKeyDown={(event) => {
@@ -119,7 +131,7 @@ function TimeZonePicker({
                 {name}
               </button>
             ))}
-            {!matches.length && <p role="status">No matching time zones.</p>}
+            {!matches.length && <p role="status">{t('No matching time zones.')}</p>}
           </div>
         </div>
       </Popup>
@@ -127,15 +139,19 @@ function TimeZonePicker({
   );
 }
 
-function describe(schedule: Schedule) {
+function describe(schedule: Schedule, t: ReturnType<typeof useT<typeof settingsMessages>>) {
   if (schedule.mode === 'weekly')
-    return `Searches on ${schedule.weekdays?.map((day) => days[day]).join(', ')} at ${schedule.times[0]}.`;
+    return t('Searches on {days} at {time}.', {
+      days: schedule.weekdays?.map((day) => t(days[day])).join(', ') || '',
+      time: schedule.times[0],
+    });
   return schedule.times.length
-    ? `Scheduled daily at ${schedule.times.join(', ')}.`
-    : 'Scheduled searches are paused.';
+    ? t('Scheduled daily at {times}.', { times: schedule.times.join(', ') })
+    : t('Scheduled searches are paused.');
 }
 
 export function SearchSchedule() {
+  const t = useT(settingsMessages);
   const queryClient = useQueryClient();
   const { data: saved, error: loadError, refetch } = useQuery(apiQuery<Schedule>('schedule'));
   const [draft, setDraft] = useState<
@@ -170,9 +186,9 @@ export function SearchSchedule() {
   });
 
   return (
-    <section className="page-section schedule" aria-label="Search schedule">
-      {!saved && !loadError && <p role="status">Loading schedule…</p>}
-      {saved && <p role="status">{describe(saved)}</p>}
+    <section className="page-section schedule" aria-label={t('Search schedule')}>
+      {!saved && !loadError && <p role="status">{t('Loading schedule…')}</p>}
+      {saved && <p role="status">{describe(saved, t)}</p>}
       {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
       {saved && (
         <form
@@ -188,7 +204,7 @@ export function SearchSchedule() {
             data-pending-action={save.isPending || undefined}
           >
             <label>
-              Frequency
+              {t('Frequency')}
               <select
                 className="control-picker"
                 value={frequency}
@@ -196,9 +212,9 @@ export function SearchSchedule() {
                   setDraft({ ...form, frequency: event.target.value as Frequency })
                 }
               >
-                <option value="paused">Paused</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
+                <option value="paused">{t('Paused')}</option>
+                <option value="daily">{t('Daily')}</option>
+                <option value="weekly">{t('Weekly')}</option>
               </select>
             </label>
             <TimeZonePicker
@@ -212,7 +228,7 @@ export function SearchSchedule() {
             />
             {frequency === 'weekly' && (
               <fieldset className="schedule-days">
-                <legend>Days of the week</legend>
+                <legend>{t('Days of the week')}</legend>
                 {days.map((day, index) => (
                   <label className="check-option" key={day}>
                     <input
@@ -225,7 +241,7 @@ export function SearchSchedule() {
                         })
                       }
                     />
-                    {day}
+                    {t(day)}
                   </label>
                 ))}
               </fieldset>
@@ -234,7 +250,7 @@ export function SearchSchedule() {
               (frequency === 'daily' ? times : times.slice(0, 1)).map((value, index) => (
                 <div key={index} className="schedule-time">
                   <label>
-                    {frequency === 'daily' ? `Time ${index + 1}` : 'Time'}
+                    {frequency === 'daily' ? t('Time {number}', { number: index + 1 }) : t('Time')}
                     <input
                       type="time"
                       value={value}
@@ -251,12 +267,12 @@ export function SearchSchedule() {
                     <button
                       type="button"
                       className="quiet"
-                      aria-label={`Remove time ${index + 1}`}
+                      aria-label={t('Remove time {number}', { number: index + 1 })}
                       onClick={() =>
                         setDraft({ ...form, times: times.filter((_, i) => i !== index) })
                       }
                     >
-                      Remove
+                      {t('Remove')}
                     </button>
                   )}
                 </div>
@@ -269,7 +285,7 @@ export function SearchSchedule() {
                 data-unavailable={times.length >= 24 || undefined}
                 onClick={() => setDraft({ ...form, times: [...times, ''] })}
               >
-                Add time
+                {t('Add time')}
               </button>
             )}
             <div className="schedule-actions">
@@ -277,14 +293,14 @@ export function SearchSchedule() {
                 disabled={frequency === 'weekly' && !weekdays.length}
                 aria-busy={save.isPending || undefined}
               >
-                {save.isPending ? 'Saving…' : 'Save schedule'}
+                {save.isPending ? t('Saving…') : t('Save schedule')}
               </button>
               {save.error && (
                 <span className="error" role="alert">
-                  {save.error.message}
+                  <ApiErrorText message={save.error.message} />
                 </span>
               )}
-              {save.isSuccess && <SavedNotice>Schedule saved.</SavedNotice>}
+              {save.isSuccess && <SavedNotice>{t('Schedule saved.')}</SavedNotice>}
             </div>
           </fieldset>
         </form>

@@ -1,8 +1,14 @@
+body:has(> .sign-in-shell) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
 .sign-in-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  min-height: 100dvh;
+  flex: 1 0 auto;
+  width: 100%;
 }
 .sign-in {
   width: min(100%, 440px);

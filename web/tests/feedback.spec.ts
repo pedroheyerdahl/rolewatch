@@ -120,20 +120,23 @@ test('failed job actions show the error in job details without a misleading refr
   await expect(detail.getByRole('button', { name: 'Refresh' })).toHaveCount(0);
 });
 
-test('feedback history can recover after a load failure', async ({ page }) => {
+test('feedback history can recover after a load failure', async ({ page, context, baseURL }) => {
+  await context.addCookies([{ name: 'rolewatch-locale', value: 'es', url: baseURL! }]);
   let unavailable = true;
   await page.route('**/api/screening-feedback', (route) =>
     unavailable
-      ? route.fulfill({ status: 503, json: { detail: 'Feedback unavailable' } })
+      ? route.fulfill({ status: 503, json: { detail: 'Rolewatch API is unavailable' } })
       : route.fulfill({ json: { entries: [] } }),
   );
   await page.goto('/feedback');
-  const alert = page.getByRole('alert').filter({ hasText: 'Feedback unavailable' });
+  const alert = page
+    .getByRole('alert')
+    .filter({ hasText: 'La API de Rolewatch no está disponible' });
   await expect(alert).toBeVisible();
   await expect(alert).toHaveClass(/\berror\b/);
   unavailable = false;
-  await alert.getByRole('button', { name: 'Retry' }).click();
-  await expect(page.getByText('No reasons added yet.', { exact: false })).toBeVisible();
+  await alert.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(page.getByText('Aún no hay motivos.', { exact: false })).toBeVisible();
 });
 
 test('company removal failures appear by the affected row', async ({ page }) => {

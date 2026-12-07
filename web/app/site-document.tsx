@@ -1,8 +1,10 @@
 import './styles.css';
 import '../components/product-feedback.css';
+import { LocaleProvider } from '../components/locale-provider';
 import { BetaFeedback } from '../components/product-feedback';
 import { openSignupEnabled, pilotEnabled } from '../lib/auth-mode';
 import { betaNoticeCookie, restoreBrowserPreferences } from '../lib/browser-preferences';
+import { getLocale } from '../lib/server-locale';
 import { siteOrigin, type LandingLocale } from '../lib/public-site';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
@@ -14,22 +16,24 @@ export const siteMetadata: Metadata = {
 };
 export async function SiteDocument({
   children,
-  lang = 'en',
+  lang,
 }: Readonly<{ children: React.ReactNode; lang?: LandingLocale }>) {
   const dismissed = (await cookies()).get(betaNoticeCookie)?.value === '1';
+  const locale = lang ?? (await getLocale());
   return (
-    <html lang={lang} suppressHydrationWarning>
+    <html lang={locale} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: restoreBrowserPreferences }} />
       </head>
       <body>
-        <BetaFeedback
-          locale={lang}
-          inviteOnly={pilotEnabled() && !openSignupEnabled()}
-          initiallyDismissed={dismissed}
-        >
-          {children}
-        </BetaFeedback>
+        <LocaleProvider locale={locale}>
+          <BetaFeedback
+            inviteOnly={pilotEnabled() && !openSignupEnabled()}
+            initiallyDismissed={dismissed}
+          >
+            {children}
+          </BetaFeedback>
+        </LocaleProvider>
       </body>
     </html>
   );

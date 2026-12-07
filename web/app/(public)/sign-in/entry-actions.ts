@@ -13,11 +13,12 @@ import {
 } from '../../../lib/auth-mode';
 import { completeSignIn } from '../../../lib/complete-sign-in';
 import { publicFormAttempt } from '../../../lib/public-form';
+import type { PublicMessage } from '../public-messages';
 
-export type InviteRequestResult = { submitted: true } | { error: string } | null;
+export type InviteRequestResult = { submitted: true } | { error: PublicMessage } | null;
 type SignupFields = { firstName: string; lastName: string; email: string };
-export type SignupResult = { error: string; fields: SignupFields } | null;
-export type VerificationResult = { error: string } | { sent: true } | null;
+export type SignupResult = { error: PublicMessage; fields: SignupFields } | null;
+export type VerificationResult = { error: PublicMessage } | { sent: true } | null;
 
 type PendingVerification = {
   mode: SignupMode;

@@ -12,7 +12,8 @@ import {
 } from 'react';
 import { submitProductFeedback } from '../app/product-feedback-action';
 import { betaNoticeCookie } from '../lib/browser-preferences';
-import type { LandingLocale } from '../lib/public-site';
+import type { Locale } from '../lib/locale';
+import { useLocale } from './locale-provider';
 import { WorkspaceIcon } from './workspace-icon';
 
 const copy = {
@@ -68,23 +69,21 @@ const copy = {
     limited: 'Ya enviaste varios mensajes. Inténtalo de nuevo más tarde.',
     failed: 'No pudimos enviar tus comentarios. Inténtalo de nuevo.',
   },
-} satisfies Record<LandingLocale, Record<string, string>>;
+} satisfies Record<Locale, Record<string, string>>;
 
 const BetaDismissed = createContext(false);
 
 export function BetaFeedback({
   initiallyDismissed,
   inviteOnly,
-  locale,
   children,
 }: {
   initiallyDismissed: boolean;
   inviteOnly: boolean;
-  locale: LandingLocale;
   children: ReactNode;
 }) {
   const [dismissed, setDismissed] = useState(initiallyDismissed);
-  const labels = copy[locale];
+  const labels = copy[useLocale()];
 
   function dismiss() {
     setDismissed(true);
@@ -100,7 +99,6 @@ export function BetaFeedback({
     <BetaDismissed value={dismissed}>
       {!dismissed && (
         <FeedbackForm
-          locale={locale}
           banner={{
             label: inviteOnly ? labels.beta : labels.publicBeta,
             notice: inviteOnly ? labels.betaNotice : labels.publicBetaNotice,
@@ -118,13 +116,11 @@ export function InboxFeedback() {
 }
 
 function FeedbackForm({
-  locale = 'en',
   banner,
 }: {
-  locale?: LandingLocale;
   banner?: { label: string; notice: string; dismiss: () => void };
 }) {
-  const labels = copy[locale];
+  const labels = copy[useLocale()];
   const formId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);

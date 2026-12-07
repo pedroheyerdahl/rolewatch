@@ -521,3 +521,18 @@ textarea {
   width: 16px;
   height: 16px;
 }
+
+.language-picker {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  font-size: 0.875rem;
+}
+
+.language-picker select {
+  max-width: 100%;
+  min-height: 2.75rem;
+  font: inherit;
+  color: inherit;
+}

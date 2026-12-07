@@ -1,5 +1,10 @@
 'use client';
 
+import { useT, useTranslateText } from './locale-provider';
+import { jobMessages } from '../lib/job-messages';
+import type { MessageValues } from '../lib/locale';
+import { workspaceMessages } from '../lib/workspace-messages';
+
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -46,7 +51,7 @@ import {
   type ReviewDecision,
 } from './selected-job';
 import Link, { type LinkProps } from 'next/link';
-import { FeedbackCheck, RetryAlert } from './workflow-feedback';
+import { ApiErrorText, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
 
@@ -100,6 +105,9 @@ function WorkspaceNotice({
 }
 
 export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
+  const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
+  const workspaceText = useT(workspaceMessages);
   const jobView = JOB_VIEWS[queue];
   const inInbox = queue === 'review';
   const applicationView = queue === 'applications';
@@ -233,7 +241,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{
-    text: string;
+    message: keyof typeof jobMessages;
+    values?: MessageValues;
     jobId?: string;
     autoDismiss?: boolean;
     recoverFocus?: boolean;
@@ -281,7 +290,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       workspaceAction: 'cancel',
       perform: () =>
         changeSearchRun(queryClient, id, 'cancel', () => {
-          setNotice({ text: 'Run cancelled.' });
+          setNotice({ message: 'Run cancelled.' });
         }),
     });
 
@@ -340,7 +349,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             );
           }
           setNotice({
-            text: answered ? 'Profile updated' : 'Job kept',
+            message: answered ? 'Profile updated' : 'Job kept',
             jobId: job.id,
             recoverFocus: answered,
           });
@@ -377,7 +386,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           await updateApplication(job.id, status, event_id, closedAtStage);
           setNotice({
             jobId: job.id,
-            text:
+            message:
               status === SUBMITTED ? 'Application marked submitted' : 'Application status updated',
             recoverFocus,
             undo:
@@ -407,10 +416,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           void queryClient.invalidateQueries({ queryKey: ['companies'] });
           setNotice({
             jobId: job.id,
-            text:
+            message:
               result.mode === 'board'
-                ? `Watching ${job.company}.`
-                : `Added ${job.company} to preferred employers.`,
+                ? 'Watching {company}.'
+                : 'Added {company} to preferred employers.',
+            values: { company: job.company },
           });
           return;
         }
@@ -432,7 +442,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         setNotice({
           jobId: hidesJobs ? undefined : job.id,
           recoverFocus,
-          text: `Jobs from ${job.company} are now hidden from the Job inbox and Screened out.`,
+          message: 'Jobs from {company} are now hidden from the Job inbox and Screened out.',
+          values: { company: job.company },
         });
       },
     });
@@ -461,7 +472,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             current?.viewKey === viewKey && current.id === id ? null : current,
           );
           setNotice({
-            text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
+            message: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
             recoverFocus,
             autoDismiss: action === 'skip',
             undo: decision_id ? { kind: 'decision', id, version, eventId: decision_id } : undefined,
@@ -500,7 +511,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             await updateApplication(undo.id, NOT_APPLIED, event_id);
           }
           setNotice({
-            text: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.',
+            message: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.',
             jobId: undo.kind === 'application' ? undo.id : undefined,
             recoverFocus,
           });
@@ -575,8 +586,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const filtered = !!(otherFilters || filters.status.length || q);
   const statusFilter = (
     <JobFacet
-      label="Status"
-      optionLabel={jobStatusLabel}
+      label={t('Status')}
+      optionLabel={(value) => text(jobStatusLabel(value))}
       options={metadata?.facets.status}
       optionsFailed={metadataQuery.isError}
       selected={filters.status}
@@ -597,14 +608,18 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const checkingFirstSearch =
     inInbox && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
   const searchUnavailable = !!activeSearch || checkingFirstSearch;
-  const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
+  const activity = activeSearch
+    ? t('Search in progress')
+    : watching
+      ? t('Updates in progress')
+      : '';
   const searchFailed = latest?.phase === 'error';
   const incompleteEmptyInbox = searchInEmptyInbox && !activity && latest?.phase === 'partial';
   const emptyInboxTitle = activity
-    ? 'No jobs to review yet'
+    ? t('No jobs to review yet')
     : emptyInbox && summaryQuery.isSuccess
-      ? 'You’re all caught up'
-      : 'No jobs to review';
+      ? t('You’re all caught up')
+      : t('No jobs to review');
 
   useLayoutEffect(() => {
     if (!restoreResultsFocus.current) return;
@@ -623,20 +638,20 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       aria-busy={pendingAction === 'search' || undefined}
       onClick={() => search('search')}
     >
-      Run search
+      {t('Run search')}
     </button>
   );
   const showFeedbackInDetails = !!notice?.jobId && notice.jobId === selectedId;
   const actionFeedback = notice && (
     <WorkspaceNotice
-      key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
+      key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.message}
       recoverFocus={notice.recoverFocus && !busy}
       reveal={!showFeedbackInDetails && !!notice.undo}
       autoDismiss={notice.autoDismiss}
       onExpire={clearNotice}
     >
       <FeedbackCheck />
-      <span className="job-feedback-text">{notice.text}</span>
+      <span className="job-feedback-text">{t(notice.message, notice.values)}</span>
       {notice.undo && (
         <button
           className="quiet"
@@ -645,10 +660,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           aria-busy={pendingAction === 'undo' || undefined}
           onClick={undo}
         >
-          Undo
+          {t('Undo')}
         </button>
       )}
-      <button className="icon-button" aria-label="Dismiss message" onClick={clearNotice}>
+      <button className="icon-button" aria-label={t('Dismiss message')} onClick={clearNotice}>
         ×
       </button>
     </WorkspaceNotice>
@@ -657,7 +672,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     <>
       <header className="app-toolbar">
         <div>
-          <h1>{jobView.label}</h1>
+          <h1>{workspaceText(jobView.label)}</h1>
         </div>
         {inInbox && (
           <div className="search-toolbar-actions">
@@ -676,12 +691,12 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 aria-busy={pendingAction === 'cancel' || undefined}
                 onClick={() => cancelRun(activeInboxRunId)}
               >
-                Cancel run
+                {t('Cancel run')}
               </button>
             )}
             {runSummary?.multiple_cancel_targets && (
               <Link className="quiet" href="/runs">
-                Choose a run to cancel
+                {t('Choose a run to cancel')}
               </Link>
             )}
           </div>
@@ -691,21 +706,23 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       {runView === 'review' && runSummary?.screening_billing_blocked && (
         <WorkspaceNotice isError>
           <span>
-            {runSummary.screening_billing_issue === 'jev_billing' ? 'Jev' : 'OpenAI'} billing paused
-            screening. Your queued jobs are saved. <Link href="/runs">View Search runs</Link> to
-            resume after billing is restored.
+            {t('{provider} billing paused screening. Your queued jobs are saved.', {
+              provider: runSummary.screening_billing_issue === 'jev_billing' ? 'Jev' : 'OpenAI',
+            })}{' '}
+            <Link href="/runs">{t('View Search runs')}</Link>{' '}
+            {t('to resume after billing is restored.')}
           </span>
         </WorkspaceNotice>
       )}
       {error && action?.target === 'workspace' && (
         <div className="error" role="alert">
-          {error}
+          <ApiErrorText message={error} />
         </div>
       )}
       {queryError && (
         <RetryAlert
           error={queryError}
-          label="Refresh"
+          label={t('Refresh')}
           onRetry={() => {
             for (const query of visibleQueries) {
               if (query.error) void query.refetch({ cancelRefetch: false });
@@ -720,8 +737,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           isError={searchFailed}
         >
           <span>
-            {searchFailed ? 'Search failed.' : 'Some sources or openings couldn’t be checked.'}{' '}
-            <Link href="/runs">Search runs</Link>
+            {searchFailed
+              ? t('Search failed.')
+              : t('Some sources or openings couldn’t be checked.')}{' '}
+            <Link href="/runs">{t('Search runs')}</Link>
           </span>
         </WorkspaceNotice>
       )}
@@ -742,7 +761,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
 
       {(!firstSearchOwnsInbox || notice) && (
         <>
-          <div className="jobs-filters" role="group" aria-label="Filter jobs">
+          <div className="jobs-filters" role="group" aria-label={t('Filter jobs')}>
             <form
               key={queue + q}
               role="search"
@@ -757,22 +776,26 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 type="search"
                 name="q"
                 defaultValue={q}
-                aria-label="Search titles or companies"
-                placeholder="Title or company"
+                aria-label={t('Search titles or companies')}
+                placeholder={t('Title or company')}
                 onChange={(event) => {
                   if (!event.target.value && q) changeFilter('q', []);
                 }}
               />
-              <button type="submit" aria-label="Search jobs">
+              <button type="submit" aria-label={t('Search jobs')}>
                 <WorkspaceIcon name="search" />
               </button>
             </form>
             {queue !== 'review' && statusFilter}
             <Popup className="more-filters">
               <summary
-                aria-label={menuFilterCount ? `Filters, ${menuFilterCount} selected` : 'Filters'}
+                aria-label={
+                  menuFilterCount
+                    ? t('Filters, {count} selected', { count: menuFilterCount })
+                    : t('Filters')
+                }
               >
-                <WorkspaceIcon name="filters" /> Filters
+                <WorkspaceIcon name="filters" /> {t('Filters')}
                 {menuFilterCount > 0 && (
                   <span className="filter-count" aria-hidden="true">
                     {menuFilterCount}
@@ -782,7 +805,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
               <div className="popup-panel filter-options">
                 {queue === 'review' && statusFilter}
                 <JobFacet
-                  label="Title"
+                  label={t('Title')}
                   options={metadata?.facets.title}
                   optionsFailed={metadataQuery.isError}
                   selected={filters.title}
@@ -790,7 +813,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   onChange={(values) => changeFilter('title', values)}
                 />
                 <JobFacet
-                  label="Location"
+                  label={t('Location')}
                   options={metadata?.facets.place}
                   optionsFailed={metadataQuery.isError}
                   selected={filters.place}
@@ -798,36 +821,36 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   onChange={(values) => changeFilter('place', values)}
                 />
                 <label className="filter-field">
-                  Work eligibility
+                  {t('Work eligibility')}
                   <select
-                    aria-label="Work eligibility"
+                    aria-label={t('Work eligibility')}
                     value={eligibility}
                     onChange={(e) =>
                       changeFilter('eligibility', e.target.value ? [e.target.value] : [])
                     }
                   >
-                    <option value="">Any eligibility</option>
-                    <option value="eligible">Eligible location</option>
-                    <option value="unknown">Unclear location</option>
-                    <option value="excluded">Location excluded</option>
+                    <option value="">{t('Any eligibility')}</option>
+                    <option value="eligible">{t('Eligible location')}</option>
+                    <option value="unknown">{t('Unclear location')}</option>
+                    <option value="excluded">{t('Location excluded')}</option>
                   </select>
                 </label>
                 <label className="filter-field">
-                  Pay disclosure
+                  {t('Pay disclosure')}
                   <select
-                    aria-label="Pay disclosure"
+                    aria-label={t('Pay disclosure')}
                     value={pay}
                     onChange={(e) => changeFilter('pay', e.target.value ? [e.target.value] : [])}
                   >
-                    <option value="">Any pay</option>
-                    <option value="published">Published pay</option>
-                    <option value="undisclosed">Undisclosed pay</option>
+                    <option value="">{t('Any pay')}</option>
+                    <option value="published">{t('Published pay')}</option>
+                    <option value="undisclosed">{t('Undisclosed pay')}</option>
                   </select>
                 </label>
                 <label className="filter-field">
-                  Date
+                  {t('Date')}
                   <select
-                    aria-label="Date"
+                    aria-label={t('Date')}
                     value={days}
                     onChange={(event) =>
                       changeFilter(
@@ -836,9 +859,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                       )
                     }
                   >
-                    <option value="">Any date</option>
-                    <option value="7">Last 7 days</option>
-                    <option value="30">Last 30 days</option>
+                    <option value="">{t('Any date')}</option>
+                    <option value="7">{t('Last 7 days')}</option>
+                    <option value="30">{t('Last 30 days')}</option>
                   </select>
                 </label>
               </div>
@@ -850,29 +873,29 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 onNavigate={clearFilters}
                 prefetch={false}
               >
-                Clear filters
+                {t('Clear filters')}
               </Link>
             )}
           </div>
           <div className="list-heading">
             <span>
               {total
-                ? `${total} ${total === 1 ? 'role' : 'roles'}`
+                ? t(total === 1 ? '{count} role' : '{count} roles', { count: total })
                 : listing || total === 0
-                  ? 'Roles'
-                  : 'Loading roles…'}
+                  ? t('Roles')
+                  : t('Loading roles…')}
             </span>
             {inInbox && (
               <label>
-                Sort{' '}
+                {t('Sort')}{' '}
                 <select value={sort} onChange={(e) => changeFilter('sort', [e.target.value])}>
-                  <option value="recommended">Recommended</option>
-                  <option value="newest">Recent</option>
+                  <option value="recommended">{t('Recommended')}</option>
+                  <option value="newest">{t('Recent')}</option>
                 </select>
               </label>
             )}
             {(queue === 'screened_out' || queue === 'skipped') && (
-              <Link href="/feedback">Screening feedback</Link>
+              <Link href="/feedback">{t('Screening feedback')}</Link>
             )}
           </div>
           <div
@@ -880,18 +903,23 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             data-application-view={applicationView || undefined}
             data-detail-open={activeSelection ? '' : undefined}
           >
-            <section ref={jobList} className="jobs-list" aria-label={jobView.label} tabIndex={-1}>
+            <section
+              ref={jobList}
+              className="jobs-list"
+              aria-label={workspaceText(jobView.label)}
+              tabIndex={-1}
+            >
               {!!jobs?.length && (
                 <div className="job-list-heading" aria-hidden="true">
-                  <span>Role</span>
-                  <span>{applicationView ? 'Stage' : 'Location'}</span>
-                  <span>{applicationView ? 'Activity' : 'Published pay'}</span>
+                  <span>{t('Role')}</span>
+                  <span>{applicationView ? t('Stage') : t('Location')}</span>
+                  <span>{applicationView ? t('Activity') : t('Published pay')}</span>
                 </div>
               )}
               {!showFeedbackInDetails && actionFeedback}
               {jobs === null ? (
                 <p className="empty-inline" role="status">
-                  Loading jobs…
+                  {t('Loading jobs…')}
                 </p>
               ) : jobs.length ? (
                 jobs.map((job) => (
@@ -910,24 +938,26 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 <div className="jobs-empty">
                   <h2>
                     {filtered
-                      ? 'No jobs match these filters'
+                      ? t('No jobs match these filters')
                       : queue === 'review'
                         ? emptyInboxTitle
                         : queue === 'applications'
-                          ? 'No applications yet'
+                          ? t('No applications yet')
                           : queue === 'screened_out'
-                            ? 'No screened-out jobs'
-                            : 'No jobs yet'}
+                            ? t('No screened-out jobs')
+                            : t('No jobs yet')}
                   </h2>
                   {filtered && (
                     <Link href={clearFiltersUrl} onNavigate={clearFilters} prefetch={false}>
-                      Clear filters
+                      {t('Clear filters')}
                     </Link>
                   )}
                   {searchInEmptyInbox && (
                     <>
                       {activity && (
-                        <p role="status">New results will appear here as screening finishes.</p>
+                        <p role="status">
+                          {t('New results will appear here as screening finishes.')}
+                        </p>
                       )}
                       {runSearchButton}
                     </>
@@ -935,26 +965,26 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 </div>
               )}
               {listing && (page > 0 || hasMore) && (
-                <nav className="pagination" aria-label="Job pages">
+                <nav className="pagination" aria-label={t('Job pages')}>
                   <button
                     className="quiet"
                     disabled={page === 0}
                     onClick={() => changePage(page - 1)}
                   >
-                    Previous
+                    {t('Previous')}
                   </button>
                   <span aria-live="polite">
-                    Page {page + 1}
+                    {t('Page {page}', { page: page + 1 })}
                     {pageCount !== undefined &&
                       (hasMore ? page + 1 < pageCount : page + 1 === pageCount) &&
-                      ` of ${pageCount}`}
+                      ` ${t('of {count}', { count: pageCount })}`}
                   </span>
                   <button
                     className="quiet"
                     disabled={!hasMore}
                     onClick={() => changePage(page + 1)}
                   >
-                    Next
+                    {t('Next')}
                   </button>
                 </nav>
               )}
@@ -987,9 +1017,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 onCompanyAction={queue === 'screened_out' ? undefined : companyAction}
               />
             ) : jobs?.length ? (
-              <aside className="job-detail" aria-label="Job details">
+              <aside className="job-detail" aria-label={t('Job details')}>
                 <div className="job-detail-empty">
-                  <h3>Select a job</h3>
+                  <h3>{t('Select a job')}</h3>
                 </div>
               </aside>
             ) : null}

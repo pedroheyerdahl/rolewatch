@@ -1,6 +1,9 @@
 'use client';
+import { useLocale, useT } from './locale-provider';
+import { translate } from '../lib/locale';
+import { settingsMessages } from '../lib/settings-messages';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
 import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
@@ -10,7 +13,7 @@ import { PayPreferences } from './pay-preferences';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 import { Chip, TagInput, toggleValue } from './input-controls';
-import { RetryAlert, SavedNotice } from './workflow-feedback';
+import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
 
 const employmentTypes = [
   ['full-time', 'Full-time'],
@@ -85,7 +88,6 @@ const languageCodes = [
   'zh-cn',
   'zh-tw',
 ];
-const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 type LocationCatalog = Record<'countries' | 'regions' | 'subregions', Record<string, string>>;
 const countryAliases = new Map([
   ['uk', 'united kingdom'],
@@ -107,6 +109,7 @@ function Tags({
   disabled: boolean;
   onChange: (values: string[]) => void;
 }) {
+  const t = useT(settingsMessages);
   return (
     <div className="preferences-tag-field" data-pending-action={disabled || undefined}>
       <h3>{label}</h3>
@@ -117,7 +120,7 @@ function Tags({
             key={value}
             label={value}
             disabled={disabled}
-            removeLabel={`Remove ${value} from ${label}`}
+            removeLabel={t('Remove {value} from {label}', { value, label })}
             onRemove={() => onChange(values.filter((_, j) => j !== i))}
           />
         ))}
@@ -125,7 +128,7 @@ function Tags({
       <TagInput
         values={values}
         onChange={onChange}
-        inputLabel={`Add ${label}`}
+        inputLabel={t('Add {label}', { label })}
         disabled={disabled}
       />
     </div>
@@ -157,6 +160,8 @@ export function SearchPreferences({
   active: boolean;
   guidedSetup?: boolean;
 }) {
+  const t = useT(settingsMessages);
+  const locale = useLocale();
   const router = useRouter();
   const queryClient = useQueryClient();
   const criteriaQuery = useQuery({
@@ -178,6 +183,38 @@ export function SearchPreferences({
   const base = draft ?? criteriaQuery.data;
   const criteria = base && { ...base, preferred_employers: preferredEmployers };
   const locationCatalog = countries.data;
+  const localizedLocations = useMemo(() => {
+    if (!locationCatalog) return;
+    const { countries, regions, subregions } = locationCatalog;
+    const names = new Intl.DisplayNames(locale, { type: 'region' });
+    const countryNames = Object.fromEntries(
+      Object.entries(countries).map(([code, name]) => [
+        code,
+        /^[A-Z]{2}$/.test(code) ? names.of(code) || name : name,
+      ]),
+    );
+    const countryOptions = Object.entries(countryNames).sort((a, b) =>
+      a[1].localeCompare(b[1], locale),
+    );
+    const localizedEntries = (items: Record<string, string>) =>
+      Object.entries(items).map(
+        ([code, name]) => [code, translate(locale, settingsMessages, name)] as const,
+      );
+    const regionOptions = localizedEntries(regions);
+    const subregionOptions = localizedEntries(subregions);
+    const locationNames = {
+      ...countryNames,
+      ...Object.fromEntries([...regionOptions, ...subregionOptions]),
+    };
+    return { countryNames, countryOptions, regionOptions, subregionOptions, locationNames };
+  }, [locale, locationCatalog]);
+  const { languageNames, languageOptions } = useMemo(() => {
+    const languageNames = new Intl.DisplayNames(locale, { type: 'language' });
+    const languageOptions = languageCodes
+      .map((code) => [code, languageNames.of(code) || code] as const)
+      .sort((a, b) => a[1].localeCompare(b[1], locale));
+    return { languageNames, languageOptions };
+  }, [locale]);
   const [addingCountry, setAddingCountry] = useState(false);
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
@@ -228,11 +265,11 @@ export function SearchPreferences({
   });
   const busy = save.isPending;
   const loadingSuggestions = suggestions.isPending;
-  const suggestionStatus = suggestions.isSuccess ? 'Suggestions are ready to edit below.' : '';
+  const suggestionStatus = suggestions.isSuccess ? t('Suggestions are ready to edit below.') : '';
 
   const loadError =
-    criteriaQuery.error?.message ?? (countries.isError ? 'Could not load countries.' : '');
-  if (loadError || !criteria || !locationCatalog)
+    criteriaQuery.error?.message ?? (countries.isError ? t('Could not load countries.') : '');
+  if (loadError || !criteria || !locationCatalog || !localizedLocations)
     return (
       <section className="page-section">
         {loadError ? (
@@ -244,7 +281,7 @@ export function SearchPreferences({
             }}
           />
         ) : (
-          <p role="status">Loading search preferences…</p>
+          <p role="status">{t('Loading search preferences…')}</p>
         )}
         {active && !guidedSetup && <CompanySettings />}
       </section>
@@ -270,8 +307,9 @@ export function SearchPreferences({
     }
   };
 
-  const { countries: countryNames, regions, subregions } = locationCatalog;
-  const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
+  const { countries: originalCountries, regions, subregions } = locationCatalog;
+  const { countryNames, countryOptions, regionOptions, subregionOptions, locationNames } =
+    localizedLocations;
   const {
     authorized,
     employer_locations: locations,
@@ -283,12 +321,11 @@ export function SearchPreferences({
   const availableCountries = countryOptions.filter(
     ([code]) => code !== criteria.residence && !authorized.includes(code),
   );
-  const locationNames = { ...countryNames, ...regions, ...subregions };
   const query = locationSearch.trim().toLowerCase();
   const nameQuery = countryAliases.get(query) ?? query;
   const locationGroups = [
-    ['Regions', Object.entries(regions)],
-    ['Subregions', query ? Object.entries(subregions) : []],
+    ['Regions', regionOptions],
+    ['Subregions', query ? subregionOptions : []],
     ['Countries', query ? countryOptions : []],
   ] as const;
   const locationResults = locationGroups
@@ -298,27 +335,33 @@ export function SearchPreferences({
         ([code, name]) =>
           code !== 'ANTARCTICA' &&
           code !== 'AQ' &&
-          (code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)),
+          (code.toLowerCase() === query ||
+            name.toLowerCase().includes(nameQuery) ||
+            ((originalCountries[code] ?? regions[code] ?? subregions[code])
+              ?.toLowerCase()
+              .includes(nameQuery) ??
+              false)),
       ),
     }))
     .filter(({ matches }) => matches.length);
-  const languageOptions = languageCodes
-    .map((code) => [code, languageNames.of(code) || code] as const)
-    .sort((a, b) => a[1].localeCompare(b[1]));
   return (
     <section className={guidedSetup ? 'page-section guided-preferences' : 'page-section'}>
       <form id="search-preferences-form" onSubmit={submit}>
         <fieldset className="form-controls" disabled={busy} data-pending-action={busy || undefined}>
           <section className="preferences-group">
-            <h3>Search targets</h3>
+            <h3>{t('Search targets')}</h3>
             <p>
               {guidedSetup
-                ? 'Add your own targets or get suggestions. Rolewatch sends relevant parts of your saved profile to its AI service for suggestions.'
-                : 'Enter your own targets below or ask AI for suggestions. Rolewatch sends relevant parts of your saved profile and any instructions you enter here to its AI service.'}
+                ? t(
+                    'Add your own targets or get suggestions. Rolewatch sends relevant parts of your saved profile to its AI service for suggestions.',
+                  )
+                : t(
+                    'Enter your own targets below or ask AI for suggestions. Rolewatch sends relevant parts of your saved profile and any instructions you enter here to its AI service.',
+                  )}
             </p>
             {!guidedSetup && (
               <label>
-                What kind of work would you like? (optional)
+                {t('What kind of work would you like? (optional)')}
                 <textarea
                   maxLength={2000}
                   disabled={loadingSuggestions}
@@ -335,15 +378,16 @@ export function SearchPreferences({
               aria-describedby="suggestion-help"
               onClick={() => suggestions.mutate()}
             >
-              {loadingSuggestions ? 'Generating…' : 'Suggest search targets'}
+              {loadingSuggestions ? t('Generating…') : t('Suggest search targets')}
             </button>
             <p id="suggestion-help" className="field-help">
-              Suggestions replace the titles and responsibilities in this form. You can edit them
-              before saving.
+              {t(
+                'Suggestions replace the titles and responsibilities in this form. You can edit them before saving.',
+              )}
             </p>
             {suggestions.error && (
               <p className="error" role="alert">
-                {suggestions.error.message}
+                <ApiErrorText message={suggestions.error.message} />
               </p>
             )}
             {suggestionStatus && (
@@ -376,8 +420,8 @@ export function SearchPreferences({
                 .map(([field, label, help]) => (
                   <Tags
                     key={field}
-                    label={label}
-                    help={help}
+                    label={t(label)}
+                    help={t(help)}
                     values={criteria[field] ?? []}
                     disabled={loadingSuggestions && (field === 'titles' || field === 'skills')}
                     onChange={(values) => onChange({ ...criteria, [field]: values })}
@@ -385,8 +429,12 @@ export function SearchPreferences({
                 ))}
             </div>
             <fieldset className="preferences-checkboxes">
-              <legend>Seniority level</legend>
-              <p>Choose levels to prioritize. Jobs at other or unclear levels can still appear.</p>
+              <legend>{t('Seniority level')}</legend>
+              <p>
+                {t(
+                  'Choose levels to prioritize. Jobs at other or unclear levels can still appear.',
+                )}
+              </p>
               {(Object.keys(ROLE_LEVEL_LABELS) as RoleLevel[]).map((level) => (
                 <label className="check-option" key={level}>
                   <input
@@ -399,16 +447,16 @@ export function SearchPreferences({
                       })
                     }
                   />
-                  {ROLE_LEVEL_LABELS[level]}
+                  {t(ROLE_LEVEL_LABELS[level])}
                 </label>
               ))}
             </fieldset>
           </section>
           <section className="preferences-group">
-            <h3>Where you can work</h3>
+            <h3>{t('Where you can work')}</h3>
             <div className="preferences-countries">
               <label>
-                Country of residence
+                {t('Country of residence')}
                 <select
                   required
                   value={criteria.residence ?? ''}
@@ -416,7 +464,7 @@ export function SearchPreferences({
                     onChange({ ...criteria, residence: event.target.value || null })
                   }
                 >
-                  <option value="">Choose a country</option>
+                  <option value="">{t('Choose a country')}</option>
                   {countryOptions.map(([code, name]) => (
                     <option key={code} value={code}>
                       {name}
@@ -427,11 +475,11 @@ export function SearchPreferences({
             </div>
             {!guidedSetup && (
               <>
-                <h3>Other countries where you’re authorized to work</h3>
+                <h3>{t('Other countries where you’re authorized to work')}</h3>
                 {addingCountry ? (
                   <div className="add-input">
                     <select
-                      aria-label="Choose an authorized country"
+                      aria-label={t('Choose an authorized country')}
                       autoFocus
                       value=""
                       onChange={(event) => {
@@ -440,7 +488,7 @@ export function SearchPreferences({
                         setAddingCountry(false);
                       }}
                     >
-                      <option value="">Choose a country</option>
+                      <option value="">{t('Choose a country')}</option>
                       {availableCountries.map(([code, name]) => (
                         <option key={code} value={code}>
                           {name}
@@ -448,7 +496,7 @@ export function SearchPreferences({
                       ))}
                     </select>
                     <button type="button" className="quiet" onClick={() => setAddingCountry(false)}>
-                      Cancel
+                      {t('Cancel')}
                     </button>
                   </div>
                 ) : (
@@ -459,7 +507,7 @@ export function SearchPreferences({
                     data-unavailable={!availableCountries.length || undefined}
                     onClick={() => setAddingCountry(true)}
                   >
-                    Add country
+                    {t('Add country')}
                   </button>
                 )}
                 <div className="input-chips">
@@ -467,7 +515,9 @@ export function SearchPreferences({
                     <Chip
                       key={code}
                       label={countryNames[code] || code}
-                      removeLabel={`Remove ${countryNames[code] || code} authorization`}
+                      removeLabel={t('Remove {name} authorization', {
+                        name: countryNames[code] || code,
+                      })}
                       onRemove={() =>
                         onChange({
                           ...criteria,
@@ -480,16 +530,18 @@ export function SearchPreferences({
               </>
             )}
             <p className="field-help">
-              Rolewatch checks whether the role can be worked from your country of residence. Jobs
-              with unclear location rules can still appear in your inbox.
+              {t(
+                'Rolewatch checks whether the role can be worked from your country of residence. Jobs with unclear location rules can still appear in your inbox.',
+              )}
             </p>
           </section>
           <section className="preferences-group">
             <fieldset className="preferences-checkboxes">
-              <legend>Work arrangement</legend>
+              <legend>{t('Work arrangement')}</legend>
               <p>
-                Choose the arrangements you want. Leave all unchecked to include every arrangement.
-                Jobs with unclear arrangements can still appear in your inbox.
+                {t(
+                  'Choose the arrangements you want. Leave all unchecked to include every arrangement. Jobs with unclear arrangements can still appear in your inbox.',
+                )}
               </p>
               {workArrangements.map(([value, label]) => (
                 <label className="check-option" key={value}>
@@ -507,28 +559,29 @@ export function SearchPreferences({
                       })
                     }
                   />
-                  {label}
+                  {t(label)}
                 </label>
               ))}
             </fieldset>
           </section>
           {!guidedSetup && (
             <section className="preferences-group" aria-labelledby="employer-location-heading">
-              <h3 id="employer-location-heading">Employer headquarters</h3>
+              <h3 id="employer-location-heading">{t('Employer headquarters')}</h3>
               <p>
-                Use this filter to choose where the employer is based. Jobs with unconfirmed
-                headquarters can still appear in your inbox.
+                {t(
+                  'Use this filter to choose where the employer is based. Jobs with unconfirmed headquarters can still appear in your inbox.',
+                )}
               </p>
               <Popup className="location-picker">
                 <summary>
                   {locations.length
                     ? locations.map((code) => locationNames[code]).join(', ')
-                    : 'Any headquarters'}
+                    : t('Any headquarters')}
                   <WorkspaceIcon name="chevronDown" />
                 </summary>
                 <div className="location-picker-options">
                   <label>
-                    Search countries or regions
+                    {t('Search countries or regions')}
                     <input
                       type="search"
                       value={locationSearch}
@@ -543,12 +596,12 @@ export function SearchPreferences({
                     className="quiet"
                     onClick={() => onChange({ ...criteria, employer_locations: [] })}
                   >
-                    Clear locations
+                    {t('Clear locations')}
                   </button>
                   <div className="location-picker-list">
                     {locationResults.map(({ label, matches }) => (
                       <fieldset key={label}>
-                        <legend>{label}</legend>
+                        <legend>{t(label)}</legend>
                         {matches.map(([code, name]) => (
                           <label className="check-option" key={code}>
                             <input
@@ -571,7 +624,7 @@ export function SearchPreferences({
                       </fieldset>
                     ))}
                     {!locationResults.length && (
-                      <p className="field-help">No matching countries or regions.</p>
+                      <p className="field-help">{t('No matching countries or regions.')}</p>
                     )}
                   </div>
                 </div>
@@ -580,12 +633,13 @@ export function SearchPreferences({
           )}
           {!guidedSetup && (
             <section className="preferences-group">
-              <h3>Employment and job postings</h3>
+              <h3>{t('Employment and job postings')}</h3>
               <fieldset className="preferences-checkboxes">
-                <legend>Employment types</legend>
+                <legend>{t('Employment types')}</legend>
                 <p>
-                  Leave all unchecked to include every type. Jobs with unclear employment terms can
-                  still appear in your inbox.
+                  {t(
+                    'Leave all unchecked to include every type. Jobs with unclear employment terms can still appear in your inbox.',
+                  )}
                 </p>
                 {employmentTypes.map(([value, label]) => (
                   <label className="check-option" key={value}>
@@ -603,12 +657,12 @@ export function SearchPreferences({
                         })
                       }
                     />
-                    {label}
+                    {t(label)}
                   </label>
                 ))}
               </fieldset>
               <label>
-                Exclude job postings written in
+                {t('Exclude job postings written in')}
                 <select
                   value=""
                   onChange={(event) => {
@@ -619,7 +673,7 @@ export function SearchPreferences({
                       });
                   }}
                 >
-                  <option value="">Add a language</option>
+                  <option value="">{t('Add a language')}</option>
                   {languageOptions
                     .filter(([code]) => !selectedLanguages.includes(code))
                     .map(([code, name]) => (
@@ -634,7 +688,9 @@ export function SearchPreferences({
                   <Chip
                     key={code}
                     label={languageNames.of(code) || code}
-                    removeLabel={`Remove ${languageNames.of(code) || code} language exclusion`}
+                    removeLabel={t('Remove {name} language exclusion', {
+                      name: languageNames.of(code) || code,
+                    })}
                     onRemove={() =>
                       onChange({
                         ...criteria,
@@ -655,11 +711,12 @@ export function SearchPreferences({
                     onChange({ ...criteria, exclude_local_payroll: event.target.checked })
                   }
                 />
-                Hide jobs requiring local payroll in my country
+                {t('Hide jobs requiring local payroll in my country')}
               </label>
               <p id="local-payroll-help" className="field-help">
-                AI screening applies this filter when the posting explicitly requires local payroll.
-                Jobs that also offer a contract option in your country can still appear.
+                {t(
+                  'AI screening applies this filter when the posting explicitly requires local payroll. Jobs that also offer a contract option in your country can still appear.',
+                )}
               </p>
             </section>
           )}
@@ -669,8 +726,10 @@ export function SearchPreferences({
       {active && !guidedSetup && (
         <CompanySettings>
           <Tags
-            label="Preferred employers"
-            help="Give companies extra attention in discovery. Use Save search preferences to apply these changes."
+            label={t('Preferred employers')}
+            help={t(
+              'Give companies extra attention in discovery. Use Save search preferences to apply these changes.',
+            )}
             values={preferredEmployers}
             disabled={busy}
             onChange={(values) => {
@@ -687,19 +746,19 @@ export function SearchPreferences({
         aria-busy={busy || undefined}
         type="submit"
       >
-        {busy ? 'Saving…' : guidedSetup ? 'Save and continue' : 'Save search preferences'}
+        {busy ? t('Saving…') : guidedSetup ? t('Save and continue') : t('Save search preferences')}
       </button>
       {guidedSetup && showTargetError && !terms(criteria.skills).length && (
         <p className="error" role="alert">
-          Add at least one target responsibility before continuing.
+          {t('Add at least one target responsibility before continuing.')}
         </p>
       )}
       {save.error && (
         <p className="error" role="alert">
-          {save.error.message}
+          <ApiErrorText message={save.error.message} />
         </p>
       )}
-      {save.isSuccess && <SavedNotice>Search preferences saved.</SavedNotice>}
+      {save.isSuccess && <SavedNotice>{t('Search preferences saved.')}</SavedNotice>}
     </section>
   );
 }

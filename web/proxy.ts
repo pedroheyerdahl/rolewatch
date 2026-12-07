@@ -1,6 +1,8 @@
 import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
 import { pilotCallback, pilotEnabled } from './lib/auth-mode';
+import { findGuideEdition } from './lib/guides';
+import { localeCookie, localeCookieHeader, readLocale, type Locale } from './lib/locale';
 import { guidesPath, landingPaths } from './lib/public-site';
 
 const publicAuthPaths: readonly string[] = [
@@ -8,6 +10,10 @@ const publicAuthPaths: readonly string[] = [
   '/sign-in',
   '/auth/start',
 ];
+
+const landingLocales = new Map<string, Locale | undefined>(
+  Object.entries(landingPaths).map(([locale, path]) => [path, readLocale(locale)]),
+);
 
 export async function proxy(request: NextRequest) {
   const pilot = pilotEnabled();
@@ -19,14 +25,32 @@ export async function proxy(request: NextRequest) {
   }
 
   const path = request.nextUrl.pathname;
-  const publicInfo =
-    path === '/privacy' ||
-    path === '/contact' ||
-    path === guidesPath ||
-    path.startsWith(`${guidesPath}/`);
+  const guide = path.startsWith(`${guidesPath}/`);
+  const publicInfo = path === '/privacy' || path === '/contact' || path === guidesPath || guide;
+  // Only a first document visit can initialize a browser preference.
+  const initializeLocale =
+    request.method === 'GET' &&
+    request.headers.get('sec-fetch-mode') === 'navigate' &&
+    !readLocale(request.cookies.get(localeCookie)?.value);
+  const landingLocale = initializeLocale ? landingLocales.get(path) : undefined;
+  function rememberDocumentLocale(response: NextResponse, locale?: Locale) {
+    if (initializeLocale && locale) {
+      response.headers.append(
+        'Set-Cookie',
+        localeCookieHeader(locale, request.nextUrl.protocol === 'https:'),
+      );
+      response.headers.set('Cache-Control', 'private, no-store');
+    }
+    return response;
+  }
+
   if (request.method === 'GET' || request.method === 'HEAD') {
     if (publicInfo) {
-      return NextResponse.next({ headers: { 'Cache-Control': 'no-cache' } });
+      const guideLocale = guide ? readLocale(findGuideEdition(path)?.guide.language) : undefined;
+      return rememberDocumentLocale(
+        NextResponse.next({ headers: { 'Cache-Control': 'private, no-cache' } }),
+        guideLocale,
+      );
     }
     if (
       path === '/icon.svg' ||
@@ -37,7 +61,8 @@ export async function proxy(request: NextRequest) {
       return NextResponse.next();
     }
   }
-  if (!pilot || path.startsWith('/_next/static/')) return NextResponse.next();
+  if (!pilot || path.startsWith('/_next/static/'))
+    return rememberDocumentLocale(NextResponse.next(), landingLocale);
   const callback = pilotCallback();
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
@@ -59,5 +84,5 @@ export async function proxy(request: NextRequest) {
     !session.user && pageNeedsSignIn ? { redirect: new URL('/sign-in', callback) } : undefined,
   );
   response.headers.set('Cache-Control', 'private, no-store');
-  return response;
+  return rememberDocumentLocale(response, landingLocale);
 }

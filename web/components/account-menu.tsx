@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { appearanceKey, appearanceModes, type Appearance } from '../lib/browser-preferences';
+import { LanguagePicker, useT } from './locale-provider';
+import { workspaceMessages } from '../lib/workspace-messages';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 
@@ -20,15 +22,16 @@ export function AccountMenu({
   signOutAction?: () => Promise<void>;
   inDrawer?: boolean;
 }) {
+  const t = useT(workspaceMessages);
   const [appearance, setAppearance] = useState<Appearance>('system');
-  const label = account?.name ?? 'Account';
+  const label = account?.name ?? t('Account');
   const initials = account?.name
     .split(/\s+/)
     .slice(0, 2)
     .map((word) => word[0])
     .join('')
     .toUpperCase();
-  const themeLabel = appearanceModes.find(({ value }) => value === appearance)?.label;
+  const themeLabel = appearanceModes.find(({ value }) => value === appearance)?.label ?? 'System';
 
   useEffect(() => {
     const selected = document.documentElement.dataset.appearance;
@@ -72,7 +75,7 @@ export function AccountMenu({
       {account ? (
         account.email !== label && <small>{account.email}</small>
       ) : (
-        <small>Local workspace</small>
+        <small>{t('Local workspace')}</small>
       )}
     </div>
   );
@@ -81,14 +84,14 @@ export function AccountMenu({
       <Popup className="account-theme">
         <summary className="account-item">
           <WorkspaceIcon name="theme" />
-          Theme
-          <span className="account-theme-value">{themeLabel}</span>
+          {t('Theme')}
+          <span className="account-theme-value">{t(themeLabel)}</span>
           <span className="account-theme-chevron">
             <WorkspaceIcon name="chevronDown" />
           </span>
         </summary>
         <fieldset className="theme-options">
-          <legend className="sr-only">Theme</legend>
+          <legend className="sr-only">{t('Theme')}</legend>
           {appearanceModes.map(({ value, label }) => (
             <label key={value}>
               <input
@@ -98,24 +101,26 @@ export function AccountMenu({
                 checked={appearance === value}
                 onChange={() => changeAppearance(value)}
               />
-              <span>{label}</span>
+              <span>{t(label)}</span>
             </label>
           ))}
         </fieldset>
       </Popup>
       <a className="account-item" href="/contact" target="_blank" rel="noreferrer">
         <WorkspaceIcon name="info" />
-        Contact support<span className="sr-only"> (opens in a new tab)</span>
+        {t('Contact support')}
+        <span className="sr-only">{t(' (opens in a new tab)')}</span>
       </a>
+      <LanguagePicker />
       <form className="account-sign-out" action={signOutAction}>
         <button
           type="submit"
           className="account-item"
           disabled={!signOutAction}
-          title={signOutAction ? undefined : 'The local workspace has no sign-in session'}
+          title={signOutAction ? undefined : t('The local workspace has no sign-in session')}
         >
           <WorkspaceIcon name="logout" />
-          Log out
+          {t('Log out')}
         </button>
       </form>
     </>
@@ -123,7 +128,7 @@ export function AccountMenu({
 
   if (inDrawer) {
     return (
-      <section className="drawer-account" aria-label="Account">
+      <section className="drawer-account" aria-label={t('Account')}>
         <div className="drawer-account-profile">
           {avatar}
           {identity}
@@ -135,7 +140,9 @@ export function AccountMenu({
 
   return (
     <Popup className="account-menu">
-      <summary aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
+      <summary
+        aria-label={account ? t('{name}, account menu', { name: account.name }) : t('Account menu')}
+      >
         {avatar}
         <span className="account-trigger-name">{label}</span>
         <span className="account-trigger-chevron">

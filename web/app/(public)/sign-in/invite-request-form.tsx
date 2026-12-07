@@ -1,5 +1,7 @@
 'use client';
 
+import { useT } from '../../../components/locale-provider';
+import { publicMessages } from '../public-messages';
 import { useActionState, useEffect, useRef, useState } from 'react';
 
 import { trackLandingEvent } from '../../../components/landing-analytics';
@@ -10,6 +12,7 @@ export function InviteRequestForm({
 }: {
   action: (previous: InviteRequestResult, formData: FormData) => Promise<InviteRequestResult>;
 }) {
+  const t = useT(publicMessages);
   const [result, submit, pending] = useActionState(action, null);
   const [email, setEmail] = useState('');
   const confirmation = useRef<HTMLParagraphElement>(null);
@@ -22,8 +25,8 @@ export function InviteRequestForm({
   if (result && 'submitted' in result) {
     return (
       <p ref={confirmation} role="status" tabIndex={-1}>
-        <strong>Request received.</strong> If we can offer you a spot, we’ll send an invite to your
-        email.
+        <strong>{t('Request received.')}</strong>{' '}
+        {t('If we can offer you a spot, we’ll send an invite to your email.')}
       </p>
     );
   }
@@ -31,7 +34,7 @@ export function InviteRequestForm({
   return (
     <form action={submit} className="entry-form">
       <label>
-        Email address{' '}
+        {t('Email address')}{' '}
         <input
           type="email"
           name="email"
@@ -45,11 +48,11 @@ export function InviteRequestForm({
       </label>
       {result && 'error' in result && (
         <p className="error" role="alert">
-          {result.error}
+          {t(result.error)}
         </p>
       )}
       <button className="button-link" type="submit" disabled={pending}>
-        {pending ? 'Submitting…' : 'Submit request'}
+        {pending ? t('Submitting…') : t('Submit request')}
       </button>
     </form>
   );

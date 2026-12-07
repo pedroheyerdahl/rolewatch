@@ -1,11 +1,14 @@
+import { useT } from './locale-provider';
+import { settingsMessages } from '../lib/settings-messages';
 import { useId } from 'react';
 import type { Credential, WorkRole } from '../lib/types';
 
 function ResumeQuotes({ quotes }: { quotes?: string[] }) {
+  const t = useT(settingsMessages);
   if (!quotes?.length) return null;
   return (
     <details>
-      <summary>Original résumé wording</summary>
+      <summary>{t('Original résumé wording')}</summary>
       <ul>
         {quotes.map((quote) => (
           <li key={quote}>{quote}</li>
@@ -24,14 +27,15 @@ export function WorkHistory({
   onChange: (roles: WorkRole[]) => void;
   sourceQuotes?: Record<string, string[]>;
 }) {
+  const t = useT(settingsMessages);
   const headingId = useId();
   function edit(id: string, change: Partial<WorkRole>) {
     onChange(roles.map((row) => (row.id === id ? { ...row, ...change } : row)));
   }
   return (
     <section className="profile-records" aria-labelledby={headingId}>
-      <h2 id={headingId}>Work history</h2>
-      {roles.length === 0 && <p>No roles added yet.</p>}
+      <h2 id={headingId}>{t('Work history')}</h2>
+      {roles.length === 0 && <p>{t('No roles added yet.')}</p>}
       {roles.map((role, index) => (
         <details
           className="profile-record"
@@ -42,13 +46,13 @@ export function WorkHistory({
           }}
         >
           <summary>
-            {[role.title.trim() || `Role ${index + 1}`, role.company.trim()]
+            {[role.title.trim() || t('Role {number}', { number: index + 1 }), role.company.trim()]
               .filter(Boolean)
               .join(' · ')}
           </summary>
           <div className="profile-record-fields">
             <label>
-              Role title
+              {t('Role title')}
               <input
                 value={role.title}
                 required
@@ -57,7 +61,7 @@ export function WorkHistory({
               />
             </label>
             <label>
-              Company
+              {t('Company')}
               <input
                 value={role.company}
                 maxLength={160}
@@ -65,7 +69,7 @@ export function WorkHistory({
               />
             </label>
             <label>
-              Location
+              {t('Location')}
               <input
                 value={role.location ?? ''}
                 maxLength={200}
@@ -73,17 +77,17 @@ export function WorkHistory({
               />
             </label>
             <label>
-              Dates
+              {t('Dates')}
               <input
                 value={role.period}
                 maxLength={100}
-                placeholder="e.g. Jan 2022 – present"
+                placeholder={t('e.g. Jan 2022 – present')}
                 onChange={(event) => edit(role.id, { period: event.target.value })}
               />
             </label>
           </div>
           <label>
-            Responsibilities
+            {t('Responsibilities')}
             <textarea
               value={role.responsibilities.join('\n')}
               rows={3}
@@ -96,10 +100,10 @@ export function WorkHistory({
           <button
             type="button"
             className="quiet"
-            aria-label={`Remove role ${role.title || index + 1}`}
+            aria-label={t('Remove role {name}', { name: role.title || index + 1 })}
             onClick={() => onChange(roles.filter((row) => row.id !== role.id))}
           >
-            Remove role
+            {t('Remove role')}
           </button>
         </details>
       ))}
@@ -120,7 +124,7 @@ export function WorkHistory({
           ])
         }
       >
-        Add role
+        {t('Add role')}
       </button>
     </section>
   );
@@ -135,16 +139,17 @@ export function ProfileCredentials({
   records: Credential[];
   onChange: (records: Credential[]) => void;
 }) {
+  const t = useT(settingsMessages);
   const headingId = useId();
   const education = type === 'education';
-  const nameLabel = education ? 'Degree or program' : 'Certification';
-  const organizationLabel = education ? 'School' : 'Issuer';
+  const nameLabel = t(education ? 'Degree or program' : 'Certification');
+  const organizationLabel = t(education ? 'School' : 'Issuer');
   function edit(id: string, change: Partial<Credential>) {
     onChange(records.map((row) => (row.id === id ? { ...row, ...change } : row)));
   }
   return (
     <section className="profile-records" aria-labelledby={headingId}>
-      <h2 id={headingId}>{education ? 'Education' : 'Certifications'}</h2>
+      <h2 id={headingId}>{t(education ? 'Education' : 'Certifications')}</h2>
       {records.map((record, index) => (
         <fieldset className="profile-record" key={record.id}>
           <legend>{record.name || `${nameLabel} ${index + 1}`}</legend>
@@ -167,7 +172,7 @@ export function ProfileCredentials({
               />
             </label>
             <label>
-              Dates
+              {t('Dates')}
               <input
                 value={record.period}
                 maxLength={100}
@@ -178,10 +183,10 @@ export function ProfileCredentials({
           <button
             type="button"
             className="quiet"
-            aria-label={`Remove ${record.name || `${nameLabel} ${index + 1}`}`}
+            aria-label={t('Remove {name}', { name: record.name || `${nameLabel} ${index + 1}` })}
             onClick={() => onChange(records.filter((row) => row.id !== record.id))}
           >
-            Remove
+            {t('Remove')}
           </button>
         </fieldset>
       ))}
@@ -195,7 +200,7 @@ export function ProfileCredentials({
           ])
         }
       >
-        {education ? 'Add education' : 'Add certification'}
+        {t(education ? 'Add education' : 'Add certification')}
       </button>
     </section>
   );
