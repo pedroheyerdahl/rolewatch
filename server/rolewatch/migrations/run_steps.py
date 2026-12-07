@@ -26,7 +26,7 @@ def migrate(conn, _version):
     copied = conn.execute("""
         INSERT INTO run_steps (workspace_id, run_id, step_id, position, name, state, stage, seen,
                                error, category, triage_issue, stop, payload)
-        SELECT r.workspace_id, r.id, s->>'id', position, s->>'name', s->>'state', s->>'stage',
+        SELECT r.workspace_id, r.id, s->>'id', position, COALESCE(s->>'name', s->>'id'), s->>'state', s->>'stage',
                COALESCE((s->>'seen')::int, 0), s->>'error', s->>'category', s->>'triage_issue',
                COALESCE((s->>'stop')::boolean, false),
                s - ARRAY['id','name','state','stage','seen','error','category','triage_issue','stop']

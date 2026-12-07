@@ -676,6 +676,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     from rolewatch import discovery, discovery_leads, exa, jobgether
 
     run_id = uuid4()
+    unnamed_steps = ('targeted-recalibration', 'location-recheck', 'profile')
     pending = {"agent:step:00": "https://fixture.test/selected", "Open web recheck": "https://fixture.test/recheck"}
     with monkeypatch.context() as v8:
         v8.setattr(store, 'MIGRATIONS', store.MIGRATIONS[:1])
@@ -694,6 +695,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
              'ats_redirects': {'https://jobs.lever.co/example/123': ['https://example.test/careers/123']}},
             {'id': 'agent:done', 'name': 'Discovery agent', 'state': 'ok'},
         ]
+        steps.extend({"id": step_id, "state": "ok"} for step_id in unnamed_steps)
         for workspace in (alice, bob):
             with store.bind_workspace(workspace), store.db() as conn:
                 conn.execute("""INSERT INTO runs(id,kind,state,sources,seen,greenhouse_pay_reads)
@@ -721,10 +723,11 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     monkeypatch.setattr(discovery_leads, 'get_live_pages', lambda urls: inspected.extend(urls) or dict.fromkeys(urls))
     with store.bind_workspace(alice):
         with store.db() as conn:
-            saved = conn.execute("""SELECT step_id,position,payload FROM run_steps
+            saved = conn.execute("""SELECT step_id,position,name,payload FROM run_steps
                 WHERE run_id=%s ORDER BY position""", (run_id,)).fetchall()
             assert [row['step_id'] for row in saved] == [step['id'] for step in steps] + ['agent:rechecks']
-            assert [row['position'] for row in saved] == list(range(1, 8))
+            assert [row['position'] for row in saved] == list(range(1, len(saved) + 1))
+            assert [row['name'] for row in saved[6:-1]] == list(unnamed_steps)
             assert saved[0]['payload'] == {'title_triage_sample': steps[0]['title_triage_sample']}
             assert saved[1]['payload'] == {'items': [42]}
             assert saved[2]['payload'] == {'offers': steps[2]['offers']}
@@ -743,7 +746,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
                     VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
     with TestClient(api.app) as client:
         result, = client.get('/api/runs', headers=token()).json()
-        assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 7)
+        assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 10)
         assert {issue['category'] for issue in result['source_failures']} == {'temporarily_unavailable', 'account_lifetime'}
         assert client.get('/api/runs/latest', headers=token()).json()['latest']['source_failure_count'] == 2
         other, = client.get('/api/runs', headers=token('user_bob', 'bob@example.test')).json()
