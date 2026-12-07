@@ -12,5 +12,5 @@ def migrate(conn, _version):
             WHERE first_matches_email_due_at IS NOT NULL;
         -- Users who already finished a search have seen their first results.
         UPDATE rolewatch_control.workspaces w SET first_matches_emailed_at=now()
-        WHERE EXISTS (SELECT FROM runs r WHERE r.workspace_id=w.id AND r.kind='search' AND r.finished_at IS NOT NULL);
+        WHERE EXISTS (SELECT FROM runs r WHERE r.workspace_id=w.id AND r.kind='search' AND r.state IN ('complete','partial'));
     """)

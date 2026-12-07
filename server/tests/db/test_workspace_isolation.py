@@ -774,6 +774,22 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         ]
 
 
+def test_first_matches_backfill_skips_workspaces_that_only_cancelled_a_search(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as version_eleven:
+        version_eleven.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        store.migrate()
+        workspaces = {state: new_workspace(f"user_{state}") for state in ("cancelled", "partial")}
+        for state, workspace in workspaces.items():
+            with store.bind_workspace(workspace), store.db() as conn:
+                run_id = store.enqueue_run(conn, "search")
+                conn.execute("UPDATE runs SET state=%s,finished_at=now() WHERE id=%s", (state, run_id))
+    assert store.migrate() == 1
+    with store.db(control=True) as conn:
+        emailed = {row["id"]: row["emailed"] for row in conn.execute(
+            "SELECT id,first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces")}
+    assert emailed == {workspaces["cancelled"]: False, workspaces["partial"]: True}
+
+
 def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, monkeypatch, token):
 
     from rolewatch import discovery, discovery_leads, exa, jobgether
