@@ -26,12 +26,6 @@ _WORKDAY_RETRY_WINDOW = 60  # One cooldown: production retries after a second on
 _workday_retry_until = ContextVar("workday_retry_until", default=0.0)
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
 _workday_ready_at = 0.0
-# Background readers such as the index crawl yield the slot to workspace reads and take at most one per interval.
-background = ContextVar("workday_background", default=False)
-BACKGROUND_INTERVAL = 1.0
-_foreground_lock = Lock()
-_foreground_requests = 0
-_background_ready_at = 0.0
 
 
 class WorkdayRateLimited(HTTPError):
@@ -41,29 +35,6 @@ class WorkdayRateLimited(HTTPError):
 
 
 def _fetch_workday(request, timeout):
-    global _foreground_requests, _background_ready_at
-    if background.get():
-        check_cancelled = _check_cancelled.get()
-        while True:
-            with _foreground_lock:
-                wait = 0.1 if _foreground_requests else _background_ready_at - monotonic()
-                if wait <= 0:
-                    _background_ready_at = monotonic() + BACKGROUND_INTERVAL
-                    break
-            if check_cancelled:
-                check_cancelled()
-            sleep(min(wait, 1))
-        return _paced_fetch(request, timeout)
-    with _foreground_lock:
-        _foreground_requests += 1
-    try:
-        return _paced_fetch(request, timeout)
-    finally:
-        with _foreground_lock:
-            _foreground_requests -= 1
-
-
-def _paced_fetch(request, timeout):
     global _workday_ready_at
     check_cancelled = _check_cancelled.get()
     retrying = False

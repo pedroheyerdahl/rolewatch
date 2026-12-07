@@ -33,6 +33,7 @@ def migrate(conn, _version):
             published_at timestamptz
         );
         CREATE INDEX openings_identity_keys ON rolewatch_index.openings USING gin (identity_keys);
+        CREATE INDEX openings_open ON rolewatch_index.openings (id) WHERE state='open';
 
         CREATE TABLE rolewatch_index.posting_versions (
             opening_id bigint NOT NULL REFERENCES rolewatch_index.openings(id),

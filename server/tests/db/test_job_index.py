@@ -142,6 +142,8 @@ def test_workday_crawl_reads_details_only_for_new_requisitions(disposable_databa
     monkeypatch.setattr(workday, "fetch_json", fetch)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "workday", board, "Acme", "workspace")
+        # Workday waits for idx-2d's egress fix. Resume it here as that prompt will.
+        assert conn.execute("UPDATE rolewatch_index.sources SET state='active' WHERE state='paused'").rowcount == 1
     crawl()
     assert sorted(details) == ["JR1", "JR2"]
     listed = listed[:1] + ["/job/Remote/Engineer_JR3"]

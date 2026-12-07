@@ -12,13 +12,14 @@ from .store import check_worker_stopping, db, digest, identity_keys
 MAX_CLOSURE_SHARE = 0.5
 SOURCE_FAILURE_LIMIT = 5
 CRAWL_SLOTS = ("05:00", "17:00")
-INDEX_IDENTITY_LOCK = 111922
 
 
 def register_source(conn, kind, url, employer, origin):
     """Register a validated board once. A known URL keeps its first origin and state."""
-    conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
-                    ON CONFLICT (url) DO NOTHING""", (kind, validate_source(kind, url), employer, origin))
+    # Workday throttles production egress, and a crawl 429 pauses the slot workspace reads share. idx-2d resumes them.
+    state = "paused" if kind == "workday" else "active"
+    conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,state) VALUES (%s,%s,%s,%s,%s)
+                    ON CONFLICT (url) DO NOTHING""", (kind, validate_source(kind, url), employer, origin, state))
 
 
 def register_workspace_board(conn, kind, url, employer):
@@ -190,7 +191,6 @@ def record_source_read(run, source, postings, *, complete, listed_keys=(), error
     """Save one source read of a crawl and its step in one transaction."""
     with db(control=True) as conn:
         check_crawl_claim(conn, run, lock=True)
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (INDEX_IDENTITY_LOCK,))
         present, new_openings, new_versions = set(), 0, 0
         for posting in postings:
             opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)

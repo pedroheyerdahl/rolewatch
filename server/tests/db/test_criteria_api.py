@@ -93,16 +93,19 @@ def test_watch_company_from_job(conn, api_client, supported_board):
         assert response.json()["mode"] == ("board" if supported_board else "discovery")
     companies = api_client.get("/api/companies").json()["watched"]
     preferences = api_client.get("/api/criteria").json()
+    indexed = conn.execute("SELECT url FROM rolewatch_index.sources").fetchall()
+    assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
     if supported_board:
         assert [row["url"] for row in companies] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
+        assert indexed == [{"url": companies[0]["url"]}]
         assert preferences["preferred_employers"] == ["Existing"]
     else:
-        assert companies == []
+        assert companies == [] and indexed == []
         assert preferences["preferred_employers"] == ["Existing", "Fixture"]
     assert preferences["skills"] == ["Build data platforms"]
 
 
-def test_board_watch_is_independent_of_the_preferred_employer_limit(api_client):
+def test_board_watch_is_independent_of_the_preferred_employer_limit(conn, api_client):
     preferred = [f"Company {i}" for i in range(25)]
     response = api_client.put("/api/criteria", json={
         "residence": "BR", "skills": ["Build data platforms"], "preferred_employers": preferred,
@@ -112,6 +115,8 @@ def test_board_watch_is_independent_of_the_preferred_employer_limit(api_client):
         "name": "Company 26", "url": "https://jobs.lever.co/company-26",
     })
     assert watch.status_code == 201, watch.text
+    # A board the user watches also feeds the shared index, which keeps it after an unwatch.
+    assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchall() == [{"url": watch.json()["url"]}]
     assert api_client.delete(f"/api/sources/{watch.json()['id']}").status_code == 200
     assert api_client.get("/api/criteria").json()["preferred_employers"] == preferred
 

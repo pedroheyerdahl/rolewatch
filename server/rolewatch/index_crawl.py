@@ -2,7 +2,6 @@
 from collections import defaultdict
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
-from contextvars import copy_context
 from datetime import datetime, timezone
 from threading import BoundedSemaphore, Lock
 from time import monotonic, sleep
@@ -62,7 +61,6 @@ def run_crawl(run):
         with db(control=True) as conn:
             index_store.check_crawl_claim(conn, run)
 
-    workday.background.set(True)
     with db(control=True) as conn:
         sources = index_store.crawl_sources(conn, run["id"])
     listed = {source["id"]: set() for source in sources}
@@ -104,8 +102,7 @@ def crawl_tick(worker_id, *, now=None):
         return
     started = monotonic()
     try:
-        # Keep the crawl's background Workday priority out of the caller's context.
-        totals = copy_context().run(run_crawl, run)
+        totals = run_crawl(run)
     except CancelledError:
         return
     except Exception as exc:
