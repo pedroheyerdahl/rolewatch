@@ -293,7 +293,11 @@ def process_run(run):
             if run["kind"] == "search":
                 jobs.extend(conn.execute(f"""
                     SELECT j.id {open_assessments} AND {old_policy_match}
-                    ORDER BY j.id LIMIT 100
+                    ORDER BY CASE WHEN a.input#>'{{profile,criteria,work_arrangements}}' = '["remote"]'::jsonb
+                                       AND (j.posting->>'workplace' IN ('hybrid','onsite')
+                                            OR a.result#>>'{{work_location,arrangement}}' IN ('hybrid','onsite'))
+                                  THEN 0 ELSE 1 END, j.id
+                    LIMIT 100
                 """, (POLICY,)).fetchall())
         job_ids = [job["id"] for job in jobs]
         for offset in range(0, len(job_ids), BOARD_WRITE_BATCH_SIZE):

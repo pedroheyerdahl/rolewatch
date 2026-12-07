@@ -424,17 +424,26 @@
           "latency_ms": 6422.855611000003,
           "input_tokens": 3852,
           "output_tokens": 1007
+        },
+        {
+          "provider": "openai",
+          "step": "remote_option_confirmation",
+          "model": "openai:gpt-6-luna",
+          "dollars": 2.52e-05,
+          "latency_ms": 2799.6555007994175,
+          "input_tokens": 112,
+          "output_tokens": 28
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3852,
-        "output_tokens": 1007
+        "model_calls": 2,
+        "input_tokens": 3964,
+        "output_tokens": 1035
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000595075,
-      "latency_ms": 6422.855611000003,
-      "elapsed_ms": 6428.036
+      "path": "screening_assessment → remote_option_confirmation",
+      "cost_usd": 0.000620275,
+      "latency_ms": 9222.51111179942,
+      "elapsed_ms": 15.373
     },
     {
       "version": "hybrid-only-with-office-days",

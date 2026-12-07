@@ -96,8 +96,11 @@ exclusions require evidence that the candidate cannot use any allowed work
 arrangement. An empty preference allows remote, hybrid, and on-site work.
 Screening considers the full set of locations advertised for an exact Ashby or
 Lever opening marked remote, along with any alternative arrangements in the
-posting. A workplace tag or office address alone leaves
-hiring eligibility unclear. Target seniority ranks the inbox, preferred employers
+posting. A hybrid or on-site arrangement advertised for the whole opening
+conflicts with a remote-only search unless the employer advertises a fully
+remote option. The screening workflow verifies exceptions cited from the job
+description. If the remote option's hiring area is unclear, the opening stays
+in All jobs for review. Target seniority ranks the inbox, preferred employers
 guide discovery, and the pay period controls how the candidate's thresholds are
 displayed.
 

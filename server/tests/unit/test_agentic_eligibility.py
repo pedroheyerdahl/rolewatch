@@ -216,6 +216,66 @@ def test_confirmed_eligibility_keeps_the_profile_question_without_research(monke
     assert output["result"]["profile_question"] == question
 
 
+@pytest.mark.parametrize(("mode", "location", "scope", "arrangements", "remote_option", "expected"), [
+    ("hybrid", "Singapore", None, ["remote"], None, "excluded"),
+    ("onsite", "Santa Clara HQ", None, ["remote"], None, "excluded"),
+    (None, "Bangalore, Hybrid", None, ["remote"], None, "excluded"),
+    ("hybrid", "Singapore", None, ["remote"], "label_only", "excluded"),
+    ("hybrid", "Singapore", None, ["remote"], "hybrid_only", "excluded"),
+    ("hybrid", "Singapore | Brazil (Fully Remote)", None, ["remote"], "remote_label", "eligible"),
+    ("hybrid", "Singapore", None, ["remote"], "eligible", "eligible"),
+    ("hybrid", "Singapore", None, ["remote"], "unknown", "unknown"),
+    ("hybrid", "Singapore", None, ["remote", "hybrid"], None, "unknown"),
+    ("hybrid", "Singapore", "primary_worksite", ["remote"], None, "unknown"),
+    ("remote", "Anywhere", None, ["remote"], None, "unknown"),
+    (None, "Singapore", None, ["remote"], None, "unknown"),
+])
+def test_full_screening_checks_advertised_work_arrangement(
+    monkeypatch, mode, location, scope, arrangements, remote_option, expected,
+):
+    posting = {**screening_postings()[0], "location": location, "workplace": mode,
+               "description": "Build and operate the production data platform."}
+    finding = assessment(remote_quote=None)
+    if mode:
+        workplace = {"source": "workplaceType", "value": mode}
+        if scope:
+            workplace["scope"] = scope
+        posting["source_facts"] = {"workplace": [workplace]}
+    elif location == "Bangalore, Hybrid":
+        finding.work_location = graph.WorkLocationFinding(
+            arrangement="hybrid", places=["Bangalore"], quote=location, source=0,
+        )
+    if remote_option:
+        quote = {"eligible": "This role may also be worked remotely from Brazil.",
+                 "unknown": "This role also has a remote option.",
+                 "label_only": location,
+                 "remote_label": "Brazil (Fully Remote)",
+                 "hybrid_only": "This role is hybrid in Singapore."}[remote_option]
+        if remote_option not in ("label_only", "remote_label"):
+            posting["description"] += f" {quote}"
+        finding.work_options = [graph.WorkOption(
+            arrangement="remote", status="eligible" if remote_option in ("eligible", "remote_label") else "unknown",
+            quote=quote, source=0,
+        )]
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": arrangements}}
+    monkeypatch.setattr(graph, "evaluate", lambda _: {
+        "assessment": result("strong", "Owns the production data platform."),
+        "eligibility": finding.model_dump(),
+    })
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_, **__: (
+        {"parsed": {"confirmed": remote_option in ("eligible", "unknown")}}, {"model_calls": 1},
+    ))
+
+    output = graph.build_graph(allow_research=False).invoke({"input": {"posting": posting, "profile": profile}})
+    decision = output["result"]
+    assert decision["location_scope"] == expected
+    expected_outcome = "needs_review" if remote_option == "unknown" else "strong"
+    assert decision["outcome"] == ("excluded" if expected == "excluded" else expected_outcome)
+    if expected == "excluded":
+        assert decision["reason"] == graph.ARRANGEMENT_CONFLICT_REASON
+        assert decision["remote_evidence"]["quote"] == (f"{location}\n{mode}" if mode else location)
+
+
 @pytest.mark.parametrize("proof", ["posting", "research", "missing", "source_error", "model_error"])
 def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
