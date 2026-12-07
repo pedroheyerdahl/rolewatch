@@ -177,7 +177,7 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
              "eligibility": {"employer": {"country": None, "quote": None, "source": None}}}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
-    monkeypatch.setattr(graph, "exa_configured", lambda: True)
+    monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(graph, "research", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
     monkeypatch.setattr(graph, "structured_model", lambda *args, **kw: object())
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *args, step: {"parsed": reply, "raw": None}))

@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 
 from .. import source_http
-from ..countries import COUNTRIES
+from ..countries import COUNTRIES, country_code
 from ..telemetry import event
 from .common import (Adapter, SITE_SLUG, TENANT, add_place_fact, add_source_fact, add_workplace_fact,
                      https_parts, pages, plain)
@@ -146,12 +146,21 @@ _US_POSTAL_REGIONS = frozenset(
 )
 
 
-def us_postal_worksite(fact):
-    value = fact["value"]
-    label = value.get("label", "") if isinstance(value, dict) else ""
-    return (fact.get("source", "").startswith("jobPostingInfo.additionalLocations[")
-            and isinstance(label, str) and label.rsplit(",", 1)[-1].strip() in _US_POSTAL_REGIONS
-            and "," in label)
+_PRIMARY_WORKSITE = "jobPostingInfo.location, jobRequisitionLocation.country"
+_ADDITIONAL_WORKSITE = "jobPostingInfo.additionalLocations["
+
+
+def us_worksite_region_labels(worksites):
+    if not any(site.get("source") == _PRIMARY_WORKSITE and isinstance(value := site["value"], dict)
+               and country_code(value.get("country")) == "US" for site in worksites):
+        return set()
+    return {
+        label for site in worksites
+        if site.get("source", "").startswith(_ADDITIONAL_WORKSITE)
+        and isinstance(value := site["value"], dict) and not value.get("country")
+        and isinstance(label := value.get("label"), str)
+        and label.rpartition(",")[0] and label.rpartition(",")[2].strip() in _US_POSTAL_REGIONS
+    }
 
 
 def location_fields(info, facts):
@@ -161,7 +170,7 @@ def location_fields(info, facts):
     country = country or info.get("country")
     code, descriptor = (country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (None, None)
     # The country and remote type can describe just the primary worksite.
-    add_place_fact(facts, "worksites", "jobPostingInfo.location, jobRequisitionLocation.country", primary, code or descriptor)
+    add_place_fact(facts, "worksites", _PRIMARY_WORKSITE, primary, code or descriptor)
     country_name = (COUNTRIES["names"].get(code) if isinstance(code, str) else None) or descriptor
     places = []
     if isinstance(primary, str) and primary and isinstance(country_name, str) and country_name:
@@ -171,7 +180,7 @@ def location_fields(info, facts):
         places.append(plain(primary))
     additional = info.get("additionalLocations") or []
     for index, label in enumerate(additional):
-        add_place_fact(facts, "worksites", f"jobPostingInfo.additionalLocations[{index}]", label)
+        add_place_fact(facts, "worksites", f"{_ADDITIONAL_WORKSITE}{index}]", label)
         if isinstance(label, str) and label.strip():
             places.append(plain(label))
     remote_type = info.get("remoteType")

@@ -14,15 +14,14 @@ from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .boards import ats_lead
-from .boards.application import application_available
 from .boards.feeds import UNPLACED_LOCATION
-from .boards.workday import us_postal_worksite
-from .config import OPENAI_MODEL, exa_configured, jev_api_key, screening_engine
+from .boards.workday import us_worksite_region_labels
+from .config import OPENAI_MODEL, jev_api_key, screening_engine
 from .countries import COUNTRIES, country_code
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
                        WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
                        quoted_pay_below_minimum, stage_brief)
-from .employer import research
+from .employer import research, research_available
 from .paid_usage import PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
@@ -397,19 +396,13 @@ def applicant_country_conflict(source, residence, *, remote_only=False, work_loc
         if remote_only and not all(countries):
             remote_countries = set(countries) - {None}
             worksites = facts.get("worksites", ())
-            us_primary = any(
-                site.get("source") == "jobPostingInfo.location, jobRequisitionLocation.country"
-                and isinstance(value := site["value"], dict) and country_code(value.get("country")) == "US"
-                for site in worksites
-            )
+            us_worksites = us_worksite_region_labels(worksites) if "US" in remote_countries else set()
             covered_labels = set()
             for site in worksites:
                 value = site["value"]
                 if not isinstance(value, dict) or not isinstance((label := value.get("label")), str) or not label:
                     continue
-                code = country_code(value.get("country"))
-                if not code and us_primary and us_postal_worksite(site):
-                    code = "US"
+                code = "US" if label in us_worksites else country_code(value.get("country"))
                 if code in remote_countries and not country_code(label, allow_iso_code=False):
                     covered_labels.add(" ".join(label.casefold().split()))
                     covered_labels.add(" ".join(f"{label}, {COUNTRIES['names'][code]}".casefold().split()))
@@ -941,6 +934,15 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command
     return Command(update=update, goto="assess")
 
 
+def confirm_remote_quote(quote, usage):
+    reply, counts = invoke_screening(
+        PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": quote}, step="remote_option_confirmation",
+    )
+    for key, count in counts.items():
+        usage[key] = usage.get(key, 0) + count
+    return PreferenceConflictConfirmation.model_validate(reply["parsed"]).confirmed
+
+
 def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *,
                            prior_options=(), remote_offer=None):
     arrangement_evidence, remote_advertised = remote_only
@@ -996,13 +998,7 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
                 and eligibility.work_location.source == option.source):
             quote = "\n\n".join(dict.fromkeys((quote, work_location["evidence"]["quote"])))
         if quote not in confirmations:
-            reply, call_usage = invoke_screening(
-                PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": quote},
-                step="remote_option_confirmation",
-            )
-            for key, count in call_usage.items():
-                usage[key] = usage.get(key, 0) + count
-            confirmations[quote] = PreferenceConflictConfirmation.model_validate(reply["parsed"]).confirmed
+            confirmations[quote] = confirm_remote_quote(quote, usage)
         if confirmations[quote]:
             accepted.append(option)
     eligibility.work_options = accepted
@@ -1054,8 +1050,7 @@ def needs_research(state):
         return False
     posting, profile = (state["input"][key] for key in ("posting", "profile"))
     need_remote, need_employer = eligibility_gaps(state["result"], criteria_from(profile))
-    return ((need_remote or need_employer) and exa_configured()
-            or need_remote and ats_lead(posting["url"]) is not None and application_available(posting["url"]))
+    return research_available(posting, need_remote=need_remote, need_employer=need_employer)
 
 
 def check_eligibility(state: State):
@@ -1092,17 +1087,18 @@ def check_eligibility(state: State):
         work_options = initial.work_options
         remote_offer = None
         if need_remote:
-            if (not any(source.get("kind") == "application_form" for source in external)
+            quote = matching_posting_quote(followup.posting_remote_offer, description)
+            if (quote and quote.casefold() not in posting["title"].casefold()
                     and country_code(sources[0].get("advertised_location"), allow_iso_code=False)
-                    and (quote := matching_posting_quote(followup.posting_remote_offer, description))
-                    and quote.casefold() not in posting["title"].casefold()):
-                confirmation, call_usage = invoke_screening(
-                    PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": quote}, step="remote_option_confirmation",
-                )
-                for key, count in call_usage.items():
-                    usage[key] = usage.get(key, 0) + count
-                if PreferenceConflictConfirmation.model_validate(confirmation["parsed"]).confirmed:
-                    remote_offer = quote
+                    and not sources[0].get("source_facts", {}).get("applicant_locations")
+                    and not any(source.get("kind") == "application_form" for source in external)
+                    and applicant_country_conflict(
+                        sources[0], criteria["residence"],
+                        remote_only=allowed_work_arrangements(criteria) == ["remote"],
+                        work_location=grounded_work_location(followup.work_location, sources), remote_offer=quote,
+                    )
+                    and confirm_remote_quote(quote, usage)):
+                remote_offer = quote
             confirm_remote_options(followup, sources, description, usage, criteria, remote_only,
                                    prior_options=work_options, remote_offer=remote_offer)
             resolved_modes = {option.arrangement for option in followup.work_options if option.status != "unknown"

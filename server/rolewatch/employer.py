@@ -6,7 +6,7 @@ from time import time
 from .telemetry import EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, event, failure_reason
 from . import exa_client
 from .boards import ats_lead
-from .boards.application import application_source
+from .boards.application import application_source, application_target
 from .boards.common import public_url, registrable_domain
 from .config import exa_configured
 from .paid_usage import provider_observer
@@ -51,14 +51,20 @@ def _research(query, official_domain, board_url, company, _day):
     return tuple(sources)
 
 
+def research_available(posting, *, need_remote, need_employer):
+    return ((need_remote or need_employer) and exa_configured()
+            or need_remote and application_target(posting["url"]) is not None)
+
+
 def research(posting, residence_country, *, need_remote, need_employer, employer_name=None, work_arrangements=()):
     """Return available sources and the screening issue, if any."""
     url = public_url(posting["url"])
-    board = ats_lead(url)
-    application = application_source(url, *board) if need_remote and board else None
-    sources = {application["url"]: application} if application else {}
+    target = application_target(url) if need_remote else None
+    application = application_source(target) if target else None
     if not exa_configured():
-        return tuple(sources.values()), None
+        return (application,) if application else (), None
+    board = ats_lead(url)
+    sources = {application["url"]: application} if application else {}
     official = None
     if posting["key"].startswith("web:") and not board:
         publisher = (posting.get("raw") or {}).get("publisher") or {}

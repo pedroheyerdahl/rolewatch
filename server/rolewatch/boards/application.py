@@ -8,8 +8,9 @@ from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from ..config import replay_providers
-from ..paid_usage import observe_provider_call, provider_observer, provider_reply
+from ..paid_usage import check_unpaid_provider_access, observe_provider_call, provider_observer, provider_reply
 from ..source_http import build_request, fetch, fetch_json, read_response
+from . import ats_lead
 
 _ASHBY_API = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting"
 _ASHBY_FORM = """query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {
@@ -63,6 +64,7 @@ def _form_questions(fields):
 
 @lru_cache(maxsize=256)
 def _application_source(host, slug, job_id, _day):
+    check_unpaid_provider_access()
     if host in _GREENHOUSE_HOSTS:
         form_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}?questions=true"
         posting = fetch_json(form_url, timeout=8, max_bytes=_MAX_FORM_BYTES)
@@ -102,30 +104,34 @@ def _application_source(host, slug, job_id, _day):
         return {"url": form_url, "text": text, "kind": "application_form"}
 
 
-def application_available(url):
+def application_target(url):
     recorded = replay_providers.get()
-    return (recorded is None or "ats_form" in recorded) and urlsplit(url).hostname in _APPLICATION_HOSTS
-
-
-def application_source(url, board, requisition):
-    if not application_available(url):
+    if recorded is not None and "ats_form" not in recorded:
         return None
-    host = urlsplit(url).hostname
+    lead = ats_lead(url)
+    if not lead or (host := urlsplit(url).hostname) not in _APPLICATION_HOSTS:
+        return None
+    board, requisition = lead
     try:
         job_id = str(int(requisition)) if host in _GREENHOUSE_HOSTS else str(UUID(requisition))
-    except (TypeError, ValueError):
+    except ValueError:
         return None
+    return host, board["name"], job_id
 
-    args = (host, board["name"], job_id, int(time()) // 86400)
+
+def application_source(target):
+    host, slug, job_id = target
+    args = (*target, int(time()) // 86400)
+    observer = provider_observer.get()
 
     def read_form():
         try:
-            read = _application_source.__wrapped__ if provider_observer.get() else _application_source
+            read = _application_source.__wrapped__ if observer else _application_source
             return read(*args)
         except (OSError, ValueError, TypeError, AttributeError):
             return None
 
-    if provider_observer.get() is None:
+    if observer is None:
         return read_form()
 
     def observe():
@@ -133,5 +139,5 @@ def application_source(url, board, requisition):
         return provider_reply(read_form(), started, dollars=0)
 
     return observe_provider_call(
-        "ats_form", "eligibility_research", {"host": host, "board": args[1], "job": job_id}, 0, observe,
+        "ats_form", "eligibility_research", {"host": host, "board": slug, "job": job_id}, 0, observe,
     )["parsed"]

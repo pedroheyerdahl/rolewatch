@@ -1,6 +1,7 @@
 import json
 from collections import deque
 from concurrent.futures import CancelledError
+from html import escape
 from io import BytesIO
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -8,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import ats_lead, canonical_ats_url, posting_key, workday
+from rolewatch.boards import application, ats_lead, canonical_ats_url, posting_key, workday
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
 
@@ -538,3 +539,67 @@ def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
     monkeypatch.setattr(workday, "fetch_json", fetch)
     with pytest.raises(TimeoutError, match="posting timed out"):
         collector.collect(board)
+
+
+FORM_JOB_ID = "d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
+AUTHORIZATION_QUESTION = "What is your authorization to work in the United States?"
+
+
+@pytest.mark.parametrize("host", ["jobs.ashbyhq.com", "jobs.lever.co", "job-boards.greenhouse.io"])
+def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host):
+    path = "jobs/123" if host == "job-boards.greenhouse.io" else FORM_JOB_ID
+    slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
+    posting = f"https://{host}/{slug}/{path}"
+    if host == "job-boards.greenhouse.io":
+
+        def fetch_json(url, **kwargs):
+            assert url == "https://boards-api.greenhouse.io/v1/boards/example/jobs/123?questions=true"
+            return {"id": 123, "questions": [
+                {"label": AUTHORIZATION_QUESTION, "required": True,
+                 "fields": [{"values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
+                {"label": "Are you currently located in France or Spain?", "required": True,
+                 "fields": [{"values": [{"label": "Yes"}, {"label": "I prefer to work remotely from another country"}]}]},
+                {"label": "Are you a US citizen?", "required": False},
+                {"label": "What is your name?", "required": True},
+            ]}
+
+        monkeypatch.setattr(application, "fetch_json", fetch_json)
+    elif host == "jobs.ashbyhq.com":
+        def read(request, timeout, *, max_bytes):
+            assert request.full_url == application._ASHBY_API
+            assert json.loads(request.data)["variables"] == {
+                "organizationHostedJobsPageName": "Example Careers", "jobPostingId": FORM_JOB_ID,
+            }
+            return json.dumps({"data": {"jobPosting": {"id": FORM_JOB_ID, "applicationForm": {"sections": [
+                {"fieldEntries": [
+                    {"field": {"title": AUTHORIZATION_QUESTION}, "isRequired": True},
+                    {"field": {"title": "Are you a US citizen?"}, "isRequired": True, "isHidden": True},
+                ]},
+                {"isHidden": True, "fieldEntries": [
+                    {"field": {"title": "What is your citizenship?"}, "isRequired": True},
+                ]},
+            ]}}}}).encode()
+
+        monkeypatch.setattr(application, "read_response", read)
+    else:
+        def fetch(url, accept, **kwargs):
+            assert url == f"{posting}/apply"
+            fields = [
+                {"text": AUTHORIZATION_QUESTION, "required": True, "options": [{"text": "Require sponsorship"}]},
+                {"text": "Are you a US citizen?", "required": False},
+                {"text": "What is your name?", "required": True},
+            ]
+            return f'<input name="cards[abc][baseTemplate]" value="{escape(json.dumps({"fields": fields}))}">'.encode()
+
+        monkeypatch.setattr(application, "fetch", fetch)
+
+    source = application.application_source(application.application_target(posting))
+    assert source["kind"] == "application_form"
+    assert AUTHORIZATION_QUESTION in source["text"]
+    assert "citizen" not in source["text"] and "your name" not in source["text"]
+    if host != "jobs.ashbyhq.com":
+        assert "Require sponsorship" in source["text"]
+    if host == "job-boards.greenhouse.io":
+        assert "I prefer to work remotely from another country" in source["text"]
+    if host == "jobs.ashbyhq.com":
+        assert source["url"] == f"{posting}/application"
