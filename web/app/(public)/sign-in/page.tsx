@@ -10,8 +10,16 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
-import { inviteRequestPath, inviteSource, withInviteSource } from '../../../lib/public-site';
-import { LandingAnalytics } from '../../../components/landing-analytics';
+import {
+  campaignQuery,
+  inviteRequestPath,
+  inviteSource,
+  parseGuideSignupEntry,
+  signupEntryParam,
+  withInviteSource,
+} from '../../../lib/public-site';
+import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
+import { readGuideTopics } from '../../../lib/guides';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -37,13 +45,14 @@ const providerMarks = {
 };
 
 type EntryPageProps = {
-  searchParams: Promise<{
-    problem?: string;
-    request?: string;
-    mode?: string;
-    verify?: string;
-    utm_source?: string | string[];
-  }>;
+  searchParams: Promise<
+    {
+      problem?: string;
+      request?: string;
+      mode?: string;
+      verify?: string;
+    } & Record<string, string | string[] | undefined>
+  >;
 };
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
@@ -60,13 +69,20 @@ export async function generateMetadata({ searchParams }: EntryPageProps): Promis
 
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
-  const { problem, request, mode, verify, utm_source: source } = await searchParams;
+  const query = await searchParams;
+  const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
   if (!signup && open && request === 'invite') redirect(signupPath('register'));
   const verifying = signup && verify === '1';
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
+  const websiteId = process.env.UMAMI_WEBSITE_ID;
+  const guideVisit = signup === 'register' && !verifying ? parseGuideSignupEntry(entry) : undefined;
+  const knownGuide =
+    guideVisit &&
+    readGuideTopics().some(({ editions }) => editions.some(({ path }) => path === guideVisit.path));
+  const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || knownGuide);
   const heading = requesting
     ? 'Request a beta invite'
     : verifying
@@ -98,6 +114,13 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             : null;
   return (
     <div className="public-shell sign-in-shell">
+      {trackEntry && websiteId && (
+        <SignupAttribution
+          websiteId={websiteId}
+          campaign={campaignQuery(query).toString()}
+          guideVisit={guideVisit}
+        />
+      )}
       <a className="skip-link" href="#public-content">
         Skip to content
       </a>
@@ -120,7 +143,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           )}
           {requesting ? (
             <>
-              <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />
+              <LandingAnalytics websiteId={websiteId} />
               <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
             </>
           ) : verifying ? (

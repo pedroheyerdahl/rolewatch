@@ -1,7 +1,27 @@
 export const siteOrigin = 'https://rolewatch.app';
 export const guidesPath = '/guides';
+export const signupEntryParam = 'signup_entry';
+export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 export const inviteRequestPath = '/sign-in?request=invite';
 export const signupCompletedCookie = 'rolewatch-signup-completed';
+
+export function parseGuideSignupEntry(entry: unknown) {
+  if (typeof entry !== 'string') return;
+  const match = /^([a-z0-9]+(?:-[a-z0-9]+)*):[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.exec(entry);
+  if (match) return { entry, path: `${guidesPath}/${match[1]}` };
+}
+
+export function campaignQuery(
+  query: URLSearchParams | Record<string, string | string[] | undefined>,
+) {
+  const campaign = new URLSearchParams();
+  for (const key of campaignKeys) {
+    const value = query instanceof URLSearchParams ? query.get(key) : query[key];
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first) campaign.set(key, first);
+  }
+  return campaign;
+}
 
 export function encodeJsonLd(value: unknown) {
   return JSON.stringify(value).replace(/</g, '\\u003c');

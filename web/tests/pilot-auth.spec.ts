@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
@@ -470,29 +470,45 @@ async function landingEvents(page: Page) {
   return () => page.evaluate(() => JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]'));
 }
 
+async function captureUmami(
+  context: BrowserContext,
+  capture: (event: {
+    name?: string;
+    url: string;
+    data?: { guide: string };
+  }) => void | Promise<void>,
+) {
+  await context.route('https://cloud.umami.is/script.js', (route) => route.abort());
+  await context.route('https://gateway.umami.is/api/send', async (route) => {
+    if (route.request().method() === 'POST') await capture(route.request().postDataJSON().payload);
+    await route.fulfill({
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'content-type',
+      },
+      json: {},
+    });
+  });
+}
+
 test.describe('open signup', () => {
   test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
 
-  test('verifies a new account and records the landing conversion once', async ({ page }) => {
+  test('verifies a new account and records the landing conversion once', async ({
+    page,
+    context,
+  }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
-    const gateway = 'https://gateway.umami.is/api/send';
-    await page.route('https://cloud.umami.is/script.js', (route) => route.abort());
-    await page.route(gateway, (route) => {
-      if (route.request().method() === 'POST')
-        conversions.push(route.request().postDataJSON().payload);
-      return route.fulfill({
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'content-type',
-        },
-        body: '{}',
-      });
+    await captureUmami(context, (event) => {
+      conversions.push(event);
     });
 
     await page.goto('/?utm_source=community&utm_campaign=launch&unrelated=ignored');
     await page.getByRole('link', { name: 'Find my matches' }).first().click();
-    await expect(page).toHaveURL('/sign-in?mode=register');
+    await expect(page).toHaveURL(
+      '/sign-in?mode=register&utm_source=community&utm_campaign=launch&signup_entry=landing',
+    );
     await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
     expect(await events()).toEqual(['signup-cta-clicked']);
 
@@ -515,6 +531,65 @@ test.describe('open signup', () => {
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
     expect(conversions).toHaveLength(1);
+  });
+
+  test('records one paid guide funnel across tabs and concurrent visits', async ({
+    page,
+    context,
+  }) => {
+    const path = guidePaths['pt-BR'];
+    const campaign =
+      'utm_source=google_ads_br&utm_medium=cpc&utm_campaign=br_remote_search&utm_content=guide_ad&utm_term=vagas+remotas';
+    const guide = `${path}?${campaign}`;
+    const otherGuide = `${guidePaths.es}?${campaign}`;
+    const tracked: string[] = [];
+    const view = Promise.withResolvers<void>();
+    await captureUmami(context, async ({ name = 'view', url, data }) => {
+      tracked.push(data ? `${name} ${url} from ${data.guide}` : `${name} ${url}`);
+      if (name === 'view' && url === guide) await view.promise;
+    });
+
+    await page.goto(`${guide}&unrelated=ignored`);
+    const buttons = page.getByRole('link', { name: 'Buscar vagas com o Rolewatch' });
+    await expect(buttons).toHaveCount(2);
+    await expect(buttons.first()).toBeInViewport();
+    const [signup] = await Promise.all([
+      context.waitForEvent('page'),
+      buttons.first().click({ button: 'middle' }),
+    ]);
+    try {
+      await expect(signup.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+      await expect.poll(() => tracked).toEqual([`view ${guide}`]);
+    } finally {
+      view.resolve();
+    }
+    const guideClick = `guide-signup-clicked ${guide} from ${path}`;
+    await expect.poll(() => tracked).toEqual([`view ${guide}`, guideClick]);
+
+    await page.getByRole('link', { name: 'Español', exact: true }).click();
+    await expect(page).toHaveURL(otherGuide);
+    await expect.poll(() => tracked).toEqual([`view ${guide}`, guideClick, `view ${otherGuide}`]);
+    const translationButtons = page.getByRole('link', {
+      name: 'Buscar empleos con Rolewatch',
+    });
+    await expect(translationButtons).toHaveCount(2);
+    await translationButtons.first().click();
+    const translationClick = `guide-signup-clicked ${otherGuide} from ${guidePaths.es}`;
+    await expect.poll(() => tracked.at(-1)).toBe(translationClick);
+    await fillSignupDetails(signup, `guide-signup-${Date.now()}@example.test`);
+    await submitSignupPasswords(signup);
+    await signup.getByLabel('Verification code').fill('123456');
+    await signup.getByRole('button', { name: 'Verify email' }).click();
+    await expect(signup).toHaveURL('/inbox');
+    await expect
+      .poll(() => tracked)
+      .toEqual([
+        `view ${guide}`,
+        guideClick,
+        `view ${otherGuide}`,
+        translationClick,
+        `signup-completed /inbox?${campaign} from ${path}`,
+      ]);
   });
 });
 
@@ -669,7 +744,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await expect(page).toHaveURL(`${guidePaths.es}${source}`);
   await page.getByRole('link', { name: 'Português (Brasil)', exact: true }).click();
   await expect(page).toHaveURL(`${guidePaths['pt-BR']}${source}`);
-  await expect(page.getByRole('link', { name: 'All guides' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'Todos os guias' })).toHaveAttribute(
     'href',
     `/guides${source}`,
   );

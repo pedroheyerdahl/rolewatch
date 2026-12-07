@@ -45,4 +45,4 @@ Sigue las instrucciones de envío de la empresa. Si vas a enviar un PDF, selecci
 
 Antes de enviar, compara el currículum con la oferta por última vez. Elige un punto que esperas explicar en una entrevista y di en voz alta qué hiciste, cómo lo hiciste y qué ocurrió. Si tienes que empezar aclarando lo que quisiste decir, ajusta la redacción.
 
-Esos mismos ejemplos sirven para orientar la búsqueda. Rolewatch puede crear un borrador de perfil editable a partir de tu currículum y usarlo junto con tus preferencias para buscar ofertas. Revisa las responsabilidades importadas para que el perfil refleje el trabajo que hiciste y puedes explicar. [Conoce Rolewatch](https://rolewatch.app/)
+Esos mismos ejemplos sirven para orientar la búsqueda. Rolewatch puede crear un borrador de perfil editable a partir de tu currículum y usarlo junto con tus preferencias para buscar ofertas. Revisa las responsabilidades importadas para que el perfil refleje el trabajo que hiciste y puedes explicar.

@@ -2,11 +2,19 @@
 
 import Script from 'next/script';
 import { useEffect } from 'react';
-import { signupCompletedCookie } from '../lib/public-site';
+import {
+  campaignKeys,
+  campaignQuery,
+  parseGuideSignupEntry,
+  signupCompletedCookie,
+  signupEntryParam,
+} from '../lib/public-site';
 
 type LandingClick = 'invite-cta-clicked' | 'signup-cta-clicked';
-const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+type GuideVisit = NonNullable<ReturnType<typeof parseGuideSignupEntry>>;
 const signupCampaignKey = 'rolewatch-signup-campaign';
+const guideReceiptPrefix = 'rolewatch-guide:';
+const guideReceiptLifetime = 60 * 60 * 1000;
 
 declare global {
   interface Window {
@@ -18,18 +26,104 @@ export function trackLandingEvent(event: LandingClick | 'invite-request-submitte
   window.umami?.track(event);
 }
 
-function rememberSignupCampaign() {
-  const query = new URLSearchParams(location.search);
-  const campaign = new URLSearchParams();
-  for (const key of campaignKeys) {
-    const value = query.get(key);
-    if (value) campaign.set(key, value);
-  }
+function sendUmamiEvent(website: string, url: string, name?: string, guide?: string) {
+  return fetch('https://gateway.umami.is/api/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    keepalive: true,
+    signal: AbortSignal.timeout?.(8000),
+    body: JSON.stringify({
+      type: 'event',
+      payload: {
+        website,
+        hostname: location.hostname,
+        url,
+        language: navigator.language,
+        screen: `${screen.width}x${screen.height}`,
+        name,
+        data: guide ? { guide } : undefined,
+      },
+    }),
+  }).catch(() => undefined);
+}
+
+function saveGuideReceipt(key: string, step: 'view' | 'click') {
   try {
-    sessionStorage.setItem(signupCampaignKey, campaign.toString());
+    const now = Date.now();
+    for (const receipt of Object.keys(localStorage)) {
+      if (!receipt.startsWith(guideReceiptPrefix)) continue;
+      const createdAt = Number(localStorage.getItem(receipt)?.split(':')[0]);
+      if (createdAt < now - guideReceiptLifetime) localStorage.removeItem(receipt);
+    }
+    localStorage.setItem(key, `${now}:${step}`);
   } catch {
-    // Signup tracking still works when the browser blocks storage.
+    // Analytics can proceed when the browser blocks storage.
   }
+}
+
+function trackGuide(websiteId: string, campaign: string, guide: GuideVisit, signup: boolean) {
+  const url = campaign ? `${guide.path}?${campaign}` : guide.path;
+  const receipt = guideReceiptPrefix + guide.entry;
+
+  async function record() {
+    let step: string | undefined;
+    try {
+      const [createdAt, savedStep] = localStorage.getItem(receipt)?.split(':') ?? [];
+      if (Date.now() - Number(createdAt) <= guideReceiptLifetime) step = savedStep;
+    } catch {
+      // A registration can provide the guide view when no receipt is available.
+    }
+    if (step === 'click') return;
+    if (!step) {
+      if (!(await sendUmamiEvent(websiteId, url))?.ok) return;
+      saveGuideReceipt(receipt, 'view');
+    }
+    if (signup && (await sendUmamiEvent(websiteId, url, 'guide-signup-clicked', guide.path))?.ok) {
+      saveGuideReceipt(receipt, 'click');
+    }
+  }
+
+  // The guide and registration can run in different tabs. Serialize them per guide visit.
+  return (navigator.locks?.request(receipt, record) ?? record()).catch(() => {});
+}
+
+export function GuideView({
+  websiteId,
+  campaign,
+  guide,
+}: {
+  websiteId: string;
+  campaign: string;
+  guide: GuideVisit;
+}) {
+  useEffect(() => {
+    void trackGuide(websiteId, campaign, guide, false);
+  }, [campaign, guide, websiteId]);
+  return null;
+}
+
+export function SignupAttribution({
+  websiteId,
+  campaign,
+  guideVisit,
+}: {
+  websiteId: string;
+  campaign: string;
+  guideVisit?: GuideVisit;
+}) {
+  useEffect(() => {
+    try {
+      const entry = new URLSearchParams(campaign);
+      if (guideVisit) entry.set(signupEntryParam, guideVisit.entry);
+      sessionStorage.setItem(signupCampaignKey, entry.toString());
+    } catch {
+      // The signup form is independent of analytics storage.
+    }
+    if (guideVisit) void trackGuide(websiteId, campaign, guideVisit, true);
+  }, [campaign, guideVisit, websiteId]);
+  return null;
 }
 
 export function SignupConversion({ websiteId }: { websiteId: string }) {
@@ -37,30 +131,20 @@ export function SignupConversion({ websiteId }: { websiteId: string }) {
     if (!document.cookie.split('; ').includes(`${signupCompletedCookie}=1`)) return;
     document.cookie = `${signupCompletedCookie}=; Max-Age=0; Path=/`;
     const url = new URL('/inbox', location.origin);
+    let guide: GuideVisit | undefined;
     try {
-      url.search = sessionStorage.getItem(signupCampaignKey) ?? '';
+      const entry = new URLSearchParams(sessionStorage.getItem(signupCampaignKey) ?? '');
+      guide = parseGuideSignupEntry(entry.get(signupEntryParam));
+      url.search = campaignQuery(entry).toString();
       sessionStorage.removeItem(signupCampaignKey);
     } catch {
       // Send the conversion even when campaign storage is unavailable.
     }
-    void fetch('https://gateway.umami.is/api/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      keepalive: true,
-      body: JSON.stringify({
-        type: 'event',
-        payload: {
-          website: websiteId,
-          hostname: location.hostname,
-          url: url.pathname + url.search,
-          language: navigator.language,
-          screen: `${screen.width}x${screen.height}`,
-          name: 'signup-completed',
-        },
-      }),
-    }).catch(() => {});
+    const record = () =>
+      sendUmamiEvent(websiteId, url.pathname + url.search, 'signup-completed', guide?.path);
+    // Resume a click still in flight when signup left the registration page.
+    if (guide) void trackGuide(websiteId, url.search.slice(1), guide, true).then(record);
+    else void record();
   }, [websiteId]);
   return null;
 }
@@ -81,10 +165,7 @@ export function LandingLink({
     <a
       className={className}
       href={href}
-      onClick={() => {
-        if (event === 'signup-cta-clicked') rememberSignupCampaign();
-        if (event) trackLandingEvent(event);
-      }}
+      onClick={event ? () => trackLandingEvent(event) : undefined}
     >
       {children}
     </a>

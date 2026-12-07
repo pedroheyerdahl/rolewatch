@@ -2,8 +2,9 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
-import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
+import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../lib/auth-mode';
 import {
+  campaignQuery,
   encodeJsonLd,
   inviteRequestPath,
   inviteSource,
@@ -47,14 +48,15 @@ export const metadata: Metadata = {
 export default async function Landing({
   searchParams,
 }: {
-  searchParams: Promise<{ utm_source?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const pilot = pilotEnabled();
   const session = pilot ? await withAuth() : null;
   const openSignup = openSignupEnabled();
-  const registrationPath = signupPath('register');
+  const query = await searchParams;
+  const registrationPath = signupEntryPath(campaignQuery(query));
   const destination = pilot && !session?.user ? '/sign-in' : '/inbox';
-  const source = inviteSource((await searchParams).utm_source);
+  const source = inviteSource(query.utm_source);
   const requestingInvite = destination === '/sign-in' && !openSignup;
   const landingEvent = requestingInvite
     ? 'invite-cta-clicked'
