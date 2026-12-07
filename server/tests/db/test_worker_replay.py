@@ -517,6 +517,43 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         yield client, pool
 
 
+def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_database, monkeypatch):
+    job_id = store.posting_id(POSTING)
+    with screening_replay(monkeypatch, []) as (_, pool):
+        with store.db() as conn, monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            run_id = store.enqueue_run(conn, "rescreen")
+            assert store.version_posting(conn, POSTING, DEMO_PROFILE, run_id)
+            store.record_presence(conn, "fixture", [job_id])
+            prior = conn.execute("""UPDATE assessments SET
+                input=input || '{"jev_checkpoint":{"old":true}}',
+                result='{"outcome":"needs_review","screening_completion_pending":true}'
+                WHERE job_id=%s RETURNING version,input""", (job_id,)).fetchone()
+            screening_runs.settle_run(conn, run_id, collected=True)
+
+        assert process_next(pool)
+        with store.db() as conn:
+            assessments = conn.execute("""SELECT a.*, j.current_version, j.previous_assessment_version
+                FROM assessments a JOIN jobs j ON j.id=a.job_id WHERE a.job_id=%s""", (job_id,)).fetchall()
+            saved = next(a for a in assessments if a["version"] == prior["version"])
+            queued = next(a for a in assessments if a["version"] != prior["version"])
+            assert saved["state"] == "superseded"
+            assert saved["result"]["screening_completion_pending"]
+            assert queued["state"] == "queued" and queued["run_id"] == run_id
+            assert queued["current_version"] == store.assessment_version(
+                prior["input"]["posting"], prior["input"]["profile"], store.POLICY,
+            ) == queued["version"]
+            assert queued["previous_assessment_version"] == prior["version"]
+            assert queued["input"]["policy"] == store.POLICY
+            assert "jev_checkpoint" not in queued["input"] and queued["result"] is None
+
+        assert process_next(pool)
+        with store.db() as conn:
+            assert conn.execute("SELECT state FROM assessments WHERE version=%s",
+                                (queued["version"],)).fetchone()["state"] == "complete"
+            assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
+
+
 def test_admin_allowance_releases_saved_screening_without_releasing_provider_hold(disposable_database, monkeypatch, token):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.delenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", raising=False)

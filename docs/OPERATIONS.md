@@ -208,6 +208,22 @@ API pre-deploy command with a 120-second timeout. Compose runs it through the
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+### Changing the screening policy
+
+On Railway, pause autodeploys before merging a policy change. Stop incoming
+web traffic, let active provider calls settle, and stop every API and worker
+replica from the outgoing release before starting either service on the target
+release. Deploy the API and worker from the same commit. Check API health and
+the worker heartbeat, then reopen traffic and restore autodeploys.
+
+The worker upgrades actionable queued assessments before any model call. It
+keeps the saved posting and profile, preserves the last visible result while
+screening is pending, and drops checkpoints from the outgoing policy. Requests
+deferred for budget or in paused runs wait until they can be claimed. The same sequence
+applies to rollback. Build the rollback release with the queue guard and the
+previous screening policy together. Keep workers stopped if the only rollback
+image available predates the guard.
+
 ### Deploying product feedback (schema version 11)
 
 Pause Railway autodeploys before starting the upgrade. Take web traffic
