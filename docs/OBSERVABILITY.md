@@ -13,6 +13,8 @@
 | `@message:scheduled_run_delayed` | A scheduled run started collection at least one minute after its slot. `queue_age_ms` reports the wait from the scheduled time. Use worker heartbeats to see work still waiting. |
 | `@message:openai_input_usage` | Hosted OpenAI input and reported cache reads and writes. Divide the sum of `cache_read_tokens` by the sum of `input_tokens` for the same period to measure the input-token cache hit rate. |
 
+`openai_input_usage` events and `stage_completed` events for `model_call` and `exa_request` carry `step`. Filter by `@step:<name>` to isolate a workflow step.
+
 `/api/health` checks database connectivity. Use worker heartbeats for progress and Run details for outcomes. Heartbeat entries are recorded per workspace about every 30 seconds. The last successful search is a full search in the `complete` state. Board refreshes and partial searches do not advance it. Keep URLs, payloads, filenames, résumé text, prompts, and exception messages out of telemetry.
 
 OpenAI requests use a cache key derived from the system prompt, so an edited prompt gets a fresh key. Compare `cache_read_tokens / input_tokens` over similar workloads on each side of a deploy. OpenAI handles cache routing automatically for the GPT-6 models. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching#prompt-cache-keys)

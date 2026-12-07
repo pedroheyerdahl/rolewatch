@@ -23,6 +23,7 @@ LOG = logging.getLogger("rolewatch.events")
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
 MAX_LANGUAGE_LENGTH = 100
+REASONING_EFFORT = "none"
 
 BULLET = re.compile(r"^(?:[•●▪◦∙·*–—-]|\d+[.)])\s*(?=\S)")
 _PROFICIENCY_LABELS = frozenset({
@@ -122,7 +123,7 @@ def _resume_language_name(label: str) -> str:
 def model_suggestions(text):
     try:
         model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
-                                 timeout=40, reasoning_effort="none")
+                                 timeout=40, reasoning_effort=REASONING_EFFORT)
         output = invoke_openai(model, _RESUME_PROMPT, text, step="resume_extraction")
         suggestions = ResumeSuggestions.model_validate(output)
     except PaidUsageLimit:

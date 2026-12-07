@@ -237,7 +237,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             running.result(timeout=5)
 
 
-def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile):
+def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
     from rolewatch import employer
     from tests.search_fixtures import POSTING
 
@@ -256,8 +256,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
                             "FROM assessments").fetchone()["renewed"]
 
     monkeypatch.setenv("EXA_API_KEY", "fixture")
-    transport = Mock(return_value={"results": [], "costDollars": {"total": 0.007}})
-    monkeypatch.setattr(exa_client, "_read_result", transport)
+    exa_transport.body = b'{"results":[],"costDollars":{"total":0.007}}'
     replacements = []
 
     def resume_model(_):
@@ -272,7 +271,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
     assert replacement["claim_id"] != original["claim_id"]
-    transport.assert_not_called()
+    assert not exa_transport.requests
     with store.db() as conn:
         assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
         screening_runs.record_assessment_result(conn, original, {"outcome": "excluded"})

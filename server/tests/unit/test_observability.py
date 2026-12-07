@@ -131,7 +131,7 @@ def test_model_stage_logs_safe_outcome_with_run_id(capsys, error, cause, level, 
     assert event["duration_ms"] >= 0
 
 
-def test_openai_request_identity_uses_the_schema_contents_and_reasoning_effort():
+def test_openai_request_identity_tracks_schema_and_reasoning_effort_across_timeouts():
     requests = []
 
     def observe(_provider, _step, request, _maximum_cost, _live_call):
@@ -142,12 +142,16 @@ def test_openai_request_identity_uses_the_schema_contents_and_reasoning_effort()
     integer_output = create_model("Output", value=(int, ...))
     string_output = create_model("Output", value=(str, ...))
     with paid_usage.replay_provider_calls(observe, providers={"openai"}):
-        for schema, effort in ((integer_output, None), (string_output, None), (string_output, "low")):
-            model = paid_usage.structured_model("openai:gpt-6-luna", schema, "prompt", reasoning_effort=effort)
+        for schema, effort, timeout in ((integer_output, None, 35), (string_output, None, 35),
+                                        (string_output, "low", 35), (string_output, "low", 10)):
+            model = paid_usage.structured_model("openai:gpt-6-luna", schema, "prompt",
+                                               reasoning_effort=effort, timeout=timeout)
             paid_usage.invoke_openai(model, "prompt", {"value": 1}, step="title_triage")
-    first, same_name, changed_reasoning = requests
+    first, same_name, changed_reasoning, changed_timeout = requests
     assert first["schema"] != same_name["schema"]
     assert same_name == {**changed_reasoning, "reasoning_effort": None}
+    assert changed_reasoning == changed_timeout
+    assert "timeout" not in changed_timeout
 
 @pytest.mark.parametrize(("finish", "content", "refusal", "error_type"), [
     ("stop", None, "Fixture refusal", ModelRefusalError),

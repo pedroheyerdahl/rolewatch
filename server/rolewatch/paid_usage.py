@@ -1,7 +1,5 @@
 """Reserve provider capacity and record reported usage per workspace."""
 import json
-from contextlib import contextmanager
-from contextvars import ContextVar
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
@@ -378,7 +376,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
 
     request = {"prompt": prompt, "payload": content, "schema": json.dumps(model.schema.model_json_schema()),
                "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw,
-               "timeout": model.timeout, **model.budgeted_options}
+               **model.budgeted_options}
     reply = observe_provider_call("openai", step, request, maximum_cost, live_call)
     raw = AIMessage.model_validate(reply["raw"]) if reply["raw"] is not None else None
     if reply["raw_parsed_model"]:

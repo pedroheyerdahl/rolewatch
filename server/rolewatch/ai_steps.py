@@ -39,7 +39,7 @@ STEPS = {
         "web_postings._PAGE_PROMPT", "web_postings.Openings", "web_postings.OPENAI_MODEL",
         "web_postings.READER_TURNS", "web_postings.PAGE_TEXT_CHARS", "web_postings.FOLLOW_FETCH_URL_LIMIT",
     ),
-    "page_fetch": ("discovery_leads.LEADS_PER_BATCH", "discovery_leads.DISCOVERY_MAX_INSPECTIONS"),
+    "page_fetch": ("discovery_leads.LEADS_PER_BATCH",),
     "preferred_selection": (
         "preferred._PROMPT", "preferred.CompanySelection", "preferred.OPENAI_MODEL",
         "preferred.INSPECTIONS_PER_COMPANY", "preferred.MAX_COMPANIES_PER_RUN", "preferred.MAX_ATTEMPTS_PER_DAY",
@@ -47,9 +47,14 @@ STEPS = {
     "preferred_search": ("exa.RESULTS_PER_QUERY",),
     "preferred_careers": ("exa.CAREER_SUBPAGE_LIMIT", "preferred.INSPECTIONS_PER_COMPANY"),
     "offer_lookup": ("discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS",),
-    "resume_extraction": ("resume._RESUME_PROMPT", "resume.ResumeSuggestions", "resume.OPENAI_MODEL", "resume.MAX_RESUME_TEXT"),
-    "skill_analysis": ("application_stats.PROMPT", "application_stats.BatchSkills",
-                       "application_stats.OPENAI_MODEL", "application_stats.BATCH_SIZE"),
+    "resume_extraction": (
+        "resume._RESUME_PROMPT", "resume.ResumeSuggestions", "resume.OPENAI_MODEL", "resume.REASONING_EFFORT",
+        "resume.MAX_RESUME_TEXT",
+    ),
+    "skill_analysis": (
+        "application_stats.PROMPT", "application_stats.BatchSkills", "application_stats.OPENAI_MODEL",
+        "application_stats.REASONING_EFFORT", "application_stats.BATCH_SIZE",
+    ),
     "jev_title_choice": (
         "jev.TITLE_INSTRUCTIONS", "jev.TITLE_CHOICES", "jev.POSTING_WORK_INSTRUCTIONS", "jev.POSTING_WORK_CHOICES",
         "jev.POSTING_TARGET_INSTRUCTIONS", "jev.MODEL", "jev.TITLE_CONFIDENCE_CUTOFF",

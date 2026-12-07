@@ -102,10 +102,11 @@ def evaluate(state, questions, key, *, step):
             message = "Missing Jev answers"
             if observer is None:
                 raise ValueError(message)
-            return provider_reply(None, started, parsing_error={"message": message}, **_reported_usage(response))
+            return provider_reply(None, started, parsing_error={"message": message},
+                                  **_reported_usage(response, model=payload["model"]))
         if observer is None:
             return answers
-        return provider_reply(answers, started, **_reported_usage(response))
+        return provider_reply(answers, started, **_reported_usage(response, model=payload["model"]))
 
     if observer is None:
         return invoke()
@@ -118,20 +119,28 @@ def evaluate(state, questions, key, *, step):
     return reply["parsed"]
 
 
-def _reported_usage(response):
+def _reported_usage(response, *, model):
     if not isinstance(response, dict):
         return {}
     usage = response.get("usage")
+    input_tokens = usage.get("inputTokens") if isinstance(usage, dict) else None
+    if type(input_tokens) is not int or input_tokens < 0:
+        input_tokens = None
     metadata = response.get("providerMetadata")
     gateway = metadata.get("gateway") if isinstance(metadata, dict) else None
     try:
         dollars = float(gateway.get("cost")) if isinstance(gateway, dict) else None
     except (ValueError, TypeError, OverflowError):
         dollars = None
+    if dollars is not None and (not isfinite(dollars) or dollars < 0):
+        dollars = None
+    if dollars is None and input_tokens is not None and (pricing := JEV_INPUT_PRICING.get(model)):
+        _, input_rate = pricing
+        dollars = input_tokens * input_rate / 1_000_000
     return {
-        "input_tokens": usage.get("inputTokens") if isinstance(usage, dict) else None,
+        "input_tokens": input_tokens,
         "output_tokens": usage.get("outputTokens") if isinstance(usage, dict) else None,
-        "dollars": dollars if dollars is not None and isfinite(dollars) and dollars >= 0 else None,
+        "dollars": dollars,
     }
 
 
