@@ -35,6 +35,9 @@ Separate the screening policy from the model calls, give both engines the same c
 - Confirmation order and short-circuiting. Running them in parallel would add calls.
 - Cutoffs, passage selection, and research budgets.
 - The default route.
+- The location policy in `eligibility_result` and `applicant_country_conflict`, including which evidence wins when the description, structured applicant countries, and the advertised label disagree. In `research`, keep the exit that decides from structured facts on a research source before the follow-up call.
+
+The current implementation in PR #312 routes supplementary research evidence through the follow-up call. The instruction to preserve a structured-fact exit applies where that exit exists. Adding one would change screening behavior.
 
 ## Done when
 

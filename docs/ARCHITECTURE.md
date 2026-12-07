@@ -102,9 +102,12 @@ exclusions require evidence that the candidate cannot use any allowed work
 arrangement. An empty preference allows remote, hybrid, and on-site work.
 Screening considers the full set of locations advertised for an exact Ashby or
 Lever opening marked remote, along with any alternative arrangements in the
-posting. Structured applicant countries on a posting that is not hybrid or
-on-site are the complete remote hiring list, so a residence outside them is a
-conflict. A hybrid or on-site arrangement advertised for the whole opening
+posting. For a remote opening, a complete structured applicant-country list
+or an advertised label that explicitly pairs remote work with countries
+can establish that the candidate lives outside the hiring area. The
+description can establish a compatible option. Mixed or unscoped location
+labels such as `United States - Remote` leave eligibility unknown and can
+trigger research. A hybrid or on-site arrangement advertised for the whole opening
 conflicts with a remote-only search unless the employer advertises a fully
 remote option. The screening workflow verifies exceptions cited from the job
 description. If the remote option's hiring area is unclear, the opening stays
