@@ -31,7 +31,7 @@ On `data/evals/title-triage/` with a shared `--cache`, pair the Luna baseline ag
 
 ## Adopt when
 
-Fewer protected titles are dropped than the baseline, and all-in cost including downstream does not rise by more than 10%.
+Apply the impact gate to the selected band on fresh pre-filter board inputs using the blind title labels and drop audit from 3c. Require fewer review-worthy titles dropped, all-in cost within 10% of Luna and p95 within the ceiling agreed before the run.
 
 ## Leave alone
 

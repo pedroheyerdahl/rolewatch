@@ -6,7 +6,7 @@
 | Starts after | Batch 2 is merged |
 | Class | Behavior-changing: the batch cap |
 | Paid runs | Baseline and the batch sweep, capped at \$2 |
-| Needs the owner | A current hosted database restored locally, and the gate decision on the cap |
+| Needs the owner | Pre-filter board snapshots, blind title labels, and the gate decision on the cap |
 
 ## Goal
 
@@ -19,13 +19,12 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
 
 ## Build
 
-1. **Target `title_triage`.** One case is one board: its unseen titles and the triage brief. `run` calls `board_title_filter` with an in-memory source and applies the returned filter to the titles. That function owns batching and failure handling and does no database work, so the target exercises what the worker runs. Each title has a reference taken from full-posting outcomes:
-   - `protected`: the posting was applied to, restored, or screened with primary work on target.
-   - `wasted`: the posting was excluded for different primary work.
-   - `unknown`: everything else.
+1. **Target `title_triage`.** One case is one board: its unseen titles and the triage brief. `run` calls `board_title_filter` with an in-memory source and applies the returned filter to the titles. That function owns batching and failure handling and does no database work, so the target exercises what the worker runs. Replay the entire board batch for operational cost and latency.
+2. **Builders and references.** Use `--build DIR` to build private board cases in `data/evals/title-triage/` from raw listing snapshots taken before any title is filtered. Freeze title IDs, detail locators, the unseen set and the brief at capture time. Use an offline capture of the normal board read if historical receipts lack these fields. Include titles with no job row.
+   - Draw a seeded sample from the unseen titles before either arm runs. Label from the title and brief alone, blind to both decisions and later outcomes. A `protected` title warrants a read, including ambiguous titles. A `wasted` read is one the title clearly rules out. Count protected drops and wasted forwards over the labeled sample and report coverage.
+   - Separately audit a seeded random slice of the union of both arms' drops, including shared drops. Fetch the original descriptions using the frozen locators and review them against the brief. Report audited drops, confirmed opportunities each arm lost, and unavailable descriptions. An unavailable read stays unknown. This audit runs outside the production path and its spend is separate.
+   - Report failed batches, calls, tokens, cost, latency and forwarded titles across the full boards. Estimate downstream cost from detail reads and assessments triggered, stating unit costs. Add a synthetic panel of about 60 titles across three briefs, including generic and adjacent titles, a customer success title against a data engineering brief, and an empty avoid list.
 
-   The primary error is a protected title dropped. The secondary error is a wasted title forwarded. The scorecard also reports unknown titles forwarded, failed batches, calls, tokens, cost, latency, and downstream cost as forwarded titles times `--downstream-usd`, which defaults to the latest measured screening cost per posting.
-2. **Builders.** `--build DIR` writes board cases from the workspace database into `data/evals/title-triage/`, using titles that have a posting. Add a committed synthetic panel, `server/tests/fixtures/title_triage_eval.json`, with about 60 titles across three briefs. Include a brief with an empty avoid list, a customer success title against a data engineering brief, generic titles such as "Engineer II", and adjacent specialties that must pass.
 3. **Usage.** `triage_titles` discards the usage that `invoke_screening` returns. Return it and include it in the board receipt.
 4. **Batch cap.** Add `TITLE_TRIAGE_BATCH` in `worker.py`, where `board_title_filter` reads it, default `None` for one call per board, and list it in `ai_steps`. In `board_title_filter`, decide titles in batches of that size and record each batch's decisions as it completes. A failed batch passes its own titles through and leaves the other batches decided.
 5. **Sweep.** On the private board cases, pair `--set worker.TITLE_TRIAGE_BATCH=50`, `100`, and `200` against the uncapped baseline with a shared cache. Set the default to the value the gate selects, in this pull request. Keep `None` when no value passes.
@@ -41,7 +40,7 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
 
 - A unit test shows that one failed batch of three leaves two batches decided and passes only the failed batch's titles through.
 - A unit test shows the target makes three provider calls for a 120-title case at a batch size of 50.
-- The board receipt carries triage tokens.
+- The board receipt carries triage tokens. A fixture where both arms drop an opening before its detail fetch shows that title in the quality sample and eligible for the drop audit even with no job row.
 - The synthetic panel replays in CI.
 
 ## Impact evidence
@@ -50,5 +49,5 @@ The baseline scorecard, and one paired scorecard per batch size showing protecte
 
 ## Stop and report if
 
-- Fewer than 20 boards have both saved triage decisions and postings to serve as references.
+- Fewer than 20 boards have complete pre-filter inputs, or labels or detail locators are missing for an entire outcome group. Collect fresh snapshots before selecting a default.
 - Every capped arm drops a protected title that the uncapped baseline keeps.
