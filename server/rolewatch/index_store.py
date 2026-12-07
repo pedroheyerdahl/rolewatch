@@ -12,14 +12,17 @@ from .store import check_worker_stopping, db, digest, identity_keys
 MAX_CLOSURE_SHARE = 0.5
 SOURCE_FAILURE_LIMIT = 5
 CRAWL_SLOTS = ("05:00", "17:00")
+# A harvest whose process stopped this long ago is taken over by the next worker.
+HARVEST_STALE_AFTER = timedelta(hours=1)
 
 
 def register_source(conn, kind, url, employer, origin):
-    """Register a validated board once. A known URL keeps its first origin and state."""
+    """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new."""
     # Workday throttles production egress, and a crawl 429 pauses the slot workspace reads share. idx-2d resumes them.
     state = "paused" if kind == "workday" else "active"
-    conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,state) VALUES (%s,%s,%s,%s,%s)
-                    ON CONFLICT (url) DO NOTHING""", (kind, validate_source(kind, url), employer, origin, state))
+    return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,state) VALUES (%s,%s,%s,%s,%s)
+                           ON CONFLICT (url) DO NOTHING""",
+                        (kind, validate_source(kind, url), employer, origin, state)).rowcount > 0
 
 
 def register_workspace_board(conn, kind, url, employer):
@@ -46,6 +49,40 @@ def seed_from_workspaces(conn):
             register_source(conn, board["kind"], board["url"], board["name"] or board["url"], "workspace")
         except ValueError:
             pass  # An invalid saved board stays out of the index.
+
+
+def claim_harvest(conn, crawl):
+    """Start a crawl's harvest until one completes. Retry a failed one, or take over one whose process stopped."""
+    return conn.execute("""INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)
+                           ON CONFLICT (crawl) DO UPDATE SET state='running',heartbeat_at=now(),finished_at=NULL
+                           WHERE harvests.state='failed'
+                              OR (harvests.state='running' AND harvests.heartbeat_at<now()-%s)
+                           RETURNING crawl""", (crawl, HARVEST_STALE_AFTER)).fetchone() is not None
+
+
+def harvest_skips(conn, crawl):
+    """Registered board URLs, and the ones a harvest of this crawl already rejected."""
+    known = {row["url"] for row in conn.execute("SELECT url FROM rolewatch_index.sources")}
+    rejected = {row["url"] for row in conn.execute(
+        "SELECT url FROM rolewatch_index.harvest_rejections WHERE crawl=%s", (crawl,))}
+    return known, rejected
+
+
+def record_harvested_board(conn, crawl, board, rejection=None):
+    """Register a board that returned a valid listing, or record why it was rejected."""
+    conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now() WHERE crawl=%s", (crawl,))
+    if rejection is None:
+        return register_source(conn, board["kind"], board["url"], board["name"], "harvest")
+    conn.execute("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl) VALUES (%s,%s,%s,%s)
+                    ON CONFLICT (url) DO UPDATE SET kind=EXCLUDED.kind,reason=EXCLUDED.reason,
+                        crawl=EXCLUDED.crawl,rejected_at=now()""",
+                 (board["url"], board["kind"], rejection, crawl))
+    return False
+
+
+def finish_harvest(conn, crawl, report):
+    conn.execute("""UPDATE rolewatch_index.harvests SET state=%s,finished_at=now(),report=%s WHERE crawl=%s""",
+                 ("failed" if report is None else "complete", None if report is None else Jsonb(report), crawl))
 
 
 def due_slot(now):

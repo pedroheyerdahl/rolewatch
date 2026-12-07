@@ -262,3 +262,21 @@ def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
     with pytest.raises(HTTPError), index_crawl.host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "0"}, None)
     assert waits == [90, index_crawl.CRAWL_HOST_BACKOFF_MAX_SECONDS]
+
+
+def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(monkeypatch):
+    import re
+
+    from rolewatch import index_harvest
+    from rolewatch.boards.common import Adapter
+
+    adapter = Adapter((re.compile(r"([a-z0-9-]+)\.acmeats\.example"), re.compile(r"/(jobs)/?"), ""),
+                      opening=(r"/jobs/(?P<req>\d+)", "https://{host}/jobs", None),
+                      search_domains=("acmeats.example",))
+    monkeypatch.setitem(boards.ADAPTERS, "acmeats", adapter)
+    assert "acmeats.example" in index_harvest.harvest_domains()
+    assert index_harvest.candidate_board("https://globex.acmeats.example/jobs/42") == {
+        "kind": "acmeats", "url": "https://globex.acmeats.example/jobs", "name": "globex"}
+    # Board index pages resolve too, and Workday tenants are left to tenant discovery.
+    assert index_harvest.candidate_board("https://jobs.lever.co/acme")["url"] == "https://api.lever.co/v0/postings/acme"
+    assert "myworkdayjobs.com" not in index_harvest.harvest_domains()
