@@ -1,3 +1,5 @@
+import { signupEntryParam } from './public-site';
+
 const socialProviders = [
   { id: 'google', label: 'Google', provider: 'GoogleOAuth' },
   { id: 'microsoft', label: 'Microsoft', provider: 'MicrosoftOAuth' },
@@ -27,6 +29,12 @@ export type SignupMode = NonNullable<ReturnType<typeof signupMode>>;
 
 export function signupPath(mode: SignupMode) {
   return `/sign-in?mode=${mode}`;
+}
+
+export function signupEntryPath(campaign: URLSearchParams, entry = 'landing') {
+  const query = new URLSearchParams(campaign);
+  query.set(signupEntryParam, entry);
+  return `${signupPath('register')}&${query}`;
 }
 
 export function enabledSocialProviders() {

@@ -3,16 +3,17 @@
 import Script from 'next/script';
 import { useEffect } from 'react';
 import {
-  brazilGuideVisitParam,
   brazilRemoteJobsGuidePath,
   campaignKeys,
   campaignQuery,
   signupCompletedCookie,
+  signupEntryParam,
 } from '../lib/public-site';
 
 type LandingClick = 'invite-cta-clicked' | 'signup-cta-clicked';
 const signupCampaignKey = 'rolewatch-signup-campaign';
-const guideViewKey = 'rolewatch-brazil-guide-view';
+const guideReceiptPrefix = 'rolewatch-brazil-guide:';
+const guideReceiptLifetime = 60 * 60 * 1000;
 
 declare global {
   interface Window {
@@ -22,14 +23,6 @@ declare global {
 
 export function trackLandingEvent(event: LandingClick | 'invite-request-submitted') {
   window.umami?.track(event);
-}
-
-function rememberSignupCampaign(campaign: string) {
-  try {
-    sessionStorage.setItem(signupCampaignKey, campaign);
-  } catch {
-    // Signup tracking still works when the browser blocks storage.
-  }
 }
 
 function sendUmamiEvent(website: string, url: string, name?: string) {
@@ -54,55 +47,80 @@ function sendUmamiEvent(website: string, url: string, name?: string) {
   }).catch(() => undefined);
 }
 
+function saveGuideReceipt(key: string, step: 'view' | 'click') {
+  try {
+    const now = Date.now();
+    for (const receipt of Object.keys(localStorage)) {
+      if (!receipt.startsWith(guideReceiptPrefix)) continue;
+      const createdAt = Number(localStorage.getItem(receipt)?.split(':')[0]);
+      if (createdAt < now - guideReceiptLifetime) localStorage.removeItem(receipt);
+    }
+    localStorage.setItem(key, `${now}:${step}`);
+  } catch {
+    // Analytics can proceed when the browser blocks storage.
+  }
+}
+
 function trackBrazilGuide(websiteId: string, campaign: string, visit: string, signup: boolean) {
   const url = campaign ? `${brazilRemoteJobsGuidePath}?${campaign}` : brazilRemoteJobsGuidePath;
-  const clicked = `${visit}:signup`;
+  const receipt = guideReceiptPrefix + visit;
 
   async function record() {
-    let state: string | null = null;
+    let step: string | undefined;
     try {
-      state = localStorage.getItem(guideViewKey);
+      const [createdAt, savedStep] = localStorage.getItem(receipt)?.split(':') ?? [];
+      if (Date.now() - Number(createdAt) <= guideReceiptLifetime) step = savedStep;
     } catch {
-      // The funnel still works when the browser blocks storage.
+      // A registration can provide the guide view when no receipt is available.
     }
-    if (state === clicked) return;
-    if (state !== visit) {
+    if (step === 'click') return;
+    if (!step) {
       if (!(await sendUmamiEvent(websiteId, url))?.ok) return;
-      state = visit;
+      saveGuideReceipt(receipt, 'view');
     }
     if (signup && (await sendUmamiEvent(websiteId, url, 'brazil-guide-signup-clicked'))?.ok) {
-      state = clicked;
-    }
-    try {
-      localStorage.setItem(guideViewKey, state);
-    } catch {
-      // Only the acknowledgement is lost.
+      saveGuideReceipt(receipt, 'click');
     }
   }
 
   // The guide and registration can run in different tabs. Serialize them per guide visit.
-  return (navigator.locks?.request(`${guideViewKey}:${visit}`, record) ?? record()).catch(() => {});
+  return (navigator.locks?.request(receipt, record) ?? record()).catch(() => {});
 }
 
-export function BrazilGuideAnalytics({
+export function BrazilGuideView({
   websiteId,
   campaign,
   visit,
-  signup = false,
 }: {
   websiteId: string;
   campaign: string;
   visit: string;
-  signup?: boolean;
 }) {
   useEffect(() => {
-    if (signup) {
+    void trackBrazilGuide(websiteId, campaign, visit, false);
+  }, [campaign, visit, websiteId]);
+  return null;
+}
+
+export function SignupAttribution({
+  websiteId,
+  campaign,
+  guideVisit,
+}: {
+  websiteId: string;
+  campaign: string;
+  guideVisit?: string;
+}) {
+  useEffect(() => {
+    try {
       const entry = new URLSearchParams(campaign);
-      entry.set(brazilGuideVisitParam, visit);
-      rememberSignupCampaign(entry.toString());
+      if (guideVisit) entry.set(signupEntryParam, guideVisit);
+      sessionStorage.setItem(signupCampaignKey, entry.toString());
+    } catch {
+      // The signup form is independent of analytics storage.
     }
-    void trackBrazilGuide(websiteId, campaign, visit, signup);
-  }, [campaign, signup, visit, websiteId]);
+    if (guideVisit) void trackBrazilGuide(websiteId, campaign, guideVisit, true);
+  }, [campaign, guideVisit, websiteId]);
   return null;
 }
 
@@ -114,7 +132,7 @@ export function SignupConversion({ websiteId }: { websiteId: string }) {
     let visit: string | null = null;
     try {
       const entry = new URLSearchParams(sessionStorage.getItem(signupCampaignKey) ?? '');
-      visit = entry.get(brazilGuideVisitParam);
+      visit = entry.get(signupEntryParam);
       url.search = campaignQuery(entry).toString();
       sessionStorage.removeItem(signupCampaignKey);
     } catch {
@@ -144,12 +162,7 @@ export function LandingLink({
     <a
       className={className}
       href={href}
-      onClick={() => {
-        if (event === 'signup-cta-clicked') {
-          rememberSignupCampaign(campaignQuery(new URLSearchParams(location.search)).toString());
-        }
-        if (event) trackLandingEvent(event);
-      }}
+      onClick={event ? () => trackLandingEvent(event) : undefined}
     >
       {children}
     </a>

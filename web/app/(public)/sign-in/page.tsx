@@ -11,13 +11,13 @@ import {
   signupPath,
 } from '../../../lib/auth-mode';
 import {
-  brazilGuideVisitParam,
   campaignQuery,
   inviteRequestPath,
   inviteSource,
+  signupEntryParam,
   withInviteSource,
 } from '../../../lib/public-site';
-import { BrazilGuideAnalytics, LandingAnalytics } from '../../../components/landing-analytics';
+import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -68,14 +68,7 @@ export async function generateMetadata({ searchParams }: EntryPageProps): Promis
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
   const query = await searchParams;
-  const {
-    problem,
-    request,
-    mode,
-    verify,
-    utm_source: source,
-    [brazilGuideVisitParam]: guideVisit,
-  } = query;
+  const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
   if (!signup && open && request === 'invite') redirect(signupPath('register'));
@@ -83,11 +76,11 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
   const websiteId = process.env.UMAMI_WEBSITE_ID;
-  const guideSignup =
-    signup === 'register' &&
-    !verifying &&
-    typeof guideVisit === 'string' &&
-    /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(guideVisit);
+  const guideVisit =
+    typeof entry === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(entry)
+      ? entry
+      : undefined;
+  const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || guideVisit);
   const heading = requesting
     ? 'Request a beta invite'
     : verifying
@@ -119,12 +112,11 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             : null;
   return (
     <div className="public-shell sign-in-shell">
-      {guideSignup && websiteId && (
-        <BrazilGuideAnalytics
+      {trackEntry && websiteId && (
+        <SignupAttribution
           websiteId={websiteId}
           campaign={campaignQuery(query).toString()}
-          visit={guideVisit}
-          signup
+          guideVisit={guideVisit}
         />
       )}
       <a className="skip-link" href="#public-content">

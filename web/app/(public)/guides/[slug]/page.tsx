@@ -11,11 +11,10 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { BrazilGuideAnalytics } from '../../../../components/landing-analytics';
-import { openSignupEnabled, pilotEnabled, signupPath } from '../../../../lib/auth-mode';
+import { BrazilGuideView } from '../../../../components/landing-analytics';
+import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
 import { readGuideTopics } from '../../../../lib/guides';
 import {
-  brazilGuideVisitParam,
   brazilRemoteJobsGuidePath,
   campaignQuery,
   encodeJsonLd,
@@ -120,17 +119,10 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   const showSignup = isBrazilGuide && pilotEnabled() && openSignupEnabled();
   const websiteId = showSignup ? process.env.UMAMI_WEBSITE_ID : undefined;
   const visit = websiteId ? randomUUID() : undefined;
-  const tags = campaignQuery(paramsQuery);
-  const campaign = tags.toString();
-  if (visit) tags.set(brazilGuideVisitParam, visit);
-  const signupQuery = tags.toString();
+  const campaign = campaignQuery(paramsQuery);
   const signupAction = showSignup ? (
     <div className="guide-signup">
-      <Link
-        href={`${signupPath('register')}${signupQuery ? `&${signupQuery}` : ''}`}
-        prefetch={false}
-        className="button-link"
-      >
+      <Link href={signupEntryPath(campaign, visit)} prefetch={false} className="button-link">
         Buscar vagas com o Rolewatch
       </Link>
       <small>Cadastro e ferramenta em inglês.</small>
@@ -145,7 +137,7 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   return (
     <PublicInfo source={source}>
       {visit && websiteId && (
-        <BrazilGuideAnalytics websiteId={websiteId} campaign={campaign} visit={visit} />
+        <BrazilGuideView websiteId={websiteId} campaign={campaign.toString()} visit={visit} />
       )}
       <div className="guide-languages">
         <Link href={withInviteSource(guidesPath, source)}>All guides</Link>

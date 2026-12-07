@@ -1,7 +1,7 @@
 export const siteOrigin = 'https://rolewatch.app';
 export const guidesPath = '/guides';
 export const brazilRemoteJobsGuidePath = '/guides/remote-jobs-from-brazil';
-export const brazilGuideVisitParam = 'brazil_guide_visit';
+export const signupEntryParam = 'signup_entry';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 export const inviteRequestPath = '/sign-in?request=invite';
 export const signupCompletedCookie = 'rolewatch-signup-completed';
