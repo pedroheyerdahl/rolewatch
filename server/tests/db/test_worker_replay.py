@@ -329,7 +329,8 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
      "plausible", "complete"),
     ("location_lifetime", ["early_exclusion", "early_exclusion_location_confirmation", "screening_assessment"],
      "needs_review", "complete"),
-    ("text_pay", ["early_exclusion", "screening_assessment", "pay_confirmation"], "plausible", "complete"),
+    ("text_pay", ["early_exclusion", "pay_confirmation", "screening_assessment", "pay_confirmation"], "plausible", "complete"),
+    ("qualification", ["early_exclusion", "qualification_confirmation"], "excluded", "complete"),
     ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_billing", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
@@ -345,15 +346,21 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     duty = "Own production agent workflows." if path != "exclusion" else "Manage staff payroll."
     restriction = "All hires must live in the United States."
     pay = "US base salary is USD 7500 to USD 8500 per month."
+    qualification = "Operating production agent workflows is a mandatory qualification."
+    qualification_fact = {"id": "no-agent-operations", "text": "I have never operated production agent workflows."}
     location_limit = path in ("location_limit", "location_lifetime")
     posting = {**POSTING, "description": duty, "location_scope": "unknown"}
     if path == "facts":
         posting.update(salary="USD 60,000 per year", salary_cap={"currency": "USD", "annual_maximum": 60000})
     if location_limit or path == "text_pay":
         posting["description"] += "\n" + (restriction if location_limit else pay)
+    profile = DEMO_PROFILE
+    if path == "qualification":
+        posting["description"] += "\n" + qualification
+        profile = {**DEMO_PROFILE, "facts": [*DEMO_PROFILE["facts"], qualification_fact]}
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "rescreen")
-        assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
+        assert store.version_posting(conn, posting, profile, run_id)
         store.record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
@@ -377,7 +384,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             passages = json.loads(request["state"])["passages"]
             for name, question in request["questions"].items():
                 if question["type"] == "boolean":
-                    parsed[name] = {"probability": 0}
+                    parsed[name] = {"probability": int(path == "qualification" and name == "qualification")}
                     continue
                 choices = question["criteria"]
                 choice = jev.NO_EVIDENCE
@@ -390,6 +397,10 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 if (location_limit and name == "option_all_quote") or (path == "text_pay" and name == "applicable_pay"):
                     quote = restriction if location_limit else pay
                     choice = next(key for key, value in passages.items() if value == quote)
+                if path == "qualification" and name == "qualification_quote":
+                    choice = next(key for key, value in passages.items() if value == qualification)
+                if path == "qualification" and name == "qualification_fact":
+                    choice = qualification_fact["id"]
                 parsed[name] = {"choice": choice, "probabilities": {key: int(key == choice) for key in choices}}
         elif step == "screening_assessment":
             if path in ("daily_limit", "switch_after_limit") and seen.count(step) == 1:
@@ -408,6 +419,11 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 parsed["pay"] = pay_finding
         elif step == "pay_confirmation":
             parsed = {"confirmed": False}
+        elif step == "qualification_confirmation":
+            evidence = json.loads(request["payload"])
+            assert evidence["quote"] == qualification
+            assert evidence["profile_facts"] == [qualification_fact]
+            parsed = {"confirmed": True}
         elif step == "eligibility_research":
             parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Remote anywhere in Brazil."}]}
         else:
@@ -458,7 +474,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         return
     assert saved["result"]["outcome"] == outcome and saved["result"]["screening_route"] == "jev"
     expected_model = None if path == "facts" else jev.MODEL if path in (
-        "exclusion", "daily_limit", "switch_after_limit", "lifetime_limit", "location_lifetime",
+        "exclusion", "qualification", "daily_limit", "switch_after_limit", "lifetime_limit", "location_lifetime",
     ) else OPENAI_MODEL
     assert saved["result"].get("screening_model") == expected_model
     if path in ("daily_limit", "switch_after_limit"):
@@ -497,15 +513,16 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
 
 @contextmanager
 def screening_replay(monkeypatch, postings, *, headers=None):
-    def evaluate(state):
+    def assess(state):
         card = graph.result("strong", "The role matches the search brief.")
-        return {"assessment": card, "eligibility": {
-            "work_options": [],
-            "employer": {"country": None, "quote": None, "source": None},
-        }}
+        card["primary_work"] = "unclear"
+        findings = graph.ScreeningFindings(eligibility=graph.Eligibility(
+            work_options=[], employer=graph.EmployerFinding(country=None, quote=None, source=None),
+        ))
+        return {"draft": graph.AssessmentDraft(card, findings), "profile_facts": []}
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.setattr(graph, "evaluate", evaluate)
+    monkeypatch.setattr(graph, "assess", assess)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
     monkeypatch.setattr(worker, "triage_titles", lambda *_: (set(), {}))
@@ -571,7 +588,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         reset_at = provider_limit.retry_at
         provider_limit.retry_at += timedelta(minutes=5)
         invoke = Mock(side_effect=[provider_limit, {"raw": None}, {"raw": None}])
-        evaluate = graph.evaluate
+        evaluate = graph.assess
 
         def screen(state):
             graph.invoke_screening(graph.ModelAssessment, "", {}, step="screening_assessment")
@@ -579,7 +596,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
 
         monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)
         monkeypatch.setattr(graph, "invoke_openai", invoke)
-        monkeypatch.setattr(graph, "evaluate", screen)
+        monkeypatch.setattr(graph, "assess", screen)
 
         assert process_next(pool)
         assert not process_next(pool)
@@ -627,7 +644,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
             pass
         postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
         postings.append(sample)
-        evaluate = graph.evaluate
+        evaluate = graph.assess
         screened = []
 
         def screen(state):
@@ -637,11 +654,11 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
 
         def jev_pass(*_):
             graph.screening_call_guard.get()()
-            return graph.result("needs_review", "Jev kept this opening.")
+            return graph.AssessmentDraft(graph.result("needs_review", "Jev kept this opening."), from_jev=True)
 
         monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", engine)
         monkeypatch.setattr(jev, "assess_posting", jev_pass)
-        monkeypatch.setattr(graph, "evaluate", screen)
+        monkeypatch.setattr(graph, "assess", screen)
         monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 3 if engine == "jev" else 1)
         run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
         assert process_next(pool)
@@ -704,15 +721,15 @@ def test_interrupted_followup_restarts_the_assessment(workspace_database, monkey
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert process_next(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
-        evaluate = graph.evaluate
+        evaluate = graph.assess
         primary = Mock(side_effect=lambda state: evaluate(state) | {
             "model_calls": 1, "input_tokens": 1200, "output_tokens": 80,
         })
-        monkeypatch.setattr(graph, "evaluate", primary)
+        monkeypatch.setattr(graph, "assess", primary)
         quote = "We hire remotely within Brazil."
         source = {"url": "https://example.test/careers", "text": quote}
         research = Mock(side_effect=[KeyboardInterrupt(), ((source,), None)])
-        monkeypatch.setattr(graph, "research", research)
+        monkeypatch.setattr(graph, "research_employer", research)
         monkeypatch.setattr(graph, "invoke_screening", lambda *_, step: ({"parsed": {
             "work_options": [{"arrangement": "remote", "status": "eligible", "quote": quote, "source": 1}],
             "employer": {"country": None, "quote": None, "source": None},
@@ -787,7 +804,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
         with monkeypatch.context() as limited:
             limited.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
             screening_runs.reserve_screening_call()
-            limited.setattr(graph, "evaluate", defer)
+            limited.setattr(graph, "assess", defer)
             assert process_next(pool)
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()
@@ -812,7 +829,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
         assert process_next(pool)
         temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_lifetime_pending")
         with monkeypatch.context() as pending:
-            pending.setattr(graph, "evaluate", Mock(side_effect=temporary_limit))
+            pending.setattr(graph, "assess", Mock(side_effect=temporary_limit))
             assert process_next(pool)
             with store.db() as conn:
                 assessment = conn.execute("SELECT state,attempts,retry_at,budget_deferred FROM assessments").fetchone()
@@ -881,20 +898,20 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
     other_experience = "Maintaining  production APIs"
     other_question = {**question, "experience": other_experience, "fact_id": graph.experience_fact_id(other_experience)}
 
-    def evaluate(state):
+    def assess(state):
         confirmed = any(
-            fact["text"] == "Experience with maintaining production APIs." for fact in state["profile_facts"]
+            fact["text"] == "Experience with maintaining production APIs." for fact in graph.profile_facts(state["input"]["profile"])
         )
         if confirmed:
             card = graph.result("strong", "The profile confirms the required experience.")
-            return {"assessment": {**card, "primary_work": "target", "requirements_fit": "met"}}
+            return {"draft": graph.AssessmentDraft({**card, "primary_work": "target", "requirements_fit": "met"})}
         card = graph.result("needs_review", "The role requires production API maintenance.")
-        return {"assessment": {**card, "primary_work": "target", "requirements_fit": "unknown",
-                               "profile_question": question if state["input"]["posting"]["key"] == posting["key"]
-                               else other_question}}
+        card.update(primary_work="target", requirements_fit="unknown",
+                    profile_question=question if state["input"]["posting"]["key"] == posting["key"] else other_question)
+        return {"draft": graph.AssessmentDraft(card)}
 
     with screening_replay(monkeypatch, [posting, other]) as (client, pool):
-        monkeypatch.setattr(graph, "evaluate", evaluate)
+        monkeypatch.setattr(graph, "assess", assess)
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert process_next(pool)
         if late:

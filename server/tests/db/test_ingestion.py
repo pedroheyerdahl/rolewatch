@@ -571,7 +571,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     if quota:
         monkeypatch.setenv("EXA_API_KEY", "stub")
         research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), None))
-        monkeypatch.setattr(graph, "research", research)
+        monkeypatch.setattr(graph, "research_employer", research)
         if quota == "workspace":
             monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
         else:
@@ -646,6 +646,16 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     payload = json.loads(user["content"])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
+    if refusal:
+        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
+        saved = conn.execute("SELECT state,attempts,retry_at,result,error FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+        assert (saved["state"], saved["attempts"], saved["result"]) == ("queued", 1, None)
+        assert saved["retry_at"] is not None
+        assert "Private refusal detail" not in saved["error"]
+        assert "Private refusal detail" not in capsys.readouterr().out
+        issue = conn.execute("SELECT category FROM run_steps WHERE run_id=%s AND stage='screening'", (run,)).fetchone()
+        assert issue["category"] == "model_refusal"
+        return
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})
     assert response.status_code == 200
     opening, = response.json()["jobs"]
@@ -654,15 +664,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert opening["fit"]["location"] == "unknown"
     assert opening["screening_stage"] == "assessment"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    if refusal:
-        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
-        assert "Private refusal detail" not in json.dumps(detail)
-        assert "Private refusal detail" not in capsys.readouterr().out
-        saved = conn.execute("SELECT state,attempts,retry_at,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
-        assert (saved["state"], saved["attempts"], saved["retry_at"]) == ("complete", 1, None)
-        assert (saved["result"]["model_calls"], saved["result"]["input_tokens"], saved["result"]["output_tokens"]) == (1, 1600, 10)
-    else:
-        assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
+    assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
 def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):
@@ -1498,7 +1500,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     import sys
 
     from psycopg.types.json import Jsonb
-    from rolewatch import jev
+    from rolewatch import graph, jev
 
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
@@ -1593,6 +1595,12 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(jev, "read_response", respond)
+    def verify(_schema, _prompt, evidence, *, step):
+        assert step in ("preference_confirmation", "pay_confirmation")
+        assert evidence["quote"] in (on_call, azure, pay)
+        return {"parsed": {"confirmed": step == "preference_confirmation"}}, {}
+
+    monkeypatch.setattr(graph, "invoke_screening", verify)
     monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
     jev.main()
 

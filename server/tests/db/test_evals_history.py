@@ -64,15 +64,15 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     seen = []
     workspace = store.current_workspace_id()
 
-    def evaluate(state):
+    def assess(state):
         seen.append((store.current_workspace_id(), state["input"]["posting"]["description"]))
         if len(seen) > 1:
             raise TimeoutError("private provider detail")
         print("synthetic telemetry")
-        return {"assessment": graph.result("needs_review", "Relevant experience is unclear.")}
+        return {"draft": graph.AssessmentDraft(graph.result("needs_review", "Relevant experience is unclear."))}
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
-    monkeypatch.setattr(graph, "evaluate", evaluate)
+    monkeypatch.setattr(graph, "assess", assess)
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     monkeypatch.setattr("sys.argv", ["evals", "screening"])
     Context().run(cli.main)

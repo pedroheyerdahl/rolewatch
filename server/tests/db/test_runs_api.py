@@ -107,6 +107,21 @@ def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api
     assert not complete["watching"] and not complete["polling"]
 
 
+def test_screening_issues_appear_in_run_history(api_client, conn, profile):
+    run_id = enqueue_run(conn, "rescreen")
+    assert version_posting(conn, POSTING, profile, run_id)
+    screening_runs.settle_run(conn, run_id, collected=True)
+    task, = claim_test_assessments(conn)
+    issues = {"model_refusal", "pay_confirmation_deferred", "pay_confirmation_unavailable",
+              "eligibility_followup_deferred", "eligibility_followup_unavailable",
+              "early_exclusion_unavailable", "employer_research_unavailable"}
+
+    screening_runs.record_assessment_result(conn, task, {"outcome": "plausible"}, issues=issues)
+
+    run, = api_client.get("/api/runs").json()
+    assert {issue["category"] for issue in run["source_failures"]} == issues
+
+
 def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_client, conn):
     run_id = enqueue_run(conn, "search")
     for _ in range(2):

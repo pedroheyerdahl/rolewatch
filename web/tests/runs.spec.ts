@@ -363,6 +363,7 @@ test('runs explain partial results and report failed checks without employer det
             { name: 'Exa page verification', category: 'exa_billing', error: null },
             { name: 'Board', category: 'account_screening', error: null },
             { name: 'Screening follow-up', category: 'account_lifetime', error: null },
+            { name: 'Screening follow-up', category: 'pay_confirmation_deferred', error: null },
             {
               name: 'G',
               category: 'failed',
@@ -381,6 +382,7 @@ test('runs explain partial results and report failed checks without employer det
   await expect(featured.getByText('Collection steps', { exact: true })).toBeVisible();
   const issues = featured.getByRole('list', { name: 'Source issues' });
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
+  await expect(issues.getByText('Pay confirmation was deferred (1)', { exact: true })).toBeVisible();
 
   phase = 'partial';
   await page.clock.fastForward(4_000);

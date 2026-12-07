@@ -118,9 +118,7 @@ def test_replay_reports_usage_on_failed_assessments(monkeypatch, refused):
 
     assert item["current"] == "unavailable"
     if refused:
-        assert item["status"] == "incomplete"
-        assert item["screening_issues"] == ["model_refusal"]
-        assert item["result"]["outcome"] == "needs_review"
+        assert item["status"] == "error"
     else:
         assert (item["status"], item["error"]) == ("error", "validation_error")
     assert item["usage"]["input_tokens"] == 6
@@ -178,7 +176,7 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
     monkeypatch.setattr(graph, "exa_configured", lambda: True)
-    monkeypatch.setattr(graph, "research", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
+    monkeypatch.setattr(graph, "research_employer", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
     monkeypatch.setattr(graph, "structured_model", lambda *args, **kw: object())
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *args, step: {"parsed": reply, "raw": None}))
     args = ["evals", "screening", "--dataset", str(fixture), "--markdown", str(markdown)]
@@ -572,7 +570,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [row]))
     monkeypatch.setattr(screening, "replay_workspace_id", lambda value: workspace)
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(graph, "evaluate", lambda state: {"assessment": graph.result("strong", "Relevant work.")})
+    monkeypatch.setattr(graph, "assess", lambda state: {"draft": graph.AssessmentDraft(graph.result("strong", "Relevant work."))})
     monkeypatch.setattr(graph, "needs_research", lambda state: config.exa_configured())
 
     dispatched = []
@@ -585,7 +583,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
         paid_usage.observe_provider_call("exa", "eligibility_research", {"query": "company address"}, 0.1, invoke)
         return {}
 
-    monkeypatch.setattr(graph, "check_eligibility", check_eligibility)
+    monkeypatch.setattr(graph, "research", check_eligibility)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")
     directory = tmp_path / "tape"

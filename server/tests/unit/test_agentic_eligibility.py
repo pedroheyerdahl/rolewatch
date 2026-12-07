@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch import graph
-from tests.screening_cases import DEMO_PROFILE, screening_postings
+from tests.screening_cases import DEMO_PROFILE, assessment_draft, screening_postings
 from rolewatch.graph import Eligibility, eligibility_result, result
 
 
@@ -275,10 +275,9 @@ def test_confirmed_eligibility_keeps_the_profile_question_without_research(monke
                 "fact_id": graph.experience_fact_id("maintaining production APIs")}
     card = result("needs_review", "API experience is unclear.") | {"profile_question": question}
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": card, "eligibility": assessment(remote_quote=posting["location"]).model_dump(), "model_calls": 1,
-    })
-    monkeypatch.setattr(graph, "research", lambda *_a, **_k: pytest.fail("Eligibility is already established"))
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        card, assessment(remote_quote=posting["location"]), model_calls=1))
+    monkeypatch.setattr(graph, "research_employer", lambda *_a, **_k: pytest.fail("Eligibility is already established"))
     output = graph.build_graph().invoke({"input": {"posting": posting, "profile": DEMO_PROFILE}})
     assert output["model_calls"] == 1
     assert output["result"]["profile_question"] == question
@@ -334,10 +333,8 @@ def test_full_screening_checks_advertised_work_arrangement(
         finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Brazil"], source=0,
                                                            quote=posting["description"])
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": arrangements}}
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("strong", "Owns the production data platform."),
-        "eligibility": finding.model_dump(),
-    })
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        result("strong", "Owns the production data platform."), finding))
     monkeypatch.setattr(graph, "invoke_screening", lambda *_, **__: (
         {"parsed": {"confirmed": remote_option == "unknown"}}, {"model_calls": 1},
     ))
@@ -390,10 +387,9 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         followup.work_options[0].quote = boundary_quote
         followup.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Brazil"], source=1, quote=quote)
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
-    })
-    monkeypatch.setattr(graph, "research", lambda *_args, **_kw:
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        result("strong", "Owns production agent engineering."), initial))
+    monkeypatch.setattr(graph, "research_employer", lambda *_args, **_kw:
                         ((), "employer_research_unavailable") if proof == "source_error" else ((source,), None))
 
     def screen(*args, step):
@@ -438,12 +434,10 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         calls.append(missing)
         return ({"url": url, "text": address},), None
 
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("needs_review", "Relevant experience is unclear."),
-        "eligibility": assessment(remote_quote=remote).model_dump(),
-        "model_calls": 1, "input_tokens": 120, "output_tokens": 30,
-    })
-    monkeypatch.setattr(graph, "research", research)
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        result("needs_review", "Relevant experience is unclear."), assessment(remote_quote=remote),
+        model_calls=1, input_tokens=120, output_tokens=30))
+    monkeypatch.setattr(graph, "research_employer", research)
     monkeypatch.setattr(graph, "invoke_screening", lambda *_, step: ({"parsed": {
         "employer": {"country": employer_country, "quote": (address if usable else "Unverified evidence") if employer_country else None,
                      "source": 1 if employer_country else None},

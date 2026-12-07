@@ -6,7 +6,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import jev, paid_usage, worker
+from rolewatch import graph, jev, paid_usage, worker
 
 
 @pytest.mark.parametrize(("option_status", "employer_locations", "expected"), [
@@ -36,13 +36,15 @@ def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatc
         } for name, question in questions.items()}
 
     monkeypatch.setattr(jev, "evaluate", evaluate)
-    decision = jev.assess_posting(posting, profile, "fixture")
+    draft = jev.assess_posting(posting, profile, "fixture")
+    state = {"input": {"posting": posting, "profile": profile}, "draft": draft, "profile_facts": []}
+    decision = graph.confirm(state, jev_key="fixture")["decision"]
     assert (decision["location_scope"], decision["outcome"]) == ("unknown", expected)
 
 
 def test_shadow_postings_keep_completed_rows_when_budget_runs_out(monkeypatch):
     limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
-    assess = Mock(side_effect=[{"outcome": "needs_review"}, limit])
+    assess = Mock(side_effect=[graph.AssessmentDraft({"outcome": "needs_review"}, from_jev=True), limit])
     monkeypatch.setattr(jev, "assess_posting", assess)
     posting = {"title": "Engineer", "url": "https://example.test/job", "description": "Build data services."}
     sample = [{"job_id": name, "input": {"posting": posting, "profile": {}}, "result": {"outcome": "plausible"}}
