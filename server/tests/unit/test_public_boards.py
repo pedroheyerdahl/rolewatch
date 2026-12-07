@@ -546,7 +546,7 @@ AUTHORIZATION_QUESTION = "Are you legally eligible to work in the United States?
 
 
 @pytest.mark.parametrize("host", ["jobs.ashbyhq.com", "jobs.lever.co", "job-boards.greenhouse.io"])
-def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host):
+def test_complete_visible_required_questions_enter_research(monkeypatch, host):
     path = "jobs/123" if host == "job-boards.greenhouse.io" else FORM_JOB_ID
     slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
     posting = f"https://{host}/{slug}/{path}"
@@ -562,7 +562,7 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
                 {"label": "Select the country for this employment contract.", "required": True,
                  "fields": [{"values": [{"label": "United States"}, {"label": "Brazil"}]}]},
                 {"label": "Are you a US citizen?", "required": False},
-                {"label": "What is your name?", "required": True},
+                {"label": "We hire worldwide; where should we register your employment contract?", "required": True},
             ]}
 
         monkeypatch.setattr(application, "fetch_json", fetch_json)
@@ -589,7 +589,7 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
             fields = [
                 {"text": AUTHORIZATION_QUESTION, "required": True, "options": [{"text": "Require sponsorship"}]},
                 {"text": "Are you a US citizen?", "required": False},
-                {"text": "What is your name?", "required": True},
+                {"text": "What is your name?", "required": False},
             ]
             return f'<input name="cards[abc][baseTemplate]" value="{escape(json.dumps({"fields": fields}))}">'.encode()
 
@@ -604,6 +604,7 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
     if host == "job-boards.greenhouse.io":
         assert "Remote contractor from Brazil" in source["text"]
         assert "United States | Brazil" in source["text"]
+        assert "We hire worldwide" in source["text"]
     if host == "jobs.ashbyhq.com":
         assert source["url"] == f"{posting}/application"
 
@@ -612,7 +613,7 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
 def test_unreadable_or_oversized_forms_are_incomplete(monkeypatch, read_failed):
     job_id = 125 if read_failed else 124
     url = f"https://job-boards.greenhouse.io/example/jobs/{job_id}"
-    choices = ["U.S. employee", "Remote contractor from Brazil", *[f"Remote option {n}" for n in range(150)]]
+    choices = ["U.S. employee", "Remote contractor from Brazil", *[f"Remote option {n}" for n in range(300)]]
     def read(*_args, **_kwargs):
         if read_failed:
             raise TimeoutError("The form endpoint timed out")

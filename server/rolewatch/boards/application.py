@@ -1,6 +1,5 @@
 """Read hiring questions from the exact public application form."""
 import json
-import re
 from functools import lru_cache
 from html.parser import HTMLParser
 from time import monotonic, time
@@ -18,12 +17,6 @@ _ASHBY_FORM = """query ApiJobPosting($organizationHostedJobsPageName: String!, $
     id applicationForm { sections { isHidden fieldEntries { field isRequired isHidden } } }
   }
 }"""
-_HIRING_QUESTION = re.compile(
-    r"\b(citizenship|citizen|authori[sz]ation|authori[sz]ed|sponsor\w*|relocat\w*|resid\w*|office|visa"
-    r"|located in|based in|work location|country of employment|remote|work from|eligible to work|permitted to work"
-    r"|right to work|employment status)\b",
-    re.I,
-)
 _MAX_FORM_BYTES = 2_000_000
 _GREENHOUSE_HOSTS = {"job-boards.greenhouse.io", "boards.greenhouse.io"}
 _APPLICATION_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co"} | _GREENHOUSE_HOSTS
@@ -60,8 +53,6 @@ def _form_questions(fields):
     for question, required, options in fields:
         if required is not True or not isinstance(question, str):
             continue
-        if not options and not _HIRING_QUESTION.search(question):
-            continue
         text = " ".join(question.split())
         if not text or len(text) > 500 or any(not isinstance(option, str) or not option.strip() for option in options):
             return None
@@ -69,7 +60,7 @@ def _form_questions(fields):
         entry = f"{text}\nRequired. Options: {' | '.join(choices)}" if choices else f"{text}\nRequired."
         questions[entry] = None
     excerpt = "\n\n".join(questions)
-    return excerpt if len(excerpt) <= 2500 else None
+    return excerpt if len(excerpt) <= 4500 else None
 
 
 def _form_url(host, slug, job_id):
@@ -169,5 +160,5 @@ def application_source(target):
 
     return observe_provider_call(
         "ats_form", "eligibility_research",
-        {"host": host, "board": slug, "job": job_id, "format": "complete_hiring_evidence"}, 0, observe,
+        {"host": host, "board": slug, "job": job_id, "format": "complete_required_form"}, 0, observe,
     )["parsed"]

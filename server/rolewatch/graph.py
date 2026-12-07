@@ -953,7 +953,8 @@ def confirm_eligibility_claim(prompt, payload, usage, *, step):
 
 
 def verify_application_boundary(posting, form, residence_country, arrangements, arrangement, usage, *,
-                                remote_offer=None, candidate_form_quote=None, candidate_posting_quote=None):
+                                remote_offer=None, candidate_form_quote=None, candidate_posting_quote=None,
+                                outside_evidence=None):
     payload = {"posting": posting, "application": form, "residence_country": residence_country,
                "work_arrangements": arrangements, "excluded_arrangement": arrangement}
     if remote_offer:
@@ -962,16 +963,26 @@ def verify_application_boundary(posting, form, residence_country, arrangements, 
         payload["proposed_form_evidence"] = candidate_form_quote
     if candidate_posting_quote:
         payload["proposed_posting_evidence"] = candidate_posting_quote
+    if outside_evidence:
+        payload["proposed_external_evidence"] = outside_evidence
     reply, counts = invoke_screening(
         ApplicationBoundaryConfirmation, APPLICATION_BOUNDARY_PROMPT, payload, step="application_boundary_confirmation",
     )
     for name, count in counts.items():
         usage[name] = usage.get(name, 0) + count
     proof = ApplicationBoundaryConfirmation.model_validate(reply["parsed"])
-    if not proof.confirmed or not matching_posting_quote(proof.posting_quote, posting["text"]):
+    if not proof.confirmed:
         return None
-    if remote_offer or candidate_posting_quote:
+    if not matching_posting_quote(proof.posting_quote, posting["text"]) and not (
+        outside_evidence and matching_posting_quote(proof.posting_quote, outside_evidence["source"]["text"])
+    ):
+        return None
+    if remote_offer:
         return proof.posting_quote
+    if candidate_posting_quote:
+        return candidate_posting_quote
+    if outside_evidence:
+        return outside_evidence["quote"]
     verified_quote = matching_posting_quote(proof.form_quote, form)
     if verified_quote and not matching_posting_quote(verified_quote, candidate_form_quote or ""):
         return verified_quote
@@ -986,14 +997,19 @@ def confirm_application_boundaries(eligibility, sources, residence_country, arra
     confirmed = {}
     accepted = []
     for option in eligibility.work_options:
-        if option.status != "excluded" or option.source not in (0, form_index):
+        if option.status != "excluded":
             accepted.append(option)
             continue
         if not citation(option, sources):
             continue
         key = option.source, option.arrangement, option.quote
         if key not in confirmed:
-            evidence = {"candidate_form_quote" if option.source == form_index else "candidate_posting_quote": option.quote}
+            if option.source == form_index:
+                evidence = {"candidate_form_quote": option.quote}
+            elif option.source == 0:
+                evidence = {"candidate_posting_quote": option.quote}
+            else:
+                evidence = {"outside_evidence": {"source": sources[option.source], "quote": option.quote}}
             confirmed[key] = verify_application_boundary(
                 sources[0], form, residence_country, arrangements, option.arrangement, usage, **evidence,
             )
@@ -1228,7 +1244,9 @@ that asks where the employment contract will be based can establish eligible hir
 purpose of each field. If the form and posting conflict or the boundary remains unclear, return confirmed=false and null for both
 quotes. Return confirmed=true only if you independently agree with the claimed exclusion, including the
 proposed evidence when supplied. When proposed_posting_evidence is supplied, verify it actually
-supports a restriction in the context of the complete application. Then quote the exact form restriction as form_quote and a corroborating passage from the
+supports a restriction in the context of the complete application. When proposed_external_evidence is supplied,
+only confirm if the evidence ties to this exact requisition and still establishes a restriction in the context of
+the complete application. In that case the corroborating quote may come from that source. Then quote the exact form restriction as form_quote and a corroborating passage from the
 exact posting as posting_quote. A structured worksite country paired with a Remote label can corroborate the
 restriction even when the human-readable label just says Remote. Use one short contiguous passage per
 quote, such as the advertised country field. Do not join fragments or use ellipses. When verified_posting_remote_offer is supplied, the posting already verifies
@@ -1296,6 +1314,12 @@ form offers a "Remote Only" choice without naming another hiring country. Cite
 the sponsorship statement and any paired authorization question. Visa examples
 such as H1B or OPT identify the U.S. An exhaustive list of work-status choices
 that all refer to employment in one country can establish the same boundary.
+For example, a required status choice covering U.S. citizenship, U.S. permanent
+residence, OPT, or sponsorship to work in the U.S. describes U.S. employment
+under every choice. When the exact posting also identifies a U.S. worksite and
+offers no wider geography, report the exclusion for a residence outside the U.S.
+A generic Remote tag does not broaden that boundary. Cite the complete required
+work-status choice from the form.
 Express it as one excluded work option with arrangement null, since the hiring
 boundary covers all offered work arrangements.
 

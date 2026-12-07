@@ -531,15 +531,19 @@ def test_work_arrangement_conflict_requires_evidence_for_every_allowed_option(ch
     ("application_form", 1, False, "unknown"),
     ("application_form", 1, True, "excluded"),
     ("application_form", 0, False, "unknown"),
+    ("application_form", 0, True, "excluded"),
+    ("application_form", 2, False, "unknown"),
     ("incomplete_application_form", 1, None, "unknown"),
 ])
 def test_form_informed_exclusions_need_confirmation(monkeypatch, kind, source_index, confirmed, expected):
     quote = {True: "This role hires applicants based in the United States only.",
              False: "Are you authorized to work in the United States?",
              None: "The required hiring questions could not be read completely."}[confirmed]
-    sources = [{"url": "https://boards.example.com/job", "text": "Build production systems."},
-               {"url": "https://boards.example.com/job/apply", "text": quote, "kind": kind}]
-    finding = assessment("excluded", quote if source_index else sources[0]["text"])
+    description = quote if confirmed else "Build production systems."
+    sources = [{"url": "https://boards.example.com/job", "text": f"New York, United States\n{description}"},
+               {"url": "https://boards.example.com/job/apply", "text": quote, "kind": kind},
+               {"url": "https://example.com/careers", "text": quote}]
+    finding = assessment("excluded", quote if source_index else description)
     finding.work_options[0].source = source_index
     calls = []
 
@@ -547,13 +551,15 @@ def test_form_informed_exclusions_need_confirmation(monkeypatch, kind, source_in
         calls.append(step)
         assert payload["application"] == quote and payload["residence_country"] == "Brazil"
         return {"parsed": {"confirmed": confirmed, "form_quote": None,
-                           "posting_quote": "Build production systems."}}, {}
+                           "posting_quote": "New York, United States"}}, {}
 
     monkeypatch.setattr(graph, "invoke_screening", verify)
     graph.confirm_application_boundaries(finding, sources, "Brazil", ["remote"], {})
     decision = eligibility_result(result("strong", "Matches the role."), finding,
-                                  {"residence": "BR", "work_arrangements": ["remote"]}, sources, sources[0]["text"])
+                                  {"residence": "BR", "work_arrangements": ["remote"]}, sources, description)
     assert decision["location_scope"] == expected
+    if expected == "excluded":
+        assert decision["remote_evidence"]["quote"] == quote
     assert calls == ([] if confirmed is None else ["application_boundary_confirmation"])
 
 
