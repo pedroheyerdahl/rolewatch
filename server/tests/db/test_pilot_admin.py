@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs, api, discovery, exa, exa_client, source_http, store, worker
 from rolewatch.config import LOCAL_WORKSPACE_ID
-from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, record_usage, reserve_call
+from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, invoke_openai, record_usage, reserve_call
 from tests.search_fixtures import POSTING
 
 
@@ -575,8 +575,8 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage
             (workspace_id,day,provider,calls,estimated_dollars)
-            VALUES (%s,'2026-01-01','openai',1,2.25), (%s,'2026-01-01','exa',1,0.20)""",
-                     (workspace, workspace))
+            VALUES (%s,'2026-01-01','openai',1,%s), (%s,'2026-01-01','exa',1,0.20)""",
+                     (workspace, LIFETIME_PROVIDER_BUDGET - Decimal("0.25"), workspace))
 
     def attempt(provider):
         with store.bind_workspace(workspace):
@@ -607,7 +607,7 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     monkeypatch.setattr(discovery, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=unexpected_model_call))
     response = pilot_client.post("/api/profile/work-suggestions", headers=headers, json={"prompt": "Data roles"})
     assert response.status_code == 429
-    assert "$2.50 lifetime provider budget" in response.json()["detail"]
+    assert f"${LIFETIME_PROVIDER_BUDGET} lifetime provider budget" in response.json()["detail"]
     assert pilot_client.get("/api/profile", headers=headers).json()["facts"] == profile["facts"]
 
 

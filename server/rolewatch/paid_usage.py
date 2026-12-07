@@ -32,7 +32,7 @@ provider_observer = ContextVar("provider_observer", default=None)
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
 RUN_RECHECKS = "run_rechecks"
-LIFETIME_PROVIDER_BUDGET = Decimal("2.50")
+LIFETIME_PROVIDER_BUDGET = Decimal("4.00")
 LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384

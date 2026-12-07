@@ -129,7 +129,7 @@ Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
 automatically after midnight UTC, and new searches can continue while a run is waiting.
 
-Each workspace has a **$2.50 lifetime provider budget** across OpenAI, Exa, and Jev.
+Each workspace has a **$4.00 lifetime provider budget** across OpenAI, Exa, and Jev.
 The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
 workspace are exempt. Rolewatch counts historical recorded estimates and uses
 conservative standard pricing to estimate older OpenAI costs from token totals
