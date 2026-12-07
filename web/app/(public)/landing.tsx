@@ -101,11 +101,7 @@ export default async function Landing({
         {copy.skipLink}
       </a>
       <header className="public-header page-width">
-        <Link className="brand" href={landingPaths[locale]} prefetch={false}>
-          <span className="brand-mark" aria-hidden="true" />
-          Rolewatch
-        </Link>
-        <div className="header-actions">
+        <div className="header-brand">
           <Popup className="language-switch">
             <summary aria-label={copy.languageMenu}>
               <WorkspaceIcon name="globe" />
@@ -134,21 +130,25 @@ export default async function Landing({
               })}
             </ul>
           </Popup>
-          <nav className="auth-links" aria-label={copy.account}>
-            {openWorkspace ? (
-              <LandingLink href={matchesDestination}>{copy.workspace}</LandingLink>
-            ) : (
-              <>
-                <Link href={withInviteSource('/sign-in', source)}>{copy.signIn}</Link>
-                {openSignup && (
-                  <LandingLink href={registrationPath} event="signup-cta-clicked">
-                    {copy.signUp}
-                  </LandingLink>
-                )}
-              </>
-            )}
-          </nav>
+          <Link className="brand" href={landingPaths[locale]} prefetch={false}>
+            <span className="brand-mark" aria-hidden="true" />
+            Rolewatch
+          </Link>
         </div>
+        <nav className="auth-links" aria-label={copy.account}>
+          {openWorkspace ? (
+            <LandingLink href={matchesDestination}>{copy.workspace}</LandingLink>
+          ) : (
+            <>
+              <Link href={withInviteSource('/sign-in', source)}>{copy.signIn}</Link>
+              {openSignup && (
+                <LandingLink href={registrationPath} event="signup-cta-clicked">
+                  {copy.signUp}
+                </LandingLink>
+              )}
+            </>
+          )}
+        </nav>
       </header>
       <main id="public-content" tabIndex={-1}>
         <section className="hero" aria-labelledby="welcome-title">
