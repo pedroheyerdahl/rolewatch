@@ -12,7 +12,7 @@ def cases(args):
         raise ValueError("Pass --max-usd for a screening research run.")
     for row in data["cases"]:
         sources = row.get("saved_sources")
-        steps = ("eligibility_followup", "remote_option_confirmation")
+        steps = ("eligibility_followup", "application_boundary_confirmation", "remote_option_confirmation")
         if sources is None:
             steps = ("eligibility_research", *steps)
         state = row.get("input", data.get("input"))

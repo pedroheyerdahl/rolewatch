@@ -146,7 +146,7 @@ def fixture_score(item):
 
 GRAPH_STEPS = ("screening_assessment", "pay_confirmation", "preference_confirmation",
                "requirement_confirmation", "qualification_confirmation", "remote_option_confirmation")
-RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
+RESEARCH_STEPS = ("eligibility_research", "eligibility_followup", "application_boundary_confirmation")
 JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
 
 
@@ -191,7 +191,9 @@ def cases(args):
 
     allow_research = panel is None
     steps = (*GRAPH_STEPS, *RESEARCH_STEPS) if allow_research else GRAPH_STEPS
-    providers = ("openai", "exa") if allow_research and exa_configured() else ("openai",)
+    providers = ("openai", "ats_form") if allow_research else ("openai",)
+    if allow_research and exa_configured():
+        providers = (*providers, "exa")
     if route == "jev":
         steps = (*JEV_STEPS, *steps)
         providers = ("jev", *providers)

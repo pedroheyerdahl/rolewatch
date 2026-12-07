@@ -191,6 +191,44 @@ def test_advertised_remote_countries_are_grounded_in_the_opening(location, quote
     assert (evidence and evidence["quote"]) == {"eligible": location_quote or quote, "excluded": location}.get(expected)
 
 
+@pytest.mark.parametrize(("location", "worksites", "residence", "expected"), [
+    ("San Francisco, CA, United States | US Remote | New York, NY",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("New York, NY", "US")], "BR", "excluded"),
+    ("San Francisco, CA, United States | US Remote | Perth, WA",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("Perth, WA", None)], "AU", "unknown"),
+    ("San Francisco, CA, United States | US Remote | Toronto, Canada",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("Toronto, Canada", "CA")], "CA", "unknown"),
+    ("San Francisco, CA, United States | US Remote | Remote",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("Remote", None)], "BR", "unknown"),
+])
+def test_remote_country_scope_preserves_unresolved_alternative_worksites(location, worksites, residence, expected):
+    facts = [{"value": {"label": label, "country": country},
+              "source": f"jobPostingInfo.additionalLocations[{index - 1}]" if index else
+              "jobPostingInfo.location, jobRequisitionLocation.country"}
+             for index, (label, country) in enumerate(worksites)]
+    posting = {"url": "https://jobs.example.com/a", "location": location, "description": "Build data systems.",
+               "source_facts": {"worksites": facts}}
+    decision = eligibility_result(result("strong", "Matches the role."), assessment("unknown", None),
+                                  {"residence": residence, "work_arrangements": ["remote"]},
+                                  graph.posting_sources(posting), posting["description"])
+    assert decision["location_scope"] == expected
+
+
+@pytest.mark.parametrize(("offer", "expected"), [(None, "unknown"), ("This is a fully remote role.", "excluded")])
+def test_a_bare_worksite_country_requires_a_grounded_remote_offer(offer, expected):
+    posting = {"url": "https://jobs.example.com/a", "location": "Latvia",
+               "description": offer or "Build data systems.", "source_facts": {"worksites": [{"value": {"label": "Latvia"}}]}}
+    finding = assessment("unknown", None)
+    finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Latvia"], quote="Latvia", source=0)
+    sources = [*graph.posting_sources(posting), {"url": "https://jobs.example.com/about", "text": "Founded in 2010."}]
+    decision = eligibility_result(result("strong", "Matches the role."), finding,
+                                  {"residence": "BR", "work_arrangements": ["remote"]},
+                                  sources, posting["description"], remote_offer=offer)
+    assert decision["location_scope"] == expected
+    if offer:
+        assert {item["quote"] for item in decision["evidence"]} == {"Latvia", offer}
+
+
 @pytest.mark.parametrize(("status", "quote", "expected"), [
     ("excluded", "Hybrid work for this role is only available in Canada.", "excluded"),
     ("unknown", "Hybrid work is available for this role.", "unknown"),
@@ -481,3 +519,78 @@ def test_work_arrangement_conflict_requires_evidence_for_every_allowed_option(ch
                                   {"residence": "GB", "work_arrangements": choices}, sources, sources[0]["text"])
     assert decision["outcome"] == expected
     assert decision["location_scope"] == ("excluded" if expected == "excluded" else "unknown")
+
+
+@pytest.mark.parametrize(("kind", "source_index", "confirmed", "expected"), [
+    ("application_form", 1, False, "unknown"),
+    ("application_form", 1, True, "excluded"),
+    ("application_form", 0, False, "unknown"),
+    ("application_form", 0, True, "excluded"),
+    ("application_form", 2, False, "unknown"),
+    ("incomplete_application_form", 1, None, "unknown"),
+])
+def test_form_informed_exclusions_need_confirmation(monkeypatch, kind, source_index, confirmed, expected):
+    quote = {True: "This role hires applicants based in the United States only.",
+             False: "Are you authorized to work in the United States?",
+             None: "The required hiring questions could not be read completely."}[confirmed]
+    description = quote if confirmed else "Build production systems."
+    sources = [{"url": "https://boards.example.com/job", "text": f"New York, United States\n{description}"},
+               {"url": "https://boards.example.com/job/apply", "text": quote, "kind": kind},
+               {"url": "https://example.com/careers", "text": quote}]
+    finding = assessment("excluded", quote if source_index else description)
+    finding.work_options[0].source = source_index
+    calls = []
+
+    def verify(_, _prompt, payload, *, step):
+        calls.append(step)
+        assert payload["application"] == quote and payload["residence_country"] == "Brazil"
+        return {"parsed": {"confirmed": confirmed, "form_quote": None,
+                           "posting_quote": "New York, United States"}}, {}
+
+    monkeypatch.setattr(graph, "invoke_screening", verify)
+    graph.confirm_application_boundaries(finding, sources, "Brazil", ["remote"], {})
+    decision = eligibility_result(result("strong", "Matches the role."), finding,
+                                  {"residence": "BR", "work_arrangements": ["remote"]}, sources, description)
+    assert decision["location_scope"] == expected
+    if expected == "excluded":
+        assert decision["remote_evidence"]["quote"] == quote
+    assert calls == ([] if confirmed is None else ["application_boundary_confirmation"])
+
+
+def test_eligibility_followup_cannot_rebind_citations_or_use_form_for_headquarters(monkeypatch):
+    quote = "Do you have authorization to work in Canada?"
+    source = {"url": "https://jobs.example.com/a/apply", "text": quote, "kind": "application_form"}
+    initial = assessment("excluded", quote)
+    initial.work_options[0].source = 1
+    employer = {"country": "CA", "quote": quote, "source": 1}
+
+    monkeypatch.setattr(graph, "research_employer", lambda *_args, **_kwargs: ((source,), None))
+
+    def reply(_, _prompt, _payload, *, step):
+        assert step == "eligibility_followup"
+        return {"parsed": {"employer": employer, "work_options": []}}, {}
+
+    monkeypatch.setattr(graph, "invoke_screening", reply)
+    card = result("strong", "Matches the role.")
+    posting = {"url": "https://jobs.example.com/a", "company": "Example",
+               "title": "Engineer", "description": "Build production systems."}
+    update = graph.research({
+        "input": {"posting": posting, "profile": {"criteria": {"residence": "BR", "employer_locations": ["US"]}}},
+        "assessment": card, "decision": {**card, "location_scope": "unknown"}, "eligibility": initial.model_dump(),
+    })
+    assert update["decision"]["outcome"] == "strong"
+    assert update["decision"]["location_scope"] == "unknown"
+    assert "employer_hq_country" not in update["decision"]
+
+
+
+def test_incomplete_form_without_other_sources_skips_paid_followup(monkeypatch):
+    source = {"url": "https://jobs.example.com/a/apply", "text": "Form unavailable.", "kind": "incomplete_application_form"}
+    monkeypatch.setattr(graph, "research_employer", lambda *_args, **_kwargs: ((source,), None))
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kwargs: pytest.fail("No usable source"))
+    posting = {"company": "Example", "title": "Engineer", "description": "Build production systems."}
+    update = graph.research({
+        "input": {"posting": posting, "profile": {"criteria": {"residence": "BR"}}},
+        "decision": {"location_scope": "unknown"}, "eligibility": assessment("unknown", None).model_dump(),
+    })
+    assert update == {"screening_issues": []}

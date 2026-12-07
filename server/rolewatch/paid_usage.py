@@ -21,8 +21,8 @@ from openai import ContentFilterFinishReasonError, LengthFinishReasonError
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
-from .config import LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
-from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
+from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db, workspace_blocked
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
 # The observer receives (provider, step, request, maximum_cost, live_call).
@@ -110,6 +110,16 @@ def bind_provider_claim_check(check):
         _provider_claim_check.reset(token)
 
 
+def check_unpaid_provider_access():
+    check_worker_stopping()
+    if current_workspace_id() is not None:
+        with db() as conn:
+            if workspace_blocked(conn, lock=True):
+                raise WorkspaceBlocked
+            if check_claim := _provider_claim_check.get():
+                check_claim(conn)
+
+
 def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
     check_worker_stopping()
     workspace = current_workspace_id()
@@ -151,9 +161,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
         if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
-                    (SELECT count(*) FROM rolewatch_control.workspaces WHERE blocked_at IS NULL) AS workspaces
+                    (SELECT count(*) FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s) AS workspaces
                 FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
-                (workspace, provider, day)).fetchone()
+                (workspace, INDEX_WORKSPACE_ID, provider, day)).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] >= limit
             if shared_limit_reached or usage["workspace_calls"] >= max(1, limit // seats):

@@ -6,6 +6,9 @@ from uuid import UUID
 
 LOCAL_SUBJECT = "rolewatch:local"
 LOCAL_WORKSPACE_ID = UUID("00000000-0000-0000-0000-000000000001")
+# Global index work belongs to no user. Paid calls for it bind this ledger identity.
+INDEX_SUBJECT = "rolewatch:index"
+INDEX_WORKSPACE_ID = UUID("00000000-0000-0000-0000-000000000002")
 
 OPENAI_MODEL = "openai:gpt-6-luna"
 # Historical namespace for saved assessment and title decisions, including migration v5.

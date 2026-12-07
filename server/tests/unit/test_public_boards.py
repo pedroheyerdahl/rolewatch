@@ -1,6 +1,7 @@
 import json
 from collections import deque
 from concurrent.futures import CancelledError
+from html import escape
 from io import BytesIO
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -8,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import ats_lead, canonical_ats_url, posting_key, workday
+from rolewatch.boards import application, ats_lead, canonical_ats_url, posting_key, workday
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
 
@@ -538,3 +539,111 @@ def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
     monkeypatch.setattr(workday, "fetch_json", fetch)
     with pytest.raises(TimeoutError, match="posting timed out"):
         collector.collect(board)
+
+
+FORM_JOB_ID = "d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
+AUTHORIZATION_QUESTION = "Are you legally eligible to work in the United States?"
+
+
+@pytest.mark.parametrize("host", ["jobs.ashbyhq.com", "jobs.lever.co", "job-boards.greenhouse.io"])
+def test_complete_visible_required_questions_enter_research(monkeypatch, host):
+    path = "jobs/123" if host == "job-boards.greenhouse.io" else FORM_JOB_ID
+    slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
+    posting = f"https://{host}/{slug}/{path}"
+    if host == "job-boards.greenhouse.io":
+
+        def fetch_json(url, **kwargs):
+            assert url == "https://boards-api.greenhouse.io/v1/boards/example/jobs/123?questions=true"
+            return {"id": 123, "questions": [
+                {"label": AUTHORIZATION_QUESTION, "required": True,
+                 "fields": [{"values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
+                {"label": "Which engagement option are you applying for?", "required": True,
+                 "fields": [{"values": [{"label": "U.S. employee"}, {"label": "Remote contractor from Brazil"}]}]},
+                {"label": "Select the country for this employment contract.", "required": True,
+                 "fields": [{"values": [{"label": "United States"}, {"label": "Brazil"}]}]},
+                {"label": "Are you a US citizen?", "required": False},
+                {"label": "We hire worldwide; where should we register your employment contract?", "required": True},
+            ]}
+
+        monkeypatch.setattr(application, "fetch_json", fetch_json)
+    elif host == "jobs.ashbyhq.com":
+        def read(request, timeout, *, max_bytes):
+            assert request.full_url == application._ASHBY_API
+            assert json.loads(request.data)["variables"] == {
+                "organizationHostedJobsPageName": "Example Careers", "jobPostingId": FORM_JOB_ID,
+            }
+            return json.dumps({"data": {"jobPosting": {"id": FORM_JOB_ID, "applicationForm": {"sections": [
+                {"fieldEntries": [
+                    {"field": {"title": AUTHORIZATION_QUESTION}, "isRequired": True},
+                    {"field": {"title": "Are you a US citizen?"}, "isRequired": True, "isHidden": True},
+                ]},
+                {"isHidden": True, "fieldEntries": [
+                    {"field": {"title": "What is your citizenship?"}, "isRequired": True},
+                ]},
+            ]}}}}).encode()
+
+        monkeypatch.setattr(application, "read_response", read)
+    else:
+        def fetch(url, accept, **kwargs):
+            assert url == f"{posting}/apply"
+            fields = [
+                {"text": AUTHORIZATION_QUESTION, "required": True, "options": [{"text": "Require sponsorship"}]},
+                {"text": "Are you a US citizen?", "required": False},
+                {"text": "What is your name?", "required": False},
+            ]
+            return f'<input name="cards[abc][baseTemplate]" value="{escape(json.dumps({"fields": fields}))}">'.encode()
+
+        monkeypatch.setattr(application, "fetch", fetch)
+
+    source = application.application_source(application.application_target(posting))
+    assert source["kind"] == "application_form"
+    assert AUTHORIZATION_QUESTION in source["text"]
+    assert "citizen" not in source["text"] and "your name" not in source["text"]
+    if host != "jobs.ashbyhq.com":
+        assert "Require sponsorship" in source["text"]
+    if host == "job-boards.greenhouse.io":
+        assert "Remote contractor from Brazil" in source["text"]
+        assert "United States | Brazil" in source["text"]
+        assert "We hire worldwide" in source["text"]
+    if host == "jobs.ashbyhq.com":
+        assert source["url"] == f"{posting}/application"
+
+
+@pytest.mark.parametrize("read_failed", [False, True])
+def test_unreadable_or_oversized_forms_are_incomplete(monkeypatch, read_failed):
+    job_id = 125 if read_failed else 124
+    url = f"https://job-boards.greenhouse.io/example/jobs/{job_id}"
+    choices = ["U.S. employee", "Remote contractor from Brazil", *[f"Remote option {n}" for n in range(300)]]
+    def read(*_args, **_kwargs):
+        if read_failed:
+            raise TimeoutError("The form endpoint timed out")
+        return {"id": job_id, "questions": [
+            {"label": AUTHORIZATION_QUESTION, "required": True, "fields": []},
+            {"label": "Which engagement option are you applying for?", "required": True,
+             "fields": [{"values": [{"label": choice} for choice in choices]}]},
+        ]}
+
+    monkeypatch.setattr(application, "fetch_json", read)
+    result = application.application_source(application.application_target(url))
+    assert result["kind"] == "incomplete_application_form"
+    assert AUTHORIZATION_QUESTION not in result["text"]
+
+
+
+def test_lever_does_not_treat_one_valid_template_as_a_complete_read(monkeypatch):
+    url = "https://jobs.lever.co/partial/d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
+    html = """<input name="cards[first][baseTemplate]" value='{"fields":[]}'>
+              <input name="cards[other][baseTemplate]" value="invalid">"""
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
+    result = application.application_source(application.application_target(url))
+    assert result["kind"] == "incomplete_application_form"
+
+
+
+def test_ashby_partial_graphql_response_is_incomplete(monkeypatch):
+    url = f"https://jobs.ashbyhq.com/example/{FORM_JOB_ID}"
+    monkeypatch.setattr(application, "read_response", lambda *_args, **_kw: json.dumps({
+        "data": {"jobPosting": {"id": FORM_JOB_ID, "applicationForm": {"sections": []}}},
+        "errors": [{"message": "Partial application response"}],
+    }).encode())
+    assert application.application_source(application.application_target(url))["kind"] == "incomplete_application_form"

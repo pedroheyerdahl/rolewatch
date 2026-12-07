@@ -17,10 +17,10 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import graph, screening_runs
+from . import graph, index_crawl, index_store, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
+from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -493,13 +493,13 @@ def maintenance_tick():
         screening_runs.release_screening_deferrals(conn)
         heartbeats = conn.execute("""
             WITH due AS (
-                SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL
+                SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s
                 AND (last_worker_heartbeat_at IS NULL OR last_worker_heartbeat_at<=now()-interval '30 seconds')
                 FOR NO KEY UPDATE SKIP LOCKED
             )
             UPDATE rolewatch_control.workspaces w SET last_worker_heartbeat_at=clock_timestamp()
             FROM due WHERE w.id=due.id RETURNING w.id
-        """).fetchall()
+        """, (INDEX_WORKSPACE_ID,)).fetchall()
     for row in heartbeats:
         with bind_workspace(row["id"]), context(workspace_id=str(row["id"])):
             maintain_workspace()
@@ -603,7 +603,7 @@ def deliver_emails(invite_admin):
 def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = final_attempt = None
+    maintenance = email_delivery = crawl = final_attempt = None
     last_tick = None
     while True:
         for active in (active_runs, active_assessments):
@@ -619,8 +619,13 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
         if period != last_tick:
             with db(control=True) as conn:
                 screening_runs.renew_leases(conn, worker_id)
+                index_store.renew_crawl_lease(conn, worker_id)
             if maintenance is None:
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
+            if crawl is None or crawl.done():
+                if crawl is not None:
+                    crawl.result()
+                crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
@@ -662,7 +667,7 @@ def main():
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 2) as runs,
+              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 3) as runs,
               stop_worker_work_on_exit()):
             worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails)
     except Exception as exc:

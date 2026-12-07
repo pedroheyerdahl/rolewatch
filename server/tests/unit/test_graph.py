@@ -327,7 +327,7 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
         preference_conflicts=[{"kind": "missing_skill", "preference": "clinical data", "quote": requirement}] if known_missing else [],
     ), conflict_confirmed=confirm)
     monkeypatch.setattr(graph, "structured_model", create_model)
-    monkeypatch.setattr(graph, "exa_configured", lambda: False)
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
     if confirm is None:
         def guard():
             if seen:

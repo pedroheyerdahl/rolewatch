@@ -105,9 +105,15 @@ Lever opening marked remote, along with any alternative arrangements in the
 posting. For a remote opening, a complete structured applicant-country list
 or an advertised label that explicitly pairs remote work with countries
 can establish that the candidate lives outside the hiring area. The
-description can establish a compatible option. Mixed or unscoped location
-labels such as `United States - Remote` leave eligibility unknown and can
-trigger research. A hybrid or on-site arrangement advertised for the whole opening
+description can establish a compatible option. For remote-only searches,
+screening can distinguish a scoped remote option from separately listed offices.
+It can also use a single structured country when the exact description
+independently confirms a fully remote offer. An unscoped label such as `United States - Remote` can
+trigger research. That research can read required hiring-eligibility questions
+from the exact opening's public application form on Ashby, Greenhouse, or
+Lever. These public form reads also work without Exa. Unavailable and incomplete forms supply
+no exclusion evidence. A second model check verifies a form-backed restriction
+against the complete form and the exact posting. A hybrid or on-site arrangement advertised for the whole opening
 conflicts with a remote-only search unless the employer advertises a fully
 remote option. The screening workflow verifies exceptions cited from the job
 description. If the remote option's hiring area is unclear, the opening stays
