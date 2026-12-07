@@ -61,3 +61,13 @@ if __name__ == "__main__":
     from .verification_build import build_main, preferred_selection_dataset
 
     build_main("preferred_selection", preferred_selection_dataset, default_max_usd="2.25")
+
+
+def markdown_details(report, _amount, _whole):
+    quality = report["quality"]
+    lines = []
+    lines.extend(["", f"Employers {quality['companies']} · unknown results {quality['unknown_in_pool']} · "
+                  f"unknown results shortlisted {quality['unknown_selected']}",
+                  f"Missed openings {quality['missed_openings']} · "
+                  f"non-openings shortlisted {quality['unproductive_selections']}"])
+    return lines

@@ -21,7 +21,7 @@ Decide with fresh evidence whether Jev early exclusion becomes the default scree
 
 ## Run
 
-Run both arms on the full traffic sample from `server/`. Pass the sample's workspace UUID to both arms. Set `--out` under `data/evals/` and keep any written cache, recording, or Markdown report there as well. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the agreed gain and p95 ceilings from the impact gate. For this screening decision, propose at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Propose a ceiling of 110% of Luna p95 for each of overall and retained-posting latency. The owner confirms these thresholds before the run.
+Run both arms on the full traffic sample from `server/`. Pass the sample's workspace UUID to both arms. Set `--out` under `data/evals/` and keep any written cache, recording, or Markdown report there as well. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the confirmed screening thresholds from the impact gate. Require at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Both overall and retained-posting p95 must be at most 110% of Luna.
 
 1. **Luna arm.**
 

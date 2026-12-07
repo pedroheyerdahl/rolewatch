@@ -26,6 +26,9 @@ from .screening import GRAPH_STEPS, RESEARCH_STEPS
 
 
 CAPTURE_ROOT = Path(__file__).resolve().parents[4] / "data/evals/discovery-planner"
+# The owner compares eligible yield across the discovery arms.
+HAS_IMPACT_GATE = False
+
 STEPS = ("discovery_planner", "discovery_search", "offer_lookup", "page_fetch", "page_reader",
          *GRAPH_STEPS, *RESEARCH_STEPS)
 _MIGRATION_LOCK = Lock()
@@ -192,3 +195,15 @@ def summary(rows):
     comparable = [row for row in rows if completed(row)]
     return {"primary_errors": 0, "secondary_errors": 0, "primary_denominator": 0, "secondary_denominator": 0,
             "yield": {field: sum(row[field] for row in comparable) for field in fields} if comparable else {}}
+
+
+def markdown_details(report, _amount, whole):
+    lines = []
+    lines.extend(["", "| Brief | Searches | Inspections | Verified | Visible | Location eligible | Visible and eligible | Wall clock ms |",
+                  "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"])
+    for row in report["items"]:
+        if "verified_openings" in row:
+            lines.append(f"| {row['id']} | {row['searches_used']} | {row['inspections_used']} | "
+                         f"{row['verified_openings']} | {row['visible_openings']} | {row['eligible_openings']} | "
+                         f"{row['visible_eligible_openings']} | {whole(row['elapsed_ms'])} |")
+    return lines

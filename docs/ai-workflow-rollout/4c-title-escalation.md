@@ -32,7 +32,7 @@ On `data/evals/title-triage/` with a shared `--cache`, pair the Luna baseline ag
 
 ## Adopt when
 
-Apply the impact gate to the selected band on fresh pre-filter board inputs using the blind title labels and drop audit from 3c. Require fewer review-worthy titles dropped, all-in cost within 10% of Luna and p95 within the ceiling agreed before the run.
+Apply the impact gate to the selected band on fresh pre-filter board inputs using the blind title labels and drop audit from 3c. Require fewer protected titles dropped, all-in cost no higher than 110% of Luna, and p95 no higher than 110% of Luna at matching concurrency.
 
 ## Leave alone
 
@@ -44,7 +44,7 @@ Apply the impact gate to the selected band on fresh pre-filter board inputs usin
 **Before merge**
 
 - Give the agent the evaluation keys this experiment needs: OpenAI and AI Gateway. Without them it cannot run the paired scorecard and stops.
-- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Record the confirmed title-drop gain and p95 ceiling in the scorecard before the candidate run.
 - Decide from the scorecard: adopt, or keep the default.
 
 **After merge**

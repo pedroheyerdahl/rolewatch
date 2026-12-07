@@ -10,7 +10,7 @@ from ... import worker
 from ...boards import ADAPTERS, validate_source
 from ...collector import PartialBoardRead, collect
 from ...store import digest
-from ..scorecard import completed, index_cases
+from ..scorecard import completed, index_cases, total
 
 
 FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "title_triage_eval.json"
@@ -236,3 +236,41 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def markdown_details(report, amount, whole):
+    quality, downstream = report["quality"], report["downstream"]
+    lines = []
+    usage = {}
+    for key in ("model_calls", "input_tokens", "output_tokens"):
+        counts = [row["usage"][key] for row in report["items"]]
+        usage[key] = None if None in counts else sum(counts)
+    lines.extend([
+        "", f"Labeled titles {quality['labeled_titles']}/{quality['titles']} · failed batches {quality['failed_batches']}",
+        f"Calls {whole(usage['model_calls'])} · input tokens {whole(usage['input_tokens'])} · "
+        f"output tokens {whole(usage['output_tokens'])}",
+        f"Estimated downstream detail reads {downstream['detail_reads']} and assessments {downstream['assessments']}",
+        f"Units {downstream['unit_cost_usd']} · estimated all-in cost {amount(downstream['all_in_usd'])}",
+    ])
+    if "comparison" in report:
+        lines.append(f"Newly dropped protected titles {sum(map(len, report['comparison']['new_protected_drops'].values()))}")
+    return lines
+
+
+def measure_downstream(downstream, costs):
+    return {**downstream, "all_in_usd": total([costs["usd"], downstream["cost_usd"]])}
+
+
+def compare(comparison, baseline, candidate):
+    comparable_ids = (item["version"] for item in comparison["items"] if item["status"] == "comparable")
+    comparison["new_protected_drops"] = {
+        case_id: newly_dropped for case_id in comparable_ids
+        if (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
+                                    - set(baseline[case_id]["protected_drops"])))
+    }
+
+
+def gate_verdict(component, **_):
+    # This component omits the description audit and the owner's promotion thresholds.
+    verdict = "needs_owner" if component in ("neutral", "pass") else component
+    return {"verdict": verdict, "component_verdict": component}
