@@ -48,7 +48,7 @@ export function InboxList() {
 }
 
 export function Applications() {
-  const applied = [
+  const applied: Array<Parameters<typeof JobCard>[0]['job']> = [
     { ...jobs[0], status: 'Interviewing', status_changed_at: '2026-12-02T14:00:00Z', next_action: 'Portfolio review on Dec 9' },
     { ...jobs[1], status: 'Submitted', status_changed_at: '2026-11-30T10:00:00Z' },
     { ...jobs[2], status: 'Rejected', closed_at_stage: 'Recruiter screen', status_changed_at: '2026-11-20T10:00:00Z' },

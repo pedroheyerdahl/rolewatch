@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { WorkHistory } from 'rolewatch-web';
 
-const roles = [
+const roles: Parameters<typeof WorkHistory>[0]['roles'] = [
   {
     id: 'r1',
     title: 'Senior Product Designer',

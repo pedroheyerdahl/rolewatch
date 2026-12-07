@@ -26,7 +26,7 @@ const job = {
 // Mirrors the application-view detail pane, where JobDate sits under the title.
 function Meta({ children }: { children: React.ReactNode }) {
   return (
-    <div className="workspace" style={{ display: 'block', height: 'auto', maxWidth: 520 }}>
+    <div className="workspace" data-detail-open="" style={{ display: 'block', height: 'auto', maxWidth: 520 }}>
       <aside className="job-detail" aria-label="Job details">
         <div className="job-detail-content">
           <h2>{job.title}</h2>

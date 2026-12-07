@@ -1,6 +1,8 @@
 import { RunProgress } from 'rolewatch-web';
 
-const base = {
+type Run = Parameters<typeof RunProgress>[0]['run'];
+
+const base: Omit<Run, 'id' | 'phase'> = {
   kind: 'search',
   error: null,
   created_at: '2026-12-07T08:00:00Z',
@@ -16,15 +18,15 @@ const base = {
   postings: null,
   source_failures: [],
   current_assessment: null,
-} as const;
+};
 
 export function Collecting() {
-  const run = { ...base, id: 'r1', phase: 'collecting', source_checks: 38, postings: { new: 112, updated: 9 } } as const;
+  const run: Run = { ...base, id: 'r1', phase: 'collecting', source_checks: 38, postings: { new: 112, updated: 9 } };
   return <RunProgress run={run} latest busy={false} onCancel={() => {}} />;
 }
 
 export function Screening() {
-  const run = {
+  const run: Run = {
     ...base,
     id: 'r2',
     phase: 'screening',
@@ -35,12 +37,12 @@ export function Screening() {
     matches: 7,
     waiting_for_review: 3,
     current_assessment: { title: 'Senior Product Designer, Growth', company: 'Northwind Health' },
-  } as const;
+  };
   return <RunProgress run={run} latest busy={false} onCancel={() => {}} onScreeningPause={() => {}} />;
 }
 
 const complete = (() => {
-  const run = {
+  const run: Run = {
     ...base,
     id: 'r3',
     phase: 'ready',
@@ -50,12 +52,12 @@ const complete = (() => {
     new_versions: 138,
     matches: 11,
     waiting_for_review: 4,
-  } as const;
+  };
   return run;
 })();
 
 const partial = (() => {
-  const run = {
+  const run: Run = {
     ...base,
     id: 'r4',
     phase: 'partial',
@@ -68,7 +70,7 @@ const partial = (() => {
       { name: 'Greenhouse · Lumen Freight', error: '429 Too Many Requests', category: 'rate_limited' },
       { name: 'Workable · Tidewater Bank', error: 'Board removed', category: 'unavailable' },
     ],
-  } as const;
+  };
   return run;
 })();
 

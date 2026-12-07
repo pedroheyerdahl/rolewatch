@@ -11,7 +11,8 @@ HTML elements and app class names**, plus a small set of React components on
 - The font is DM Sans (`--font-ui`), loaded from Google Fonts by the stylesheet.
 - Components render like the app only inside their app wrappers. Copy the
   wrapper from the component's `components/<Name>/preview.html`. For example, put `JobCard` rows
-  in `<div className="workspace" style={{display:'block'}}><section className="jobs-list">`,
+  in `<div className="workspace"><section className="jobs-list">`, with the list as
+  the only child so the frame grows to fit,
   and `TagInput` in `.preferences-tag-grid > .preferences-tag-field`.
 - Components take plain data objects (`JobRow`, `Run`, `ApplicationReport`, …).
   `components/index.d.ts` names these types but doesn't define them. Each
@@ -30,8 +31,10 @@ Style with **native elements first**, then the app classes, then `var(--token)`.
 - Messages: `<p className="notice">` for success or info (green tint),
   `<div className="error" role="alert">` for failures. `RetryAlert` and
   `SavedNotice` wrap these.
-- Status pills: `<span className="tag submitted|interviewing|offer|rejected|needs-review|restored|skipped|closed|declined">`.
-  Prefer `StatusBadge` when you have a `JobRow`.
+- Status pills: `<span className="tag rejected">`. The second class is the
+  status, one of `submitted`, `interviewing`, `offer`, `rejected`,
+  `needs-review`, `restored`, `skipped`, `closed` or `declined`. Prefer
+  `StatusBadge` when you have a `JobRow`.
 - Icons: `<WorkspaceIcon name="search" />` (16px outline icons that follow `currentColor`).
 
 Tokens are declared in the `:root` block of `components/bundle.css`. Colors use
@@ -64,10 +67,13 @@ vocabulary. Props are in `components/index.d.ts` and
 ```jsx
 const { JobCard, RetryAlert } = window.Rolewatch;
 
-<div className="workspace" style={{ display: 'block', maxWidth: 720 }}>
-  <section className="jobs-list" aria-label="Inbox">
-    <JobCard job={job} selected applicationView={false} onOpen={() => {}} />
-  </section>
+<div style={{ maxWidth: 720 }}>
+  {/* .workspace grows to fit only when the list is its only child. */}
+  <div className="workspace">
+    <section className="jobs-list" aria-label="Inbox">
+      <JobCard job={job} selected applicationView={false} onOpen={() => {}} />
+    </section>
+  </div>
   <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
     <button>Run search</button>
     <button className="quiet">Edit preferences</button>

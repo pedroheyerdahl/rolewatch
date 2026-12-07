@@ -1,5 +1,7 @@
 import { JobFacts } from 'rolewatch-web';
 
+type Job = Parameters<typeof JobFacts>[0]['job'];
+
 const base = {
   previous_assessment: false,
   outcome: 'match',
@@ -20,7 +22,7 @@ const base = {
 
 function Detail({ children }: { children: React.ReactNode }) {
   return (
-    <div className="workspace" style={{ display: 'block', height: 'auto', maxWidth: 520 }}>
+    <div className="workspace" data-detail-open="" style={{ display: 'block', height: 'auto', maxWidth: 520 }}>
       <aside className="job-detail" aria-label="Job details">
         <div className="job-detail-content">{children}</div>
       </aside>
@@ -34,11 +36,11 @@ export function PublishedPay() {
 }
 
 export function PayNotDisclosed() {
-  const job = { ...base, id: 'j2', title: 'Staff Frontend Engineer', company: 'Lumen Freight', location: 'Hybrid · Lisbon, Portugal', salary: null, fit: { ...base.fit, pay: 'unknown' } };
+  const job: Job = { ...base, id: 'j2', title: 'Staff Frontend Engineer', company: 'Lumen Freight', location: 'Hybrid · Lisbon, Portugal', salary: null, fit: { ...base.fit, pay: 'unknown' } };
   return <Detail><h2>{job.title}</h2><JobFacts job={job} /></Detail>;
 }
 
 export function WithoutDate() {
-  const job = { ...base, id: 'j3', title: 'Engineering Manager, Payments', company: 'Tidewater Bank', location: 'Remote · Americas / Europe / Africa', salary: 'US$ 180,000–210,000 / year', status: 'Interviewing', status_changed_at: '2026-12-02T14:00:00Z' };
+  const job: Job = { ...base, id: 'j3', title: 'Engineering Manager, Payments', company: 'Tidewater Bank', location: 'Remote · Americas / Europe / Africa', salary: 'US$ 180,000–210,000 / year', status: 'Interviewing', status_changed_at: '2026-12-02T14:00:00Z' };
   return <Detail><h2>{job.title}</h2><JobFacts job={job} showDate={false} /></Detail>;
 }
