@@ -24,17 +24,6 @@ def test_shadow_postings_keep_completed_rows_when_budget_runs_out(monkeypatch):
     assert assess.call_count == 2
 
 
-def test_shadow_titles_report_the_allowance_reason(monkeypatch):
-    limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
-    monkeypatch.setattr(jev, "reserve_call", Mock(side_effect=limit))
-    sample = {"brief": {}, "decisions": {"Engineer": False}, "total": 1}
-
-    report = jev.compare_title_triage(sample, "fixture")
-
-    assert report["scored"] == 0
-    assert report["reason"] == "shared_jev"
-
-
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
     titles = [f"Title {index:03d}" for index in range(128)]
@@ -52,11 +41,17 @@ def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
     assert decisions == {title: title in excluded for title in decisions}
     assert sample["brief"] == brief
 
-@pytest.mark.parametrize("failure", [None, "http", "invalid_probability"])
+@pytest.mark.parametrize("failure", [None, "http", "invalid_probability", "allowance"])
 def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure, record_provider_replies):
     brief = {"titles": ["AI Engineer"], "skills": ["LLM agents"], "avoid": ["Sales"]}
     titles = ["Account Executive", "Applied AI Engineer", "Senior Specialist"]
     sample = {"brief": brief, "decisions": dict(zip(titles, [True, False, False])), "total": 128}
+    if failure == "allowance":
+        limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
+        monkeypatch.setattr(jev, "reserve_call", Mock(side_effect=limit))
+        report = jev.compare_title_triage(sample, "fixture")
+        assert (report["scored"], report["reason"]) == (0, "shared_jev")
+        return
     requests = []
 
     def respond(request, timeout):

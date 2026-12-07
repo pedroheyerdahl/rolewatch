@@ -765,15 +765,21 @@ def early_exclusion(state: State) -> Command[Literal["assess", "__end__"]]:
             issues.append(reason)
         return Command(update={"screening_issues": issues}, goto="assess")
     card = {**card, "screening_model": jev.MODEL}
-    if card["outcome"] == "excluded" or card.get("location_scope") == "excluded":
+    if card["outcome"] == "excluded":
         return Command(update={"result": card}, goto=END)
     return Command(update={"early_card": card}, goto="assess")
 
 
 def assess(state: State):
+    posting, profile = (state["input"][name] for name in ("posting", "profile"))
+    facts = profile_facts(profile)
+    criteria = criteria_from(profile)
+    if not facts and not profile.get("languages") and not criteria["skills"]:
+        return {"result": result("needs_review", "There is no saved profile experience to assess.",
+                                 uncertainties=["Compare the opening’s requirements with your experience."])}
     issues = state.get("screening_issues", [])
     try:
-        update = _assess_with_luna(state)
+        update = evaluate({**state, "profile_facts": facts})
     except PaidUsageLimit as error:
         card = state.get("early_card")
         if (state.get("screening_route") != "jev" or card is None
@@ -782,22 +788,12 @@ def assess(state: State):
         fallback = {**card, "screening_completion_pending": error.work_deferred}
         notice = "Full screening could not finish within the provider allowance."
         fallback["uncertainties"] = list(dict.fromkeys([*card["uncertainties"], notice]))
-        update = {"result": fallback, "screening_issues": [error.reason]}
+        update = {"result": fallback, "screening_issues": [*issues, error.reason]}
         if error.work_deferred:
             update["screening_deferral"] = error
+        return update
     if issues:
         update["screening_issues"] = [*issues, *update.get("screening_issues", [])]
-    return update
-
-
-def _assess_with_luna(state: State):
-    posting, profile = (state["input"][name] for name in ("posting", "profile"))
-    facts = profile_facts(profile)
-    criteria = criteria_from(profile)
-    if not facts and not profile.get("languages") and not criteria["skills"]:
-        return {"result": result("needs_review", "There is no saved profile experience to assess.",
-                                 uncertainties=["Compare the opening’s requirements with your experience."])}
-    update = evaluate({**state, "profile_facts": facts})
     card = update["assessment"]
     if "eligibility" not in update:
         return {**update, "result": card}

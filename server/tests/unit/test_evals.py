@@ -264,7 +264,7 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
         assert "evidence" in report["quality"]["failures"][case["id"]]
 
 
-def test_jev_fixture_cli_uses_both_providers_with_one_call_cap(tmp_path, monkeypatch, capsys):
+def test_jev_fixture_records_both_providers_with_a_call_cap_and_replays_without_keys(tmp_path, monkeypatch, capsys):
     from rolewatch import jev
 
     panel = write_panel(tmp_path / "panel.json", {"id": "first"}, {"id": "second"})
@@ -292,60 +292,28 @@ def test_jev_fixture_cli_uses_both_providers_with_one_call_cap(tmp_path, monkeyp
                    "primary_work": "target", "requirements_fit": "gaps", "central_duty": DUTY,
                    "eligibility": {"employer": {"country": None, "quote": None, "source": None}, "work_options": []}},
     }))
-    assert cli.main(["screening", "--dataset", str(panel), "--max-calls", "2"]) == 2
+    directory = tmp_path / "recording"
+    args = ["screening", "--dataset", str(panel), "--max-calls", "2"]
+    assert cli.main([*args, "--record", str(directory)]) == 2
     report = json.loads(capsys.readouterr().out)
     first, second = report["items"]
     assert first["status"] == "ok" and [call["provider"] for call in first["calls"]] == ["jev", "openai"]
     assert second["error"] == "call_budget_exhausted"
     assert report["header"]["route"] == "jev"
     assert report["cost"]["live_calls"] == 2
-
-
-def test_jev_recording_replays_without_screening_route_or_keys(tmp_path, monkeypatch):
-    from rolewatch import jev
-
-    duty = "Manage staff payroll."
-    panel = write_panel(tmp_path / "panel.json", {
-        "id": "payroll", "posting": {"title": "Payroll Manager", "description": duty},
-        "expected": {"outcome": "excluded", "evidence": [[duty]]},
-    })
-    directory = tmp_path / "recording"
-    report = tmp_path / "report.json"
-    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
-    monkeypatch.setattr(graph, "invoke_openai", lambda *_, **__: pytest.fail("Jev exclusion called Luna"))
-
-    def respond(request, _timeout):
-        payload = json.loads(request.data)
-        passages = json.loads(payload["state"])["passages"]
-        choices = {"work": "different_work", "work_quote": next(key for key, text in passages.items() if text == duty)}
-        return json.dumps({"answers": {
-            name: {"probability": 0} if question["type"] == "boolean" else {
-                "choice": choice, "probabilities": {candidate: int(candidate == choice) for candidate in question["criteria"]}}
-            for name, question in payload["questions"].items()
-            for choice in [choices.get(name, "no_evidence")]
-        }})
-
-    monkeypatch.setattr(jev, "read_response", respond)
-    args = ["screening", "--dataset", str(panel), "--out", str(report)]
-    assert cli.main([*args, "--record", str(directory)]) == 0
     manifest = directory / cli.RECORDING_METADATA
     settings = json.loads(manifest.read_text())
     assert settings["route"] == "jev"
-    monkeypatch.delenv("ROLEWATCH_SCREENING_ENGINE")
-    monkeypatch.delenv("OPENAI_API_KEY")
-    monkeypatch.delenv("AI_GATEWAY_API_KEY")
-    assert cli.main([*args, "--replay", str(directory)]) == 0
-    replayed = json.loads(report.read_text())
-    assert replayed["header"]["route"] == "jev"
-    assert replayed["items"][0]["path"] == "early_exclusion"
-    assert replayed["cost"]["live_calls"] == 0
-
-    del settings["route"]
-    manifest.write_text(json.dumps(settings))
-    assert cli.main([*args, "--replay", str(directory)]) == 0
-    assert json.loads(report.read_text())["header"]["route"] == "jev"
+    for key in ("ROLEWATCH_SCREENING_ENGINE", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"):
+        monkeypatch.delenv(key)
+    for route in ("jev", None):  # Earlier recordings only stored the providers.
+        manifest.write_text(json.dumps({**settings, "route": route}))
+        assert cli.main([*args, "--replay", str(directory)]) == 2
+        replayed = json.loads(capsys.readouterr().out)
+        assert replayed["header"]["route"] == "jev"
+        assert replayed["coverage"]["by_status"] == {"ok": 1, "needs_recording": 1}
+        assert replayed["items"][0]["calls"] == first["calls"]
+        assert replayed["cost"]["live_calls"] == 0
 
 
 def test_budget_counts_spent_and_concurrent_holds():

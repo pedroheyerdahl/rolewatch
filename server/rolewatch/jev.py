@@ -469,8 +469,6 @@ def assess_posting(posting, profile, key):
 
     blocked = {f"option_{index}": option for index, option in enumerate(eligibility.work_options)
                if option.status in ("excluded", "unavailable")}
-    if not blocked:
-        return decision
     confirmation_state = {
         "residence_country": state["residence_country"],
         "applicant_locations": sources[0].get("source_facts", {}).get("applicant_locations", []),
