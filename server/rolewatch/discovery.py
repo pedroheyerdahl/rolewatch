@@ -16,7 +16,7 @@ from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS,
                      DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, OPENAI_MODEL,
                      exa_configured, model_configured)
 from .countries import COUNTRIES
-from .criteria import EMPLOYER_LOCATION_NAMES, WORK_BRIEF_FIELDS, Term, criteria_from
+from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from, stage_brief
 from .exa_client import ExaError
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .queues import CANONICAL_JOB, NOT_BLOCKED
@@ -426,9 +426,8 @@ def run_search_agent(run_id):
                         if item["reason"] is None or item["reason"] in reasons]
         else:
             feedback = search_feedback(conn, reasons)
-    residence = brief["residence"]
-    brief = {k: brief[k] for k in (*WORK_BRIEF_FIELDS, "avoid_required_duties", "target_levels", "employer_locations", "employment_types",
-                                  "excluded_posting_languages", "exclude_local_payroll", "work_arrangements")}
+    brief = stage_brief(brief, "discovery_planner")
+    residence = brief.pop("residence")
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = COUNTRIES["names"][residence]
 

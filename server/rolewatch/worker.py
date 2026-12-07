@@ -20,7 +20,7 @@ from . import graph, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
-from .criteria import WORK_BRIEF_FIELDS, search_setup_error
+from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import build_graph, screening_call_guard, screening_result, triage_titles
@@ -33,7 +33,7 @@ from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_conne
                     check_run_cancelled, connection_pool, db, digest,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    saved_criteria, screening_profile, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    saved_criteria, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -129,7 +129,7 @@ def source_run(run, *, tracked_board_keys=None):
     known = defaultdict(list)
     workday_keys = defaultdict(set, tracked_board_keys or {})
     with db() as conn:
-        criteria = screening_profile(profile_data(conn))["criteria"]
+        criteria = criteria_from(profile_data(conn))
         sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
             FROM sources s
@@ -146,7 +146,7 @@ def source_run(run, *, tracked_board_keys=None):
 
         finished = {row["step_id"] for row in conn.execute(
             "SELECT step_id FROM run_steps WHERE run_id=%s", (run["id"],))}
-    brief = {key: criteria[key] for key in WORK_BRIEF_FIELDS}
+    brief = {field: sorted(values, key=str.casefold) for field, values in stage_brief(criteria, "title_triage").items()}
     filters = {}
     checks = []
     saved_triage = {source['id']: source['title_triage'] for source in sources}

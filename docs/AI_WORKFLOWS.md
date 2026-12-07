@@ -384,7 +384,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Jev is reachable only through separate comparison commands, and generative steps accept OpenAI models only | [3a](ai-workflow-rollout/3a-screening-route.md) for screening, then each experiment for its step |
 | One evaluation runner with cost, latency, overrides, recording, and replay | 7 | `matcher_replay` covers the screening assessment only and reports no cost | [2a](ai-workflow-rollout/2a-eval-runner.md) |
-| Brief projection declared per stage, settings coverage test | 4 | Five inline projections | [2b](ai-workflow-rollout/2b-brief-projections.md) |
 | The graph is the whole screening route, and the route stays out of the version key | 5.5 | Open in PR #275 with the composition in the worker | [3a](ai-workflow-rollout/3a-screening-route.md) |
 | Fresh screening sample and challenge set | 7.4 | Not built | [3b](ai-workflow-rollout/3b-screening-sample.md) |
 | Title triage target, batch cap, usage recorded | 5.1 | One uncapped call per board, usage discarded | [3c](ai-workflow-rollout/3c-title-triage.md) |

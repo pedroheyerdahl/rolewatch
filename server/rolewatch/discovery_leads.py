@@ -11,7 +11,7 @@ from .boards import DETAIL_BOARDS, ats_identity_key, ats_lead, canonical_ats_url
 from .boards.common import host_of
 from .collector import PartialBoardRead, collect, collect_boards
 from .config import DISCOVERY_MAX_INSPECTIONS
-from .criteria import WORK_BRIEF_FIELDS, criteria_from
+from .criteria import criteria_from, stage_brief
 from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_live_pages
 from .paid_usage import PaidUsageLimit
 from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOARD_RECHECK, UNWATCHED_BOARD_RECHECK,
@@ -397,7 +397,7 @@ def _read_web_pages(run_id, urls, deadline):
 
 def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, deadline,
                       page_step, site_searches, rechecks, *, preferred):
-    brief = {key: criteria[key] for key in (*WORK_BRIEF_FIELDS, "residence")}
+    brief = stage_brief(criteria, "page_reader")
     payload = page_step["payload"]
     if preferred:
         brief["preferred_employer"] = payload["company"]

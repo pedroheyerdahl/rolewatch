@@ -22,7 +22,7 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
-from .criteria import criteria_from, screening_criteria, search_setup_error
+from .criteria import criteria_from, search_setup_error
 from .migrations import consolidate, run_steps, work_leases
 from .queues import COMPANY_NAME_KEY_SQL
 
@@ -738,7 +738,10 @@ def screening_content(posting: dict) -> dict:
 
 
 def screening_profile(profile: dict) -> dict:
-    criteria = screening_criteria(profile)
+    criteria = criteria_from(profile)
+    # Keep code-only screening settings in the snapshot and assessment version.
+    for field in ("pay_period", "preferred_employers", "target_levels"):
+        del criteria[field]
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
