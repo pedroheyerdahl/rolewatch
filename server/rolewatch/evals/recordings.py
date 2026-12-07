@@ -55,12 +55,13 @@ class CaseCalls:
 
 
 class Recorder:
-    def __init__(self, mode="live", directory=None, *, max_usd=None, max_calls=None, shared_replies=False):
+    def __init__(self, mode="live", directory=None, *, max_usd=None, max_calls=None, shared_replies=False, private=False):
         self.mode = mode
         self.directory = directory
         self.max_usd = max_usd
         self.max_calls = max_calls
         self.shared_replies = mode == "cache" or shared_replies
+        self.private = private
         self.spent = Decimal(0)
         self.held = Decimal(0)
         self.unreported = Decimal(0)
@@ -77,6 +78,8 @@ class Recorder:
             if not self.shared_replies:
                 case_key = sha256(case.case_id.encode()).hexdigest()
                 path = path.with_suffix("") / f"{case_key}.{len(case.calls)}.json"
+            if self.private:
+                private_path(path)
         measurement = {"provider": provider, "step": step, "model": request.get("model")}
         dispatch = partial(self.dispatch, case, measurement, maximum, live_call)
         try:
@@ -110,7 +113,12 @@ class Recorder:
             return json.loads(path.read_text(encoding="utf-8"))
         try:
             # A shared cache can start from an existing recording of this request.
-            seed = min(path.with_suffix("").glob("*.json"), default=None)
+            recorded_request = path.with_suffix("")
+            if self.private:
+                private_path(recorded_request)
+            seed = min(recorded_request.glob("*.json"), default=None)
+            if seed and self.private:
+                private_path(seed)
             reply = json.loads(seed.read_text(encoding="utf-8")) if seed else dispatch()
             self.save(path, reply)
             owner.set_result(reply)

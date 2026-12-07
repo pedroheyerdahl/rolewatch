@@ -162,7 +162,7 @@ def workspace_id_for_subject(auth_subject: str) -> UUID | None:
 
 
 @contextmanager
-def bind_workspace(workspace_id: UUID):
+def bind_workspace(workspace_id: UUID | None):
     token = _workspace.set(workspace_id)
     try:
         yield

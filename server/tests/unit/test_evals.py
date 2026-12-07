@@ -1,13 +1,14 @@
 import json
 from io import StringIO
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from rolewatch import graph, paid_usage
+from rolewatch import graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening
@@ -394,6 +395,23 @@ def test_shared_cache_reuses_a_live_reply_without_dispatching_again(tmp_path):
     assert live.attempts == 1 and cached.attempts == cached.spent == 0
 
 
+@pytest.mark.parametrize("mode", ["cache", "record"])
+def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypatch, mode):
+    private = tmp_path / "data" / "evals"
+    directory = private / "replies"
+    directory.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (directory / "step").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
+
+    recorder = Recorder(mode, directory, private=True)
+    with pytest.raises(ValueError, match="under the repository's data/evals/"):
+        recorder.observe(CaseCalls("case"), "openai", "step", {"model": "fixture"}, 0.1,
+                         lambda: pytest.fail("Dispatched with an unsafe destination"))
+    assert not list(outside.iterdir())
+
+
 def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
@@ -595,7 +613,7 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
 
     def run(case):
         assert case["input"] == envelope
-        assert str(paid_usage.current_workspace_id()) == workspace
+        assert paid_usage.current_workspace_id() is None
         result = graph.result("needs_review", candidate_note)
         if not baseline.exists():
             if case["id"] == "0" and failure == "timeout":
@@ -617,13 +635,26 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     args += ["--workspace", workspace]
     if failure is None:
         shared = tmp_path / "shared"
+        dataset_file = sample / "sample.json"
+        frozen_sample = dataset_file.read_bytes()
         for unsafe in ([], ["--out", str(shared / "report.json")],
+                       ["--out", str(dataset_file)],
                        ["--out", str(candidate), "--markdown", str(shared / "report.md")],
                        ["--out", str(candidate), "--cache", str(shared / "cache")]):
             with pytest.raises(SystemExit, match="2"):
                 cli.main([*args, *unsafe])
             assert not candidate.exists() and not shared.exists()
-    assert cli.main([*args, "--out", str(baseline)]) == 0
+        assert dataset_file.read_bytes() == frozen_sample
+        with pytest.raises(SystemExit, match="2"):
+            cli.main(["screening", "--dataset", str(sample), "--workspace", workspace, "--out", str(baseline)])
+        assert not baseline.exists()
+    with store.bind_workspace(UUID(workspace)):
+        assert cli.main([*args, "--out", str(baseline)]) == 0
+    if failure is None:
+        original_report = baseline.read_bytes()
+        with pytest.raises(SystemExit, match="2"):
+            cli.main([*args, "--baseline", str(baseline), "--out", str(baseline)])
+        assert baseline.read_bytes() == original_report
     compare = [*args, "--baseline", str(baseline), "--out", str(candidate), "--markdown", str(markdown)]
     assert cli.main(compare) == 0
     before = json.loads(baseline.read_text())

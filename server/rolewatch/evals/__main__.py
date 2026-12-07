@@ -100,7 +100,12 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
         token = provider_observer.set(partial(recorder.observe, calls))
         try:
             workspace = case.get("workspace")
-            with bind_workspace(workspace) if workspace is not None else nullcontext():
+            if case.get("traffic"):
+                # The saved workspace identifies the sample. Recorder owns the evaluation budget.
+                scope = bind_workspace(None)
+            else:
+                scope = bind_workspace(workspace) if workspace is not None else nullcontext()
+            with scope:
                 item.update(target.score(case, target.run(case)))
         except CaseStopped:
             pass
@@ -180,11 +185,20 @@ def run(args, target, baseline, evidence):
         scorecard.index_cases(cases)
         traffic_sample = bool(cases and cases[0].get("traffic"))
         if traffic_sample:
+            if args.mode != "replay" and args.max_usd is None:
+                raise ValueError("Pass --max-usd for paid runs on a frozen sample.")
             if args.out is None:
                 raise ValueError("A private sample report requires --out under data/evals/.")
             args.out = private_path(args.out)
             if args.markdown:
                 args.markdown = private_path(args.markdown)
+            inputs = {(args.dataset / "sample.json").resolve()}
+            if args.baseline and args.baseline != "-":
+                inputs.add(Path(args.baseline).resolve())
+            if args.promotion_evidence:
+                inputs.add(args.promotion_evidence.resolve())
+            if args.out in inputs or args.markdown in inputs or args.out == args.markdown:
+                raise ValueError("Each report output must differ from the input files and other outputs.")
             if args.mode in ("record", "cache"):
                 args.directory = private_path(args.directory)
         panel = cases[0].get("panel") if cases else None
@@ -204,7 +218,7 @@ def run(args, target, baseline, evidence):
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared_replies)
+                            shared_replies=shared_replies, private=traffic_sample and args.mode in ("record", "cache"))
         if args.mode == "record":
             recorder.save(args.directory / RECORDING_METADATA,
                           {"route": route, "providers": sorted(providers), "overrides": overrides, "shared_replies": False})
