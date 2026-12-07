@@ -180,7 +180,6 @@ def close_absent(conn, source_id, present_ids):
 def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None):
     """Save one source read of a crawl and its step in one transaction."""
     with db(control=True) as conn:
-        check_crawl_claim(conn, run, lock=True)
         present, new_openings, new_versions = set(), 0, 0
         for posting in postings:
             opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
@@ -199,6 +198,8 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
                                 updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
         step = {"state": "complete" if complete else "partial" if present else "error", "seen": len(present),
                 "new_openings": new_openings, "new_versions": new_versions, "closed": closed or 0}
+        # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
+        check_crawl_claim(conn, run, lock=True)
         conn.execute("""INSERT INTO rolewatch_index.crawl_steps
                             (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms)
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",

@@ -194,13 +194,19 @@ def test_index_migration_registers_each_workspace_board_once(unmigrated_database
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
 
 
-def test_crawl_lease_renewal_skips_a_run_locked_by_a_source_write(disposable_database):
-    worker_id = uuid4()
-    with store.db(control=True) as conn:
-        index_store.queue_crawl(conn, SLOT)
-        run = index_store.claim_crawl(conn, worker_id)
-    with store.db(control=True) as writer:
-        index_store.check_crawl_claim(writer, run, lock=True)
-        with store.db(control=True) as conn:
-            conn.execute("SET LOCAL lock_timeout = '1s'")
-            index_store.renew_crawl_lease(conn, worker_id)
+def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1)]
+    upsert, locked = index_store.upsert_posting, []
+
+    def upsert_while_renewing(conn, source_id, posting):
+        with store.db(control=True) as other:
+            other.execute("SET LOCAL lock_timeout = '1s'")
+            locked.append(other.execute("""SELECT count(*) AS n FROM rolewatch_index.crawl_runs
+                                           WHERE id NOT IN (SELECT id FROM rolewatch_index.crawl_runs
+                                                            FOR UPDATE SKIP LOCKED)""").fetchone()["n"])
+        return upsert(conn, source_id, posting)
+
+    monkeypatch.setattr(index_store, "upsert_posting", upsert_while_renewing)
+    crawl()
+    assert locked == [0]
+    assert openings() == {"Engineer 1": "open"}
