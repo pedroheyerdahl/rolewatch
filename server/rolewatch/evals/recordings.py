@@ -1,7 +1,9 @@
 """Capture provider replies and enforce a shared evaluation budget."""
+import fcntl
 import json
 import os
 from concurrent.futures import Future
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
@@ -13,6 +15,7 @@ from time import perf_counter
 
 
 PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
+RECORDING_METADATA = "recording.json"
 
 
 def private_path(path):
@@ -36,6 +39,36 @@ def write_atomic(path, write, *, replace=True):
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)
+
+
+def recording_metadata(directory):
+    for name in (RECORDING_METADATA, "report.json"):
+        path = directory / name
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError(f"Expected a JSON object in {path}.")
+            return data if name == RECORDING_METADATA else data.get("header", {})
+    return {}
+
+
+@contextmanager
+def locked_directory(directory):
+    directory = directory.resolve()
+    with ExitStack() as locks:
+        # Shared ancestor locks allow sibling writers and prevent a writer from replacing a subtree in use.
+        for path in (*reversed(directory.parents), directory):
+            path.mkdir(mode=0o700, exist_ok=True)
+            lock = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            locks.callback(os.close, lock)
+            mode = fcntl.LOCK_EX if path == directory else fcntl.LOCK_SH
+            try:
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError(f"{path} is already being written.") from exc
+            if not os.path.samestat(os.fstat(lock), path.stat()):
+                raise ValueError(f"{path} changed while acquiring its lock. Retry with the current directory.")
+        yield
 
 
 class CaseStopped(RuntimeError):
@@ -71,6 +104,39 @@ class Recorder:
         self.attempts = 0
         self.lock = Lock()
         self.pending = {}
+
+    @contextmanager
+    def capture(self, providers, *, route=None, overrides=None, allow_recording_seed=False):
+        if self.mode not in ("cache", "record"):
+            yield
+            return
+        directory = private_path(self.directory) if self.private else self.directory
+        with locked_directory(directory):
+            if (directory / "cases.json").is_file():
+                raise ValueError(f"{directory} is a dataset directory. Store provider replies separately.")
+            if self.private:
+                for name in (RECORDING_METADATA, "report.json"):
+                    private_path(directory / name)
+            metadata = recording_metadata(directory)
+            shared = metadata.get("shared_replies", metadata.get("mode") == "cache")
+            if not metadata and not any(directory.glob("*/*/*.json")):
+                shared = self.shared_replies or any(len(path.stem) == 64 for path in directory.glob("*/*.json"))
+            manifest = directory / RECORDING_METADATA
+            if self.mode == "record":
+                if shared:
+                    raise ValueError(f"{directory} is a shared reply cache. Record into a separate directory.")
+                self.save(manifest, {"route": route, "providers": sorted(providers), "overrides": overrides or {},
+                                     "shared_replies": False})
+            elif shared:
+                updated = metadata | {"providers": sorted(set(providers) | set(metadata.get("providers", ()))),
+                                      "shared_replies": True}
+                if route is not None:
+                    updated["route"] = route
+                if updated != metadata:
+                    self.save(manifest, updated)
+            elif not allow_recording_seed:
+                raise ValueError(f"{directory} is a per-case recording. Use a separate directory for the reply cache.")
+            yield
 
     def observe(self, case, provider, step, request, maximum, live_call):
         path = None
@@ -170,5 +236,6 @@ class Recorder:
                     self.spent += actual
 
     @staticmethod
-    def save(path, reply, *, replace=True):
-        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False), replace=replace)
+    def save(path, reply, *, replace=True, indent=None):
+        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False, indent=indent),
+                     replace=replace)

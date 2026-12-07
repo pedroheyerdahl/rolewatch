@@ -1,4 +1,5 @@
 import json
+from http.client import IncompleteRead, LineTooLong
 from urllib.error import URLError
 
 import pytest
@@ -29,16 +30,18 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch, exa_transp
     assert page.links == (('Apply now', 'https://employer.com/form'), ('Careers [open roles]', 'https://employer.com/jobs'))
 
 
-def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch, exa_transport):
+@pytest.mark.parametrize("error", [URLError("unavailable"), IncompleteRead(b"partial"), LineTooLong("header line")])
+def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch, exa_transport, error):
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     url = 'https://example.com/job'
     exa_transport.body = json.dumps({
         'results': [], 'statuses': [{'id': url, 'status': 'error'}],
     }).encode()
     assert exa_client.get_live_pages([url], step="page_fetch") == {}
-    exa_transport.error = URLError('unavailable')
-    with pytest.raises(exa_client.ContentsError):
+    exa_transport.error = error
+    with pytest.raises(exa_client.ContentsError) as failure:
         exa_client.get_live_pages([url], step="page_fetch")
+    assert not failure.value.stop
 
 
 def test_http_404_and_410_are_distinct_from_unavailable_pages(monkeypatch, exa_transport):

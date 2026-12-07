@@ -1393,8 +1393,12 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     other = "https://reopenfixture.com/jobs/other"
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls, *, step: {url: None, other: web_postings.LivePage(other, *page)})
     with monkeypatch.context() as patch:
-        patch.setattr(discovery_leads, "verify_pages", lambda *_args, **_kwargs: _raise(RuntimeError("Model unavailable")))
-        verify_discovery_leads(conn, url, other)
+        request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+        patch.setattr(web_postings, "invoke_openai", lambda *_args, **_kwargs: _raise(APIConnectionError(request=request)))
+        failed_read = verify_discovery_leads(conn, url, other)
+    states = {row["url"]: row["state"] for row in conn.execute(
+        "SELECT url,state FROM discovery_leads WHERE run_id=%s", (failed_read,))}
+    assert states == {url: "not_listed", other: "board_unavailable"}
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
 
     lead = {"url": url, "title": "Data Engineer", "highlight": "Updated posting"}

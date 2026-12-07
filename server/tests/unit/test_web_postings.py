@@ -1,7 +1,10 @@
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from openai import APIError, LengthFinishReasonError
+from openai.types.chat import ChatCompletion
 
 from rolewatch import config, paid_usage, web_postings
 from rolewatch.boards.common import public_url
@@ -157,3 +160,27 @@ def test_branded_careers_subdomain_can_link_to_publisher_opening(monkeypatch):
         invoke=lambda _: Openings(openings=[finding])))
 
     assert opening in verify_pages(pages).postings
+
+
+@pytest.mark.parametrize("error", [KeyError("missing field"), APIError(
+    "Provider unavailable", httpx.Request("POST", "https://api.openai.com"), body=None,
+), LengthFinishReasonError(completion=ChatCompletion(
+    id="truncated", choices=[], created=0, model="gpt-6-luna", object="chat.completion",
+))], ids=["code-defect", "provider-failure", "truncated-reply"])
+def test_page_reader_only_recovers_from_expected_errors(monkeypatch, error):
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(web_postings, "invoke_openai", fail)
+    url = "https://example.org/jobs/1"
+    pages = {url: LivePage(url, "Build data pipelines.", "Data Engineer")}
+    if isinstance(error, KeyError):
+        with pytest.raises(KeyError, match="missing field"):
+            verify_pages(pages)
+    else:
+        findings = verify_pages(pages)
+        assert findings.reader_error is error
+        assert not findings.postings
+        assert not findings.closures
