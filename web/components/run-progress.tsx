@@ -83,8 +83,14 @@ export function RunProgress({
     budgetReasons.length > 1
       ? 'Multiple daily limits reached'
       : budgetLabels[budgetReasons[0] ?? 'unknown'];
+  // A search that found jobs leads with them; only an empty partial search warns.
+  const partialWithResults = run.kind === 'search' && run.phase === 'partial' && hasResults;
   const phase =
-    run.phase === 'screening' && waitsForScreeningBudget(run) ? 'budget-wait' : run.phase;
+    run.phase === 'screening' && waitsForScreeningBudget(run)
+      ? 'budget-wait'
+      : partialWithResults
+        ? 'ready'
+        : run.phase;
   let phaseLabel: RunsMessage = phase === 'budget-wait' ? budgetLabel : RUN_PHASES[phase];
   if (run.screening_billing_blocked) phaseLabel = 'Screening blocked';
   if (rescreen && run.phase === 'collecting') phaseLabel = 'Preparing inbox update';
@@ -190,7 +196,9 @@ export function RunProgress({
               <p className="search-outcomes">
                 {rescreen
                   ? t('Some jobs could not be screened.')
-                  : t('Some sources or jobs could not be checked.')}
+                  : partialWithResults
+                    ? t('Some job boards were busy. They will be rechecked on your next search.')
+                    : t('Some sources or jobs could not be checked.')}
               </p>
             )}
             {(run.phase === 'partial' || run.phase === 'error') && hasSourceBilling && (
