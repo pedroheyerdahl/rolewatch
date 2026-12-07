@@ -679,9 +679,9 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-@pytest.mark.parametrize("failure", ["daily", "lifetime", "missing_answer"])
+@pytest.mark.parametrize("failure", ["daily", "lifetime", "lifetime_with_location_conflict", "missing_answer"])
 def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn, profile, failure):
-    from rolewatch import graph
+    from rolewatch import graph, store
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 
     duty = POSTING["description"]
@@ -689,7 +689,12 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     alternative = "Applicants must already hold a Canadian work permit."
     remote = "Hiring remotely from Brazil."
     posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}\n{remote}"}
+    if failure == "lifetime_with_location_conflict":
+        posting["source_facts"] = {"applicant_locations": [
+            {"source": "applicantLocation", "value": {"country": "US", "label": "United States"}},
+        ]}
     fact = {"id": "context", "text": "Built production agent systems."}
+    experience = "production agent monitoring"
     uncertainty = "The exact work remains unclear."
     profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"], "authorized": ["BR"]}}
     profile["facts"] = [fact]
@@ -697,7 +702,7 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
-    if failure == "lifetime":
+    if failure.startswith("lifetime"):
         limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
     checks = []
 
@@ -715,6 +720,8 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
                               {"kind": "work_authorization", "country": "CA", "quote": alternative},
                               {"kind": "work_authorization", "country": "US", "quote": restriction},
                           ])
+            if failure == "missing_answer":
+                parsed.update(outcome="needs_review", profile_question={"experience": experience, "quote": duty})
         else:
             checks.append(payload["country"])
             if failure == "missing_answer":
@@ -735,6 +742,9 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
     if failure == "missing_answer":
+        # Another opening supplied the answer while this assessment was pending.
+        answer = {"id": graph.experience_fact_id(experience), "text": f"Experience with {experience}."}
+        store.save_profile(conn, {**profile, "facts": [fact, answer]})
         for _ in range(screening_runs.MAX_ATTEMPTS - 1):
             conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
             retry, = claim_test_assessments(conn)
@@ -746,11 +756,15 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
         assert result["evidence"] == [{"quote": duty, "fact_ids": [fact["id"]]}]
         assert uncertainty in result["uncertainties"]
         assert result["profile_facts"] == [fact]
+        assert result["outcome"] == "needs_review"
         if failure == "missing_answer":
-            assert result["outcome"] == "needs_review"
             assert result["screening_issues"] == ["screening_confirmation_unavailable"]
+            recheck = conn.execute("""SELECT a.state,a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
+                                      WHERE j.id=%s AND a.version<>%s""", (posting_id(posting), task["version"])).fetchone()
+            assert recheck["state"] == "queued" and answer in recheck["input"]["profile"]["facts"]
         else:
-            assert (result["outcome"], result["location_scope"], result["requirements_fit"]) == ("strong", "eligible", "unknown")
+            expected_location = "unknown" if failure == "lifetime_with_location_conflict" else "eligible"
+            assert (result["location_scope"], result["requirements_fit"]) == (expected_location, "unknown")
         return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,

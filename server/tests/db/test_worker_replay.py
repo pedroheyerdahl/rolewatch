@@ -322,6 +322,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("retain", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("research", ["early_exclusion", "screening_assessment", "eligibility_research", "eligibility_followup"],
      "plausible", "complete"),
+    ("jev_daily_limit", ["early_exclusion"], None, "queued"),
     ("daily_limit", ["early_exclusion", "screening_assessment"], "needs_review", "queued"),
     ("switch_after_limit", ["early_exclusion", "screening_assessment"], "needs_review", "queued"),
     ("lifetime_limit", ["early_exclusion", "screening_assessment"], "needs_review", "complete"),
@@ -335,6 +336,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
      "needs_review", "complete"),
     ("text_pay", ["early_exclusion", "pay_confirmation", "screening_assessment", "pay_confirmation"], "plausible", "complete"),
     ("text_pay_interrupted", ["early_exclusion", "pay_confirmation"], None, "queued"),
+    ("text_pay_rollback", ["early_exclusion", "pay_confirmation"], None, "queued"),
     ("qualification", ["early_exclusion", "qualification_confirmation"], "excluded", "complete"),
     ("qualification_abstention", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
@@ -381,18 +383,21 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
 
     eligibility = {"employer": {"country": None, "quote": None, "source": None}, "work_options": []}
     limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(timezone.utc).date(), reason="shared_openai")
+    jev_limit = PaidUsageLimit("Jev daily allowance used", datetime.now(timezone.utc).date(), reason="shared_jev")
     seen = []
     pay_finding = {"quote": pay, "maximum": "8500", "period": "month", "period_quote": "per month"}
 
     def observe(provider, step, request, _maximum, _live_call):
         seen.append(step)
         if provider == "jev":
+            if path == "jev_daily_limit":
+                raise jev_limit
             if step == "early_exclusion_location_confirmation":
                 if path == "location_structured_error":
                     raise OSError("Gateway unavailable")
                 if path == "location_lifetime":
                     raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
-                raise PaidUsageLimit("Jev daily allowance used", datetime.now(timezone.utc).date(), reason="shared_jev")
+                raise jev_limit
             if path == "jev_malformed" or (path == "both_unavailable" and seen.count(step) == 1):
                 return {"parsed": None, "parsing_error": {"message": "Missing Jev answers"}}
             if path == "jev_billing":
@@ -445,7 +450,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             assert path == "luna_confirmation_lifetime"
             raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
         elif step == "pay_confirmation":
-            if path == "text_pay_interrupted" and seen.count(step) == 1:
+            if path in ("text_pay_interrupted", "text_pay_rollback") and seen.count(step) == 1:
                 raise CancelledError
             parsed = {"confirmed": False}
         elif step == "qualification_confirmation":
@@ -475,7 +480,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
 
     task = assess_next()
     with store.db() as conn:
-        if path in ("luna_interrupted", "text_pay_interrupted"):
+        if path in ("luna_interrupted", "text_pay_interrupted", "text_pay_rollback"):
             conn.execute("UPDATE assessments SET lease_expires_at=now() WHERE version=%s AND state='running'",
                          (task["version"],))
             assert screening_runs.requeue_expired_assessments(conn) == 1
@@ -484,7 +489,10 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     assert seen == steps, saved["error"]
     assert saved["state"] == state, saved["error"]
     assert saved["claim_id"] is None
-    if path in ("luna_error", "luna_interrupted", "both_unavailable", "text_pay_interrupted"):
+    if path == "jev_daily_limit":
+        assert saved["result"] is None and saved["attempts"] == 0 and saved["retry_at"] == jev_limit.retry_at
+        return
+    if path in ("luna_error", "luna_interrupted", "both_unavailable", "text_pay_interrupted", "text_pay_rollback"):
         assert saved["result"] is None and saved["attempts"] == 1
         if path in ("luna_error", "both_unavailable"):
             assert saved["retry_at"] is not None and saved["error"] == "OSError: Luna connection lost"
@@ -492,6 +500,13 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
         else:
             assert saved["retry_at"] is None and saved["error"] is None
+        if path == "text_pay_rollback":
+            with store.db() as conn:
+                # The old worker retained the opening without seeing the draft.
+                conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{jev_checkpoint}', %s)
+                             WHERE version=%s""",
+                             (Jsonb({"early_card": graph.result("needs_review", "Jev retained the opening.")}),
+                              task["version"]))
         retry = assess_next()
         assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
         retry_steps = {

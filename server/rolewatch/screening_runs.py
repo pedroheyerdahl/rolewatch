@@ -462,6 +462,11 @@ def _rescreen_question_jobs(conn, profile, fact_id):
         finish_rescreen(conn, run_id, len(jobs))
 
 
+def _rescreen_answered_question(conn, profile, question):
+    if question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
+        _rescreen_question_jobs(conn, profile, question["fact_id"])
+
+
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
@@ -557,8 +562,8 @@ def record_assessment_result(conn, task, data, *, issues=(), deferral=None):
         changed = conn.execute("""UPDATE assessments SET state='complete',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
                                   result=%s,error=NULL,retry_at=NULL,budget_deferred=false
                                   WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
-    if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
-        _rescreen_question_jobs(conn, profile, question["fact_id"])
+    if changed:
+        _rescreen_answered_question(conn, profile, question)
     if changed and task["run_id"]:
         for category in sorted(set(issues)):
             _record_screening_issue(conn, task["run_id"], category)
@@ -613,8 +618,6 @@ def _pause_for_billing(conn, run_id, reason):
 def record_assessment_failure(conn, task, exc, *, issues=()):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
-    if not _assessment_claim_valid(conn, task):
-        return
     if blocked:
         exc = WorkspaceBlocked()
     reason = failure_reason(exc)
@@ -622,6 +625,27 @@ def record_assessment_failure(conn, task, exc, *, issues=()):
     categories = set(issues)
     if refusal:
         categories.add("model_refusal")
+    budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
+    deferred = budget_deferred or isinstance(exc, WorkspaceBlocked)
+    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
+    retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
+    previous = None
+    if not deferred and not retry and (refusal or reason == LIFETIME_BUDGET_ERROR or "screening_confirmation_unavailable" in categories):
+        previous = task.get("result") or {}
+        if "screening_confirmation_unavailable" in categories:
+            saved = conn.execute("""SELECT input#>'{screening_confirmation_checkpoint,draft,card}' AS card
+                                    FROM assessments WHERE version=%s AND claim_id=%s""",
+                                 (task["version"], task["claim_id"])).fetchone()
+            if saved and saved["card"]:
+                previous = {**previous, **saved["card"]}
+                cited = {fact_id for item in previous["evidence"] for fact_id in item["fact_ids"]}
+                if cited:
+                    previous["profile_facts"] = [fact for fact in profile_facts(task["input"]["profile"]) if fact["id"] in cited]
+    question = previous.get("profile_question") if previous else None
+    # Match the successful completion lock order before publishing the question.
+    profile = profile_data(conn, lock=True) if question else None
+    if not _assessment_claim_valid(conn, task):
+        return
     if task["run_id"]:
         for category in sorted(categories):
             _record_screening_issue(conn, task["run_id"], category)
@@ -629,28 +653,16 @@ def record_assessment_failure(conn, task, exc, *, issues=()):
             and _pause_for_billing(conn, task["run_id"], reason)):
         _defer_assessment(conn, task, None)
         return
-    budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
-    if budget_deferred or isinstance(exc, WorkspaceBlocked):
+    if deferred:
         _defer_assessment(conn, task, exc.reason if budget_deferred else str(exc),
                           retry_at=exc.retry_at if budget_deferred else None)
         return
-    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
-    retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
     detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
     fallback = None
-    if not retry and (refusal or reason == LIFETIME_BUDGET_ERROR or "screening_confirmation_unavailable" in categories):
+    if previous is not None:
         if reason == LIFETIME_BUDGET_ERROR:
             categories.add(LIFETIME_BUDGET_ERROR)
-        previous = task.get("result") or {}
-        if "screening_confirmation_unavailable" in categories:
-            saved = conn.execute("""SELECT input#>'{screening_confirmation_checkpoint,draft,card}' AS card
-                                    FROM assessments WHERE version=%s""", (task["version"],)).fetchone()
-            if saved["card"]:
-                previous = {**previous, **saved["card"]}
-                cited = {fact_id for item in previous["evidence"] for fact_id in item["fact_ids"]}
-                if cited:
-                    previous["profile_facts"] = [fact for fact in profile_facts(task["input"]["profile"]) if fact["id"] in cited]
         notice = {LIFETIME_BUDGET_ERROR: "Full screening could not finish within the lifetime provider allowance."}.get(reason)
         if notice is None:
             notice = detail if refusal else "A mandatory screening check could not finish."
@@ -668,6 +680,8 @@ def record_assessment_failure(conn, task, exc, *, issues=()):
          None if fallback else f"{type(exc).__name__}: {detail}", delay,
          Jsonb(fallback) if fallback else None, task["version"]),
     )
+    if changed.rowcount:
+        _rescreen_answered_question(conn, profile, question)
     if task["run_id"]:
         if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):
             _record_screening_issue(conn, task["run_id"], LIFETIME_BUDGET_ERROR)

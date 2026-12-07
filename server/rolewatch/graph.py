@@ -487,7 +487,8 @@ def repeats_country_restriction(option, conflict):
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
-                       confirmed_location=None, remote_only=(None, False), early_screening=False):
+                       confirmed_location=None, remote_only=(None, False), early_screening=False,
+                       unconfirmed_remote=False):
     residence = criteria.get("residence")
     arrangements = allowed_work_arrangements(criteria)
     restricts_arrangements = len(arrangements) < len(WORK_ARRANGEMENTS)
@@ -506,7 +507,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     country_conflict = applicant_country_conflict(sources[0], residence)
     work_location = grounded_work_location(eligibility.work_location, sources)
     eligible = [proof for option, proof in eligible_options if option.status == "eligible"]
-    defer_remote_conflict = False
+    defer_remote_conflict = unconfirmed_remote
     if country_conflict:
         if not alternative_offered:
             universal_exclusion = country_conflict
@@ -526,7 +527,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
             and any(remote_place_covers(place, residence) for place in work_location["places"])
         ):
             eligible.append(work_location["evidence"])
-        defer_remote_conflict = bool(alternative_sources) or (
+        defer_remote_conflict = defer_remote_conflict or bool(alternative_sources) or (
             early_screening and "remote" in arrangements and any(
                 option.status == "unknown" and option.arrangement == "remote" and option.source == 0
                 and not repeats_country_restriction(option, country_conflict)
@@ -974,6 +975,8 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt] = None) -> 
     try:
         draft = jev.assess_posting(posting, profile, jev_api_key())
     except (OSError, HTTPException, ValueError, PaidUsageLimit) as error:
+        if isinstance(error, PaidUsageLimit) and error.work_deferred:
+            raise
         issues = early_exclusion_issues(error)
         if runtime is not None and runtime.context is not None:
             runtime.context.issues.extend(issues)
@@ -1021,10 +1024,11 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
         if has_nonremote_alternative(grounded_options, arrangements):
             country_conflict = None
     if not (arrangement_evidence or country_conflict):
-        return
+        return False
     work_location = grounded_work_location(eligibility.work_location, sources) if country_conflict else None
     accepted = []
     confirmations = {}
+    unconfirmed_remote = False
     for option in eligibility.work_options:
         check_arrangement = arrangement_evidence and option.arrangement == "remote" and option.status in (
             "eligible", "unknown",
@@ -1055,6 +1059,7 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
             if not matching_posting_quote(option.quote, description):
                 continue
         if not allow_paid:
+            unconfirmed_remote = True
             continue
         quote = option.quote
         if (check_country and work_location and work_location["arrangement"] == "remote"
@@ -1068,6 +1073,7 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
         if confirmations[quote]:
             accepted.append(option)
     eligibility.work_options = accepted
+    return unconfirmed_remote
 
 
 def jev_fallback(state, error):
@@ -1139,7 +1145,7 @@ def confirm(state: State, *, jev_key=None, issues=None, answers=None, usage=None
             break
     card = decide(draft.card, findings, description, criteria["salary_minimum"], proposals, answers, maximum)
     if allowance_exhausted and card["outcome"] != "excluded":
-        card["requirements_fit"] = "unknown"
+        card.update(outcome="needs_review", requirements_fit="unknown")
         card["uncertainties"] = [*card["uncertainties"], "A mandatory screening check could not finish within the lifetime provider allowance."]
     if (isinstance(findings, ModelAssessment) and envelope.get("review_fingerprint")
             and (content := review_content(description, findings.posting_boilerplate))):
@@ -1151,11 +1157,14 @@ def confirm(state: State, *, jev_key=None, issues=None, answers=None, usage=None
     early_screening = draft.from_jev
     decision_criteria = criteria if early_screening else criteria_from(profile)
     remote_only = (None, False) if early_screening else remote_only_arrangement(decision_criteria, sources[0])
+    unconfirmed_remote = False
     if not early_screening and card["outcome"] != "excluded":
-        confirm_remote_options(eligibility, sources, description, usage, decision_criteria, remote_only,
-                               allow_paid=not allowance_exhausted)
+        unconfirmed_remote = confirm_remote_options(
+            eligibility, sources, description, usage, decision_criteria, remote_only, allow_paid=not allowance_exhausted,
+        )
     decision = eligibility_result(card, eligibility, decision_criteria, sources, description,
-                                  remote_only=remote_only, early_screening=early_screening)
+                                  remote_only=remote_only, early_screening=early_screening,
+                                  unconfirmed_remote=unconfirmed_remote)
     if early_screening and card["outcome"] != "excluded" and decision["location_scope"] == "excluded":
         if checkpoint is not None:
             checkpoint()
