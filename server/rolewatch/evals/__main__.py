@@ -65,7 +65,7 @@ def overrides_for(args, refs, stack, recorded):
     for ref, value in planned.items():
         if ref not in refs:
             raise ValueError(f"Unknown override {ref!r}. Valid constants: {', '.join(sorted(refs)) or '(none)'}.")
-        module_name, attr = ref.split(".")
+        module_name, attr = ref.rsplit(".", 1)
         module = import_module(f"rolewatch.{module_name}")
         existing = getattr(module, attr)
         if isinstance(existing, tuple) and isinstance(value, list):
@@ -207,7 +207,7 @@ def run(args, target, baseline, evidence):
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
-        refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.split(".")[1].isupper()}
+        refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
         overrides = overrides_for(args, refs, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):

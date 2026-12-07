@@ -140,7 +140,7 @@ def exceeds_quality_allowance(before, after, case_count):
 
 def impact_verdict(before, after, thresholds, *, case_count, new_challenge_failure=False, promotion=None):
     """Evaluate complete, comparable arms. Promotion measures come from the block 5 cohorts."""
-    if case_count < 1:
+    if case_count < 1 or any(arm.get("primary_errors") is None for arm in (before, after)):
         return "inconclusive"
     cost_before, cost_after = before.get("cost"), after.get("cost")
     p95_before, p95_after = before.get("p95"), after.get("p95")
@@ -385,7 +385,10 @@ def markdown(report):
         quality_line = (f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed "
                         f"across {quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}")
     else:
-        quality_line = (f"Primary errors {quality['primary_errors']}/{quality.get('primary_denominator', coverage['comparable'])} · "
+        primary = quality["primary_errors"]
+        primary_score = (f"{primary}/{quality.get('primary_denominator', coverage['comparable'])}"
+                         if primary is not None else "unavailable")
+        quality_line = (f"Primary errors {primary_score} · "
                         f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}")
 
     lines = [
