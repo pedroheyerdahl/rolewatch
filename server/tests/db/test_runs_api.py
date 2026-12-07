@@ -912,7 +912,7 @@ def test_discovery_exposes_rate_limits_without_showing_raw_errors(search_stack, 
             raise workday.WorkdayRateLimited(source["url"], 60, attempted=True)
         return []
 
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _: {})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _, *, step: {})
     monkeypatch.setattr(discovery_leads, "collect", collect)
     run_id = verify_discovery_leads(conn, web, ats, workday_url)
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))

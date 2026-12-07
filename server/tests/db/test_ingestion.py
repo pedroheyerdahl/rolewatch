@@ -555,10 +555,12 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     pytest.param(POSTING["description"], "strong", "target", "shared", None, id="shared-limit"),
 ])
 def test_worker_keeps_unknown_eligibility_in_the_inbox(
-    api_client, search_connections, conn, monkeypatch, capsys, central_duty, outcome, role_fit, quota, refusal,
+    api_client, search_connections, conn, monkeypatch, capsys, record_provider_replies,
+    central_duty, outcome, role_fit, quota, refusal,
 ):
     import json
     from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
     from hashlib import sha256
     from unittest.mock import Mock
 
@@ -610,18 +612,35 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
                      "message": message}],
         "usage": {"prompt_tokens": 1600, "completion_tokens": 10, "total_tokens": 1610},
     }))
-    with httpx.Client(transport=httpx.MockTransport(respond)) as http, ThreadPoolExecutor(max_workers=1) as pool:
+    recorded = central_duty == POSTING["description"] and quota is None
+    context = record_provider_replies() if recorded else nullcontext((None, None))
+    with (httpx.Client(transport=httpx.MockTransport(respond)) as http,
+          ThreadPoolExecutor(max_workers=1) as pool, context as (records, replay)):
         model = ChatOpenAI(model="gpt-6.1-terra", api_key="fixture", max_retries=0, http_client=http)
         monkeypatch.setattr(paid_usage, "init_chat_model", lambda *_args, **_options: model)
         monkeypatch.setattr(graph, "structured_model", paid_usage.structured_model.__wrapped__)
         assert process_next(pool)
 
+    if recorded:
+        saved, = conn.execute("SELECT input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        with paid_usage.replay_provider_calls(replay, providers={"openai"}):
+            output = worker.SCREENING_GRAPH.invoke(saved)
+        assert output["result"]["outcome"] == outcome
+        assert (output["input_tokens"], output["output_tokens"]) == (1600, 10)
+        (provider, step, identity), (maximum, reply) = next(iter(records.items()))
+        assert (provider, step) == ("openai", "screening_assessment")
+        assert maximum > reply["dollars"] > 0 and reply["latency_ms"] >= 0
     respond.assert_called_once()
     if quota:
         research.assert_called_once()
     request = json.loads(respond.call_args.args[0].content)
-    assert request.get("max_completion_tokens") == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT if refusal else None)
-    assert request.get("service_tier") == ("default" if refusal else None)
+    assert request.get("max_completion_tokens") == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT if refusal or recorded else None)
+    assert request.get("service_tier") == ("default" if refusal or recorded else None)
+    if recorded:
+        identity = json.loads(identity)
+        for option in ("max_completion_tokens", "service_tier"):
+            assert identity[option] == request[option]
     system, user = request["messages"]
     assert request["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
     payload = json.loads(user["content"])
@@ -660,7 +679,7 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
     calls = iter([None, limit, None, None])
 
-    def invoke(schema, *_):
+    def invoke(schema, *_, step):
         if error := next(calls):
             raise error
         parsed = {"confirmed": True}
@@ -719,7 +738,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
-    def screen(_schema, _prompt, data):
+    def screen(_schema, _prompt, data, *, step):
         if _schema is graph.PreferenceConflictConfirmation:
             assert data["quote"] == requirement
             assert data["profile_facts"] == [missing_experience]

@@ -3,11 +3,12 @@ import json
 import math
 from contextlib import suppress
 from decimal import Decimal
+from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from .config import exa_api_key
-from .paid_usage import PaidUsageLimit, record_usage, reserve_call
+from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
 from .source_http import ResponseTooLarge, read_response
 from .telemetry import stage, event
 from .boards.common import host_of, public_url
@@ -28,13 +29,8 @@ class ContentsResponseTooLarge(ContentsError):
     """A contents response exceeded the maximum size."""
 
 
-def post(endpoint, payload, error_type=ExaError):
+def post(endpoint, payload, error_type=ExaError, *, step):
     """Post to a fixed Exa endpoint, with shared limits and failure handling."""
-    key = exa_api_key()
-    if not key:
-        raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
-    request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
-                      headers={"Content-Type": "application/json", "x-api-key": key}, method="POST")
     # https://exa.ai/pricing: search includes text and highlights, while Contents bills per view.
     if endpoint == "search" and payload.get("type", "auto") in ("auto", "fast", "lite", "instant"):
         results = payload.get("numResults", 10)
@@ -47,30 +43,52 @@ def post(endpoint, payload, error_type=ExaError):
         maximum_cost = Decimal("0.001") * pages * max(1, views)
     else:
         raise ValueError("No provider reservation pricing for this Exa request")
-    try:
-        call = reserve_call("exa", maximum_cost)
-    except PaidUsageLimit as error:
-        raise error_type(str(error), stop=True) from error
-    total = None
-    try:
-        result = _read_result(request, endpoint, error_type)
-        cost = result.get("costDollars")
-        amount = cost.get("total") if isinstance(cost, dict) else None
-        if type(amount) in (float, int) and math.isfinite(amount) and amount >= 0:
-            total = amount
-        return result
-    finally:
-        if call is not None:
-            record_usage(call, estimated_dollars=total)
+    observer = provider_observer.get()
+
+    def invoke():
+        key = exa_api_key()
+        if not key:
+            raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
+        request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
+                          headers={"Content-Type": "application/json", "x-api-key": key}, method="POST")
+        try:
+            call = reserve_call("exa", maximum_cost)
+        except PaidUsageLimit as error:
+            raise error_type(str(error), stop=True) from error
+        total = None
+        started = monotonic()
+        try:
+            body = _read_body(request, endpoint, error_type, step=step)
+            try:
+                result = _parse_result(body, endpoint, error_type)
+            except ExaError as error:
+                if observer is None:
+                    raise
+                return provider_reply(None, started, parsing_error=str(error))
+            cost = result.get("costDollars")
+            amount = cost.get("total") if isinstance(cost, dict) else None
+            if type(amount) in (float, int) and math.isfinite(amount) and amount >= 0:
+                total = amount
+            return result if observer is None else provider_reply(result, started, dollars=total)
+        finally:
+            if call is not None:
+                record_usage(call, estimated_dollars=total)
+
+    if observer is None:
+        return invoke()
+    reply = observe_provider_call("exa", step, {"endpoint": endpoint, "payload": payload}, maximum_cost, invoke)
+    if reply["parsing_error"] is not None:
+        raise error_type(reply["parsing_error"])
+    return reply["parsed"]
 
 
-def _read_result(request, endpoint, error_type):
+def _read_body(request, endpoint, error_type, *, step):
     # Contents batches include full page excerpts and link metadata.
     response_limit = 4_000_000 if endpoint == "contents" else 2_000_000
     body = None
     try:
         # Contents callers handle capped responses by retrying smaller batches.
-        with stage("exa_request", provider="exa"), suppress(ResponseTooLarge):
+        with stage("exa_request", provider="exa", step=step), suppress(ResponseTooLarge):
             body = read_response(request, timeout=25, max_bytes=response_limit)
     except HTTPError as error:
         event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
@@ -81,6 +99,10 @@ def _read_result(request, endpoint, error_type):
     if body is None:
         size_error = ContentsResponseTooLarge if endpoint == "contents" else error_type
         raise size_error("Exa response exceeded the size limit.")
+    return body
+
+
+def _parse_result(body, endpoint, error_type):
     try:
         result = json.loads(body)
     except ValueError:
@@ -90,11 +112,11 @@ def _read_result(request, endpoint, error_type):
     return result
 
 
-def get_live_pages(urls: list[str]) -> dict[str, LivePage | PageRedirect | None]:
+def get_live_pages(urls: list[str], *, step) -> dict[str, LivePage | PageRedirect | None]:
     """Return fresh pages, cross-host leads, or None for HTTP 404/410."""
     payload = {"urls": urls, "text": {"maxCharacters": 50000}, "maxAgeHours": 0,
                "livecrawlTimeout": 15000, "extras": {"links": 100, "richLinks": 100}}
-    result = post("contents", payload, ContentsError)
+    result = post("contents", payload, ContentsError, step=step)
     statuses = result.get("statuses")
     if not isinstance(statuses, list):
         raise ContentsError("Exa did not return per-page statuses.")

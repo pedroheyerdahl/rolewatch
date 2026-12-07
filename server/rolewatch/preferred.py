@@ -15,6 +15,7 @@ from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, failure_reason, s
 from .boards.common import host_of, public_url, registrable_domain
 
 
+INSPECTIONS_PER_COMPANY = 8
 MAX_COMPANIES_PER_RUN = 5
 MAX_ATTEMPTS_PER_DAY = 10
 
@@ -95,9 +96,9 @@ def search_companies(run):
                     "payload": {"company": company, "urls": []}}
             results = []
             try:
-                results = exa.search(query, open_web=not site, site=site, include_job_boards=bool(site))
+                results = exa.search(query, open_web=not site, site=site, include_job_boards=bool(site), step="preferred_search")
                 if indexes:
-                    from_index = exa.career_subpages(indexes[-1], terms)
+                    from_index = exa.career_subpages(indexes[-1], terms, step="preferred_careers")
                     results = list({lead["url"]: lead for lead in [*from_index, *results]}.values())
             except ExaError as error:
                 step.update(state="partial" if results else "error", error=str(error)[:ERROR_DETAIL_LIMIT],
@@ -110,7 +111,7 @@ def search_companies(run):
                 if results:
                     payload = {"company": company, "search_brief": work_brief, "results": [
                         {"id": i, **result} for i, result in enumerate(results, 1)]}
-                    selected = invoke_openai(model, _PROMPT, payload)
+                    selected = invoke_openai(model, _PROMPT, payload, step="preferred_selection")
                     ids = list(dict.fromkeys(index for index in selected.ids if 0 < index <= len(results)))
                     leads = [results[index - 1] for index in ids]
                     step["payload"]["urls"] = [lead["url"] for lead in leads]
@@ -125,5 +126,5 @@ def search_companies(run):
                     stopped = step
             with db() as conn:
                 discovery_leads.save_discovery(conn, run["id"], step, leads)
-        failure = discovery_leads.verify_web_leads(run["id"], stopped, inspection_limit=8, company_step_id=step_id)
+        failure = discovery_leads.verify_web_leads(run["id"], stopped, inspection_limit=INSPECTIONS_PER_COMPANY, company_step_id=step_id)
         stopped = stopped or failure

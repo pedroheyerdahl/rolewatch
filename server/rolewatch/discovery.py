@@ -24,6 +24,10 @@ from .store import (APPLICATION_STAGES, APPLIED_STATUSES, CLOSED_APPLICATION_STA
                     RETRYABLE_ASSESSMENT_STATES, UNDONE_DECISION_EVENTS, check_run_cancelled, db, profile_data)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category, stage
 
+PLANNER_MODEL = OPENAI_MODEL
+SUGGESTION_MODEL = OPENAI_MODEL
+PLANNER_LEAD_LIMIT = 64
+
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 _FEEDBACK_QUERY_LIMIT = DISCOVERY_MAX_SEARCHES // 4
 # Normalize saved reasons that can support a discovery query.
@@ -136,8 +140,8 @@ def suggest_search_targets(profile, direction):
         "certifications": [row["name"] for row in profile.get("certifications", []) if row["name"]][:12],
         "direction": direction.strip(),
     }
-    structured = structured_model(OPENAI_MODEL, SearchTargetSuggestions, _SEARCH_TARGET_PROMPT, timeout=40, include_raw=True)
-    reply = invoke_openai(structured, _SEARCH_TARGET_PROMPT, payload)
+    structured = structured_model(SUGGESTION_MODEL, SearchTargetSuggestions, _SEARCH_TARGET_PROMPT, timeout=40, include_raw=True)
+    reply = invoke_openai(structured, _SEARCH_TARGET_PROMPT, payload, step="search_suggestions")
     result = SearchTargetSuggestions.model_validate(reply["parsed"])
     return SearchTargetSuggestions(
         titles=list({item.casefold(): item for item in result.titles}.values()),
@@ -192,7 +196,7 @@ def search_batch(searches, residence, step):
     def run(search):
         domains = search["domains"]
         site = domains[0] if search.get("scope") == "site" else None
-        return exa.search(search["query"], open_web=not domains, site=site, residence=residence)
+        return exa.search(search["query"], open_web=not domains, site=site, residence=residence, step="discovery_search")
 
     fetch = RunnableLambda(run)
     results = fetch.batch(searches, config={"max_concurrency": DISCOVERY_SEARCHES_PER_STEP}, return_exceptions=True)
@@ -449,8 +453,8 @@ def run_search_agent(run_id):
                 break
             rows = conn.execute("""SELECT url,title,highlight,state FROM discovery_leads
                 WHERE run_id=%s AND (query LIKE 'agent:step:%%' OR (hn_id IS NOT NULL AND board IS NULL))
-                ORDER BY (state NOT IN ('candidate','pending')), (hn_id IS NOT NULL), query DESC, url LIMIT 64""",
-                (run_id,)).fetchall()
+                ORDER BY (state NOT IN ('candidate','pending')), (hn_id IS NOT NULL), query DESC, url LIMIT %s""",
+                (run_id, PLANNER_LEAD_LIMIT)).fetchall()
             states = conn.execute("""SELECT state,count(*) AS count FROM discovery_leads
                 WHERE run_id=%s AND (query LIKE 'agent:step:%%' OR hn_id IS NOT NULL
                       OR query='Employer page links') GROUP BY state""", (run_id,)).fetchall()
@@ -477,8 +481,8 @@ def run_search_agent(run_id):
         prompt = PROMPT + _FEEDBACK_PROMPT if use_feedback else PROMPT
         try:
             with stage("discovery_model", provider="model"):
-                decide = structured_model(OPENAI_MODEL, DiscoveryStep, prompt)
-                step = invoke_openai(decide, prompt, data)
+                decide = structured_model(PLANNER_MODEL, DiscoveryStep, prompt)
+                step = invoke_openai(decide, prompt, data, step="discovery_planner")
         except PaidUsageLimit as exc:
             failures.append({"error": str(exc), "category": source_failure_category(failure_reason(exc))})
             break

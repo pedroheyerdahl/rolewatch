@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -13,6 +14,32 @@ from rolewatch import api, paid_usage, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
 
 pytest_plugins = ("tests.search_fixtures",)
+
+
+@pytest.fixture
+def record_provider_replies():
+    @contextmanager
+    def recording():
+        replies = {}
+
+        def key(provider, step, request):
+            return provider, step, json.dumps(request, sort_keys=True)
+
+        def record(provider, step, request, maximum, live_call):
+            reply = json.loads(json.dumps(live_call(), allow_nan=False))
+            replies[key(provider, step, request)] = maximum, reply
+            return reply
+
+        def replay(provider, step, request, _maximum, _live_call):
+            return replies[key(provider, step, request)][1]
+
+        token = paid_usage.provider_observer.set(record)
+        try:
+            yield replies, replay
+        finally:
+            paid_usage.provider_observer.reset(token)
+
+    return recording
 
 
 @pytest.hookimpl(tryfirst=True)

@@ -77,7 +77,8 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
         assert 'at "Alpha"' in query
         assert query.index(brief["skills"][0]) < query.index(brief["titles"][0])
         if discovery_path == "careers_subpages":
-            assert kwargs == {"open_web": False, "site": "alpha.com", "include_job_boards": True}
+            assert kwargs == {"open_web": False, "site": "alpha.com", "include_job_boards": True,
+                              "step": "preferred_search"}
             return []
         return leads
 
@@ -88,7 +89,7 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
             VALUES ('prior-alpha', 'Engineer', 'Alpha', 'https://alpha.com/jobs/prior', 'v1', %s)""",
             (Jsonb({"key": "web:prior", "raw": {"publisher": {"homepage": "https://alpha.com/", "links": [
                 {"from": "https://alpha.com/jobs", "url": "https://alpha.com/jobs/prior"}]}}}),))
-        def browse_index(index, terms):
+        def browse_index(index, terms, *, step):
             assert index == "https://alpha.com/jobs"
             assert terms == [*brief["skills"], *brief["titles"]]
             return leads
@@ -168,11 +169,11 @@ def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monk
             raise ExaError("Rate limit", stop=True)
         return [{"url": "https://alpha.com/jobs/engineer", "title": "Data Engineer", "highlight": ""}]
 
-    def verify(_urls):
+    def verify(_urls, *, step):
         raise ContentsError("Rate limit", stop=True)
 
     if stage == "selection":
-        def capped(*_):
+        def capped(*_, step):
             raise PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 12, 3))
 
         monkeypatch.setattr(preferred, "invoke_openai", capped)
@@ -207,7 +208,7 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferr
         calls.append(query)
         return [{"url": opening, "title": "Data Engineer", "highlight": ""}]
 
-    def throttled(*args):
+    def throttled(*args, step):
         from urllib.error import HTTPError
 
         raise ContentsError("Exa rate limited", stop=True) from HTTPError("https://api.exa.ai/contents", 429, "", {}, None)
@@ -245,7 +246,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
         board: web_postings.LivePage(board, "Current openings", "Open jobs", (("Engineer", opening),)),
     }
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": home, "title": "Alpha", "highlight": ""}])
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {u: pages[u] for u in urls if u in pages})
 
     def read(messages, **_config):
         data = json.loads(messages[-1][1])

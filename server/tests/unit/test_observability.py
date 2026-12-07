@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import json
 from unittest.mock import Mock
@@ -5,11 +6,14 @@ from urllib.error import HTTPError
 
 import httpx
 from fastapi.testclient import TestClient
-from openai import APITimeoutError, ContentFilterFinishReasonError, RateLimitError
+from langchain_core.exceptions import ModelRefusalError
+from langchain_openai import ChatOpenAI
+from openai import APITimeoutError, ContentFilterFinishReasonError, LengthFinishReasonError, RateLimitError
 from psycopg import OperationalError
 import pytest
+from pydantic import ValidationError, create_model
 
-from rolewatch import api, discovery, paid_usage, telemetry
+from rolewatch import api, discovery, graph, paid_usage, telemetry
 from rolewatch.store import WorkspaceBlocked
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
@@ -125,3 +129,72 @@ def test_model_stage_logs_safe_outcome_with_run_id(capsys, error, cause, level, 
     assert event["run_id"] == "test-run"
     assert (event["level"], event["outcome"], event.get("reason")) == (level, outcome, reason)
     assert event["duration_ms"] >= 0
+
+
+def test_openai_request_identity_tracks_schema_and_reasoning_effort_across_timeouts():
+    requests = []
+
+    def observe(_provider, _step, request, _maximum_cost, _live_call):
+        requests.append(request)
+        return {"parsed": {"value": "1"}, "raw": None, "raw_parsed_model": False,
+                "parsing_error": None, "raised": False}
+
+    integer_output = create_model("Output", value=(int, ...))
+    string_output = create_model("Output", value=(str, ...))
+    with paid_usage.replay_provider_calls(observe, providers={"openai"}):
+        for schema, effort, timeout in ((integer_output, None, 35), (string_output, None, 35),
+                                        (string_output, "low", 35), (string_output, "low", 10)):
+            model = paid_usage.structured_model("openai:gpt-6-luna", schema, "prompt",
+                                               reasoning_effort=effort, timeout=timeout)
+            paid_usage.invoke_openai(model, "prompt", {"value": 1}, step="title_triage")
+    first, same_name, changed_reasoning, changed_timeout = requests
+    assert first["schema"] != same_name["schema"]
+    assert same_name == {**changed_reasoning, "reasoning_effort": None}
+    assert changed_reasoning == changed_timeout
+    assert "timeout" not in changed_timeout
+
+@pytest.mark.parametrize(("finish", "content", "refusal", "error_type"), [
+    ("stop", None, "Fixture refusal", ModelRefusalError),
+    ("content_filter", None, None, ModelRefusalError),
+    ("stop", '{"excluded":"wrong type"}', None, ValidationError),
+    ("length", '{"excluded":', None, LengthFinishReasonError),
+])
+def test_openai_replay_preserves_provider_errors(monkeypatch, record_provider_replies, finish, content, refusal, error_type):
+    response = {
+        "id": "chatcmpl-error", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
+        "choices": [{"index": 0, "finish_reason": finish, "message":
+                     {"role": "assistant", "content": content, "refusal": refusal}}],
+        "usage": {"prompt_tokens": 17, "completion_tokens": 3, "total_tokens": 20},
+    }
+
+    def run():
+        with pytest.raises(error_type) as caught:
+            paid_usage.invoke_openai(model, "prompt", {}, step="title_triage")
+        return caught.value
+
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=response))) as http:
+        monkeypatch.setattr(paid_usage, "init_chat_model", lambda name, **options:
+                            ChatOpenAI(model=name.removeprefix("openai:"), api_key="fixture", http_client=http, **options))
+        model = paid_usage.structured_model.__wrapped__("openai:gpt-6-luna", graph.TitleTriage, "prompt")
+        original = run()
+        with record_provider_replies() as (records, replay):
+            assert str(run()) == str(original)
+    with paid_usage.replay_provider_calls(replay, providers={"openai"}):
+        result = run()
+    assert type(result) is type(original) and str(result) == str(original)
+    if isinstance(original, ModelRefusalError):
+        assert result.raw_message.usage_metadata == original.raw_message.usage_metadata
+    if isinstance(original, (ModelRefusalError, LengthFinishReasonError)):
+        _, reply = next(iter(records.values()))
+        assert reply["input_tokens"] == 17 and reply["dollars"] > 0
+
+
+def test_replay_live_callback_stays_blocked_in_another_thread():
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def dispatch(_provider, _step, _request, _maximum, live_call):
+            return pool.submit(live_call).result()
+
+        with paid_usage.replay_provider_calls(dispatch, providers={"openai"}):
+            with pytest.raises(RuntimeError, match="Live openai calls are disabled"):
+                paid_usage.observe_provider_call("openai", "title_triage", {}, 1,
+                                                 lambda: pytest.fail("Live transport called during replay"))

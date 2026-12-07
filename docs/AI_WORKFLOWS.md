@@ -382,7 +382,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| Step names, observable provider calls, named parameters, step digests | 4 | Not built | [1](ai-workflow-rollout/1-provider-boundary.md) |
 | Each step can change engine through its own setting | 4 | Jev is reachable only through separate comparison commands, and generative steps accept OpenAI models only | [3a](ai-workflow-rollout/3a-screening-route.md) for screening, then each experiment for its step |
 | One evaluation runner with cost, latency, overrides, recording, and replay | 7 | `matcher_replay` covers the screening assessment only and reports no cost | [2a](ai-workflow-rollout/2a-eval-runner.md) |
 | Brief projection declared per stage, settings coverage test | 4 | Five inline projections | [2b](ai-workflow-rollout/2b-brief-projections.md) |

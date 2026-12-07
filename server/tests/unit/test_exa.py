@@ -3,7 +3,7 @@ import json
 import pytest
 
 
-from rolewatch import boards, discovery, employer, exa, exa_client, source_http
+from rolewatch import ai_steps, boards, discovery, employer, exa, exa_client, paid_usage, source_http
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
@@ -53,7 +53,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
         ],
         "costDollars": {"total": 0.007},
     }).encode()
-    leads = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT")
+    leads = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT", step="discovery_search")
     sent = exa_transport.requests[0]
     body = json.loads(sent.data)
     assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "PT"
@@ -65,7 +65,9 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
     assert leads[0]["highlight"] == "Own context retrieval."
 
 
-def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_transport, monkeypatch):
+def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(
+    exa_transport, monkeypatch, record_provider_replies, capsys,
+):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = json.dumps({"results": [{
         "url": "https://alpha.com/careers",
@@ -74,9 +76,22 @@ def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_tra
             {"url": "https://jobs.lever.co/alpha/a", "title": "Applied AI Engineer"},
             {"url": "https://unrelated.com/jobs/engineer", "title": "An unrelated opening"},
         ],
-    }]}).encode()
+    }], "costDollars": {"total": 0.006}}).encode()
 
-    leads = exa.career_subpages("https://alpha.com/careers", ["Data Engineer"])
+    def find():
+        return exa.career_subpages("https://alpha.com/careers", ["Data Engineer"], step="preferred_careers")
+
+    with record_provider_replies() as (records, replay):
+        leads = find()
+    with monkeypatch.context() as offline:
+        offline.delenv("EXA_API_KEY")
+        with paid_usage.replay_provider_calls(replay, providers={"exa"}):
+            assert find() == leads
+    assert len(exa_transport.requests) == 1
+    maximum, reply = next(iter(records.values()))
+    assert maximum > 0 and reply["dollars"] == 0.006 and reply["latency_ms"] >= 0
+    event, = [event for event in map(json.loads, capsys.readouterr().out.splitlines()) if event.get("stage") == "exa_request"]
+    assert event["step"] == "preferred_careers"
 
     payload = json.loads(exa_transport.requests[0].data)
     assert payload["maxAgeHours"] == 6
@@ -86,15 +101,21 @@ def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_tra
         "https://jobs.alpha.com/jobs/engineer", "https://jobs.lever.co/alpha/a",
     ]
 
+    original = ai_steps.digests()["preferred_careers"]
+    monkeypatch.setattr(exa, "CAREER_SUBPAGE_LIMIT", 4)
+    find()
+    assert json.loads(exa_transport.requests[-1].data)["subpages"] == 4
+    assert ai_steps.digests()["preferred_careers"] != original
+
 
 def test_no_key_fails_before_network(monkeypatch, exa_transport):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     with pytest.raises(exa_client.ExaError, match="EXA_API_KEY"):
-        exa.search("Test")
+        exa.search("Test", step="discovery_search")
     assert not exa_transport.requests
 
 
-def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch):
+def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch, record_provider_replies):
     monkeypatch.setattr(employer, "time", lambda: 0)
     company = "Research Fixture"
     url = "https://jobs.ashbyhq.com/research-fixture/123"
@@ -103,11 +124,13 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     headquarters = "https://researchfixture.com/contact"
     remote = "https://researchfixture.com/careers"
     calls = []
+    limits = []
 
-    def search(endpoint, payload):
+    def search(endpoint, payload, *, step):
         assert endpoint == "search"
         about_employer = "headquarters" in payload["query"]
         calls.append(about_employer)
+        limits.append(payload["numResults"])
         if len(calls) == 1:
             raise employer.exa_client.ExaError("Rate limited", stop=True)
         return {"results": [{"url": headquarters if about_employer else remote, "text": "Evidence"}]}
@@ -123,6 +146,11 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert find_sources() == ([headquarters, remote], None)
     assert calls == [True, False, True]
 
+    with record_provider_replies():
+        monkeypatch.setattr(employer, "RESEARCH_RESULT_LIMIT", 1)
+        assert find_sources() == ([headquarters, remote], None)
+    assert limits == [8, 8, 8, 1, 1]
+
 
 @pytest.mark.parametrize("publisher", [True, False])
 def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch, publisher):
@@ -132,7 +160,7 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
     posting = {"key": f"web:{url}", "company": "Research Fixture", "title": "Engineer", "url": url,
                "raw": {"publisher": {"homepage": "https://researchfixture.com/"}} if publisher else {}}
 
-    def search(endpoint, payload):
+    def search(endpoint, payload, *, step):
         assert payload["includeDomains"] == [domain]
         return {"results": [{"url": official, "text": "Headquarters evidence"}]}
 
@@ -171,14 +199,14 @@ def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypat
         "results": [{"url": "https://newemployer.com/openings/123?utm_source=search"},
                     {"url": "https://newemployer.com/openings/123#apply"},
                     {"url": "https://127.0.0.1/internal"}]}).encode()
-    leads = exa.search("remote research engineering positions", open_web=True)
+    leads = exa.search("remote research engineering positions", open_web=True, step="discovery_search")
     body = json.loads(exa_transport.requests[0].data)
     assert "includeDomains" not in body and "startPublishedDate" not in body
     assert [lead["url"] for lead in leads] == ["https://newemployer.com/openings/123"]
 
 
 def test_search_resolves_employer_greenhouse_alias(monkeypatch):
-    monkeypatch.setattr(exa, "post", lambda *_: {"results": [
+    monkeypatch.setattr(exa, "post", lambda *_, step: {"results": [
         {"url": "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=search"},
         {"url": "https://job-boards.greenhouse.io/phdata/jobs/8084122"},
         {"url": "https://careers.cookunity.com/open-roles?gh_jid=8019593003"},
@@ -186,7 +214,7 @@ def test_search_resolves_employer_greenhouse_alias(monkeypatch):
         {"url": "https://www.phdata.io/jobs?gh_jid=1&gh_jid=2"},
         {"url": "https://jobs.lever.co/acme"},
     ]})
-    leads = exa.search("Role")
+    leads = exa.search("Role", step="discovery_search")
     assert [lead["url"] for lead in leads] == [
         "https://job-boards.greenhouse.io/phdata/jobs/8084122",
         "https://job-boards.greenhouse.io/cookunity/jobs/8019593003",
@@ -202,6 +230,6 @@ def test_site_search_includes_employer_subdomains_but_rejects_lookalikes(monkeyp
         {"url": "https://tulipsoftware.com.lookalike.net/careers/engineer"},
         {"url": "https://jobs.ashbyhq.com/other/engineer"},
     ]}).encode()
-    leads = exa.search("Data Engineer openings", site="tulipsoftware.com")
+    leads = exa.search("Data Engineer openings", site="tulipsoftware.com", step="discovery_search")
     assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com", "*.tulipsoftware.com"]
     assert [lead["url"] for lead in leads] == [url, "https://careers.tulipsoftware.com/jobs/42"]

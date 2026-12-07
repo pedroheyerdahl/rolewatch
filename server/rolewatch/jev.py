@@ -4,24 +4,32 @@ import json
 import os
 import re
 from collections import defaultdict
+from decimal import Decimal
 from http.client import HTTPException
 from itertools import batched
+from math import isfinite
 from time import monotonic
 from uuid import UUID
 
+from . import graph
 from .collector import PartialBoardRead, collect
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES
-from .graph import (WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding, PreferenceConflict,
+from .graph import (WORK_OPTIONS_RULES, EmployerFinding, PayFinding, PreferenceConflict,
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_call_guard, screening_context)
+from .paid_usage import observe_provider_call, provider_observer, provider_reply
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db, replay_workspace_id
 from .telemetry import failure_reason
 
 MODEL = "typesafe-ai/jev-1.14.0"
+# Standard text context and USD per million input tokens. Output tokens are free.
+# https://vercel.com/ai-gateway/models/typesafe-ai/jev-1.14.0
+# https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
+JEV_INPUT_PRICING = {"typesafe-ai/jev-1.14.0": (32_768, Decimal("0.042"))}
 TITLE_CONFLICT = "different_work"
 TITLE_CONFIDENCE_CUTOFF = 0.80
 DESCRIPTION_TARGET_FLOOR = 0.20
@@ -62,20 +70,78 @@ POSTING_WORK_CHOICES = {
 NO_EVIDENCE = "no_evidence"
 
 
-def evaluate(state, questions, key):
-    request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", {
+def evaluate(state, questions, key, *, step):
+    payload = {
         "model": MODEL,
         "state": json.dumps(state, ensure_ascii=False),
         "questions": questions,
-    })
-    request.add_unredirected_header("Authorization", f"Bearer {key}")
-    if guard := screening_call_guard.get():
-        guard()
-    response = json.loads(read_response(request, TIMEOUT))
-    answers = response.get("answers") if isinstance(response, dict) else None
-    if not isinstance(answers, dict) or any(not isinstance(answers.get(name), dict) for name in questions):
-        raise ValueError("Missing Jev answers")
-    return answers
+    }
+    observer = provider_observer.get()
+    maximum_cost = None
+    if observer is not None and (pricing := JEV_INPUT_PRICING.get(payload["model"])):
+        context_tokens, input_rate = pricing
+        # Allow a full context per question, even when the gateway shares the state.
+        maximum_cost = input_rate * context_tokens * max(1, len(questions)) / 1_000_000
+
+    def invoke():
+        request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload)
+        request.add_unredirected_header("Authorization", f"Bearer {key}")
+        if guard := screening_call_guard.get():
+            guard()
+        started = monotonic()
+        body = read_response(request, TIMEOUT)
+        try:
+            response = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            if observer is None:
+                raise
+            malformed = {"text": body} if isinstance(body, str) else {"hex": body.hex()}
+            return provider_reply(None, started, parsing_error=malformed)
+        answers = response.get("answers") if isinstance(response, dict) else None
+        if not isinstance(answers, dict) or any(not isinstance(answers.get(name), dict) for name in questions):
+            message = "Missing Jev answers"
+            if observer is None:
+                raise ValueError(message)
+            return provider_reply(None, started, parsing_error={"message": message},
+                                  **_reported_usage(response, model=payload["model"]))
+        if observer is None:
+            return answers
+        return provider_reply(answers, started, **_reported_usage(response, model=payload["model"]))
+
+    if observer is None:
+        return invoke()
+    reply = observe_provider_call("jev", step, payload, maximum_cost, invoke)
+    if (error := reply["parsing_error"]) is not None:
+        if "message" in error:
+            raise ValueError(error["message"])
+        # Recreate the decoder's original error from the malformed body.
+        return json.loads(error["text"] if "text" in error else bytes.fromhex(error["hex"]))
+    return reply["parsed"]
+
+
+def _reported_usage(response, *, model):
+    if not isinstance(response, dict):
+        return {}
+    usage = response.get("usage")
+    input_tokens = usage.get("inputTokens") if isinstance(usage, dict) else None
+    if type(input_tokens) is not int or input_tokens < 0:
+        input_tokens = None
+    metadata = response.get("providerMetadata")
+    gateway = metadata.get("gateway") if isinstance(metadata, dict) else None
+    try:
+        dollars = float(gateway.get("cost")) if isinstance(gateway, dict) else None
+    except (ValueError, TypeError, OverflowError):
+        dollars = None
+    if dollars is not None and (not isfinite(dollars) or dollars < 0):
+        dollars = None
+    if dollars is None and input_tokens is not None and (pricing := JEV_INPUT_PRICING.get(model)):
+        _, input_rate = pricing
+        dollars = input_tokens * input_rate / 1_000_000
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": usage.get("outputTokens") if isinstance(usage, dict) else None,
+        "dollars": dollars,
+    }
 
 
 def read_probability(value):
@@ -107,7 +173,7 @@ def title_choices(titles, brief, key, *, descriptions=None, advisory=False):
     if advisory:
         questions.update({f"target_{i}": {"type": "boolean", "instructions": POSTING_TARGET_INSTRUCTIONS.format(index=i)}
                           for i in range(len(titles))})
-    answers = evaluate(state, questions, key)
+    answers = evaluate(state, questions, key, step="jev_title_choice")
     choices = {}
     for index, title in enumerate(titles):
         choice, scores = read_choice(answers[f"title_{index}"], criteria)
@@ -315,7 +381,7 @@ def assess_posting(posting, profile, key):
                "benefits, or equity are insufficient.",
                dict.fromkeys(pay_options) | {NO_EVIDENCE: "No applicable base salary or cap"})
 
-    answers = evaluate(state, questions, key)
+    answers = evaluate(state, questions, key, step="early_exclusion")
 
     def selected(name, *, confident=False):
         if name not in questions:
@@ -344,7 +410,7 @@ def assess_posting(posting, profile, key):
         if (status := selected(f"option_{mode or 'all'}", confident=True)) != NO_EVIDENCE
         and (quote := passage(f"option_{mode or 'all'}_quote"))
     ]
-    eligibility = Eligibility(
+    eligibility = graph.Eligibility(
         employer=EmployerFinding(country=employer if employer_quote and employer != NO_EVIDENCE else None,
                                  source=0, quote=employer_quote),
         work_options=options,

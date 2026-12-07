@@ -17,7 +17,7 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch, exa_transp
                                               {'anchor': 'Private', 'url': 'https://127.0.0.1/jobs'}]}}],
         'statuses': [{'id': url, 'status': 'success', 'source': 'livecrawl'}],
     }).encode()
-    pages = exa_client.get_live_pages([url])
+    pages = exa_client.get_live_pages([url], step="page_fetch")
     request = exa_transport.requests[0]
     assert request.full_url == 'https://api.exa.ai/contents'
     assert json.loads(request.data)['urls'] == [url]
@@ -35,10 +35,10 @@ def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch, exa
     exa_transport.body = json.dumps({
         'results': [], 'statuses': [{'id': url, 'status': 'error'}],
     }).encode()
-    assert exa_client.get_live_pages([url]) == {}
+    assert exa_client.get_live_pages([url], step="page_fetch") == {}
     exa_transport.error = URLError('unavailable')
     with pytest.raises(exa_client.ContentsError):
-        exa_client.get_live_pages([url])
+        exa_client.get_live_pages([url], step="page_fetch")
 
 
 def test_http_404_and_410_are_distinct_from_unavailable_pages(monkeypatch, exa_transport):
@@ -47,7 +47,7 @@ def test_http_404_and_410_are_distinct_from_unavailable_pages(monkeypatch, exa_t
     exa_transport.body = json.dumps({'results': [], 'statuses': [
         {'id': url, 'status': 'error', 'error': {'httpStatusCode': code}}
         for url, code in zip(urls, (404, 410, 500))]}).encode()
-    assert exa_client.get_live_pages(urls) == {urls[0]: None, urls[1]: None}
+    assert exa_client.get_live_pages(urls, step="page_fetch") == {urls[0]: None, urls[1]: None}
 
 
 def test_cross_host_result_is_a_lead_without_substituting_page_content(monkeypatch, exa_transport):
@@ -58,7 +58,7 @@ def test_cross_host_result_is_a_lead_without_substituting_page_content(monkeypat
                      'title': 'Engineer', 'text': 'We are hiring.'}],
         'statuses': [{'id': requested, 'status': 'success', 'source': 'livecrawl'}],
     }).encode()
-    assert exa_client.get_live_pages([requested]) == {
+    assert exa_client.get_live_pages([requested], step="page_fetch") == {
         requested: exa_client.PageRedirect('https://unverified-job-board.com/careers/42'),
     }
 
@@ -70,9 +70,9 @@ def test_shared_transport_preserves_stop_policy_for_search_and_contents(monkeypa
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     exa_transport.error = HTTPError('https://api.exa.ai', 429, '', {}, None)
     with pytest.raises(exa_client.ExaError) as search_error:
-        exa.search('query')
+        exa.search('query', step="discovery_search")
     with pytest.raises(exa_client.ContentsError) as contents_error:
-        exa_client.get_live_pages(['https://example.com/job'])
+        exa_client.get_live_pages(['https://example.com/job'], step="page_fetch")
     assert search_error.value.stop is True
     assert contents_error.value.stop is True
 
@@ -89,12 +89,12 @@ def test_link_heavy_contents_batch_fits_the_endpoint_limit(monkeypatch, exa_tran
         'statuses': [{'id': url, 'status': 'success'} for url in urls],
     }).encode()
     assert len(exa_transport.body) > 2_000_000
-    assert list(exa_client.get_live_pages(urls)) == urls
+    assert list(exa_client.get_live_pages(urls, step="page_fetch")) == urls
     with pytest.raises(exa_client.ExaError, match="response exceeded the size limit"):
-        exa.search('query')
+        exa.search('query', step="discovery_search")
     exa_transport.body = exa_transport.body.ljust(4_000_001)
     with pytest.raises(exa_client.ContentsResponseTooLarge, match="response exceeded the size limit"):
-        exa_client.get_live_pages(urls)
+        exa_client.get_live_pages(urls, step="page_fetch")
     events = map(json.loads, capsys.readouterr().out.splitlines())
     assert [event["outcome"] for event in events if event.get("stage") == "exa_request"] == ["ok"] * 3
 
@@ -106,7 +106,7 @@ def test_invalid_provider_responses_raise_in_both_flows(monkeypatch, exa_transpo
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     exa_transport.body = body
     with pytest.raises(exa_client.ExaError) as search_error:
-        exa.search('query')
+        exa.search('query', step="discovery_search")
     with pytest.raises(exa_client.ContentsError):
-        exa_client.get_live_pages(['https://example.com/job'])
+        exa_client.get_live_pages(['https://example.com/job'], step="page_fetch")
     assert not search_error.value.stop

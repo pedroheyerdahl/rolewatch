@@ -1,0 +1,95 @@
+"""Inputs to the AI change gate, named at the module binding the workflow reads."""
+import argparse
+import json
+from hashlib import sha256
+from importlib import import_module
+from pathlib import Path
+
+from pydantic import BaseModel
+
+
+STEPS = {
+    "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL"),
+    "screening_assessment": ("graph.ASSESSMENT_PROMPT", "graph.ModelAssessment", "graph.ASSESSMENT_MODEL"),
+    "pay_confirmation": ("graph.PAY_CONFIRMATION_PROMPT", "graph.PayConfirmation", "graph.CONFIRMATION_MODEL"),
+    "preference_confirmation": (
+        "graph.PREFERENCE_CONFLICT_PROMPT", "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL",
+    ),
+    "requirement_confirmation": (
+        "graph.REQUIREMENT_CONFLICT_PROMPT", "graph.REQUIREMENT_RULES",
+        "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL",
+    ),
+    "qualification_confirmation": (
+        "graph.REQUIREMENT_CONFLICT_PROMPT", "graph.QUALIFICATION_CONFLICT_RULE",
+        "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL",
+    ),
+    "eligibility_followup": ("graph.ELIGIBILITY_PROMPT", "graph.Eligibility", "graph.ELIGIBILITY_MODEL"),
+    "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
+    "discovery_planner": (
+        "discovery.PROMPT", "discovery._FEEDBACK_PROMPT", "discovery.DiscoveryStep", "discovery.PLANNER_MODEL",
+        "discovery.PLANNER_LEAD_LIMIT", "discovery.DISCOVERY_MAX_SEARCHES", "discovery.DISCOVERY_MAX_INSPECTIONS",
+        "discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS", "discovery.DISCOVERY_MAX_STEPS", "discovery.DISCOVERY_MAX_SECONDS",
+        "discovery.DISCOVERY_SEARCHES_PER_STEP", "discovery._FEEDBACK_QUERY_LIMIT",
+    ),
+    "search_suggestions": (
+        "discovery._SEARCH_TARGET_PROMPT", "discovery.SearchTargetSuggestions", "discovery.SUGGESTION_MODEL",
+    ),
+    "discovery_search": ("exa.RESULTS_PER_QUERY", "discovery.DISCOVERY_SEARCHES_PER_STEP"),
+    "page_reader": (
+        "web_postings._PAGE_PROMPT", "web_postings.Openings", "web_postings.OPENAI_MODEL",
+        "web_postings.READER_TURNS", "web_postings.PAGE_TEXT_CHARS", "web_postings.FOLLOW_FETCH_URL_LIMIT",
+    ),
+    "page_fetch": ("discovery_leads.LEADS_PER_BATCH",),
+    "preferred_selection": (
+        "preferred._PROMPT", "preferred.CompanySelection", "preferred.OPENAI_MODEL",
+        "preferred.INSPECTIONS_PER_COMPANY", "preferred.MAX_COMPANIES_PER_RUN", "preferred.MAX_ATTEMPTS_PER_DAY",
+    ),
+    "preferred_search": ("exa.RESULTS_PER_QUERY",),
+    "preferred_careers": ("exa.CAREER_SUBPAGE_LIMIT", "preferred.INSPECTIONS_PER_COMPANY"),
+    "offer_lookup": ("discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS",),
+    "resume_extraction": (
+        "resume._RESUME_PROMPT", "resume.ResumeSuggestions", "resume.OPENAI_MODEL", "resume.REASONING_EFFORT",
+        "resume.MAX_RESUME_TEXT",
+    ),
+    "skill_analysis": (
+        "application_stats.PROMPT", "application_stats.BatchSkills", "application_stats.OPENAI_MODEL",
+        "application_stats.REASONING_EFFORT", "application_stats.BATCH_SIZE",
+    ),
+    "jev_title_choice": (
+        "jev.TITLE_INSTRUCTIONS", "jev.TITLE_CHOICES", "jev.POSTING_WORK_INSTRUCTIONS", "jev.POSTING_WORK_CHOICES",
+        "jev.POSTING_TARGET_INSTRUCTIONS", "jev.MODEL", "jev.TITLE_CONFIDENCE_CUTOFF",
+        "jev.DESCRIPTION_TARGET_FLOOR", "jev.TIMEOUT",
+    ),
+    "early_exclusion": (
+        "jev.PRIMARY_WORK_RULES", "jev.WORK_OPTIONS_RULES", "jev.POSTING_WORK_CHOICES", "jev.MODEL",
+        "jev.EVIDENCE_CONFIDENCE_CUTOFF", "jev.TIMEOUT",
+    ),
+}
+
+DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
+
+
+def _value(ref):
+    module, name = ref.split(".")
+    value = getattr(import_module(f".{module}", __package__), name)
+    if isinstance(value, type) and issubclass(value, BaseModel):
+        return value.model_json_schema()
+    return value
+
+
+def digests():
+    return {
+        step: sha256(json.dumps({ref: _value(ref) for ref in refs}, ensure_ascii=False).encode()).hexdigest()
+        for step, refs in STEPS.items()
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", required=True, help="Regenerate the committed step digests")
+    parser.parse_args()
+    DIGEST_FILE.write_text(json.dumps(digests(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

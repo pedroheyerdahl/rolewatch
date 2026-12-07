@@ -23,6 +23,11 @@ from .screening_facts import posting_language, published_cap, quoted_annual_maxi
 from .store import digest
 from .telemetry import LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
+TITLE_TRIAGE_MODEL = OPENAI_MODEL
+ASSESSMENT_MODEL = OPENAI_MODEL
+CONFIRMATION_MODEL = OPENAI_MODEL
+ELIGIBILITY_MODEL = OPENAI_MODEL
+
 screening_call_guard = ContextVar("screening_call_guard", default=None)
 ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
 
@@ -419,13 +424,22 @@ def posting_sources(posting):
     return [source]
 
 
-def invoke_screening(schema, prompt, data):
-    model = structured_model(OPENAI_MODEL, schema, prompt, timeout=40, include_raw=True)
+def invoke_screening(schema, prompt, data, *, step):
+    name = {
+        "title_triage": TITLE_TRIAGE_MODEL,
+        "screening_assessment": ASSESSMENT_MODEL,
+        "pay_confirmation": CONFIRMATION_MODEL,
+        "preference_confirmation": CONFIRMATION_MODEL,
+        "requirement_confirmation": CONFIRMATION_MODEL,
+        "qualification_confirmation": CONFIRMATION_MODEL,
+        "eligibility_followup": ELIGIBILITY_MODEL,
+    }[step]
+    model = structured_model(name, schema, prompt, timeout=40, include_raw=True)
     if guard := screening_call_guard.get():
         guard()
-    with stage("model_call", provider="model"):
+    with stage("model_call", provider="model", step=step):
         try:
-            response = invoke_openai(model, prompt, data)
+            response = invoke_openai(model, prompt, data, step=step)
         except ModelRefusalError as error:
             response = {"parsed": None, "parsing_error": error, "raw": error.raw_message}
     tokens = getattr(response["raw"], "usage_metadata", None) or {}
@@ -436,7 +450,7 @@ def invoke_screening(schema, prompt, data):
 def triage_titles(titles, brief):
     titles_by_id = dict(enumerate(titles))
     reply, _ = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
-                                {"search_brief": brief, "titles": titles_by_id})
+                                {"search_brief": brief, "titles": titles_by_id}, step="title_triage")
     excluded = TitleTriage.model_validate(reply["parsed"]).excluded
     if any(title_id not in titles_by_id for title_id in excluded):
         raise ValueError("Title triage returned an unknown title ID")
@@ -642,7 +656,7 @@ def evaluate(state: State):
         PreferenceConflict.model_validate(saved_conflict)
         if saved_conflict and saved_conflict.get("kind") != "avoid_work" else None, posting, profile, criteria,
     )
-    reply, usage = invoke_screening(ModelAssessment, ASSESSMENT_PROMPT, data)
+    reply, usage = invoke_screening(ModelAssessment, ASSESSMENT_PROMPT, data, step="screening_assessment")
     if isinstance(reply.get("parsing_error"), ModelRefusalError):
         card = preference_gate or result("needs_review", "The model could not assess this opening.",
                       uncertainties=["Compare the opening with your search requirements."])
@@ -651,9 +665,9 @@ def evaluate(state: State):
     work_card = grounded_model_result(assessment, posting["description"], facts)
     screening_issues = []
 
-    def verify_conflict(schema, prompt, evidence):
+    def verify_conflict(schema, prompt, evidence, *, step):
         nonlocal usage
-        proof, verification_usage = invoke_screening(schema, prompt, evidence)
+        proof, verification_usage = invoke_screening(schema, prompt, evidence, step=step)
         usage = {key: value + verification_usage.get(key, 0) for key, value in usage.items()}
         if proof["parsed"] is not None:
             return schema.model_validate(proof["parsed"]).confirmed
@@ -667,6 +681,7 @@ def evaluate(state: State):
                     {"quote": finding.quote, "upper_amount": finding.maximum, "period": finding.period,
                      "pay_currency": criteria["pay_currency"],
                      "residence_country": context["residence_country"], "description": posting["description"]},
+                    step="pay_confirmation",
                 )
                 if confirmed is not None:
                     return confirmed
@@ -681,22 +696,22 @@ def evaluate(state: State):
             return False
 
         if isinstance(finding, PreferenceConflict):
-            prompt = PREFERENCE_CONFLICT_PROMPT
+            step, prompt = "preference_confirmation", PREFERENCE_CONFLICT_PROMPT
             evidence = {"description": posting["description"], **candidate["preference_conflict"]}
         elif isinstance(finding, Evidence):
             cited_ids = set(finding.fact_ids)
             cited_facts = [fact for fact in facts if fact["id"] in cited_ids]
             if {fact["id"] for fact in cited_facts} != cited_ids:
                 return False
-            prompt = REQUIREMENT_CONFLICT_PROMPT
+            step, prompt = "qualification_confirmation", REQUIREMENT_CONFLICT_PROMPT
             evidence = {"description": posting["description"], "quote": candidate["evidence"][0]["quote"],
                         "profile_facts": cited_facts, "rule": QUALIFICATION_CONFLICT_RULE}
         else:
-            prompt = REQUIREMENT_CONFLICT_PROMPT
+            step, prompt = "requirement_confirmation", REQUIREMENT_CONFLICT_PROMPT
             evidence = {**context, "description": posting["description"], "rule": REQUIREMENT_RULES[finding.kind],
                         "country": finding.country, "quote": candidate["evidence"][0]["quote"]}
         try:
-            return verify_conflict(PreferenceConflictConfirmation, prompt, evidence) is True
+            return verify_conflict(PreferenceConflictConfirmation, prompt, evidence, step=step) is True
         except PaidUsageLimit as error:
             if error.reason != LIFETIME_BUDGET_ERROR:
                 raise
@@ -770,6 +785,7 @@ def check_eligibility(state: State):
             Eligibility, ELIGIBILITY_PROMPT,
             {"title": posting["title"], "company": posting["company"], "residence_country": country,
              "work_arrangements": allowed_work_arrangements(criteria), "sources": sources},
+            step="eligibility_followup",
         )
         followup = Eligibility.model_validate(reply["parsed"])
         work_options = initial.work_options

@@ -118,7 +118,7 @@ def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch, legacy)
     original_digest = matcher_replay.digest(row["input"])
     baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
     monkeypatch.setattr(matcher_replay, "model_configured", lambda: True)
-    monkeypatch.setattr(graph, "invoke_openai", lambda *_args: pytest.fail("Deterministic decision called provider"))
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_args, step: pytest.fail("Deterministic decision called provider"))
 
     item, = matcher_replay.replay([row], baseline=baseline)
 
@@ -145,7 +145,7 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
     monkeypatch.setattr(graph, "exa_configured", lambda: True)
     monkeypatch.setattr(graph, "research", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
     monkeypatch.setattr(graph, "structured_model", lambda *args, **kw: object())
-    monkeypatch.setattr(graph, "invoke_openai", lambda *args: {"parsed": reply, "raw": None})
+    monkeypatch.setattr(graph, "invoke_openai", lambda *args, step: {"parsed": reply, "raw": None})
     args = ["matcher_replay", "--fixtures", str(fixture), "--markdown", str(markdown)]
     monkeypatch.setattr("sys.argv", args)
     assert matcher_replay.main() == 0
@@ -192,7 +192,7 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, supported):
     restriction = "Remote applicants must live in the United States."
     options = []
 
-    def reply(*_):
+    def reply(*_, step):
         return {"raw": None, "parsed": {"outcome": "needs_review", "reason": "The role matches the search brief.",
                 "primary_work": "target", "requirements_fit": "unknown", "central_duty": duty,
                 "uncertainties": [], "evidence": [], "eligibility": {"work_options": options,

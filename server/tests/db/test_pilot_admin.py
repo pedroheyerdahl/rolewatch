@@ -446,9 +446,9 @@ def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database
                   usage_metadata={"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}),
     ])
     exa_transport.body = b'{"results":[],"costDollars":{"total":3.00}}'
-    assert exa.search("private job search") == []
-    assert exa.search("private job search") == []
-    invoke_openai(model, "Test prompt", "test")
+    assert exa.search("private job search", step="discovery_search") == []
+    assert exa.search("private job search", step="discovery_search") == []
+    invoke_openai(model, "Test prompt", "test", step="screening_assessment")
     with store.db() as conn:
         usage = conn.execute("""
             SELECT provider, calls, estimated_dollars, input_tokens, output_tokens, reserved_dollars
@@ -464,7 +464,7 @@ def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database
 
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "2")
     with pytest.raises(exa_client.ExaError) as limited:
-        exa.search("A third search")
+        exa.search("A third search", step="discovery_search")
     assert limited.value.__cause__.reason == "shared_exa"
     assert len(exa_transport.requests) == 2
 
@@ -497,18 +497,19 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
             (workspace_id,day,provider,calls,estimated_dollars)
             VALUES (%s, '2026-01-01', 'openai', 1, 3.00)""", (alice_id,))
     with store.bind_workspace(alice_id):
-        invoke_openai(model, "Test prompt", "test")
+        invoke_openai(model, "Test prompt", "test", step="screening_assessment")
     usage, = [event for event in map(json.loads, capsys.readouterr().out.splitlines())
               if event["message"] == "openai_input_usage"]
     assert (usage["workspace_id"], usage["input_tokens"], usage["cache_read_tokens"], usage["cache_write_tokens"]) == (
         str(alice_id), 12_000, 8_000, 2_000,
     )
+    assert usage["step"] == "screening_assessment"
     assert usage["output_tokens"] == 4_000 and usage["cost_usd"] == expected_cost
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):
             try:
-                exa_client.post("search", {})
+                exa_client.post("search", {}, step="discovery_search")
                 return True
             except exa_client.ExaError as exc:
                 assert exc.stop and isinstance(exc.__cause__, PaidUsageLimit)
@@ -518,7 +519,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
         allowed = dict(zip((alice_id, bob_id), pool.map(search, (alice_id, bob_id))))
     assert sum(allowed.values()) == len(exa_transport.requests) == 1
     with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
-        invoke_openai(model, "Test prompt", "test")
+        invoke_openai(model, "Test prompt", "test", step="screening_assessment")
     assert error.value.retry_at > datetime.now(timezone.utc)
 
     admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
@@ -559,7 +560,7 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = b'{"results":[]}'
     with store.bind_workspace(workspace):
-        exa.search("Data roles")  # Uses the remaining $0.022, with no reported cost.
+        exa.search("Data roles", step="discovery_search")  # Uses the remaining $0.022, with no reported cost.
         with pytest.raises(PaidUsageLimit) as error:
             reserve_call("openai", Decimal("0.001"))
         assert error.value.reason == "account_lifetime"

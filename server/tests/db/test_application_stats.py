@@ -81,7 +81,7 @@ def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(c
                 "fit": "documented" if fact else "missing", "fact_ids": [fact] if fact else [],
                 "suggestion": suggestion}
 
-    def model(_model, _prompt, payload):
+    def model(_model, _prompt, payload, *, step):
         ids = {job["id"] for job in payload["postings"]}
         calls.append(ids)
         quote = "Develop Python and administer K8s clusters."
@@ -166,7 +166,7 @@ def test_overlapping_skill_reports_only_call_the_model_once(workspace_database, 
     finish = Event()
     calls = []
 
-    def model(_model, _prompt, payload):
+    def model(_model, _prompt, payload, *, step):
         calls.append(payload)
         if len(calls) == 1:
             entered.set()

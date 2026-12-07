@@ -23,6 +23,7 @@ OUTCOMES = ("Active", "Rejected", "Declined", "Unknown")
 STAGE_INDEX = dict(zip(APPLICATION_STAGES, (0, 1, 2, 2, 2, 3), strict=True))
 FIT_RANK = {"missing": 0, "partial": 1, "documented": 2}
 BATCH_SIZE = 4
+REASONING_EFFORT = "none"
 APPLICATION_JOBS = f"""
     SELECT j.id, j.title, j.company, j.status, j.posting->>'description' AS description,
         reset.event_id AS reset_id
@@ -219,12 +220,12 @@ def pending_postings(conn, days: Days, fingerprint):
 
 def analyze_postings(jobs, facts, missing):
     descriptions = {job["id"]: job["description"] for job in jobs}
-    model = structured_model(OPENAI_MODEL, BatchSkills, PROMPT, reasoning_effort="none")
+    model = structured_model(OPENAI_MODEL, BatchSkills, PROMPT, reasoning_effort=REASONING_EFFORT)
     value = invoke_openai(model, PROMPT, {
         "postings": [{key: job[key] for key in ("id", "title", "description")} for job in jobs],
         "profile_facts": facts,
         "candidate_missing_skills": missing,
-    })
+    }, step="skill_analysis")
     output = BatchSkills.model_validate(value).postings
     if len(output) != len(descriptions) or {item.id for item in output} != descriptions.keys():
         raise ValueError("Skill analysis did not return a result for every posting.")
