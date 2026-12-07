@@ -68,6 +68,7 @@ Rebases inside a batch are small, because prompts in a batch are scoped to diffe
 5. In the same pull request, delete the prompt's row from section 8 of AI workflows, correct any sentence in [the architecture](../ARCHITECTURE.md) that the change makes false, and add the scorecard summary as `docs/ai-workflow-rollout/results/<id>.md`.
 6. Paid runs use evaluation keys, always pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`, which Git ignores. Nothing is uploaded to a third party.
 7. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
+8. When a prompt calls for recording and committing a panel, record locally with `--record` if evaluation keys are available. Run the command from `server/` with a relative `--dataset` because CI reads that path from the report header. Otherwise merge the pull request without the recording, run Model regression on `main` with `check=record` and the panel's target and dataset, and commit the downloaded artifact under `server/tests/fixtures/recordings/<name>/` in a follow-up pull request, as #291 did for #290.
 
 ## Experiment procedure
 
