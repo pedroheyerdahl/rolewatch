@@ -210,10 +210,15 @@ upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
 ### Deploying product feedback (schema version 11)
 
-Take a verified backup before the upgrade. Deploy the API and worker from the
-same schema-11 release and check API health and the worker heartbeat before
-deploying the web service that exposes feedback. On Railway, verify that the
-API is private and the public edge supplies `X-Real-IP` to the web service.
+Take a verified backup before the upgrade. Take web traffic offline, let
+active API requests finish, and stop the old API before running the migration.
+A running schema-10 API can still pass its health check after migration 11
+commits, but it will reject invitation approvals.
+
+Deploy the API and worker from the same schema-11 release. Check API health
+and the worker heartbeat before deploying the web service that exposes
+feedback and reopening traffic. On Railway, verify that the API is private
+and the public edge supplies `X-Real-IP` to the web service.
 
 Once migration 11 commits, schema-10 API and worker images will fail to start.
 Deploy a schema-11-compatible fix to retain feedback and workspace changes
