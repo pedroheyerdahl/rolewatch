@@ -82,6 +82,26 @@ def test_workday_retries_then_paces_requests_across_tenants(workday_http, retry_
     ]
 
 
+def test_background_workday_reads_wait_for_workspace_reads_and_their_own_interval(workday_http, monkeypatch):
+    responses, calls, advance = workday_http
+    responses.extend([None, None])
+    monkeypatch.setattr(workday, "_background_ready_at", 0.0)
+    monkeypatch.setattr(workday, "_foreground_requests", 1)
+
+    def sleep(seconds):
+        advance(seconds)
+        workday._foreground_requests = 0
+
+    monkeypatch.setattr(workday, "sleep", sleep)
+    token = workday.background.set(True)
+    try:
+        workday.fetch_json(_WORKDAY_LIST, {"offset": 0})
+        workday.fetch_json(_WORKDAY_DETAIL)
+    finally:
+        workday.background.reset(token)
+    assert [at for *_, at in calls] == pytest.approx([100.1, 100.1 + workday.BACKGROUND_INTERVAL])
+
+
 def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypatch):
     responses, calls, advance = workday_http
     responses.extend([{"Retry-After": "50"}, b'{"total":0,"jobPostings":[]}'])
