@@ -302,34 +302,11 @@
   font-size: var(--text-meta);
   color: var(--muted);
 }
-.list-heading .sort-controls {
-  gap: 2px;
-  margin-inline-start: auto;
-}
 .list-heading select {
   border: 0;
   padding: 4px;
   background: transparent;
   font-weight: 600;
-}
-.sort-help {
-  position: relative;
-  min-width: 0;
-}
-.sort-help > summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  min-height: 32px;
-  border-radius: var(--radius-input);
-}
-.sort-help > .popup-panel {
-  inset-inline-end: 0;
-  top: calc(100% + 4px);
-  width: min(250px, calc(100vw - 32px));
-  margin: 0;
-  padding: 10px 12px;
 }
 .workspace {
   display: grid;
@@ -923,12 +900,9 @@ blockquote {
   .job-detail .job-status-field select {
     min-height: 44px;
   }
-  .sort-help > summary,
+  .list-heading select,
   .company-actions button {
     min-height: 44px;
-  }
-  .sort-help > summary {
-    min-width: 44px;
   }
   .job-action-feedback button,
   .clear-job-filters,

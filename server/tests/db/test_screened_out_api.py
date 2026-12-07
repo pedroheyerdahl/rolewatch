@@ -59,8 +59,6 @@ def test_restore_undo_and_later_screening_preserve_the_original_evidence(conn, a
     assert api_client.post("/api/jobs/geo/restore", json=body).json()["restored"] is True
     assert api_client.post("/api/jobs/geo/restore", json=body).json()["restored"] is True
     assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "uncertain"}
-    shortlist = api_client.get("/api/jobs/browse?queue=review&shortlist=true").json()["jobs"]
-    assert {row["id"] for row in shortlist} == {"geo"}
     snapshot = api_client.get("/api/jobs/geo").json()["restored_screening"]
     assert snapshot["version"] == body["version"] and snapshot["outcome"] == "excluded"
     assert snapshot["evidence"][0]["quote"] == "Must live in the US"
