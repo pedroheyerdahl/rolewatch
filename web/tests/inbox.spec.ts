@@ -442,6 +442,8 @@ test('asks about reusable experience only in the job details', async ({ page }) 
   });
 
   await page.goto('/inbox');
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(card).toContainText('Needs review');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const prompt = detail.getByRole('group', {
     name: 'Do you have experience with maintaining production APIs?',
