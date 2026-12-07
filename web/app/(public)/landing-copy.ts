@@ -143,9 +143,9 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     languageName: 'Português',
     languageMenu: 'Idioma',
     socialLocale: 'pt_BR',
-    title: 'Rolewatch | Trabalhe do Brasil para empresas de fora',
+    title: 'Rolewatch | Vagas no Brasil e remotas para empresas de fora',
     description:
-      'O Rolewatch encontra vagas remotas de tecnologia em empresas de fora que contratam quem mora no Brasil. Veja quais combinam com você e acompanhe suas candidaturas.',
+      'O Rolewatch usa IA para encontrar vagas no Brasil e remotas em empresas de fora que contratam quem mora aqui. Veja quais combinam com você e acompanhe suas candidaturas.',
     previewAlt: 'Lista de vagas do Rolewatch e análise de compatibilidade de uma vaga',
     skipLink: 'Ir para o conteúdo',
     account: 'Conta',
@@ -155,9 +155,9 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     requestInvite: 'Pedir um convite',
     findMatches: 'Começar minha busca',
     inviteNote: 'Acesso por convite durante o piloto.',
-    hero: 'Trabalhe do Brasil para empresas de fora.',
+    hero: 'Encontre as vagas certas, aqui ou lá fora.',
     intro:
-      'A IA do Rolewatch encontra vagas remotas de tecnologia em empresas do exterior que contratam quem mora no Brasil e reúne numa só lista as que combinam com seu perfil.',
+      'A IA do Rolewatch busca vagas muito além dos sites de emprego, inclusive remotas em empresas do exterior que contratam quem mora no Brasil, e reúne numa só lista as que combinam com seu perfil.',
     orbit: { pause: 'Pausar animação de fundo', resume: 'Retomar animação de fundo' },
     playback: {
       blocked: 'Reproduzir demonstração',
