@@ -64,7 +64,12 @@ Baseline scorecards for both targets, with the number of confirmed reference row
 
 **At deploy**
 
-- No migration. The page reader raises on a code defect, where it used to record an unavailable page. Check worker errors on the first search.
+- No migration. The page reader raises on a code defect, where it used to record an unavailable page.
+
+## Open follow-up
+
+- On the next hosted search with a `page_reader` call, inspect the production worker logs for that run. Confirm the call succeeded and check for exceptions. Two Batch 3 smoke searches completed discovery without exercising the call, so this check is still open.
+- Recover the original private `page-reader`, `preferred-selection`, and `3e-cache` directories from a backup into the primary checkout’s ignored `data/evals/`, if available. If the originals are unavailable, rebuild the datasets and review the new references before scoring them. See [Batch 3 recovery status](results/batch-3-follow-up.md).
 
 ## Stop and report if
 

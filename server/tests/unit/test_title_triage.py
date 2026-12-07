@@ -170,7 +170,7 @@ def test_scorecard_counts_new_protected_drops_only_on_comparable_boards():
     before = [{**row, "protected_drops": []} for row in (changed, comparable)]
     after = [{**changed, "expected": {"labels": {"0": "protected"}}, "protected_drops": [0]},
              {**comparable, "protected_drops": [0]}]
-    report = scorecard.build_report(saved["header"], saved["panel"], after, Recorder(), title_triage.summary,
+    report = scorecard.build_report(saved["header"], saved["panel"], after, Recorder(), title_triage,
                                     saved, scorecard.index_cases(before), None)
 
     assert report["comparison"]["summary"]["by_status"] == {"comparable": 1, "expectation_changed": 1}
@@ -182,7 +182,7 @@ def test_scorecard_formats_whole_and_unknown_usage_counts():
     saved["items"][0]["usage"]["input_tokens"] = None
     output_tokens = sum(row["usage"]["output_tokens"] for row in saved["items"])
 
-    assert f"Calls 3 · input tokens — · output tokens {output_tokens:,}" in scorecard.markdown(saved)
+    assert f"Calls 3 · input tokens — · output tokens {output_tokens:,}" in scorecard.markdown(saved, title_triage)
 
 
 @pytest.mark.parametrize("value", [-1, None])

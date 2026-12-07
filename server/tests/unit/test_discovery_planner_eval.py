@@ -62,7 +62,7 @@ def test_planner_gate_requires_evidence_to_promote_a_candidate(dataset, verdict)
         for row in baseline["items"]
     ]
     report = scorecard.build_report(
-        dict(baseline["header"]), baseline["panel"], rows, Recorder(), discovery_planner.summary,
+        dict(baseline["header"]), baseline["panel"], rows, Recorder(), discovery_planner,
         baseline, scorecard.index_cases(baseline["items"]), None,
     )
 

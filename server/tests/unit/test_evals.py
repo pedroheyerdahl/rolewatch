@@ -396,7 +396,7 @@ def test_promotion_combines_traffic_evidence_with_fixture_quality(cost, p95, ret
                 "traffic_cost_before": 1, "traffic_cost_after": cost,
                 "live_p95_before": 100, "live_p95_after": p95,
                 "live_retained_p95_before": 100, "live_retained_p95_after": retained_p95}
-    assert scorecard.impact_gate(baseline, report, cases, candidate, evidence, summarize) == {
+    assert scorecard.impact_gate(baseline, report, cases, candidate, evidence, summarize, target=screening) == {
         "verdict": expected, "component_verdict": "reject" if drops else "neutral",
     }
 

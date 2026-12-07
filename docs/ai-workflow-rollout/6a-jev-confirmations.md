@@ -11,7 +11,7 @@
 
 ## Goal
 
-Test whether Jev can answer the pay, preference, requirement, qualification, and remote-option confirmations in place of a Luna call each. A confirmation is a yes-or-no judgment on whether a quoted passage establishes a conflict with specific evidence about the candidate.
+Test whether Jev can answer the pay, preference, requirement, qualification, and remote-option confirmations in place of a Luna call each. The first four checks confirm a conflict. The remote-option check confirms whether a grounded passage establishes an option to work fully remotely.
 
 ## Read first
 
@@ -27,14 +27,14 @@ Test whether Jev can answer the pay, preference, requirement, qualification, and
    - Preference: the kind, the preference, the quote, and the description.
    - Requirement: the rule, the country, the quote, the description, and the screening context with the saved settings.
    - Qualification: the rule, the quote, the cited profile facts, and the description.
-   - Remote option: the quote that claims a fully remote option for an opening advertised as hybrid or on-site.
+   - Remote option: the quote that claims a fully remote option. Use the same eligibility and grounding checks for the initial assessment and the research follow-up.
 
    Build both engines' evidence from one function per confirmation, so they cannot drift. Confirm at or above `jev.EVIDENCE_CONFIDENCE_CUTOFF`.
 3. The failure class of each confirmation does not change.
 
 ## Measure
 
-Run `screening_confirm` on the challenge set and on the development cases, then the composed `screening` target on the panel, each paired with a shared `--cache`. Report unsupported exclusions that newly pass, real restrictions newly lost, cost per confirmation, and latency.
+Run `screening_confirm` on the challenge set and on the development cases, then the composed `screening` target on the panel, each paired with a shared `--cache`. Report unsupported exclusions that newly pass, real restrictions newly lost, cost per confirmation, and latency. Cover a required office day and a genuine fully remote option, including a quote found through research.
 
 ## Adopt when
 

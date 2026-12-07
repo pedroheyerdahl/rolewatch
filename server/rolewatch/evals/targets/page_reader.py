@@ -134,3 +134,17 @@ if __name__ == "__main__":
     from .verification_build import build_main, page_reader_dataset
 
     build_main("page_reader", page_reader_dataset, default_max_usd="1.25")
+
+
+def markdown_details(report, amount, _whole):
+    quality = report["quality"]
+    lines = []
+    pending = (report.get("panel") or {}).get("unconfirmed_references", 0)
+    lines.extend(["", f"Confirmed references {quality['confirmed_references']} · awaiting review {pending}",
+                  f"Missed originals {quality['missed_originals']} · wrong closures {quality['wrong_closures']} · "
+                  f"false verified openings {quality['false_verified_openings']}",
+                  f"Reader turns {quality['reader_turns']} · "
+                  f"cost per verified opening {amount(quality['usd_per_verified_opening'])}"])
+    if quality.get("expected_ats_handoffs"):
+        lines.append(f"Missed ATS handoffs {quality['missed_ats_handoffs']}/{quality['expected_ats_handoffs']}")
+    return lines

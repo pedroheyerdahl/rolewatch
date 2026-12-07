@@ -239,11 +239,10 @@ def failed_check_counts(row):
     return Counter(checks)
 
 
-def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, review_workspace=None):
+def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, target=None, review_workspace=None):
     comparison = report["comparison"]
     summary = comparison["summary"]
-    # The owner compares eligible yield across the three discovery arms.
-    if report["header"]["target"] == "discovery_run" or not summary["comparable"] or (summary["unavailable"] and (
+    if not getattr(target, "HAS_IMPACT_GATE", True) or not summary["comparable"] or (summary["unavailable"] and (
         insufficient_coverage(report)
         or any(not completed(row) and row.get("status") != "input_unavailable"
                for arm in (baseline, candidate) for row in arm.values())
@@ -255,8 +254,8 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     same_latency = (saved.get("latency", {}).get("item", {}).get("p95_ms")
                     == report.get("latency", {}).get("item", {}).get("p95_ms"))
     routes = [arm.get("route") for arm in (previous_header, header)]
-    if header["target"] == "screening":
-        routes = ["luna" if route == "screening" else route for route in routes]
+    if legacy_route := getattr(target, "LEGACY_ROUTE", None):
+        routes = [legacy_route if route == header["target"] else route for route in routes]
     neutral = (not comparison["changed_cases"] and same_cost and same_latency
                and routes[0] == routes[1]
                and all(header.get(field) == previous_header.get(field)
@@ -274,9 +273,7 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     thresholds = header["thresholds"]
 
     def measures(arm, retained, quality):
-        cost = arm.get("cost", {}).get("usd_per_item")
-        if header["target"] == "title_triage":
-            cost = arm["downstream"].get("all_in_usd")
+        cost = arm.get("downstream", {}).get("all_in_usd", arm.get("cost", {}).get("usd_per_item"))
         return {**quality, "cost": cost,
                 "p95": arm.get("latency", {}).get("item", {}).get("p95_ms"),
                 "retained_p95": percentiles(row.get("latency_ms") for row in retained)["p95_ms"]}
@@ -284,11 +281,6 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     baseline_quality = comparison["summary"].get("baseline") or summarize(list(baseline.values()))
     before = measures(saved, [pair[0] for pair in retained_pairs], baseline_quality)
     after = measures(report, [pair[1] for pair in retained_pairs], report["quality"])
-    if header["target"] == "discovery_planner":
-        if after["inspected_known_verified"] < before["inspected_known_verified"]:
-            return {"verdict": "reject", "component_verdict": "reject"}
-        if not after["verified_inspection_labeled_cases"] or after["verification_unavailable_cases"]:
-            return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
     component = "inconclusive"
     if neutral:
@@ -298,40 +290,16 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
         component = impact_verdict(
             before, after, thresholds, case_count=labeled_count, new_challenge_failure=challenge_failure,
         )
-    verdict = component
-    if header["target"] == "title_triage" and component in ("neutral", "pass"):
-        # This component omits the description audit and the owner's promotion thresholds.
-        verdict = "needs_owner"
-    if header["target"] == "screening":
-        verdict = "inconclusive"
-        if evidence is not None:
-            # The adjudicated cohort is a separate denominator from the fixture panel.
-            quality = evidence.get("adjudicated_quality", {})
-            quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
-            if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
-                                                for field in quality_fields)):
-                if review_workspace is not None:
-                    before_digest = review_digest(previous_header, baseline.values(), review_workspace)
-                    digests = {"baseline_review_digest": before_digest,
-                               "candidate_review_digest": header.get("review_digest")}
-                    if (previous_header.get("review_digest") != before_digest
-                            or any(evidence.get(key) != value for key, value in digests.items())
-                            or quality["case_count"] != summary["candidate"]["quality_completed"]):
-                        return {"verdict": "inconclusive", "component_verdict": component,
-                                "reason": "promotion_evidence_mismatch"}
-                verdict = impact_verdict(
-                    {"primary_errors": quality["primary_before"], "secondary_errors": quality["secondary_before"]},
-                    {"primary_errors": quality["primary_after"], "secondary_errors": quality["secondary_after"]},
-                    thresholds, case_count=quality["case_count"],
-                    new_challenge_failure=challenge_failure or bool(evidence.get("new_challenge_failures")),
-                    promotion=evidence,
-                )
-                if verdict != "inconclusive" and has_reference and exceeds_quality_allowance(before, after, len(pairs)):
-                    verdict = "reject"
-    return {"verdict": verdict, "component_verdict": component}
+    if gate_verdict := getattr(target, "gate_verdict", None):
+        return gate_verdict(
+            component, saved=saved, report=report, baseline=baseline, evidence=evidence,
+            before=before, after=after, case_count=len(pairs), challenge_failure=challenge_failure,
+            review_workspace=review_workspace,
+        )
+    return {"verdict": component, "component_verdict": component}
 
 
-def build_report(header, panel, rows, recorder, summary, saved, baseline, evidence, *, review_workspace=None):
+def build_report(header, panel, rows, recorder, target, saved, baseline, evidence, *, review_workspace=None):
     costs, latency, observed_models = measurements(rows, recorder)
     header["models"].update(observed_models)
     header["providers"] = sorted(set(header["providers"]) | costs["by_provider"].keys())
@@ -340,12 +308,12 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
     by_status = Counter(row["status"] for row in rows)
     completed_count = sum(completed(row) for row in rows)
     outcomes = Counter(row["current"] for row in rows if "current" in row)
-    quality = quality_summary(summary, rows)
+    quality = quality_summary(target.summary, rows)
     downstream = quality.get("downstream", {
         "outcomes": dict(outcomes), "forwarded": sum(outcomes[outcome] for outcome in VISIBLE_OUTCOMES), "cost_usd": None,
     })
-    if header["target"] == "title_triage":
-        downstream = {**downstream, "all_in_usd": total([costs["usd"], downstream["cost_usd"]])}
+    if measure_downstream := getattr(target, "measure_downstream", None):
+        downstream = measure_downstream(downstream, costs)
     report = {
         "header": header, "panel": panel, "items": rows, "quality": quality,
         "coverage": {"attempted": len(rows) - by_status["not_run"], "completed": completed_count,
@@ -358,27 +326,22 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
         candidate = index_cases(rows)
 
         def summarize(items):
-            return quality_summary(summary, items)
+            return quality_summary(target.summary, items)
 
         comparison = compare_replays(baseline, candidate, summarize=summarize if panel is None else None)
-        if header["target"] == "title_triage":
-            comparable_ids = (item["version"] for item in comparison["items"] if item["status"] == "comparable")
-            comparison["new_protected_drops"] = {
-                case_id: newly_dropped for case_id in comparable_ids
-                if (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
-                                            - set(baseline[case_id]["protected_drops"])))
-            }
+        if compare := getattr(target, "compare", None):
+            compare(comparison, baseline, candidate)
         report["comparison"] = comparison
         report["coverage"].update(comparable=comparison["summary"]["comparable"],
                                   pairing_statuses=comparison["summary"]["by_status"])
         report["gate"] = impact_gate(saved, report, baseline, candidate, evidence, summarize,
-                                     review_workspace=review_workspace)
+                                     target=target, review_workspace=review_workspace)
         if evidence is not None:
             report["gate"]["promotion_evidence"] = evidence
     return report
 
 
-def markdown(report):
+def markdown(report, target):
     header, quality, cost, latency = (report[key] for key in ("header", "quality", "cost", "latency"))
     coverage = report["coverage"]
     gate = report.get("gate", {})
@@ -431,50 +394,8 @@ def markdown(report):
     lines.extend(["", f"Forwarded {downstream['forwarded']} · downstream cost {amount(downstream['cost_usd'])} · "
                   f"outcomes `{downstream['outcomes']}`",
                   "", f"Step digests `{header['step_digests']}`"])
-    if header["target"] == "title_triage":
-        usage = {}
-        for key in ("model_calls", "input_tokens", "output_tokens"):
-            counts = [row["usage"][key] for row in report["items"]]
-            usage[key] = None if None in counts else sum(counts)
-        lines.extend([
-            "", f"Labeled titles {quality['labeled_titles']}/{quality['titles']} · failed batches {quality['failed_batches']}",
-            f"Calls {whole(usage['model_calls'])} · input tokens {whole(usage['input_tokens'])} · "
-            f"output tokens {whole(usage['output_tokens'])}",
-            f"Estimated downstream detail reads {downstream['detail_reads']} and assessments {downstream['assessments']}",
-            f"Units {downstream['unit_cost_usd']} · estimated all-in cost {amount(downstream['all_in_usd'])}",
-        ])
-        if "comparison" in report:
-            lines.append(f"Newly dropped protected titles {sum(map(len, report['comparison']['new_protected_drops'].values()))}")
-    if header["target"] == "discovery_run":
-        lines.extend(["", "| Brief | Searches | Inspections | Verified | Visible | Location eligible | Visible and eligible | Wall clock ms |",
-                      "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"])
-        for row in report["items"]:
-            if "verified_openings" in row:
-                lines.append(f"| {row['id']} | {row['searches_used']} | {row['inspections_used']} | "
-                             f"{row['verified_openings']} | {row['visible_openings']} | {row['eligible_openings']} | "
-                             f"{row['visible_eligible_openings']} | {whole(row['elapsed_ms'])} |")
-    if header["target"] == "discovery_planner":
-        lines.extend(["", f"Known verified leads inspected {quality['inspected_known_verified']} "
-                      f"across {quality['verified_inspection_labeled_cases']} labeled cases"])
-        if quality["verification_unavailable_cases"]:
-            lines.append(f"Captures missing verification evidence {quality['verification_unavailable_cases']}")
-    if "cases_missing_expected_evidence" in quality:
-        lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
-                      f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
-    if header["target"] == "page_reader":
-        pending = (report.get("panel") or {}).get("unconfirmed_references", 0)
-        lines.extend(["", f"Confirmed references {quality['confirmed_references']} · awaiting review {pending}",
-                      f"Missed originals {quality['missed_originals']} · wrong closures {quality['wrong_closures']} · "
-                      f"false verified openings {quality['false_verified_openings']}",
-                      f"Reader turns {quality['reader_turns']} · "
-                      f"cost per verified opening {amount(quality['usd_per_verified_opening'])}"])
-        if quality.get("expected_ats_handoffs"):
-            lines.append(f"Missed ATS handoffs {quality['missed_ats_handoffs']}/{quality['expected_ats_handoffs']}")
-    if header["target"] == "preferred_selection":
-        lines.extend(["", f"Employers {quality['companies']} · unknown results {quality['unknown_in_pool']} · "
-                      f"unknown results shortlisted {quality['unknown_selected']}",
-                      f"Missed openings {quality['missed_openings']} · "
-                      f"non-openings shortlisted {quality['unproductive_selections']}"])
+    if details := getattr(target, "markdown_details", None):
+        lines.extend(details(report, amount, whole))
     if failures := quality.get("failures"):
         lines.extend(["", "| Case | Failed checks |", "| --- | --- |"])
         for case_id, checks in failures.items():
