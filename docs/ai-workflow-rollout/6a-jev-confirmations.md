@@ -11,7 +11,7 @@
 
 ## Goal
 
-Test whether Jev can answer the pay, preference, requirement, and qualification confirmations in place of a Luna call each. A confirmation is a yes-or-no judgment on whether a quoted passage establishes a conflict with specific evidence about the candidate.
+Test whether Jev can answer the pay, preference, requirement, qualification, and remote-option confirmations in place of a Luna call each. A confirmation is a yes-or-no judgment on whether a quoted passage establishes a conflict with specific evidence about the candidate.
 
 ## Read first
 
@@ -27,6 +27,7 @@ Test whether Jev can answer the pay, preference, requirement, and qualification 
    - Preference: the kind, the preference, the quote, and the description.
    - Requirement: the rule, the country, the quote, the description, and the screening context with the saved settings.
    - Qualification: the rule, the quote, the cited profile facts, and the description.
+   - Remote option: the quote that claims a fully remote option for an opening advertised as hybrid or on-site.
 
    Build both engines' evidence from one function per confirmation, so they cannot drift. Confirm at or above `jev.EVIDENCE_CONFIDENCE_CUTOFF`.
 3. The failure class of each confirmation does not change.

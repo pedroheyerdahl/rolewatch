@@ -367,6 +367,23 @@ def remote_only_arrangement(criteria, source):
     return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, bool(labels & REMOTE_LOCATION_LABELS)
 
 
+def applicant_country_conflict(source, residence):
+    """Cite the structured applicant countries when every one is known and none is the residence."""
+    facts = source.get("source_facts", {})
+    if source.get("workplace") in ("hybrid", "onsite") or any(
+            row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
+        return None  # Applicant locations govern remote work; office roles are judged by their worksite.
+    rows = facts.get("applicant_locations", [])
+    codes = {name: code for code, name in COUNTRIES["names"].items()}
+    countries = [isinstance(row["value"], dict) and codes.get(row["value"].get("country"), row["value"].get("country"))
+                 for row in rows]
+    if not residence or not rows or not all(country in COUNTRIES["names"] for country in countries) \
+            or residence in countries:
+        return None
+    value = rows[0]["value"]
+    return {"quote": value.get("label") or value["country"], "fact_ids": [], "source_url": source["url"]}
+
+
 def eligibility_result(card, eligibility, criteria, sources, description, *,
                        confirmed_location=None, remote_only=(None, False)):
     residence = criteria.get("residence")
@@ -385,6 +402,8 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
                                      else option.arrangement is None)), None)
+    if not universal_exclusion and not alternative_offered:
+        universal_exclusion = applicant_country_conflict(sources[0], residence)
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
     elif residence and (eligible := next((proof for option, proof in eligible_options if option.status == "eligible"), None)):

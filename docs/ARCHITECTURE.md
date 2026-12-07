@@ -91,7 +91,8 @@ after the answer is saved. The requirement quote is checked against the posting.
 The inbox shows separate verdicts for role, requirements, location, and pay.
 Missing evidence stays marked as unclear. The inbox shows screened openings
 awaiting a decision, including openings with unresolved fit and jobs the user
-restored. The inbox defaults to **Recommended** order. **Recent** sorts by
+restored. Openings with an open question or unconfirmed location are marked
+Needs review. The inbox defaults to **Recommended** order. **Recent** sorts by
 posting date.
 
 Luna and Jev use the same saved screening criteria and the same rules for
@@ -101,7 +102,9 @@ exclusions require evidence that the candidate cannot use any allowed work
 arrangement. An empty preference allows remote, hybrid, and on-site work.
 Screening considers the full set of locations advertised for an exact Ashby or
 Lever opening marked remote, along with any alternative arrangements in the
-posting. A hybrid or on-site arrangement advertised for the whole opening
+posting. Structured applicant countries on a posting that is not hybrid or
+on-site are the complete remote hiring list, so a residence outside them is a
+conflict. A hybrid or on-site arrangement advertised for the whole opening
 conflicts with a remote-only search unless the employer advertises a fully
 remote option. The screening workflow verifies exceptions cited from the job
 description. If the remote option's hiring area is unclear, the opening stays
