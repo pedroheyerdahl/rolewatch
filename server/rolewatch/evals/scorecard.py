@@ -265,7 +265,10 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     thresholds = header["thresholds"]
 
     def measures(arm, retained, quality):
-        return {**quality, "cost": arm.get("cost", {}).get("usd_per_item"),
+        cost = arm.get("cost", {}).get("usd_per_item")
+        if header["target"] == "title_triage":
+            cost = arm["downstream"].get("all_in_usd")
+        return {**quality, "cost": cost,
                 "p95": arm.get("latency", {}).get("item", {}).get("p95_ms"),
                 "retained_p95": percentiles(row.get("latency_ms") for row in retained)["p95_ms"]}
 
@@ -277,10 +280,14 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     if neutral:
         component = "neutral"
     elif has_reference:
+        labeled_count = before.get("labeled_titles", len(pairs))
         component = impact_verdict(
-            before, after, thresholds, case_count=len(pairs), new_challenge_failure=challenge_failure,
+            before, after, thresholds, case_count=labeled_count, new_challenge_failure=challenge_failure,
         )
     verdict = component
+    if header["target"] == "title_triage" and component in ("neutral", "pass"):
+        # This component omits the description audit and the owner's promotion thresholds.
+        verdict = "needs_owner"
     if header["target"] == "screening":
         verdict = "inconclusive"
         if evidence is not None:
@@ -319,14 +326,19 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
     by_status = Counter(row["status"] for row in rows)
     completed_count = sum(completed(row) for row in rows)
     outcomes = Counter(row["current"] for row in rows if "current" in row)
+    quality = quality_summary(summary, rows)
+    downstream = quality.get("downstream", {
+        "outcomes": dict(outcomes), "forwarded": sum(outcomes[outcome] for outcome in VISIBLE_OUTCOMES), "cost_usd": None,
+    })
+    if header["target"] == "title_triage":
+        downstream = {**downstream, "all_in_usd": total([costs["usd"], downstream["cost_usd"]])}
     report = {
-        "header": header, "panel": panel, "items": rows, "quality": quality_summary(summary, rows),
+        "header": header, "panel": panel, "items": rows, "quality": quality,
         "coverage": {"attempted": len(rows) - by_status["not_run"], "completed": completed_count,
                      "comparable": completed_count, "total": len(rows), "by_status": dict(by_status),
                      "by_error": dict(Counter(row["error"] for row in rows if "error" in row))},
         "cost": costs, "latency": latency,
-        "downstream": {"outcomes": dict(outcomes), "forwarded": sum(outcomes[outcome] for outcome in VISIBLE_OUTCOMES),
-                       "cost_usd": None},
+        "downstream": downstream,
     }
     if baseline is not None:
         candidate = index_cases(rows)
@@ -335,6 +347,13 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
             return quality_summary(summary, items)
 
         comparison = compare_replays(baseline, candidate, summarize=summarize if panel is None else None)
+        if header["target"] == "title_triage":
+            comparison["new_protected_drops"] = {
+                case_id: newly_dropped for case_id in sorted(baseline.keys() & candidate.keys())
+                if completed(baseline[case_id]) and completed(candidate[case_id])
+                and (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
+                                             - set(baseline[case_id]["protected_drops"])))
+            }
         report["comparison"] = comparison
         report["coverage"].update(comparable=comparison["summary"]["comparable"],
                                   pairing_statuses=comparison["summary"]["by_status"])
@@ -395,6 +414,17 @@ def markdown(report):
     lines.extend(["", f"Forwarded {downstream['forwarded']} · downstream cost {amount(downstream['cost_usd'])} · "
                   f"outcomes `{downstream['outcomes']}`",
                   "", f"Step digests `{header['step_digests']}`"])
+    if header["target"] == "title_triage":
+        usage = {key: total(row["usage"][key] for row in report["items"])
+                 for key in ("model_calls", "input_tokens", "output_tokens")}
+        lines.extend([
+            "", f"Labeled titles {quality['labeled_titles']}/{quality['titles']} · failed batches {quality['failed_batches']}",
+            f"Calls {usage['model_calls']} · input tokens {usage['input_tokens']} · output tokens {usage['output_tokens']}",
+            f"Estimated downstream detail reads {downstream['detail_reads']} and assessments {downstream['assessments']}",
+            f"Units {downstream['unit_cost_usd']} · estimated all-in cost {amount(downstream['all_in_usd'])}",
+        ])
+        if "comparison" in report:
+            lines.append(f"Newly dropped protected titles {sum(map(len, report['comparison']['new_protected_drops'].values()))}")
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])

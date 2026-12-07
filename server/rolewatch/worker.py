@@ -8,6 +8,7 @@ from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
+from itertools import batched
 from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -41,16 +42,20 @@ WORKER_POOL_SIZE = 12
 SCHEDULE_CHECK_SECONDS = 5
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
+TITLE_TRIAGE_BATCH = 0
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
 
 
 def board_title_filter(source, brief):
+    if type(TITLE_TRIAGE_BATCH) is not int or TITLE_TRIAGE_BATCH < 0:
+        raise ValueError("TITLE_TRIAGE_BATCH must be a nonnegative integer")
     context_key = digest([SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
+    failed_titles = set()
 
     def titles_to_skip(titles, *, complete=True):
         nonlocal attempted
@@ -58,20 +63,33 @@ def board_title_filter(source, brief):
         pending = sorted(titles - decisions.keys())
         if pending and not attempted:
             attempted = True
-            try:
-                excluded = triage_titles(pending, brief)
-            except PaidUsageLimit as error:
-                source["triage_deferred"] = error.reason
-            except (APIError, ValueError, TimeoutError) as error:
-                reason = failure_reason(error)
+            usage = {"model_calls": 0, "input_tokens": 0, "output_tokens": 0, "failed_batches": 0}
+            source["title_triage_usage"] = usage
+            for batch in batched(pending, TITLE_TRIAGE_BATCH or len(pending)):
+                try:
+                    excluded, batch_usage = triage_titles(batch, brief)
+                except PaidUsageLimit as error:
+                    source["triage_deferred"] = error.reason
+                    break
+                except (APIError, ValueError, TimeoutError) as error:
+                    reason = failure_reason(error)
+                else:
+                    for field, amount in batch_usage.items():
+                        usage[field] += amount
+                    if excluded is not None:
+                        decisions.update({title: title in excluded for title in batch})
+                        source["title_triage"] = {"context": context_key, "titles": decisions}
+                        continue
+                    reason = "validation_error"
+                usage["failed_batches"] += 1
+                failed_titles.update(batch)
                 if reason == OPENAI_QUOTA_ERROR:
                     source["triage_billing_blocked"] = True
                 event("title_triage_unavailable", level="warn", reason=reason)
-            else:
-                decisions.update({title: title in excluded for title in pending})
-                if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
-                    # Hash order samples across the batch instead of taking an alphabetical prefix.
-                    sample = nsmallest(JEV_SAMPLE_SIZE, pending, key=digest)
+            if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
+                # Hash order samples across completed decisions.
+                sample = nsmallest(JEV_SAMPLE_SIZE, (title for title in pending if title in decisions), key=digest)
+                if sample:
                     source["title_triage_sample"] = {
                         "brief": brief, "total": len(pending),
                         "decisions": {title: decisions[title] for title in sample},
@@ -81,10 +99,17 @@ def board_title_filter(source, brief):
             source["title_triage"] = {"context": context_key, "titles": active} if active else None
         skipped = {title for title in titles if decisions.get(title)}
         if source.get("triage_deferred"):
-            skipped.update(titles - decisions.keys())
+            skipped.update(titles - decisions.keys() - failed_titles)
         return skipped
 
     return titles_to_skip
+
+
+def save_board_step(conn, run_id, source, step):
+    payload = {key: source[key] for key in ("title_triage_usage", "title_triage_sample") if key in source}
+    if payload:
+        step["payload"] = payload
+    screening_runs.save_run_step(conn, run_id, **step)
 
 
 def enrich_board_pay(run_id, source, postings, skipped):
@@ -177,8 +202,6 @@ def source_run(run, *, tracked_board_keys=None):
                        if title_filter and source["kind"] != "workday" else set())
             if source["kind"] == "greenhouse" and postings:
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
-            if "title_triage_sample" in source:
-                step["payload"] = {"title_triage_sample": source["title_triage_sample"]}
             triage_issue = OPENAI_QUOTA_ERROR if source.get("triage_billing_blocked") else source.get("triage_deferred")
             if triage_issue:
                 if failure is None:
@@ -222,7 +245,7 @@ def source_run(run, *, tracked_board_keys=None):
                 elif isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
                     closed = record_requisition_absences(conn, source, failure.closed_requisitions)
                 screening_runs.record_run_progress(conn, run["id"], seen=len(postings), inbox_changed=bool(closed))
-                screening_runs.save_run_step(conn, run["id"], **step)
+                save_board_step(conn, run["id"], source, step)
         except CancelledError:
             raise
         except Exception as exc:
@@ -231,7 +254,7 @@ def source_run(run, *, tracked_board_keys=None):
                            category=source_failure_category(reason))
             with db() as conn:
                 check_run_cancelled(conn, run["id"], lock=True)
-                screening_runs.save_run_step(conn, run["id"], **step)
+                save_board_step(conn, run["id"], source, step)
         event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
               reason=reason,
               kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
