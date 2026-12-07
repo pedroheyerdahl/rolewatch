@@ -77,8 +77,11 @@ def claim_crawl(conn, worker_id):
 
 
 def renew_crawl_lease(conn, worker_id):
+    # A source write locks the run row. Skip it rather than hold the workspace lease renewals waiting.
     conn.execute("""UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()+%s
-                    WHERE state='running' AND worker_id=%s AND lease_expires_at>clock_timestamp()""",
+                    WHERE id IN (SELECT id FROM rolewatch_index.crawl_runs
+                                 WHERE state='running' AND worker_id=%s AND lease_expires_at>clock_timestamp()
+                                 FOR UPDATE SKIP LOCKED)""",
                  (LEASE_DURATION, worker_id))
 
 
@@ -182,8 +185,9 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
             present.add(opening_id)
             new_openings += opened
             new_versions += versioned
-        _mark_present(conn, source["id"], sorted(present))
+        # Close before linking this read's new openings, so they cannot dilute the closure share.
         closed = close_absent(conn, source["id"], present) if complete else 0
+        _mark_present(conn, source["id"], sorted(present))
         if complete:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=now(),
                                 last_yield=%s,updated_at=now() WHERE id=%s""", (len(present), source["id"]))

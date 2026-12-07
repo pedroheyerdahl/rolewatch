@@ -83,7 +83,8 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
 def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source(boards):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
-    boards.rows[BOARD] = [listing(1)]
+    # Two new openings in the same read must not dilute the guard.
+    boards.rows[BOARD] = [listing(1), listing(4), listing(5)]
     crawl(12)
     assert set(openings().values()) == {"open"}
     paused, = index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD)
@@ -191,3 +192,15 @@ def test_index_migration_registers_each_workspace_board_once(unmigrated_database
     assert store.migrate() == 1
     rows = index_rows("SELECT url,origin FROM rolewatch_index.sources ORDER BY url")
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
+
+
+def test_crawl_lease_renewal_skips_a_run_locked_by_a_source_write(disposable_database):
+    worker_id = uuid4()
+    with store.db(control=True) as conn:
+        index_store.queue_crawl(conn, SLOT)
+        run = index_store.claim_crawl(conn, worker_id)
+    with store.db(control=True) as writer:
+        index_store.check_crawl_claim(writer, run, lock=True)
+        with store.db(control=True) as conn:
+            conn.execute("SET LOCAL lock_timeout = '1s'")
+            index_store.renew_crawl_lease(conn, worker_id)
