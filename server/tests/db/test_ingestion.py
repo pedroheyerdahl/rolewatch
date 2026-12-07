@@ -42,7 +42,7 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     screening_runs.settle_run(conn, run_id, collected=True)
     first, = claim_test_assessments(conn)
 
-    def fail(*_):
+    def fail(*_, attempt):
         if headers is None:
             raise ValueError("Invalid model response")
         response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
@@ -571,7 +571,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     if quota:
         monkeypatch.setenv("EXA_API_KEY", "stub")
         research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), None))
-        monkeypatch.setattr(graph, "research", research)
+        monkeypatch.setattr(graph, "research_employer", research)
         if quota == "workspace":
             monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
         else:
@@ -646,6 +646,28 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     payload = json.loads(user["content"])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
+    if refusal:
+        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
+        saved = conn.execute("SELECT state,attempts,retry_at,result,error FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+        assert (saved["state"], saved["attempts"], saved["result"]) == ("queued", 1, None)
+        assert saved["retry_at"] is not None
+        assert "Private refusal detail" not in saved["error"]
+        assert "Private refusal detail" not in capsys.readouterr().out
+        issue = conn.execute("SELECT category FROM run_steps WHERE run_id=%s AND stage='screening'", (run,)).fetchone()
+        assert issue["category"] == "model_refusal"
+        from langchain_core.messages import AIMessage
+
+        monkeypatch.setattr(graph, "invoke_screening", Mock(side_effect=graph.ModelRefusalError(
+            raw_message=AIMessage(content=""),
+        )))
+        matcher = graph.build_graph()
+        for _ in range(screening_runs.MAX_ATTEMPTS - 1):
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
+            task, = claim_test_assessments(conn)
+            worker.assess(task, matcher)
+        opening, = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+        assert (opening["id"], opening["outcome"]) == (job_id, "needs_review")
+        return
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})
     assert response.status_code == 200
     opening, = response.json()["jobs"]
@@ -654,60 +676,127 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert opening["fit"]["location"] == "unknown"
     assert opening["screening_stage"] == "assessment"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    if refusal:
-        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
-        assert "Private refusal detail" not in json.dumps(detail)
-        assert "Private refusal detail" not in capsys.readouterr().out
-        saved = conn.execute("SELECT state,attempts,retry_at,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
-        assert (saved["state"], saved["attempts"], saved["retry_at"]) == ("complete", 1, None)
-        assert (saved["result"]["model_calls"], saved["result"]["input_tokens"], saved["result"]["output_tokens"]) == (1, 1600, 10)
-    else:
-        assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
+    assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):
-    from rolewatch import graph
+@pytest.mark.parametrize("failure", ["daily", "lifetime", "lifetime_with_location_conflict", "missing_answer", "remote_after_switch"])
+def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile, failure):
+    from rolewatch import graph, jev, store
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 
     duty = POSTING["description"]
     restriction = "U.S. citizenship is required for this role."
-    posting = {**POSTING, "description": f"{duty}\n{restriction}"}
+    alternative = "Applicants must already hold a Canadian work permit."
+    remote = "Hiring remotely from Brazil."
+    posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}\n{remote}"}
+    if failure in ("lifetime_with_location_conflict", "remote_after_switch"):
+        posting["source_facts"] = {"applicant_locations": [
+            {"source": "applicantLocation", "value": {"country": "US", "label": "United States"}},
+        ]}
+    fact = {"id": "context", "text": "Built production agent systems."}
+    experience = "production agent monitoring"
+    uncertainty = "The exact work remains unclear."
     profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"], "authorized": ["BR"]}}
+    profile["facts"] = [fact]
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
+    if failure == "remote_after_switch":
+        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
+        old_draft = {"route": "jev", "draft": {"card": graph.result("needs_review", "Older Jev draft.")}}
+        provisional = {**old_draft["draft"]["card"], "screening_model": jev.MODEL, "screening_route": "jev",
+                       "screening_completion_pending": True, "location_scope": "eligible"}
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{screening_confirmation_checkpoint}', %s),result=%s
+                      WHERE run_id=%s""", (Jsonb(old_draft), Jsonb(provisional), run))
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
-    calls = iter([None, limit, None, None])
+    if failure.startswith("lifetime"):
+        limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
+    checks = []
 
-    def invoke(schema, *_, step):
-        if error := next(calls):
-            raise error
-        parsed = {"confirmed": True}
+    def invoke(schema, _prompt, payload, *, step):
         if schema is graph.ModelAssessment:
-            parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[], evidence=[],
+            checks.append("assess")
+            parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
+                          evidence=[{"quote": duty, "fact_ids": [fact["id"]]}],
                           primary_work="target", requirements_fit="unknown", central_duty=duty,
                           eligibility={
-                                       "employer": {"country": None, "source": None, "quote": None}},
-                          requirement_conflicts=[{"kind": "work_authorization", "country": "US", "quote": restriction}])
+                              "employer": {"country": None, "source": None, "quote": None},
+                              "work_options": [{"arrangement": "remote", "status": "eligible", "source": 0, "quote": remote}],
+                          },
+                          requirement_conflicts=[
+                              {"kind": "work_authorization", "country": "CA", "quote": alternative},
+                              {"kind": "work_authorization", "country": "US", "quote": restriction},
+                          ])
+            if failure == "missing_answer":
+                parsed.update(outcome="needs_review", profile_question={"experience": experience, "quote": duty})
+            if failure == "remote_after_switch":
+                parsed.update(requirements_fit="gaps", requirement_conflicts=[])
+        elif step == "remote_option_confirmation":
+            checks.append(step)
+            parsed = None
+        else:
+            checks.append(payload["country"])
+            if failure == "missing_answer":
+                parsed = None
+            elif checks.count("US") == 1 and payload["country"] == "US":
+                raise limit
+            else:
+                parsed = {"confirmed": payload["country"] == "US"}
         return {"parsed": parsed}, {"model_calls": 1}
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
     matcher = graph.build_graph()
     screening_runs.settle_run(conn, run, collected=True)
     task, = claim_test_assessments(conn)
     worker.assess(task, matcher)
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
+    if failure == "missing_answer":
+        # Another opening supplied the answer while this assessment was pending.
+        answer = {"id": graph.experience_fact_id(experience), "text": f"Experience with {experience}."}
+        store.save_profile(conn, {**profile, "facts": [fact, answer]})
+    if failure in ("missing_answer", "remote_after_switch"):
+        for _ in range(screening_runs.MAX_ATTEMPTS - 1):
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
+            retry, = claim_test_assessments(conn)
+            worker.assess(retry, matcher)
+    if failure != "daily":
+        saved = conn.execute(read, params).fetchone()
+        assert saved["state"] == "complete"
+        result = saved["result"]
+        assert result["evidence"] == [{"quote": duty, "fact_ids": [fact["id"]]}]
+        assert uncertainty in result["uncertainties"]
+        assert result["profile_facts"] == [fact]
+        assert result["outcome"] == "needs_review"
+        assert result["requirements_fit"] == "unknown"
+        if failure == "missing_answer":
+            assert result["screening_issues"] == ["screening_confirmation_unavailable"]
+            recheck = conn.execute("""SELECT a.state,a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
+                                      WHERE j.id=%s AND a.version<>%s""", (posting_id(posting), task["version"])).fetchone()
+            assert recheck["state"] == "queued" and answer in recheck["input"]["profile"]["facts"]
+        elif failure == "remote_after_switch":
+            assert checks == ["assess", "remote_option_confirmation"] * screening_runs.MAX_ATTEMPTS
+            assert result["screening_issues"] == ["screening_confirmation_unavailable"]
+            assert result["screening_route"] == "luna" and result["screening_model"] == graph.ASSESSMENT_MODEL
+            assert result["location_scope"] == "unknown"
+        else:
+            expected_location = "unknown" if failure == "lifetime_with_location_conflict" else "eligible"
+            assert result["location_scope"] == expected_location
+        return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
     }
+    checkpoint = conn.execute("SELECT input FROM assessments WHERE version=%s", params).fetchone()["input"]
+    assert "screening_confirmation_checkpoint" in checkpoint and "jev_checkpoint" not in checkpoint
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
     task, = claim_test_assessments(conn)
     worker.assess(task, matcher)
     saved = conn.execute(read, params).fetchone()
     assert saved["state"] == "complete"
     assert saved["result"]["screening_criterion"] == "work_authorization"
+    assert checks == ["assess", "CA", "US", "US"]
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
@@ -1498,7 +1587,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     import sys
 
     from psycopg.types.json import Jsonb
-    from rolewatch import jev
+    from rolewatch import graph, jev
 
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
@@ -1591,8 +1680,15 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
         return json.dumps({"answers": answers, "usage": {"inputTokens": 100}})
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(jev, "read_response", respond)
+    def verify(_schema, _prompt, evidence, *, step):
+        assert step in ("preference_confirmation", "pay_confirmation")
+        assert evidence["quote"] in (on_call, azure, pay)
+        return {"parsed": {"confirmed": step == "preference_confirmation"}}, {}
+
+    monkeypatch.setattr(graph, "invoke_screening", verify)
     monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
     jev.main()
 

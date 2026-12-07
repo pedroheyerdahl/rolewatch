@@ -14,6 +14,14 @@ const sourceFailureLabels = {
   blocked: 'Blocked',
   unavailable: 'No longer available',
   temporarily_unavailable: 'Temporarily unavailable',
+  model_refusal: 'The model could not assess an opening',
+  screening_confirmation_unavailable: 'A mandatory screening check was unavailable',
+  pay_confirmation_deferred: 'Pay confirmation was deferred',
+  pay_confirmation_unavailable: 'Pay confirmation was unavailable',
+  eligibility_followup_deferred: 'Eligibility follow-up was deferred',
+  eligibility_followup_unavailable: 'Eligibility follow-up was unavailable',
+  early_exclusion_unavailable: 'The initial screening check was unavailable',
+  employer_research_unavailable: 'Employer research was unavailable',
   failed: 'Failed',
 } as const;
 

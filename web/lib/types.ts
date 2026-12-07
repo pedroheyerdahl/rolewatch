@@ -106,6 +106,14 @@ export type Run = {
       | 'unavailable'
       | 'temporarily_unavailable'
       | 'failed'
+      | 'model_refusal'
+      | 'screening_confirmation_unavailable'
+      | 'pay_confirmation_deferred'
+      | 'pay_confirmation_unavailable'
+      | 'eligibility_followup_deferred'
+      | 'eligibility_followup_unavailable'
+      | 'early_exclusion_unavailable'
+      | 'employer_research_unavailable'
       | BillingIssue
       | ScreeningBudgetReason;
   }[];

@@ -3,6 +3,7 @@ from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
+from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
@@ -10,10 +11,11 @@ from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
+from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
@@ -103,8 +105,8 @@ def answer_profile_question(conn, job_id, version, decision):
     fact_id = question["fact_id"]
     if any(fact["id"] == fact_id for fact in profile["facts"]):
         return False
-    prefix = "Experience" if decision == "yes" else "No experience"
-    profile["facts"].append({"id": fact_id, "text": f"{prefix} with {question['experience']}."})
+    prefix = "Experience with " if decision == "yes" else NO_EXPERIENCE_PREFIX
+    profile["facts"].append({"id": fact_id, "text": f"{prefix}{question['experience']}."})
     save_profile(conn, profile)
     _rescreen_question_jobs(conn, profile, fact_id)
     mark_inbox_changed(conn)
@@ -328,12 +330,16 @@ def check_assessment_claim(conn, task):
         raise CancelledError
 
 
-def save_jev_checkpoint(task, checkpoint):
-    # Commit retained Jev progress before Luna begins, without publishing a result.
+def save_screening_checkpoint(task, checkpoint):
+    # Old workers understand only the retained Jev card. Drafts use a separate key.
+    key = "screening_confirmation_checkpoint" if "draft" in checkpoint else "jev_checkpoint"
     with db() as conn:
         check_assessment_claim(conn, task)
-        conn.execute("UPDATE assessments SET input=jsonb_set(input,'{jev_checkpoint}',%s) WHERE version=%s",
-                     (Jsonb(checkpoint), task["version"]))
+        changed = conn.execute("""UPDATE assessments SET input=jsonb_set(input - 'screening_confirmation_checkpoint',%s,%s)
+                                  WHERE version=%s AND state='running' AND claim_id=%s""",
+                               ([key], Jsonb(checkpoint), task["version"], task["claim_id"])).rowcount
+        if not changed:
+            raise CancelledError
 
 
 def start_final_attempt(conn, task):
@@ -456,6 +462,11 @@ def _rescreen_question_jobs(conn, profile, fact_id):
         finish_rescreen(conn, run_id, len(jobs))
 
 
+def _rescreen_answered_question(conn, profile, question):
+    if question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
+        _rescreen_question_jobs(conn, profile, question["fact_id"])
+
+
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
@@ -511,7 +522,6 @@ def _lock_assessment_run(conn, task):
 def _record_screening_issue(conn, run_id, category):
     step_id = f"screening:{category}"
     if conn.execute("""SELECT 1 FROM runs r WHERE r.id=%s
-        AND r.state IN ('screening','paused')
         AND NOT EXISTS (SELECT FROM run_steps WHERE run_id=r.id AND step_id=%s)""",
         (run_id, step_id)).fetchone():
         save_run_step(conn, run_id, step_id, "Screening follow-up", state="partial",
@@ -552,10 +562,10 @@ def record_assessment_result(conn, task, data, *, issues=(), deferral=None):
         changed = conn.execute("""UPDATE assessments SET state='complete',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
                                   result=%s,error=NULL,retry_at=NULL,budget_deferred=false
                                   WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
-    if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
-        _rescreen_question_jobs(conn, profile, question["fact_id"])
+    if changed:
+        _rescreen_answered_question(conn, profile, question)
     if changed and task["run_id"]:
-        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
+        for category in sorted(set(issues)):
             _record_screening_issue(conn, task["run_id"], category)
         if JEV_QUOTA_ERROR in issues:
             _pause_for_billing(conn, task["run_id"], JEV_QUOTA_ERROR)
@@ -605,31 +615,64 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc):
+def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
-    if not _assessment_claim_valid(conn, task):
-        return
     if blocked:
         exc = WorkspaceBlocked()
     reason = failure_reason(exc)
+    refusal = isinstance(exc, ModelRefusalError)
+    categories = set(issues)
+    if refusal:
+        categories.add("model_refusal")
+    budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
+    deferred = budget_deferred or isinstance(exc, WorkspaceBlocked)
+    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
+    retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
+    previous = None
+    if not deferred and not retry and (refusal or reason == LIFETIME_BUDGET_ERROR or "screening_confirmation_unavailable" in categories):
+        previous = draft_result or task.get("result") or {}
+    question = previous.get("profile_question") if previous else None
+    # Match the successful completion lock order before publishing the question.
+    profile = profile_data(conn, lock=True) if question else None
+    if not _assessment_claim_valid(conn, task):
+        return
+    if task["run_id"]:
+        for category in sorted(categories):
+            _record_screening_issue(conn, task["run_id"], category)
     if (task["run_id"] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR)
             and _pause_for_billing(conn, task["run_id"], reason)):
         _defer_assessment(conn, task, None)
         return
-    budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
-    if budget_deferred or isinstance(exc, WorkspaceBlocked):
+    if deferred:
         _defer_assessment(conn, task, exc.reason if budget_deferred else str(exc),
                           retry_at=exc.retry_at if budget_deferred else None)
         return
-    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
-    retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
+    detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
+    fallback = None
+    if previous is not None:
+        if reason == LIFETIME_BUDGET_ERROR:
+            categories.add(LIFETIME_BUDGET_ERROR)
+        notice = {LIFETIME_BUDGET_ERROR: "Full screening could not finish within the lifetime provider allowance."}.get(reason)
+        if notice is None:
+            notice = detail if refusal else "A mandatory screening check could not finish."
+        fallback = {**previous, "outcome": "needs_review", "requirements_fit": "unknown", "reason": notice,
+                    "screening_stage": "assessment", "screening_completion_pending": False,
+                    "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),
+                    "screening_issues": sorted(categories | set(previous.get("screening_issues", ())))}
+        fallback.setdefault("location_scope", "unknown")
+        fallback.setdefault("evidence", [])
     changed = conn.execute(
-        """UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,retry_at=now()+%s*interval '1 second'
+        """UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,
+                                  retry_at=now()+%s*interval '1 second',result=COALESCE(%s,result)
            WHERE version=%s AND state='running'""",
-        ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}", delay, task["version"]),
+        ("complete" if fallback else "queued" if retry else "error",
+         None if fallback else f"{type(exc).__name__}: {detail}", delay,
+         Jsonb(fallback) if fallback else None, task["version"]),
     )
+    if changed.rowcount:
+        _rescreen_answered_question(conn, profile, question)
     if task["run_id"]:
         if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):
             _record_screening_issue(conn, task["run_id"], LIFETIME_BUDGET_ERROR)

@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch import graph
-from tests.screening_cases import DEMO_PROFILE, screening_postings
+from tests.screening_cases import DEMO_PROFILE, assessment_draft, screening_postings
 from rolewatch.graph import Eligibility, eligibility_result, result
 
 
@@ -313,10 +313,9 @@ def test_confirmed_eligibility_keeps_the_profile_question_without_research(monke
                 "fact_id": graph.experience_fact_id("maintaining production APIs")}
     card = result("needs_review", "API experience is unclear.") | {"profile_question": question}
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": card, "eligibility": assessment(remote_quote=posting["location"]).model_dump(), "model_calls": 1,
-    })
-    monkeypatch.setattr(graph, "research", lambda *_a, **_k: pytest.fail("Eligibility is already established"))
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        card, assessment(remote_quote=posting["location"]), model_calls=1))
+    monkeypatch.setattr(graph, "research_employer", lambda *_a, **_k: pytest.fail("Eligibility is already established"))
     output = graph.build_graph().invoke({"input": {"posting": posting, "profile": DEMO_PROFILE}})
     assert output["model_calls"] == 1
     assert output["result"]["profile_question"] == question
@@ -372,10 +371,8 @@ def test_full_screening_checks_advertised_work_arrangement(
         finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Brazil"], source=0,
                                                            quote=posting["description"])
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": arrangements}}
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("strong", "Owns the production data platform."),
-        "eligibility": finding.model_dump(),
-    })
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        result("strong", "Owns the production data platform."), finding))
     monkeypatch.setattr(graph, "invoke_screening", lambda *_, **__: (
         {"parsed": {"confirmed": remote_option == "unknown"}}, {"model_calls": 1},
     ))
@@ -428,10 +425,9 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         followup.work_options[0].quote = boundary_quote
         followup.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Brazil"], source=1, quote=quote)
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
-    })
-    monkeypatch.setattr(graph, "research", lambda *_args, **_kw:
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        result("strong", "Owns production agent engineering."), initial))
+    monkeypatch.setattr(graph, "research_employer", lambda *_args, **_kw:
                         ((), "employer_research_unavailable") if proof == "source_error" else ((source,), None))
 
     def screen(*args, step):
@@ -476,12 +472,10 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         calls.append(missing)
         return ({"url": url, "text": address},), None
 
-    monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("needs_review", "Relevant experience is unclear."),
-        "eligibility": assessment(remote_quote=remote).model_dump(),
-        "model_calls": 1, "input_tokens": 120, "output_tokens": 30,
-    })
-    monkeypatch.setattr(graph, "research", research)
+    monkeypatch.setattr(graph, "assess", lambda _: assessment_draft(
+        result("needs_review", "Relevant experience is unclear."), assessment(remote_quote=remote),
+        model_calls=1, input_tokens=120, output_tokens=30))
+    monkeypatch.setattr(graph, "research_employer", research)
     monkeypatch.setattr(graph, "invoke_screening", lambda *_, step: ({"parsed": {
         "employer": {"country": employer_country, "quote": (address if usable else "Unverified evidence") if employer_country else None,
                      "source": 1 if employer_country else None},
@@ -570,7 +564,7 @@ def test_eligibility_followup_cannot_rebind_citations_or_use_form_for_headquarte
     initial.work_options[0].source = 1
     employer = {"country": "CA", "quote": quote, "source": 1}
 
-    monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((source,), None))
+    monkeypatch.setattr(graph, "research_employer", lambda *_args, **_kwargs: ((source,), None))
 
     def reply(_, _prompt, _payload, *, step):
         assert step == "eligibility_followup"
@@ -580,23 +574,23 @@ def test_eligibility_followup_cannot_rebind_citations_or_use_form_for_headquarte
     card = result("strong", "Matches the role.")
     posting = {"url": "https://jobs.example.com/a", "company": "Example",
                "title": "Engineer", "description": "Build production systems."}
-    update = graph.check_eligibility({
+    update = graph.research({
         "input": {"posting": posting, "profile": {"criteria": {"residence": "BR", "employer_locations": ["US"]}}},
-        "assessment": card, "result": {**card, "location_scope": "unknown"}, "eligibility": initial.model_dump(),
+        "assessment": card, "decision": {**card, "location_scope": "unknown"}, "eligibility": initial.model_dump(),
     })
-    assert update["result"]["outcome"] == "strong"
-    assert update["result"]["location_scope"] == "unknown"
-    assert "employer_hq_country" not in update["result"]
+    assert update["decision"]["outcome"] == "strong"
+    assert update["decision"]["location_scope"] == "unknown"
+    assert "employer_hq_country" not in update["decision"]
 
 
 
 def test_incomplete_form_without_other_sources_skips_paid_followup(monkeypatch):
     source = {"url": "https://jobs.example.com/a/apply", "text": "Form unavailable.", "kind": "incomplete_application_form"}
-    monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((source,), None))
+    monkeypatch.setattr(graph, "research_employer", lambda *_args, **_kwargs: ((source,), None))
     monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kwargs: pytest.fail("No usable source"))
     posting = {"company": "Example", "title": "Engineer", "description": "Build production systems."}
-    update = graph.check_eligibility({
+    update = graph.research({
         "input": {"posting": posting, "profile": {"criteria": {"residence": "BR"}}},
-        "result": {"location_scope": "unknown"}, "eligibility": assessment("unknown", None).model_dump(),
+        "decision": {"location_scope": "unknown"}, "eligibility": assessment("unknown", None).model_dump(),
     })
     assert update == {"screening_issues": []}

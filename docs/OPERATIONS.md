@@ -165,9 +165,10 @@ and worker enables an early screening pass. Retained openings continue through
 Luna for fit, recommendations, profile questions, and eligibility research.
 The worker needs both `OPENAI_API_KEY` and `AI_GATEWAY_API_KEY`. Hosted uses Luna
 until the owner approves a default change. To roll back the opt-in route,
-unset the setting or set it to `luna` on both services. The worker releases
-daily Jev allowance waits on its next maintenance pass. Resume any runs
-paused for Jev billing from **Search runs**.
+unset the setting or set it to `luna` on both services. When the daily Jev
+allowance blocks the early pass, screening waits for the next UTC day. After
+a switch to Luna, the worker releases those waits on its next maintenance pass.
+Resume any runs paused for Jev billing from **Search runs**.
 
 After a daily limit blocks Luna, the retained Jev result stays visible while
 screening waits for the next UTC day. A lifetime limit leaves the Jev result
@@ -181,9 +182,13 @@ capture samples from live title screening. Once the run finishes collecting,
 export `AI_GATEWAY_API_KEY` in the shell that runs the replay. Title replay
 sends the saved Search Brief and sampled titles to Vercel AI Gateway and can
 include job descriptions with `--title-details`. Full screening replay with
-`--postings` sends up to eight saved postings and their screening criteria,
-declared languages, and declared missing skills. The live workflow also uses
-résumé facts and can research unresolved eligibility.
+`--postings` requires `OPENAI_API_KEY` as well. It sends up to eight saved
+postings to Vercel AI Gateway with screening criteria, declared languages and
+missing skills, and negative answers to Rolewatch experience questions that
+match the posting passages sent to Jev. Both `--postings` replay and opt-in
+Jev screening send posting evidence and relevant screening context to OpenAI
+when confirming conflicts. Luna can also research unresolved eligibility in
+live screening.
 
 Run the first command locally with Compose or the second in the hosted worker
 environment. When the database has exactly one workspace, Jev selects it automatically.

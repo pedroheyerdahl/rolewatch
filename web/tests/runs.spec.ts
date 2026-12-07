@@ -363,6 +363,16 @@ test('runs explain partial results and report failed checks without employer det
             { name: 'Exa page verification', category: 'exa_billing', error: null },
             { name: 'Board', category: 'account_screening', error: null },
             { name: 'Screening follow-up', category: 'account_lifetime', error: null },
+            ...[
+              'model_refusal',
+              'screening_confirmation_unavailable',
+              'pay_confirmation_deferred',
+              'pay_confirmation_unavailable',
+              'eligibility_followup_deferred',
+              'eligibility_followup_unavailable',
+              'early_exclusion_unavailable',
+              'employer_research_unavailable',
+            ].map((category) => ({ name: 'Screening follow-up', category, error: null })),
             {
               name: 'G',
               category: 'failed',
@@ -381,6 +391,18 @@ test('runs explain partial results and report failed checks without employer det
   await expect(featured.getByText('Collection steps', { exact: true })).toBeVisible();
   const issues = featured.getByRole('list', { name: 'Source issues' });
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
+  for (const label of [
+    'The model could not assess an opening',
+    'A mandatory screening check was unavailable',
+    'Pay confirmation was deferred',
+    'Pay confirmation was unavailable',
+    'Eligibility follow-up was deferred',
+    'Eligibility follow-up was unavailable',
+    'The initial screening check was unavailable',
+    'Employer research was unavailable',
+  ]) {
+    await expect(issues.getByText(`${label} (1)`, { exact: true })).toBeVisible();
+  }
 
   phase = 'partial';
   await page.clock.fastForward(4_000);

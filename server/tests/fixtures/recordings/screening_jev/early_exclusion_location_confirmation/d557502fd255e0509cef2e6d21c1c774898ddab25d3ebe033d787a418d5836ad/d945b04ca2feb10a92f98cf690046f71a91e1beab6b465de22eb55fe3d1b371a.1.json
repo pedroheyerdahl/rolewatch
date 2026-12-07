@@ -1,1 +1,1 @@
-{"parsed": {"option_0": {"type": "boolean", "probability": 0.07}}, "input_tokens": 405, "output_tokens": 22, "dollars": 1.701e-05, "latency_ms": 254.64340500000304, "parsing_error": null}
+{"parsed": {"option_0": {"type": "boolean", "probability": 0.08}}, "input_tokens": 405, "output_tokens": 22, "dollars": 1.701e-05, "latency_ms": 878.8668755441904, "parsing_error": null}

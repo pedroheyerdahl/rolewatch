@@ -71,8 +71,9 @@ STEPS = {
         "jev.DESCRIPTION_TARGET_FLOOR", "jev.TIMEOUT",
     ),
     "early_exclusion": (
-        "jev.PRIMARY_WORK_RULES", "jev.WORK_OPTIONS_RULES", "jev.POSTING_WORK_CHOICES", "jev.MODEL",
-        "jev.LOCAL_PAYROLL_RULE", "jev.EVIDENCE_CONFIDENCE_CUTOFF", "jev.TIMEOUT",
+        "graph.SCREENING_RULES", "graph.REQUIREMENT_RULES", "graph.WORK_OPTIONS_RULES",
+        "jev.SCREENING_QUESTION_TEMPLATES", "jev.POSTING_WORK_CHOICES", "jev.MODEL",
+        "jev.EVIDENCE_CONFIDENCE_CUTOFF", "jev.TIMEOUT",
     ),
     "early_exclusion_location_confirmation": (
         "jev.LOCATION_CONFIRMATION", "jev.MODEL", "jev.EVIDENCE_CONFIDENCE_CUTOFF", "jev.TIMEOUT",

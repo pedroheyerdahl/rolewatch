@@ -246,6 +246,7 @@ def _fact_key(text: str) -> str:
 
 
 EXPERIENCE_FACT_PREFIX = "experience-"
+NO_EXPERIENCE_PREFIX = "No experience with "
 
 
 def experience_fact_id(experience: str) -> str:

@@ -197,10 +197,11 @@ Each step has a contract, the structure that implements it, its benchmark target
 **Structure.** One LangGraph graph is the whole route. The worker and the benchmark invoke the same object.
 
 ```text
-gate ──► early_exclusion ──► assess ──► confirm ──► research ──► decide
- │        (when enabled) │              (only if a conflict   (only if eligibility
- │                       └─ conflict ─►  needs confirming)     is still unknown)
- └─ decisive structured fact ─► END
+Luna       gate ──► assess ──► confirm ──► research ──► decide
+Jev        gate ──► early_exclusion ──► confirm
+                                      ├─ upheld ──► decide
+                                      └─ keep reviewing ──► assess
+Either     gate ── decisive structured fact ──► END
 ```
 
 - `gate` applies structured facts and explicit rules without a model.
@@ -208,7 +209,7 @@ gate ──► early_exclusion ──► assess ──► confirm ──► rese
 - `assess` is one Luna call that returns findings, the fit narrative, and the profile question.
 - `confirm` checks each proposed exclusion against its cited passage for both engines. It also checks whether a passage establishes a fully remote option when the posting otherwise indicates office attendance.
 - `research` fetches first-party evidence for unresolved eligibility, re-reads it, and uses the same remote-option confirmation for any new claim that requires it.
-- `decide` is the pure policy. It takes findings and confirmations and returns the inbox outcome.
+- The pure `decide` function applies the confirmed findings. The graph's final `decide` node publishes the resulting card after any eligibility research.
 
 The policy never calls a model. The route is a setting named for posting screening and stays out of the assessment version key, so switching it re-screens nothing. It is an environment setting, because it is the one switch hosted may need to change without a deploy. Each result records the route and models that produced it.
 
@@ -390,7 +391,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
 | Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
 | Candidates in section 6 | 6 | Untested | [6a to 6d](ai-workflow-rollout/README.md#order) |
 | Screening free of source-specific code, remnants removed | 3 | `posting_sources` in `graph.py` has two source-specific branches: an archived SmartRecruiters correction, and the remote-location rule that checks for an Ashby or Lever URL | [7](ai-workflow-rollout/7-cleanup.md) |

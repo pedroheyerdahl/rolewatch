@@ -103,7 +103,7 @@ def test_discovery_eval_cannot_grant_an_existing_workspace_role(workspace_databa
 def test_screen_openings_waits_for_a_scheduled_retry(workspace_database, monkeypatch, profile):
     attempts, waits = [], []
 
-    def assess(task, _graph):
+    def assess(task, _graph, *, attempt):
         attempts.append(task["attempt"])
         if task["attempt"] == 1:
             raise TimeoutError("transient fixture failure")

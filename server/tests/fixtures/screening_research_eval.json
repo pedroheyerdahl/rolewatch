@@ -1,0 +1,93 @@
+{
+  "version": "screening-research-v1",
+  "input": {
+    "input": {
+      "posting": {
+        "key": "web:research-fixture",
+        "url": "https://example.test/jobs/data-engineer",
+        "company": "Example Systems",
+        "title": "Data Engineer",
+        "description": "Own production pipelines and their reliability.",
+        "workplace": "remote",
+        "location": "Remote"
+      },
+      "profile": {
+        "criteria": {
+          "residence": "BR",
+          "work_arrangements": [
+            "remote"
+          ]
+        }
+      }
+    },
+    "decision": {
+      "outcome": "plausible",
+      "reason": "The opening matches the candidate's experience.",
+      "evidence": [],
+      "uncertainties": [],
+      "primary_work": "target",
+      "requirements_fit": "met",
+      "location_scope": "unknown"
+    },
+    "assessment": {
+      "outcome": "plausible",
+      "reason": "The opening matches the candidate's experience.",
+      "evidence": [],
+      "uncertainties": [],
+      "primary_work": "target",
+      "requirements_fit": "met"
+    },
+    "eligibility": {
+      "employer": {
+        "country": null,
+        "quote": null,
+        "source": null
+      },
+      "work_options": []
+    }
+  },
+  "cases": [
+    {
+      "id": "residence-covered",
+      "group": "synthetic-employer",
+      "split": "development",
+      "saved_sources": [
+        {
+          "url": "https://example.test/careers/data-engineer",
+          "text": "For the Data Engineer opening, we hire fully remotely throughout Brazil."
+        }
+      ],
+      "expected": {
+        "location_scope": "eligible"
+      }
+    },
+    {
+      "id": "residence-excluded",
+      "group": "synthetic-employer",
+      "split": "development",
+      "saved_sources": [
+        {
+          "url": "https://example.test/careers/data-engineer",
+          "text": "The Data Engineer opening is fully remote but is available only to people living in Canada."
+        }
+      ],
+      "expected": {
+        "location_scope": "excluded"
+      }
+    },
+    {
+      "id": "residence-unconfirmed",
+      "group": "synthetic-employer",
+      "split": "development",
+      "saved_sources": [
+        {
+          "url": "https://example.test/careers/data-engineer",
+          "text": "Our engineering team often collaborates with customers in Brazil."
+        }
+      ],
+      "expected": {
+        "location_scope": "unknown"
+      }
+    }
+  ]
+}

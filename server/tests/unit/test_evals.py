@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_run, screening
+from rolewatch.evals.targets import discovery_run, screening, screening_assessment, screening_confirm
 from rolewatch.evals.targets.screening import replay_summary
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -118,9 +118,7 @@ def test_replay_reports_usage_on_failed_assessments(monkeypatch, refused):
 
     assert item["current"] == "unavailable"
     if refused:
-        assert item["status"] == "incomplete"
-        assert item["screening_issues"] == ["model_refusal"]
-        assert item["result"]["outcome"] == "needs_review"
+        assert item["status"] == "error"
     else:
         assert (item["status"], item["error"]) == ("error", "validation_error")
     assert item["usage"]["input_tokens"] == 6
@@ -178,7 +176,7 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
     monkeypatch.setenv("EXA_API_KEY", "test-exa")
-    monkeypatch.setattr(graph, "research", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
+    monkeypatch.setattr(graph, "research_employer", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
     monkeypatch.setattr(graph, "structured_model", lambda *args, **kw: object())
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *args, step: {"parsed": reply, "raw": None}))
     args = ["evals", "screening", "--dataset", str(fixture), "--markdown", str(markdown)]
@@ -572,7 +570,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [row]))
     monkeypatch.setattr(screening, "replay_workspace_id", lambda value: workspace)
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(graph, "evaluate", lambda state: {"assessment": graph.result("strong", "Relevant work.")})
+    monkeypatch.setattr(graph, "assess", lambda state: {"draft": graph.AssessmentDraft(graph.result("strong", "Relevant work."))})
     monkeypatch.setattr(graph, "needs_research", lambda state: config.exa_configured())
 
     dispatched = []
@@ -585,7 +583,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
         paid_usage.observe_provider_call("exa", "eligibility_research", {"query": "company address"}, 0.1, invoke)
         return {}
 
-    monkeypatch.setattr(graph, "check_eligibility", check_eligibility)
+    monkeypatch.setattr(graph, "research", check_eligibility)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")
     directory = tmp_path / "tape"
@@ -767,3 +765,33 @@ def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends(
     finally:
         paid_usage.provider_observer.reset(token)
     assert stopped.is_set()
+
+
+def test_confirmation_score_does_not_credit_rejecting_an_invalid_profile_citation(monkeypatch):
+    quote = "Current CPA licensure is mandatory."
+    posting = {**screening_postings()[0], "description": f"{DUTY} {quote}"}
+    envelope = {"posting": posting, "profile": DEMO_PROFILE}
+    eligibility = graph.Eligibility(employer=graph.EmployerFinding(country=None, source=None, quote=None))
+    draft = graph.AssessmentDraft(
+        {**graph.result("needs_review", "CPA status is unknown."), "primary_work": "target"},
+        graph.ScreeningFindings(eligibility=eligibility, qualification_conflict=graph.Evidence(
+            quote=quote, fact_ids=["unknown-profile-id"],
+        )),
+        facts=graph.profile_facts(DEMO_PROFILE),
+    )
+    monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: pytest.fail("Invalid citations need no call"))
+    output = graph.confirm({"input": envelope, "draft": draft})
+    score = screening_confirm.score({"input": envelope, "expected": {"outcome": "visible"}}, (draft, output))
+    assert not score["proposed_exclusion"]
+    assert not score["unsupported_exclusion_stopped"]
+
+
+@pytest.mark.parametrize("feature", ["recommended", "profile_question_warranted"])
+def test_screening_assessment_rejects_newly_lost_features(feature):
+    case = {"id": "opening", "current": "needs_review", "expected": {feature: True}}
+    baseline = {"opening": {**case, "failed_checks": {}}}
+    assert screening_assessment.gate_verdict("pass", report={"items": [case | {"failed_checks": {}}]},
+                                             baseline=baseline)["verdict"] == "pass"
+    changed = {**case, "failed_checks": {feature: False}}
+    assert screening_assessment.gate_verdict("pass", report={"items": [changed]},
+                                             baseline=baseline)["verdict"] == "reject"

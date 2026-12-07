@@ -266,7 +266,7 @@ def summary(rows):
         # Older Model regression reports have the result and expectations but no scored checks.
         checks = row["failed_checks"] if "failed_checks" in row else fixture_score(row)
         if checks:
-            failures[row.get("id", row["version"])] = checks
+            failures[row.get("id") or row["version"]] = checks
     false_drops = sorted(case for case, checks in failures.items() if checks.get("outcome") == "excluded")
     missed_conflicts = sorted(case for case, checks in failures.items() if checks.get("outcome") == "visible")
     return {"false_drops": false_drops, "missed_conflicts": missed_conflicts, "failures": failures,
@@ -358,3 +358,37 @@ def gate_verdict(component, *, saved, report, baseline, evidence, before, after,
             ) and exceeds_quality_allowance(before, after, case_count):
                 verdict = "reject"
     return {"verdict": verdict, "component_verdict": component}
+
+
+def node_cases(args, fixture, steps, providers, *, after_gate=False):
+    if args.workspace is not None or args.current_brief:
+        raise ValueError("Screening nodes use saved inputs. Omit --workspace and --current-brief.")
+    path = args.dataset or Path(__file__).resolve().parents[3] / "tests" / "fixtures" / fixture
+    panel, rows = fixture_panel(path)
+    for row in rows:
+        envelope = row["input"]
+        if after_gate and graph.facts_gate(envelope["posting"], envelope["profile"]):
+            continue
+        yield {**row, "id": row["version"], "panel": panel, "steps": steps, "providers": providers,
+               "report_fields": {"current": "unavailable"}}
+
+
+def proposed_card(envelope, draft):
+    """Score what a model proposed before confirmation, using the production grounding rules."""
+    if draft.findings is None:
+        return draft.card
+    posting, profile = envelope["posting"], envelope["profile"]
+    criteria = graph.screening_context(posting, profile)["search_criteria"]
+    proposals, maximum = graph.exclusion_proposals(draft.card, draft.findings, posting, profile, criteria, draft.facts)
+    answers = dict.fromkeys(range(len(proposals)), True)
+    card = graph.decide(draft.card, draft.findings, posting["description"], criteria["salary_minimum"],
+                        proposals, answers, maximum)
+    sources = graph.posting_sources(posting)
+    remote_only = (None, False) if draft.from_jev else graph.remote_only_arrangement(criteria, sources[0])
+    return graph.eligibility_result(card, draft.findings.eligibility, criteria, sources, posting["description"],
+                                    remote_only=remote_only, early_screening=draft.from_jev)
+
+
+def score_node(case, card, **outcome):
+    scored = {"result": decision_evidence(card, include_profile_question=True), "current": card["outcome"]}
+    return {**scored, **outcome, "failed_checks": fixture_score({**scored, "expected": case["expected"]}) or {}}

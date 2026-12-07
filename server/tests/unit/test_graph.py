@@ -79,7 +79,7 @@ def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
         eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
     monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "USD", "salary_minimum": 144000}}
-    assert graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
+    assert assess_and_confirm({"input": {"posting": posting, "profile": profile}})["assessment"]["outcome"] == "strong"
 
 
 def test_posting_language_filter_is_opt_in(postings):
@@ -180,11 +180,15 @@ def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
         assert term.casefold() not in prompt.casefold()
 
 
+def assess_and_confirm(state):
+    return graph.confirm({**state, **graph.assess(state)})
+
+
 def test_missing_model_output_raises_so_the_worker_retries(monkeypatch, postings):
     monkeypatch.setattr(graph, "structured_model", model_reply(None)[1])
-    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
+    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}}
     with pytest.raises(ValueError):
-        graph.evaluate(state)
+        assess_and_confirm(state)
 
 
 @pytest.mark.parametrize(("authorized", "expected"), [(["BR"], "excluded"), (["US"], "strong"), ([], "strong")])
@@ -216,9 +220,8 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
     monkeypatch.setattr(graph, "structured_model", model_reply(parsed)[1])
 
     def assess(exclude):
-        return graph.evaluate({
+        return assess_and_confirm({
             "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "exclude_local_payroll": exclude}}},
-            "profile_facts": DEMO_PROFILE["facts"],
         })["assessment"]
 
     assert assess(False)["outcome"] == "strong"
@@ -331,15 +334,21 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
                 raise PaidUsageLimit("Lifetime budget reached", None, reason=LIFETIME_BUDGET_ERROR)
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=guard))
+    if confirm is None:
+        output = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})
+        assert output["result"]["outcome"] == "needs_review"
+        assert output["result"]["central_duty"] == duty
+        assert output["screening_issues"] == [LIFETIME_BUDGET_ERROR]
+        assert len(seen) == 1
+        return
+
     output = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})
     result = output["result"]
 
     assert result["outcome"] == expected
     valid = finding == {"quote": requirement, "fact_ids": ["context"]}
     assert len(seen) == (2 if valid and confirm is not None else 1)
-    if confirm is None:
-        assert output["screening_issues"] == [LIFETIME_BUDGET_ERROR]
-    elif valid and not known_missing:
+    if valid and not known_missing:
         verification = json.loads(seen[1][1][1])
         assert verification["quote"] == requirement
         assert verification["profile_facts"] == [fact]
@@ -405,14 +414,13 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "salary_target": 130000}}
-    state = {"input": {"mode": "model", "posting": posting, "profile": profile},
-             "profile_facts": DEMO_PROFILE["facts"]}
-    output = graph.evaluate(state)
+    state = {"input": {"mode": "model", "posting": posting, "profile": profile}}
+    output = assess_and_confirm(state)
     if budget_error:
         assert len(seen) == 1
         issue = {ValueError: "pay_confirmation_unavailable", PaidUsageLimit: "pay_confirmation_deferred",
-                 RateLimitError: "openai_billing"}[type(budget_error)]
-        assert output["screening_issues"] == [issue]
+                 RateLimitError: "pay_confirmation_unavailable"}[type(budget_error)]
+        assert output["screening_issues"] == ([issue, "openai_billing"] if isinstance(budget_error, RateLimitError) else [issue])
     excluded = pay_fit == "below_minimum"
     assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")
     if excluded:
@@ -457,8 +465,8 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
                     eligibility=UNKNOWN_ELIGIBILITY)}, {}
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
-    output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
-    assert output["result"]["outcome"] == "strong"
+    output = assess_and_confirm({"input": {"posting": posting, "profile": profile, "mode": "model"}})
+    assert output["decision"]["outcome"] == "strong"
     assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"
 
 
@@ -503,7 +511,7 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
     profile = {**DEMO_PROFILE, "missing_skills": ["Cloud Platform"],
                "criteria": {**DEMO_PROFILE["criteria"], "avoid": ["incident operations"], "avoid_required_duties": ["on-call"]}}
     posting = {**postings["agent"], "description": "\n".join(dict.fromkeys([duty, required, quote]))}
-    state = {"input": {"posting": posting, "profile": profile}, "profile_facts": DEMO_PROFILE["facts"]}
+    state = {"input": {"posting": posting, "profile": profile}}
     if expected == "excluded":
         pay = "Base salary is USD 96,000 p.a."
         posting.update(description=f"{posting['description']}\n{pay}", salary="Not disclosed", salary_cap=None)
@@ -516,7 +524,7 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
 
-    output = graph.evaluate(state)
+    output = assess_and_confirm(state)
     card = output["assessment"]
     assert card["outcome"] == expected
     if primary_work == "other":
@@ -531,10 +539,10 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
         parsed["pay"] = None
         parsed["preference_conflicts"] = []
         state["input"]["preference_conflict"] = card["preference_conflict"]
-        assert graph.evaluate(state)["assessment"]["outcome"] == "excluded"
+        assert assess_and_confirm(state)["assessment"]["outcome"] == "excluded"
         state["input"]["profile"] = {**profile, "missing_skills": [],
                                      "criteria": {**profile["criteria"], "avoid": [], "avoid_required_duties": []}}
-        assert graph.evaluate(state)["assessment"]["outcome"] == "plausible"
+        assert assess_and_confirm(state)["assessment"]["outcome"] == "plausible"
         if kind == "missing_skill":
             state["input"] = {"posting": posting, "profile": profile}
             parsed["preference_conflicts"] = [finding]
@@ -547,7 +555,29 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
 
             monkeypatch.setattr(graph, "invoke_screening", model)
             with pytest.raises(PaidUsageLimit):
-                graph.evaluate(state)
+                assess_and_confirm(state)
+
+
+@pytest.mark.parametrize("still_applies", [True, False])
+def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, postings, still_applies):
+    from langchain_core.messages import AIMessage
+
+    quote = "Join the on-call rotation."
+    posting = {**postings["agent"], "description": f"Own data pipelines. {quote}"}
+    criteria = {**DEMO_PROFILE["criteria"], "avoid_required_duties": ["on-call"] if still_applies else []}
+    envelope = {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": criteria},
+                "preference_conflict": {"kind": "required_duty", "preference": "on-call", "quote": quote}}
+    refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
+    monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: ({"parsing_error": refusal}, {}))
+    workflow = graph.build_graph(allow_research=False)
+    if not still_applies:
+        with pytest.raises(graph.ModelRefusalError):
+            workflow.invoke({"input": envelope})
+        return
+    output = workflow.invoke({"input": envelope})
+    assert output["result"]["outcome"] == "excluded"
+    assert output["result"]["evidence"][0]["quote"] == quote
+    assert output["screening_issues"] == ["model_refusal"]
 
 
 def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():

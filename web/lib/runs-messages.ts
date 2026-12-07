@@ -158,4 +158,36 @@ export const runsMessages = {
     'Filtrando {title} en {company}',
   ],
   'Source issues': ['Problemas nas fontes', 'Problemas de las fuentes'],
+  'The model could not assess an opening': [
+    'O modelo não conseguiu avaliar uma vaga',
+    'El modelo no pudo evaluar una vacante',
+  ],
+  'A mandatory screening check was unavailable': [
+    'Uma verificação obrigatória de triagem não pôde ser feita',
+    'No se pudo realizar una verificación obligatoria de evaluación',
+  ],
+  'Pay confirmation was deferred': [
+    'A confirmação salarial foi adiada',
+    'Se aplazó la confirmación salarial',
+  ],
+  'Pay confirmation was unavailable': [
+    'A confirmação salarial estava indisponível',
+    'La confirmación salarial no estaba disponible',
+  ],
+  'Eligibility follow-up was deferred': [
+    'A verificação complementar de elegibilidade foi adiada',
+    'Se aplazó la verificación adicional de elegibilidad',
+  ],
+  'Eligibility follow-up was unavailable': [
+    'A verificação complementar de elegibilidade estava indisponível',
+    'La verificación adicional de elegibilidad no estaba disponible',
+  ],
+  'The initial screening check was unavailable': [
+    'A verificação inicial de triagem estava indisponível',
+    'La verificación inicial de evaluación no estaba disponible',
+  ],
+  'Employer research was unavailable': [
+    'A pesquisa sobre a empresa estava indisponível',
+    'La investigación sobre la empresa no estaba disponible',
+  ],
 } as const satisfies Messages;
