@@ -9,7 +9,6 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from . import index_store, source_http
-from .boards import ats_identity_key, posting_key, workday
 from .collector import PartialBoardRead, collect, collect_boards
 from .store import db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
@@ -34,26 +33,16 @@ def host_slot(url):
         try:
             yield
         except HTTPError as error:
-            # Workday paces every tenant through one shared slot and retries on its own.
-            if error.code in (429, 503) and not workday.is_workday_host(host):
+            if error.code in (429, 503):
                 delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
                 _host_ready_at[host] = monotonic() + max(delay, CRAWL_HOST_BACKOFF_SECONDS)
             raise
 
 
-def read_source(source, *, listed):
-    """Read one board. Workday reads details only for requisitions the index does not have."""
+def read_source(source):
+    """Read one board completely, through the crawl's per-host request slots."""
     source_http.request_slot.set(host_slot)
-    if source["kind"] != "workday":
-        return collect(source)
-    known = set(source["known_keys"] or ())
-    new_urls = []
-    for requisition, url in workday.list_requisitions(source).items():
-        key = ats_identity_key(posting_key("workday", source["url"], requisition))
-        listed.add(key)
-        if key not in known:
-            new_urls.append(url)
-    return collect(source, exact_urls=new_urls) if new_urls else []
+    return collect(source)
 
 
 def run_crawl(run):
@@ -63,8 +52,7 @@ def run_crawl(run):
 
     with db(control=True) as conn:
         sources = index_store.crawl_sources(conn, run["id"])
-    listed = {source["id"]: set() for source in sources}
-    checks = [(source, {"listed": listed[source["id"]]}) for source in sources]
+    checks = [(source, {}) for source in sources]
     totals = defaultdict(int)
     for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
         error = None
@@ -73,8 +61,7 @@ def run_crawl(run):
             if not isinstance(failure, PartialBoardRead):
                 postings = ()
         try:
-            step = index_store.record_source_read(run, source, postings, complete=failure is None,
-                                                  listed_keys=listed[source["id"]], error=error,
+            step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
                                                   duration_ms=duration_ms)
         except CancelledError:
             raise

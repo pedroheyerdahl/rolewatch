@@ -80,10 +80,6 @@ def request_context(check_cancelled, *, retry=False):
     return context
 
 
-def is_workday_host(host):
-    return bool(_WORKDAY_HOST.fullmatch(host or ""))
-
-
 def _workday_lead(parts, path):
     host = parts.hostname
     if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
@@ -116,36 +112,19 @@ def confirmed_closures(source, exact, targets, closed):
     return requisitions
 
 
-def _listing(board):
-    """Return each listed opening path and its title."""
-    candidates = {}
-    # Workday reports the board total only on the first page.
-    for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
-                      "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
-                      lambda row: row["externalPath"], first_page_total=True):
-        path = row["externalPath"]
-        if not isinstance(path, str) or not path.startswith("/job/"):
-            raise ValueError("Invalid Workday listing path")
-        candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
-    return candidates
-
-
-def list_requisitions(source):
-    """List a board's requisitions and their public URLs without reading any opening."""
-    board = source["url"]
-    parts, site = urlsplit(board), board.split("/")[-2]
-    listed = {}
-    for path in _listing(board):
-        if lead := _workday_lead(parts, f"/{site}{path}"):
-            listed[lead[2]] = f"https://{parts.hostname}/{site}{path}"
-    return listed
-
-
 def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=()):
     targets = {_detail_path(path) for _, path in exact}
     if not exact_only:
         board = source["url"]
-        candidates = _listing(board)
+        candidates = {}
+        # Workday reports the board total only on the first page.
+        for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
+                          "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
+                          lambda row: row["externalPath"], first_page_total=True):
+            path = row["externalPath"]
+            if not isinstance(path, str) or not path.startswith("/job/"):
+                raise ValueError("Invalid Workday listing path")
+            candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
         if check_cancelled := _check_cancelled.get():
             check_cancelled()
         skipped = skip_titles(candidates.values()) if skip_titles else set()

@@ -243,12 +243,9 @@ def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
     waits = []
     monkeypatch.setattr(index_crawl, "sleep", waits.append)
     monkeypatch.setattr(index_crawl, "_host_ready_at", index_crawl.defaultdict(float))
-    for url in ("https://boards-api.greenhouse.io/v1/boards/acme/jobs",
-                "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"):
-        with pytest.raises(HTTPError), index_crawl.host_slot(url):
-            raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)
+    url = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
+    with pytest.raises(HTTPError), index_crawl.host_slot(url):
+        raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)
     with index_crawl.host_slot("https://boards-api.greenhouse.io/v1/boards/globex/jobs"):
-        pass
-    with index_crawl.host_slot("https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"):
         pass
     assert len(waits) == 1 and 85 < waits[0] <= 90

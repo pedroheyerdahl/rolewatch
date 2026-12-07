@@ -98,13 +98,9 @@ def finish_crawl(conn, run, state):
 
 
 def crawl_sources(conn, run_id):
-    """Active sources this crawl has not finished, with the Workday requisitions already indexed."""
+    """Active sources this crawl has not finished."""
     return conn.execute("""
-        SELECT s.id, s.kind, s.url, s.employer AS name, CASE WHEN s.kind='workday' THEN ARRAY(
-            SELECT DISTINCT key FROM rolewatch_index.opening_sources os
-            JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
-            CROSS JOIN unnest(o.identity_keys) key
-            WHERE os.source_id=s.id AND os.present AND key LIKE 'ats:workday:%%') END AS known_keys
+        SELECT s.id, s.kind, s.url, s.employer AS name
         FROM rolewatch_index.sources s
         WHERE s.state='active' AND NOT EXISTS (
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=s.id)
@@ -142,7 +138,7 @@ def upsert_posting(conn, source_id, posting):
     if not new_opening:
         conn.execute("""UPDATE rolewatch_index.openings SET title=%s,employer=%s,current_version=%s,
                             identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1),
-                            state='open',closed_at=NULL,last_seen=now(),
+                            state='open',closed_at=NULL,
                             published_at=COALESCE(published_at,%s)
                         WHERE id=%s""",
                      (posting["title"], posting["company"], version, keys,
@@ -176,7 +172,7 @@ def close_absent(conn, source_id, present_ids):
                         (absent,)).rowcount
 
 
-def record_source_read(run, source, postings, *, complete, listed_keys=(), error=None, duration_ms=None):
+def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None):
     """Save one source read of a crawl and its step in one transaction."""
     with db(control=True) as conn:
         check_crawl_claim(conn, run, lock=True)
@@ -186,10 +182,6 @@ def record_source_read(run, source, postings, *, complete, listed_keys=(), error
             present.add(opening_id)
             new_openings += opened
             new_versions += versioned
-        if listed_keys:
-            # Requisitions listed again whose details were not refetched.
-            present.update(row["id"] for row in conn.execute(
-                "SELECT id FROM rolewatch_index.openings WHERE identity_keys && %s", (list(listed_keys),)))
         _mark_present(conn, source["id"], sorted(present))
         closed = close_absent(conn, source["id"], present) if complete else 0
         if complete:

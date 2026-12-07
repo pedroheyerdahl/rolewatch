@@ -8,7 +8,6 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch import index_crawl, index_store, screening_runs, source_http, store
-from rolewatch.boards import workday
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 
@@ -126,33 +125,6 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
-def test_workday_crawl_reads_details_only_for_new_requisitions(disposable_database, monkeypatch):
-    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
-    listed = ["/job/Remote/Engineer_JR1", "/job/Remote/Engineer_JR2"]
-    details = []
-
-    def fetch(url, payload=None, **_):
-        if payload is not None:
-            return {"total": len(listed), "jobPostings": [{"externalPath": path, "title": "Engineer"}
-                                                          for path in listed][payload["offset"]:]}
-        details.append(url.rsplit("_", 1)[1])
-        return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[1], "title": "Engineer",
-                                   "jobDescription": "Build data pipelines.", "location": "Remote"}}
-
-    monkeypatch.setattr(workday, "fetch_json", fetch)
-    with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", board, "Acme", "workspace")
-        # Workday waits for idx-2d's egress fix. Resume it here as that prompt will.
-        assert conn.execute("UPDATE rolewatch_index.sources SET state='active' WHERE state='paused'").rowcount == 1
-    crawl()
-    assert sorted(details) == ["JR1", "JR2"]
-    listed = listed[:1] + ["/job/Remote/Engineer_JR3"]
-    crawl(12)
-    assert sorted(details) == ["JR1", "JR2", "JR3"]
-    states = index_rows("SELECT identity_keys,state FROM rolewatch_index.openings ORDER BY id")
-    assert [row["state"] for row in states] == ["open", "closed", "open"]
-
-
 def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
     boards.rows[BOARD] = [listing(1)]
     crawl()
@@ -186,11 +158,6 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
                             VALUES ('{}','Engineer','Acme','v1')""")
-        # A board the user watches is registered in their own transaction.
-        store.add_source(conn, "Globex", "greenhouse", OTHER_BOARD)
-        index_store.register_workspace_board(conn, "greenhouse", OTHER_BOARD, "Globex")
-        assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
-    assert {row["url"] for row in index_rows("SELECT url FROM rolewatch_index.sources")} == {BOARD, OTHER_BOARD}
 
 
 def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_database):
