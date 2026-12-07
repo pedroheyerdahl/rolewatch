@@ -1,0 +1,244 @@
+"""Evaluate the screening graph on synthetic cases or saved decisions."""
+import json
+import re
+from contextlib import nullcontext
+
+from psycopg import sql
+
+from ... import graph
+from ...config import exa_configured
+from ...queues import CANONICAL_JOB
+from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
+from ..scorecard import VISIBLE_OUTCOMES
+
+OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
+DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
+                   "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
+                   "primary_work", "screening_criterion"}
+EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
+APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
+# A rejection is an employer outcome. An explicit candidate skip is negative.
+DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
+                        WHEN j.status='Decided not to apply' THEN 'skip' END"""
+
+# One comparison per opening, using the posting saved with the assessment.
+# Use the last saved automatic screening from a run started by the first recorded decision,
+# when a decision timestamp exists. Imports without timestamps keep unknown dates.
+REPLAY_ROWS = f"""
+WITH decisions AS (
+ SELECT j.id, {DECISION_CASE} AS label,
+        (SELECT min(e.recorded_at) FROM application_events e WHERE e.job_id=j.id
+         AND e.status IN ({APPLIED_STATUS_SQL},'Decided not to apply')) AS decided_at
+ FROM jobs j WHERE {CANONICAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
+)
+SELECT d.label, screening.stratum, screening.version, screening.input, screening.result AS original_result
+FROM decisions d
+JOIN LATERAL (
+   SELECT a.version, a.input, a.result,
+          CASE WHEN COALESCE(a.result->>'location_scope', a.input->'posting'->>'location_scope')='excluded'
+                 OR a.result->>'outcome'='excluded' THEN 'excluded' ELSE 'inbox' END AS stratum
+   FROM assessments a JOIN runs r ON r.id=a.run_id
+   WHERE a.job_id=d.id AND r.kind IN ('live','search','rescreen')
+     AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
+     AND a.state IN ('complete','review','superseded') AND a.review IS NULL
+     AND a.input IS NOT NULL
+     AND COALESCE(a.result->>'reviewed_by_user','false') <> 'true'
+     AND (d.decided_at IS NULL OR r.created_at <= d.decided_at)
+   ORDER BY r.created_at DESC, a.version LIMIT 1
+) screening ON true
+ORDER BY d.id
+"""
+
+
+def decision_evidence(decision):
+    return None if decision is None else {key: value for key, value in decision.items() if key in DECISION_FIELDS}
+
+
+def _restore_archived_pay(graph_input, *, saved_profile):
+    posting, profile = graph_input["posting"], graph_input["profile"]
+    if not posting.get("salary_cap") and (maximum := posting.get("salary_usd_max")) is not None:
+        posting = {**posting, "salary_cap": {"currency": "USD", "annual_maximum": maximum}}
+    criteria = profile.get("criteria", {})
+    if saved_profile and "pay_currency" not in criteria and (
+        criteria.get("salary_minimum") or criteria.get("salary_target")
+    ):
+        profile = {**profile, "criteria": {**criteria, "pay_currency": "USD"}}
+    return {"posting": posting, "profile": profile}
+
+
+def replay_summary(rows):
+    comparable = [row for row in rows if row["current"] in OUTCOMES]
+    considered = [row for row in comparable if row["label"] == "consider"]
+    skipped = [row for row in comparable if row["label"] == "skip"]
+    total_consider = sum(row["label"] == "consider" for row in rows)
+    total_skip = sum(row["label"] == "skip" for row in rows)
+    return {"labeled_consider": total_consider, "comparable_consider": len(considered),
+            "original_screened_out": sum(row["original_queue"] == "excluded" for row in considered),
+            "current_screened_out": sum(row["current"] == "excluded" for row in considered),
+            "good_roles_recovered": sum(row["original_queue"] == "excluded" and row["current"] in VISIBLE_OUTCOMES for row in considered),
+            "good_roles_lost": sum(row["original_queue"] == "inbox" and row["current"] == "excluded" for row in considered),
+            "unavailable_consider": total_consider - len(considered),
+            "labeled_skip": total_skip, "comparable_skip": len(skipped), "unavailable_skip": total_skip - len(skipped),
+            "original_unwanted_in_inbox": sum(row["original_queue"] == "inbox" for row in skipped),
+            "current_unwanted_in_inbox": sum(row["current"] in VISIBLE_OUTCOMES for row in skipped),
+            "comparable": len(comparable), "unavailable": len(rows) - len(comparable),
+            "history_size": len(rows)}
+
+
+def fixture_panel(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]:
+        raise ValueError("Fixture panel needs a version.")
+    profiles, cases = data.get("profiles"), data.get("cases")
+    if not isinstance(profiles, dict) or not isinstance(cases, list) or not cases:
+        raise ValueError("Fixture panel needs profiles and at least one case.")
+    rows, seen = [], set()
+    for case in cases:
+        case_id = case.get("id") if isinstance(case, dict) else None
+        if not isinstance(case_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", case_id) or case_id in seen:
+            raise ValueError("Fixture cases need unique lowercase IDs.")
+        seen.add(case_id)
+        profile_name = case.get("profile")
+        profile = profiles.get(profile_name) if isinstance(profile_name, str) else None
+        posting = case.get("posting")
+        if (not isinstance(profile, dict) or not isinstance(posting, dict)
+                or not all(isinstance(posting.get(field), str) and posting[field].strip() for field in ("title", "description"))):
+            raise ValueError(f"Case {case_id} needs a known profile and a posting title and description.")
+        expected = case.get("expected")
+        if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
+                or expected.keys() - EXPECTED_FIELDS
+                or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
+            raise ValueError(f"Case {case_id} needs supported expectation fields and an outcome of visible or excluded.")
+        evidence = expected.get("evidence", [])
+        if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
+                or not all(isinstance(group, list) and group and all(isinstance(text, str) and text.strip() for text in group)
+                           for group in evidence)):
+            raise ValueError(f"Case {case_id} needs nonempty evidence groups for an exclusion, with at least one excerpt per group.")
+        posting = {"company": "Example employer", **posting, "key": case_id, "url": f"https://example.test/jobs/{case_id}"}
+        rows.append({"version": case_id, "label": "consider" if expected["outcome"] == "visible" else "skip",
+                     "expected": expected, "stratum": None, "input": {"posting": posting, "profile": profile},
+                     "group": case.get("group"), "split": case.get("split")})
+    return {"version": data["version"], "digest": digest(data)}, rows
+
+
+def fixture_score(item):
+    if item["current"] == "unavailable":
+        return None
+    actual = item.get("result") or {}
+    screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
+    actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
+    expected = item["expected"]
+    mismatches = {field: actual.get(field) for field, value in expected.items() if field != "evidence" and actual.get(field) != value}
+    if actual["outcome"] == expected["outcome"] and (groups := expected.get("evidence")):
+        quotes = [" ".join(evidence["quote"].casefold().split()) for evidence in actual.get("evidence", [])]
+        missing = [group for group in groups if not any(
+            re.search(rf"(?<!\w){re.escape(' '.join(excerpt.casefold().split()))}(?!\w)", quote)
+            for excerpt in group for quote in quotes
+        )]
+        if missing:
+            mismatches["evidence"] = missing
+    return mismatches
+
+
+GRAPH_STEPS = ("screening_assessment", "pay_confirmation", "preference_confirmation",
+               "requirement_confirmation", "qualification_confirmation")
+RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
+
+
+def screening_cases(args, *, engine="live"):
+    workspace = None
+    if args.dataset:
+        if args.current_brief or args.workspace is not None:
+            raise ValueError("The fixture panel uses its own profiles. Omit --workspace and --current-brief.")
+        panel, rows = fixture_panel(args.dataset)
+        profile = None
+    else:
+        if engine == "jev":
+            raise ValueError("screening_jev requires --dataset.")
+        workspace = replay_workspace_id(args.workspace)
+        with bind_workspace(workspace), db() as conn:
+            rows = conn.execute(REPLAY_ROWS).fetchall()
+            profile = profile_data(conn) if args.current_brief else None
+        if not rows and not args.baseline:
+            raise ValueError("No labeled decisions have a comparable screening.")
+        panel = None
+
+    if engine == "jev":
+        steps, providers, compiled = ("early_exclusion",), ("jev",), None
+    else:
+        allow_research = panel is None
+        research = allow_research and exa_configured()
+        steps = (*GRAPH_STEPS, *RESEARCH_STEPS) if allow_research else GRAPH_STEPS
+        providers = ("openai", "exa") if research else ("openai",)
+        compiled = graph.build_graph(allow_research=allow_research)
+    for row in rows:
+        envelope = row["input"]
+        posting = envelope["posting"]
+        yield {**row, "id": row["version"], "input": {
+                   "posting": posting, "profile": profile if profile is not None else envelope["profile"],
+               }, "profile_is_historical": profile is None,
+               "group": row.get("group") or posting.get("company") or row["version"],
+               "split": row.get("split") or ("development" if panel else "history"),
+               "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
+               "compiled": compiled, "workspace": workspace, "policy": POLICY, "report_fields": report_fields(row)}
+
+
+def cases(args):
+    if args.baseline_report is not None and not args.dataset:
+        if not any(item.get("input_digest") and item.get("current") in OUTCOMES
+                   for item in args.baseline_report["items"]):
+            raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
+    return screening_cases(args)
+
+
+def run(case):
+    envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
+    workspace = case.get("workspace")
+    with bind_workspace(workspace) if workspace is not None else nullcontext():
+        return case["compiled"].invoke({"input": envelope})
+
+
+def report_fields(case):
+    return {"version": case["version"], "label": case["label"], "original_queue": case["stratum"],
+            "original_result": decision_evidence(case.get("original_result")), "current": "unavailable"}
+
+
+def score(case, output):
+    decision = decision_evidence(output.get("result"))
+    status = "ok"
+    item = {"result": decision}
+    if issues := output.get("screening_issues"):
+        status = "incomplete"
+        item["screening_issues"] = issues
+    elif not decision or decision.get("outcome") not in OUTCOMES:
+        status = "unavailable"
+    item.update(status=status, current=decision["outcome"] if status == "ok" else "unavailable")
+    if case.get("expected") is not None:
+        item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
+    return item
+
+
+def summary(rows):
+    if not rows or rows[0].get("expected") is None:
+        quality = replay_summary(rows)
+        return {**quality, "primary_errors": quality["current_screened_out"],
+                "secondary_errors": quality["current_unwanted_in_inbox"],
+                "primary_denominator": quality["comparable_consider"],
+                "secondary_denominator": quality["comparable_skip"]}
+    usable = [row for row in rows if row["current"] != "unavailable"]
+    failures = {}
+    for row in usable:
+        # Older Model regression reports have the result and expectations but no scored checks.
+        checks = row["failed_checks"] if "failed_checks" in row else fixture_score(row)
+        if checks:
+            failures[row.get("id", row["version"])] = checks
+    false_drops = sorted(case for case, checks in failures.items() if checks.get("outcome") == "excluded")
+    missed_conflicts = sorted(case for case, checks in failures.items() if checks.get("outcome") == "visible")
+    return {"false_drops": false_drops, "missed_conflicts": missed_conflicts, "failures": failures,
+            "primary_errors": len(false_drops), "secondary_errors": len(missed_conflicts),
+            "primary_denominator": len(usable), "secondary_denominator": len(usable),
+            "cases_missing_expected_evidence": sum("evidence" in checks for checks in failures.values()),
+            "unknowns": {"expected": sum(value == "unknown" for row in rows
+                                        for value in row["expected"].values()),
+                         "preserved": sum(value == "unknown" and (row.get("result") or {}).get(field) == "unknown"
+                                          for row in rows for field, value in row["expected"].items())}}

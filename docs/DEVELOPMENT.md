@@ -32,91 +32,86 @@ When you click **Autofill profile**, Rolewatch sends the résumé’s extracted 
 
 ## Replay saved assessments
 
-For changes to prompts, models, or screening rules, compare the changed matcher
-with saved assessments on openings with a recorded application or skip. The summary
-counts considered openings that would move out of the inbox and compares inbox
-totals for skipped openings before and after the replay. To find individual skips
-that would move in, look in `items` for rows with `label` set to `skip`,
-`original_queue` set to `excluded`, and `current` set to `strong`, `plausible`,
-or `needs_review`. Add `--current-brief` to replay with your current profile and
-brief. Model replay can incur provider charges.
+The screening target uses the last saved automatic assessment before each
+recorded application or skip. It compares the posting and profile from the
+assessment, with the application or skip as a weak label. Pass
+`--current-brief` to evaluate the same postings with the current profile and
+Search Brief. Use `--workspace WORKSPACE_ID` if the database has more than one
+workspace. Live calls count toward the selected workspace's provider limits.
 
 ```sh
-docker compose exec -T worker python -m rolewatch.matcher_replay
+mkdir -p data/evals
+docker compose exec -T worker python -m rolewatch.evals screening --max-usd 1 > data/evals/baseline.json
+docker compose exec -T worker python -m rolewatch.evals screening --max-usd 1 \
+  --baseline - < data/evals/baseline.json > data/evals/candidate.json
 ```
 
-To compare two matcher versions, save a baseline before changing the matcher.
-Then pass that report to the candidate replay.
-
-```sh
-docker compose exec -T worker python -m rolewatch.matcher_replay > baseline.json
-docker compose exec -T worker python -m rolewatch.matcher_replay --baseline - < baseline.json > candidate.json
-```
-
-The comparison lists every assessment version from either report. With a
-baseline, the candidate runs only for cases with a complete baseline screening
-and the same posting, profile, and decision label. The report counts missing,
-changed, and unavailable cases under `comparison.summary.by_status`. Each row
-in `comparison.items` gives both outcomes. Use its `version` to find the
-decision evidence in each run's `items`. Incomplete screenings show their
-fallback decision and the failed or deferred steps.
-
-Saved-history replay and Jev use the only workspace when exactly one exists.
-Pass `--workspace WORKSPACE_ID` when the database has multiple workspaces.
-
-The report includes decision evidence, elapsed time, and available usage.
-Zero means no provider usage or cost. JSON `null` means a value is unavailable,
-including total cost for cases that used a provider. Usage can be partial when
-a call fails or a provider omits usage.
+The candidate runs only when the baseline has a complete result with the same
+input digest and label. The report shows which considered openings would be
+excluded and which skipped openings would enter the inbox. Use
+`comparison.changed_cases` to find changed, missing, or unavailable cases. Keep
+private outputs and recordings in the ignored `data/evals/` directory if you
+save them in the checkout.
 
 ## Screening evaluation panel
 
-For a reviewed change to screening rules, prompts, model inputs, or model choice,
-run the [fixture panel](../server/tests/fixtures/screening_eval.json) against the base
-and candidate commits. It uses synthetic postings and profiles and makes no
-workspace or Exa requests. Use an evaluation key and run from the repository root.
+Run the [synthetic panel](../server/tests/fixtures/screening_eval.json) from the
+repository root. Run both arms with the same dataset and a shared cache so that
+identical provider requests get identical replies.
 
 ```sh
-# Run on the base commit, or download its report.json from the Model regression run.
-uv run --locked --python 3.12 --directory server python -m rolewatch.matcher_replay \
-  --fixtures tests/fixtures/screening_eval.json > baseline.json
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+  --dataset tests/fixtures/screening_eval.json --max-usd 1 \
+  --cache "$PWD/data/evals/cache/screening" --out "$PWD/baseline.json"
 
-# Run on the reviewed candidate branch.
-uv run --locked --python 3.12 --directory server python -m rolewatch.matcher_replay \
-  --fixtures tests/fixtures/screening_eval.json --baseline "$PWD/baseline.json" \
-  --markdown "$PWD/screening-eval.md" > candidate.json
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+  --dataset tests/fixtures/screening_eval.json --max-usd 1 \
+  --cache "$PWD/data/evals/cache/screening" --baseline "$PWD/baseline.json" \
+  --out "$PWD/candidate.json" --markdown "$PWD/screening-eval.md"
 ```
 
-Set `OPENAI_API_KEY` for live screening or set `AI_GATEWAY_API_KEY` and add
-`--engine jev` for Jev. Both paths use the same panel. Each run caps provider
-attempts at 120 by default, including failed calls and confirmations. Use
-`--max-calls` to set a different cap. Results record the commit, model, policy,
-and panel digest. When changing fixtures, pass the same revised panel to both
-runs using an absolute `--fixtures` path. The base revision needs to support
-the fixture replay command before it can produce a baseline.
+Use the evaluation `OPENAI_API_KEY` for live screening and the evaluation
+`AI_GATEWAY_API_KEY` for the standalone `screening_jev` target. The panel never
+queries the workspace or Exa. The attempt cap defaults to 120 and can be set
+with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
+`--set module.CONSTANT=value` overrides a parameter from the target's steps.
+`--repeat N` reruns every case.
 
-Review new false drops, missed confirmed conflicts, and changed evidence checks.
-Each exclusion fixture lists the evidence it must cite. Every evidence group
-needs a match, and each group can list alternative excerpts. A comparison can
-report improvement only when at least one case goes from failing to passing.
-The report marks incomplete comparisons as **inconclusive** and exits with
-status 2. This includes provider failures and exhausted call budgets. A completed
-paid run is advisory. Use the case IDs to inspect disagreements and add verified
-failures to the panel. Keep private production postings and profiles out of the
-repository and keep cases used for tuning out of a separate holdout comparison.
+Review false drops, missed confirmed conflicts, and expected evidence. Every
+exclusion evidence group needs a match, with any one of its alternatives
+accepted. Incomplete comparisons exit with status 2. Production cost and
+latency include recorded calls at their saved values. The report lists live
+spend separately. JSON `null` indicates an unavailable measurement. A fixture
+scorecard gives a component verdict. Screening promotion also needs the
+[traffic and adjudication evidence](ai-workflow-rollout/5-screening-default.md)
+supplied as JSON through `--promotion-evidence`. Include the predeclared
+`thresholds`, the `adjudicated_quality` counts (`case_count`, `primary_before`,
+`primary_after`, `secondary_before`, `secondary_after`), and the full-traffic
+`traffic_cost_before` and `traffic_cost_after` per event. Report overall live
+p95 in `live_p95_before` and `live_p95_after` and p95 on the same retained
+postings in `live_retained_p95_before` and `live_retained_p95_after`. Set
+`challenge_complete` and `feature_review_complete` once the reviews are
+complete. List any `new_challenge_failures`, `lost_warranted_questions`, and
+`lost_supported_recommendations` by case ID.
 
-The **Model regression** workflow runs the panel on demand on trusted `main`.
-It publishes the scorecard in the Actions summary and retains the JSON report.
-Restrict the `model-regression` environment to `main` and use environment secrets
-`ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` for live screening and
-`ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY` for Jev.
-
-Choose `prompt-tests` to run the targeted live prompt tests in the same workflow,
-or run them locally with `OPENAI_API_KEY`. They make paid model calls and need no database.
+The **Model regression** workflow runs on trusted `main`. It accepts a
+`target` and still maps `engine=jev` to `screening_jev` for the screening
+panel. Use the `model-regression` environment secrets
+`ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and
+`ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY`. Choose `prompt-tests` for the
+targeted paid prompt tests.
 
 ```sh
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
+
+From `main`, choose `record` to record the synthetic screening panel with
+a $1 cap. Download the `screening-recording` artifact, then commit it under
+`server/tests/fixtures/recordings/screening/`. CI discovers each recording
+directory, loads the target, dataset, and parameter overrides from its report,
+and replays it without provider keys. A changed case or missing recording
+fails CI. Keep `recording.json` with the replies so `--replay` can restore
+provider settings when run without a baseline.
 
 ## Regenerate the README diagram
 

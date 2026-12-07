@@ -1,0 +1,148 @@
+"""Capture provider replies and enforce a shared evaluation budget."""
+import json
+import os
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from decimal import Decimal
+from functools import partial
+from hashlib import sha256
+from tempfile import NamedTemporaryFile
+from threading import Lock
+from time import perf_counter
+
+
+class CaseStopped(RuntimeError):
+    pass
+
+
+class BudgetExhausted(CaseStopped):
+    status = "budget_exhausted"
+
+
+class RecordingMissing(CaseStopped):
+    status = "needs_recording"
+
+
+@dataclass
+class CaseCalls:
+    case_id: str
+    calls: list = field(default_factory=list)
+    stopped: CaseStopped | None = None
+
+
+class Recorder:
+    def __init__(self, mode="live", directory=None, *, max_usd=None, max_calls=None, shared_replies=False):
+        self.mode = mode
+        self.directory = directory
+        self.max_usd = max_usd
+        self.max_calls = max_calls
+        self.shared_replies = mode == "cache" or shared_replies
+        self.spent = Decimal(0)
+        self.held = Decimal(0)
+        self.unreported = Decimal(0)
+        self.attempts = 0
+        self.lock = Lock()
+        self.pending = {}
+
+    def observe(self, case, provider, step, request, maximum, live_call):
+        path = None
+        if self.directory is not None:
+            # Object field order matters for prompts and Jev choices.
+            key = sha256(json.dumps([provider, request], ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+            path = self.directory / step / f"{key}.json"
+            if not self.shared_replies:
+                case_key = sha256(case.case_id.encode()).hexdigest()
+                path = path.with_suffix("") / f"{case_key}.{len(case.calls)}.json"
+        measurement = {"provider": provider, "step": step, "model": request.get("model")}
+        dispatch = partial(self.dispatch, case, measurement, maximum, live_call)
+        try:
+            if self.mode == "replay":
+                try:
+                    reply = json.loads(path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    raise RecordingMissing(str(path.relative_to(self.directory))) from None
+            elif self.mode == "cache":
+                reply = self.cache_reply(path, dispatch)
+            else:
+                reply = dispatch()
+                if path is not None:
+                    self.save(path, reply)
+        except CaseStopped as exc:
+            case.stopped = exc
+            raise
+        case.calls.append({**measurement, **{field: reply.get(field) for field in
+                                            ("dollars", "latency_ms", "input_tokens", "output_tokens")}})
+        return reply
+
+    def cache_reply(self, path, dispatch):
+        owner = None
+        with self.lock:
+            waiting = self.pending.get(path)
+            if waiting is None and not path.is_file():
+                owner = self.pending[path] = Future()
+        if waiting is not None:
+            return waiting.result()
+        if owner is None:
+            return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            # A shared cache can start from an existing recording of this request.
+            seed = min(path.with_suffix("").glob("*.json"), default=None)
+            reply = json.loads(seed.read_text(encoding="utf-8")) if seed else dispatch()
+            self.save(path, reply)
+            owner.set_result(reply)
+            return reply
+        except Exception as exc:
+            owner.set_exception(exc)
+            raise
+        finally:
+            with self.lock:
+                del self.pending[path]
+
+    def dispatch(self, case, measurement, maximum, live_call):
+        if maximum is None:
+            raise ValueError("Provider reservation pricing is missing.")
+        maximum = Decimal(str(maximum))
+        if not maximum.is_finite() or maximum < 0:
+            raise ValueError("Provider reservation pricing must be finite and nonnegative.")
+        with self.lock:
+            if self.max_calls is not None and self.attempts >= self.max_calls:
+                raise BudgetExhausted("call_budget_exhausted")
+            if self.max_usd is not None and self.spent + self.unreported + self.held + maximum > self.max_usd:
+                raise BudgetExhausted("dollar_budget_exhausted")
+            self.attempts += 1
+            self.held += maximum
+        actual = None
+        started = perf_counter()
+        try:
+            reply = live_call()
+            if reply.get("dollars") is not None:
+                actual = Decimal(str(reply["dollars"]))
+                if not actual.is_finite() or actual < 0:
+                    actual = None
+                    raise ValueError("Provider reported invalid cost.")
+            return reply
+        except Exception:
+            case.calls.append({**measurement, "dollars": None, "latency_ms": (perf_counter() - started) * 1_000,
+                               "input_tokens": None, "output_tokens": None})
+            raise
+        finally:
+            with self.lock:
+                self.held -= maximum
+                if actual is None:
+                    # A failed or unmetered request may still be billed.
+                    self.unreported += maximum
+                else:
+                    self.spent += actual
+
+    @staticmethod
+    def save(path, reply):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+            temp = file.name
+            try:
+                json.dump(reply, file, ensure_ascii=False, allow_nan=False)
+                file.close()
+                os.replace(temp, path)
+            finally:
+                if os.path.exists(temp):
+                    os.unlink(temp)
