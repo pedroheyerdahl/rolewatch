@@ -463,7 +463,7 @@ test('a completed search expands to show reused assessments and new matches', as
   await expect(outcomes).toBeHidden();
 });
 
-test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({
+test('the empty inbox starts a search and shows progress and incomplete results', async ({
   page,
 }) => {
   await page.clock.install();
@@ -471,10 +471,8 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   let searchRunning: boolean | undefined;
   let activeRun: string | null = null;
   let multipleCancelTargets = false;
-  const initialStatus = Promise.withResolvers<void>();
   const cancellation = Promise.withResolvers<void>();
-  await page.route('**/api/runs/latest*', async (route) => {
-    await initialStatus.promise;
+  await page.route('**/api/runs/latest*', (route) => {
     const summary = runSummary(activeRun !== null || multipleCancelTargets);
     return route.fulfill({
       json: {
@@ -487,6 +485,14 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
       },
     });
   });
+  await page.route('**/api/runs', (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
+    phase = 'queued';
+    searchRunning = true;
+    activeRun = searchRun.id;
+    return route.fulfill({ status: 202, json: { ...searchRun, phase } });
+  });
   await page.route('**/api/runs/older-refresh/cancel', async (route) => {
     expect(route.request().method()).toBe('POST');
     await cancellation.promise;
@@ -495,17 +501,17 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   });
   await mockBrowse(page, () => []);
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  try {
-    await page.goto('/inbox');
-    await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
-  } finally {
-    initialStatus.resolve();
-  }
-  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
+  await page.goto('/inbox');
+  const inbox = page.getByRole('region', { name: 'Job inbox' });
+  await expect(inbox.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Job details' })).toHaveCount(0);
   const activity = page.getByRole('status').filter({ hasText: 'Search in progress' });
   const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
-  await expect(activity).toHaveCount(0);
+  await expect(runSearch).toHaveCount(1);
+  await expect(inbox.getByRole('button')).toHaveCount(1);
+  await inbox.getByRole('button', { name: 'Run search', exact: true }).click();
+  await expect(activity).toBeVisible();
+  await expect(runSearch).toBeDisabled();
 
   phase = 'screening';
   activeRun = 'older-search';
@@ -554,9 +560,15 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   }
   await expect(cancel).toHaveCount(0);
   await expect(runSearch).toBeEnabled();
-  await expect(
-    page.getByText(/partial results|latest search was incomplete|completed with issues/i),
-  ).toHaveCount(0);
+  const incomplete = page
+    .getByRole('status')
+    .filter({ hasText: 'Some sources or openings couldn’t be checked.' });
+  await expect(incomplete.getByRole('link', { name: 'Search runs', exact: true })).toHaveAttribute(
+    'href',
+    '/runs',
+  );
+  await expect(inbox.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(inbox.getByRole('link')).toHaveCount(0);
   phase = 'paused';
   await page.clock.fastForward(30_000);
   const notice = page.getByRole('alert').filter({ hasText: 'OpenAI billing' });

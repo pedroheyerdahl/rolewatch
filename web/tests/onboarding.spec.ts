@@ -204,7 +204,7 @@ test('opens controls for a paused first search from the empty inbox', async ({ p
 
   const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
   for (const [endpoint, loadedText] of [
-    ['runs/latest', 'No recommended jobs yet'],
+    ['runs/latest', 'No jobs to review'],
     ['jobs/browse', 'Updates in progress'],
   ]) {
     const path = `**/api/${endpoint}?*`;

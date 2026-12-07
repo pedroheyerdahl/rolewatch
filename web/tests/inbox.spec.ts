@@ -455,7 +455,7 @@ test('asks about reusable experience only in the job details', async ({ page }) 
   });
 
   await page.goto('/inbox');
-  await expect(page.getByText('No recommended jobs yet')).toBeVisible();
+  await expect(page.getByText('You’re all caught up')).toBeVisible();
   await page.getByRole('combobox', { name: 'Show' }).selectOption('newest');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const prompt = detail.getByRole('group', {
@@ -622,6 +622,32 @@ test('inbox pages load independently of counts and details during polling', asyn
   }
 });
 
+test('focus moves from the empty inbox action to the first incoming results', async ({ page }) => {
+  await page.clock.install();
+  let revision = '0';
+  const job = { ...pollingJob, outcome: 'strong' };
+  await mockLatestRun(page, () => runSummary(false, revision));
+  await mockBrowse(
+    page,
+    () => (revision === '0' ? [] : [job]),
+    () => revision,
+  );
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+
+  await page.goto('/inbox');
+  const inbox = page.getByRole('region', { name: 'Job inbox' });
+  const search = inbox.getByRole('button', { name: 'Run search', exact: true });
+  await expect(search).toBeEnabled();
+  await search.focus();
+  await expect(search).toBeFocused();
+
+  revision = '1';
+  await page.clock.fastForward(31_000);
+  await expect(inbox).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(inbox.getByRole('button', { name: /Data Engineer/ })).toBeFocused();
+});
+
 test('Screened out receives new results during an active search', async ({ page }) => {
   await page.clock.install();
   let watching = false;
@@ -636,7 +662,7 @@ test('Screened out receives new results during an active search', async ({ page 
   );
 
   await page.goto('/inbox');
-  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   watching = true;
   const summary = page.waitForResponse('**/api/runs/latest', { timeout: 5000 });
   await page.getByRole('link', { name: 'Screened out' }).click();
@@ -674,7 +700,7 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   await expect(status).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /^Job inbox/ })).toHaveText('Job inbox');
-  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   await expect(page.getByText('0 roles', { exact: true })).toBeHidden();
 });
 

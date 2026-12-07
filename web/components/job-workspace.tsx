@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiQuery,
@@ -146,6 +146,14 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const jobList = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearchAfterClear = useRef(false);
+  const restoreResultsFocus = useRef(false);
+  const trackEmptySearchFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      // Capture focus before the empty panel is removed.
+      restoreResultsFocus.current = document.activeElement === button;
+    };
+  }, []);
 
   useEffect(() => {
     if (!focusSearchAfterClear.current) return;
@@ -581,23 +589,44 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const activeSearch =
     runSummary?.search_running ?? (latest && ACTIVE_RUN_PHASES.includes(latest.phase));
   const activeInboxRunId = runSummary?.active_run_id;
-  const secondarySearch = filtered || !!jobs?.length;
-  const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
+  const emptyInbox = inInbox && !filtered && page === 0 && jobs?.length === 0;
+  const onboarding = inInbox ? runSummary?.onboarding : undefined;
   const needsFirstSearch = onboarding && !onboarding.hidden && !onboarding.search_completed;
   const showFirstSearch = needsFirstSearch && jobs !== null;
-  const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered;
+  const firstSearchOwnsInbox = emptyInbox && showFirstSearch;
+  const searchInEmptyInbox = emptyInbox && !firstSearchOwnsInbox;
   const checkingFirstSearch =
-    runView === 'review' && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
+    inInbox && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
   const searchUnavailable = !!activeSearch || checkingFirstSearch;
   const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
-  const caughtUp = summaryQuery.isSuccess && !activity;
+  const searchFailed = latest?.phase === 'error';
+  const incompleteEmptyInbox = searchInEmptyInbox && !activity && latest?.phase === 'partial';
   const emptyInboxTitle = activity
     ? 'No jobs to review yet'
-    : shortlist
-      ? 'No recommended jobs yet'
-      : caughtUp
-        ? 'You’re all caught up'
-        : 'No jobs to review';
+    : emptyInbox && summaryQuery.isSuccess
+      ? 'You’re all caught up'
+      : 'No jobs to review';
+
+  useLayoutEffect(() => {
+    if (!restoreResultsFocus.current) return;
+    restoreResultsFocus.current = false;
+    if (firstId && document.activeElement === document.body) jobList.current?.focus();
+  }, [firstId, searchInEmptyInbox]);
+
+  const runSearchButton = (
+    <button
+      id="run-search"
+      ref={searchInEmptyInbox ? trackEmptySearchFocus : undefined}
+      className={filtered || jobs?.length ? 'quiet' : undefined}
+      disabled={busy || searchUnavailable}
+      data-unavailable={searchUnavailable || undefined}
+      data-pending-action={busy || undefined}
+      aria-busy={pendingAction === 'search' || undefined}
+      onClick={() => search('search')}
+    >
+      Run search
+    </button>
+  );
   const showFeedbackInDetails = !!notice?.jobId && notice.jobId === selectedId;
   const actionFeedback = notice && (
     <WorkspaceNotice
@@ -631,30 +660,20 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         <div>
           <h1>{jobView.label}</h1>
         </div>
-        {queue === 'review' && (
-          <div className="search-toolbar-actions" data-pending-action={busy || undefined}>
+        {inInbox && (
+          <div className="search-toolbar-actions">
             {!firstSearchOwnsInbox && (
               <span className={activity ? 'search-activity' : 'sr-only'} role="status">
                 {activity}
               </span>
             )}
-            {!firstSearchOwnsInbox && (
-              <button
-                id="run-search"
-                className={secondarySearch ? 'quiet' : undefined}
-                disabled={busy || searchUnavailable}
-                data-unavailable={searchUnavailable || undefined}
-                aria-busy={pendingAction === 'search' || undefined}
-                onClick={() => search('search')}
-              >
-                Run search
-              </button>
-            )}
+            {!firstSearchOwnsInbox && !searchInEmptyInbox && runSearchButton}
             {activeInboxRunId && (
               <button
                 type="button"
                 className="quiet"
                 disabled={busy}
+                data-pending-action={busy || undefined}
                 aria-busy={pendingAction === 'cancel' || undefined}
                 onClick={() => cancelRun(activeInboxRunId)}
               >
@@ -693,10 +712,15 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           }}
         />
       )}
-      {runView === 'review' && !firstSearchOwnsInbox && latest?.phase === 'error' && (
-        <WorkspaceNotice key={latest.created_at} autoDismiss isError>
+      {inInbox && !firstSearchOwnsInbox && (searchFailed || incompleteEmptyInbox) && (
+        <WorkspaceNotice
+          key={`${latest.created_at}:${latest.phase}`}
+          autoDismiss={searchFailed}
+          isError={searchFailed}
+        >
           <span>
-            Search failed. <Link href="/runs">Search runs</Link>
+            {searchFailed ? 'Search failed.' : 'Some sources or openings couldn’t be checked.'}{' '}
+            <Link href="/runs">Search runs</Link>
           </span>
         </WorkspaceNotice>
       )}
@@ -911,36 +935,18 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                             ? 'No screened-out jobs'
                             : 'No jobs yet'}
                   </h2>
-                  {shortlist && !filtered && !activity && (
-                    <button className="quiet" onClick={() => changeFilter('sort', ['newest'])}>
-                      View all jobs
-                    </button>
-                  )}
-                  {filtered ? (
+                  {filtered && (
                     <Link href={clearFiltersUrl} onNavigate={clearFilters} prefetch={false}>
                       Clear filters
                     </Link>
-                  ) : (
-                    queue === 'review' &&
-                    (activity || caughtUp) && (
-                      <>
-                        {(!shortlist || activity) && (
-                          <p role="status">
-                            {activity
-                              ? 'New results will appear here as screening finishes.'
-                              : latest?.phase === 'partial'
-                                ? 'Some sources or openings couldn’t be checked.'
-                                : 'No jobs to review right now.'}
-                          </p>
-                        )}
-                        {caughtUp && latest?.phase === 'partial' && (
-                          <Link href="/runs">View Search runs</Link>
-                        )}
-                        {!shortlist && caughtUp && latest?.phase === 'ready' && (
-                          <Link href="/settings/search-preferences">Review search preferences</Link>
-                        )}
-                      </>
-                    )
+                  )}
+                  {searchInEmptyInbox && (
+                    <>
+                      {activity && (
+                        <p role="status">New results will appear here as screening finishes.</p>
+                      )}
+                      {runSearchButton}
+                    </>
                   )}
                 </div>
               )}

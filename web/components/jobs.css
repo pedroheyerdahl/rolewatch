@@ -809,6 +809,11 @@ blockquote {
   padding: 40px 18px;
   color: var(--muted);
 }
+.jobs-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
 .jobs-empty h2 {
   font-size: 17px;
 }
