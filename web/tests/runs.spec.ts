@@ -382,7 +382,9 @@ test('runs explain partial results and report failed checks without employer det
   await expect(featured.getByText('Collection steps', { exact: true })).toBeVisible();
   const issues = featured.getByRole('list', { name: 'Source issues' });
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
-  await expect(issues.getByText('Pay confirmation was deferred (1)', { exact: true })).toBeVisible();
+  await expect(
+    issues.getByText('Pay confirmation was deferred (1)', { exact: true }),
+  ).toBeVisible();
 
   phase = 'partial';
   await page.clock.fastForward(4_000);
