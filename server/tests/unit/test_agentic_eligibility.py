@@ -161,6 +161,25 @@ def test_structured_applicant_countries_decide_remote_eligibility(workplace, app
         assert decision["evidence"][0]["quote"] == (location or applicants[0].get("label", applicants[0]["country"]))
 
 
+@pytest.mark.parametrize(("quote", "place", "expected"), [
+    ("Remote US", "US", "excluded"),
+    ("We are a remote-first company.", None, "excluded"),
+    ("This opening can be worked remotely from Brazil.", "Brazil", "eligible"),
+])
+def test_only_an_advertised_remote_option_can_override_an_explicit_country(quote, place, expected):
+    posting = {"url": "https://jobs.example.com/a", "location": "Remote US",
+               "description": quote}
+    finding = assessment(remote_quote=quote)
+    finding.work_options[0].arrangement = "remote"
+    if place:
+        finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=[place], quote=quote, source=0)
+    decision = eligibility_result(result("strong", "Matches the role."), finding,
+                                  {"residence": "BR", "work_arrangements": ["remote"]},
+                                  graph.posting_sources(posting), posting["description"])
+    assert decision["location_scope"] == expected
+    assert decision["remote_evidence"]["quote"] == (quote if expected == "eligible" else "Remote US")
+
+
 @pytest.mark.parametrize(("board", "mode", "locations", "quote", "arrangement", "expected"), [
     ("ashby", "remote", "Canada", "Canada", "remote", "excluded"),
     ("ashby", "remote", "Canada", "Canada\nremote", "remote", "excluded"),

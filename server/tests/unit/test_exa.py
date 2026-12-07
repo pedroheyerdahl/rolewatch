@@ -182,6 +182,26 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
     assert [source["url"] for source in sources] == [official]
 
 
+def test_employer_research_accepts_only_matching_employer_listings_on_wellfound(monkeypatch):
+    title = "Senior/Staff Software Engineer, AI Platform"
+    content = ("Help define the future of hardware development. Build the tools and data platforms that power "
+               "our evaluation and observability systems.")
+    posting = {"key": "ashby:allspice:123", "company": "AllSpice", "title": title, "description": content,
+               "url": "https://jobs.ashbyhq.com/allspice/123"}
+    listing = "https://wellfound.com/jobs/123-ai-platform"
+    text = f"{title}\nHires remotely in\nUnited States\n{content}\nRead more at https://allspice.io"
+    monkeypatch.setattr(employer.exa_client, "post", lambda *_, **__: {"results": [
+        {"url": listing, "title": title, "text": text},
+        {"url": "https://wellfound.com/jobs/456", "title": "Another job", "text": text.replace(title, "Another job")},
+        {"url": "https://wellfound.com/jobs/789", "title": title, "text": text.replace(content, "Different role.")},
+        {"url": "https://wellfound.com/jobs/101", "title": title, "text": text.replace("allspice.io", "other.io")},
+    ]})
+
+    sources, issue = employer.research(posting, "Brazil", need_remote=True, need_employer=False)
+    assert issue is None
+    assert [source["url"] for source in sources] == [listing]
+
+
 @pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "OPENAI_API_KEY"])
 def test_hacker_news_keeps_public_leads_when_web_verification_is_available(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"

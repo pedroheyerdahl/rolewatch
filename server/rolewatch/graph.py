@@ -421,11 +421,19 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
                                      else option.arrangement is None)), None)
-    if not universal_exclusion and not alternative_offered:
-        universal_exclusion = applicant_country_conflict(sources[0], residence)
+    structured_exclusion = None if alternative_offered else applicant_country_conflict(sources[0], residence)
+    eligible = next((proof for option, proof in eligible_options if option.status == "eligible"), None)
+    work_location = grounded_work_location(eligibility.work_location, sources)
+    confirmed_alternative = (eligible and work_location and work_location["arrangement"] == "remote"
+                             and work_location["evidence"] == eligible
+                             and any(place == "Anywhere" or applicant_country_code(place) == residence
+                                     for place in work_location["places"]))
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
-    elif residence and (eligible := next((proof for option, proof in eligible_options if option.status == "eligible"), None)):
+    elif structured_exclusion and not confirmed_alternative:
+        remote, remote_proof = "excluded", structured_exclusion
+        conflict_proofs = [remote_proof]
+    elif residence and eligible:
         remote, remote_proof = "eligible", eligible
     elif residence and universal_exclusion:
         remote, remote_proof = "excluded", universal_exclusion
@@ -446,7 +454,6 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     data = {**card, "location_scope": remote}
     if remote_proof:
         data["remote_evidence"] = remote_proof
-    work_location = grounded_work_location(eligibility.work_location, sources)
     if not work_location and confirmed_location is not None:
         work_location = confirmed_location.get("work_location")
     if work_location:
