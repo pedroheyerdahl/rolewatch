@@ -2,7 +2,7 @@
 import re
 from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.client import HTTPException
 from typing import Annotated, Literal, TypedDict
 
@@ -28,6 +28,8 @@ from .store import digest
 from .telemetry import JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
+TITLE_TRIAGE_ENGINE = "luna"
+TITLE_ESCALATION_BAND = (0.30, 0.80)
 ASSESSMENT_MODEL = OPENAI_MODEL
 CONFIRMATION_MODEL = OPENAI_MODEL
 ELIGIBILITY_MODEL = OPENAI_MODEL
@@ -571,22 +573,70 @@ def invoke_screening(schema, prompt, data, *, step):
                       "output_tokens": tokens.get("output_tokens", 0)}
 
 
+def validate_title_triage_settings():
+    if TITLE_TRIAGE_ENGINE not in ("luna", "jev"):
+        raise ValueError("TITLE_TRIAGE_ENGINE must be luna or jev")
+    band = TITLE_ESCALATION_BAND
+    if (len(band) != 2 or any(type(edge) not in (int, float) for edge in band)
+            or not 0 <= band[0] <= band[1] <= 1):
+        raise ValueError("TITLE_ESCALATION_BAND must satisfy 0 <= low <= high <= 1")
+
+
+@dataclass
+class TitleTriageResult:
+    decisions: dict[str, bool] | None
+    usage: dict[str, int]
+    deferred: str | None = None
+    cacheable: bool = True
+
+
 def triage_titles(titles, brief):
+    if TITLE_TRIAGE_ENGINE == "luna":
+        return _luna_title_triage(titles, brief)
+
+    from . import jev
+
+    low, high = TITLE_ESCALATION_BAND
+    try:
+        choices = jev.title_choices(titles, brief, jev_api_key())
+    except (OSError, HTTPException, ValueError, PaidUsageLimit) as error:
+        event("jev_title_triage_unavailable", level="warn", provider="jev", reason=failure_reason(error))
+        luna = _luna_title_triage(titles, brief)
+        return replace(luna, usage={**luna.usage, "jev_fallback_titles": len(titles)}, cacheable=False)
+
+    decisions, uncertain = {}, []
+    for title, (_, scores) in choices.items():
+        conflict = scores[jev.TITLE_CONFLICT]
+        if low <= conflict <= high:
+            uncertain.append(title)
+        else:
+            decisions[title] = conflict > high
+    if not uncertain:
+        return TitleTriageResult(decisions, {})
+    luna = _luna_title_triage(uncertain, brief)
+    return replace(luna, decisions=decisions | luna.decisions if luna.decisions is not None else None,
+                   usage={**luna.usage, "escalated_titles": len(uncertain)})
+
+
+def _luna_title_triage(titles, brief):
     titles_by_id = dict(enumerate(titles))
     try:
         reply, usage = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
                                         {"search_brief": brief, "titles": titles_by_id}, step="title_triage")
+    except PaidUsageLimit as error:
+        return TitleTriageResult({}, {}, deferred=error.reason)
     except LengthFinishReasonError as error:
         tokens = _completion_usage(error.completion) or {}
-        return None, {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
-                      "output_tokens": tokens.get("output_tokens", 0)}
+        return TitleTriageResult(None, {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
+                                        "output_tokens": tokens.get("output_tokens", 0)})
     try:
         excluded = TitleTriage.model_validate(reply["parsed"]).excluded
     except ValueError:
-        return None, usage
+        return TitleTriageResult(None, usage)
     if any(title_id not in titles_by_id for title_id in excluded):
-        return None, usage
-    return {titles_by_id[title_id] for title_id in excluded}, usage
+        return TitleTriageResult(None, usage)
+    excluded_ids = set(excluded)
+    return TitleTriageResult({title: title_id in excluded_ids for title_id, title in titles_by_id.items()}, usage)
 
 
 def review_content(description: str, boilerplate: list[BoilerplateBlock]) -> str | None:

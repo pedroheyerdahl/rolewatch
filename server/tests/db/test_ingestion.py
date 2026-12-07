@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import screening_runs
-from rolewatch import discovery_leads, worker
+from rolewatch import discovery_leads, graph, paid_usage, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
@@ -804,7 +804,7 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
             with store.bind_connection_pool(connections), store.bind_workspace(workspace):
                 try:
                     screening_runs.reserve_screening_call()
-                except worker.PaidUsageLimit:
+                except paid_usage.PaidUsageLimit:
                     return False
                 return True
 
@@ -1170,7 +1170,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         return {"id": raw["id"], "title": "Detail title", "pay_input_ranges": ranges}
 
     monkeypatch.setattr(worker, "collect", collector.collect)
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: ({"Sales Manager"}, {}))
+    monkeypatch.setattr(worker, "triage_titles", lambda titles, _: graph.TitleTriageResult({title: title == "Sales Manager" for title in titles}, {}))
     monkeypatch.setattr(source_http, "fetch_json", fetch)
 
     versions = []
@@ -1364,7 +1364,8 @@ def test_failed_board_lead_batch_preserves_old_listing_until_replacement_is_save
 
 
 @pytest.mark.parametrize("previously_closed", [False, True])
-def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatch, conn, previously_closed):
+@pytest.mark.parametrize("engine", ["luna", "jev"])
+def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatch, conn, previously_closed, engine):
     import json
     from types import SimpleNamespace
 
@@ -1392,6 +1393,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
         record_absences(conn, board["id"])
     detail_reads = []
     triage_calls = []
+    jev_batches = []
 
     def fetch(url, payload=None):
         if payload is not None:
@@ -1410,8 +1412,15 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
         return {"raw": SimpleNamespace(usage_metadata={"input_tokens": 37, "output_tokens": 5}),
                 "parsed": {"excluded": excluded}}
 
+    def choose(titles, _brief, _key):
+        jev_batches.append(titles)
+        scores = {"Compliance Lead": 0.9, "Senior Specialist": 0.5, "Staff AI Engineer": 0.1}
+        return {title: ("ambiguous", {jev.TITLE_CONFLICT: scores[title]}) for title in titles}
+
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
+    monkeypatch.setattr(graph, "TITLE_TRIAGE_ENGINE", engine)
+    monkeypatch.setattr(jev, "title_choices", choose)
     monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=triage))
     monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
@@ -1423,10 +1432,14 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     assert sorted(detail_reads) == sorted(["Old_Compliance_JR1", "Engineer_JR3", "Specialist_JR4"] * 2)
     client, _ = search_stack
     assert not client.get(f"/api/jobs/{posting_id(old)}").json()["posting_status"]
-    assert triage_calls == [{"0": "Compliance Lead", "1": "Senior Specialist", "2": "Staff AI Engineer"}]
+    watched_titles = ("Compliance Lead", "Senior Specialist", "Staff AI Engineer")
+    assert jev_batches == ([watched_titles] if engine == "jev" else [])
+    luna_titles = ("Senior Specialist",) if engine == "jev" else watched_titles
+    assert triage_calls == [{str(index): title for index, title in enumerate(luna_titles)}]
     payloads = [conn.execute("SELECT payload FROM run_steps WHERE run_id=%s", (run,)).fetchone()["payload"] for run in runs]
     assert payloads[0]["title_triage_usage"] == {
         "model_calls": 1, "input_tokens": 37, "output_tokens": 5, "failed_batches": 0,
+        **({"escalated_titles": 1} if engine == "jev" else {}),
     }
     assert payloads[0]["title_triage_sample"]["decisions"] == {
         "Compliance Lead": True, "Senior Specialist": False, "Staff AI Engineer": False,
