@@ -172,10 +172,10 @@ def run(args, target, baseline, evidence):
         refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.split(".")[1].isupper()}
         overrides = overrides_for(args, refs, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
-        if args.mode in ("live", "record"):
+        if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
             if "openai" in providers and not config.model_configured():
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")
-            if "jev" in providers and not os.getenv("AI_GATEWAY_API_KEY", "").strip():
+            if "jev" in providers and not config.jev_api_key():
                 raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
         step_digests = ai_steps.digests() if steps else {}
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
@@ -194,7 +194,8 @@ def run(args, target, baseline, evidence):
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
         ),
         "split": sorted({case["split"] for case in cases}), "mode": args.mode,
-        "route": args.target, "policy": cases[0].get("policy") if cases else None,
+        "route": (cases[0].get("route") if cases else None) or args.target,
+        "policy": cases[0].get("policy") if cases else None,
         "models": models, "overrides": overrides,
         "step_digests": {step: step_digests[step] for step in steps}, "providers": sorted(providers),
         "pricing_date": PRICING_DATE, "budget": {"max_usd": float(args.max_usd) if args.max_usd is not None else None,
@@ -226,7 +227,7 @@ def main(argv=None):
     if args.promotion_evidence and args.baseline is None:
         parser.error("--promotion-evidence requires --baseline.")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", args.target):
-        parser.error("Use a target module name such as screening or screening_jev.")
+        parser.error("Use a target module name such as screening.")
     name = f"rolewatch.evals.targets.{args.target}"
     try:
         target = import_module(name)
@@ -236,7 +237,7 @@ def main(argv=None):
         parser.error(f"Unknown target {args.target!r}.")
     args.mode = next((mode for mode in ("record", "replay", "cache") if getattr(args, mode) is not None), "live")
     args.directory = getattr(args, args.mode) if args.mode != "live" else None
-    if args.max_calls is None and args.dataset and args.target in ("screening", "screening_jev"):
+    if args.max_calls is None and args.dataset and args.target == "screening":
         args.max_calls = 120
     try:
         args.baseline_report = read_json(args.baseline) if args.baseline is not None else None

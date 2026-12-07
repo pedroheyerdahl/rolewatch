@@ -651,6 +651,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
       id: 'billing-paused',
       kind: 'live',
       phase: 'paused',
+      error: 'jev_billing',
       screening_billing_blocked: true,
       created_at: '2026-11-24T13:30:00Z',
       finished_at: null,
@@ -687,7 +688,8 @@ test('Search runs picks up a scheduled search without closing the previous run',
   const blocked = page.getByRole('region', { name: 'Search progress' }).filter({
     hasText: 'Screening blocked',
   });
-  await expect(blocked.getByText(/OpenAI billing needs attention/)).toBeVisible();
+  await expect(blocked.getByText(/Jev billing needs attention/)).toBeVisible();
+  await expect(blocked.getByText(/once Jev billing is restored/)).toBeVisible();
   await expect(blocked.getByRole('button', { name: 'Resume screening' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
   await expect(collectionSteps).toBeVisible();

@@ -11,7 +11,7 @@ from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NO
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
@@ -497,7 +497,7 @@ def _record_screening_issue(conn, run_id, category):
                       stage="screening", category=category)
 
 
-def record_assessment_result(conn, task, data, *, issues=()):
+def record_assessment_result(conn, task, data, *, issues=(), deferral=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     question = data.get("profile_question") if data["outcome"] == "needs_review" else None
@@ -507,14 +507,18 @@ def record_assessment_result(conn, task, data, *, issues=()):
         return
     if blocked:
         raise WorkspaceBlocked
-    changed = conn.execute("""UPDATE assessments SET state='complete',worker_id=NULL,claim_id=NULL,
-                              lease_expires_at=NULL,error=NULL,result=%s
-                              WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
+    changed = conn.execute("""UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                              result=%s,error=%s,retry_at=%s,budget_deferred=%s,attempts=attempts-%s
+                              WHERE version=%s AND state='running'""",
+                           ("queued" if deferral else "complete", Jsonb(data), deferral.reason if deferral else None,
+                            deferral.retry_at if deferral else None, bool(deferral), int(bool(deferral)), task["version"])).rowcount
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
-        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
             _record_screening_issue(conn, task["run_id"], category)
+        if JEV_QUOTA_ERROR in issues:
+            _pause_for_billing(conn, task["run_id"], JEV_QUOTA_ERROR)
         settle_run(conn, task["run_id"])
     if changed:
         mark_inbox_changed(conn)
@@ -539,6 +543,13 @@ def prepare_assessment(conn, task):
     return False
 
 
+def _pause_for_billing(conn, run_id, reason):
+    return conn.execute("""UPDATE runs SET state='paused',error=%s
+        WHERE id=%s AND state IN ('screening','paused')
+          AND EXISTS (SELECT FROM assessments WHERE run_id=%s AND state IN ('queued','running'))
+        """, (reason, run_id, run_id)).rowcount
+
+
 def record_assessment_failure(conn, task, exc):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
@@ -547,15 +558,11 @@ def record_assessment_failure(conn, task, exc):
     if blocked:
         exc = WorkspaceBlocked()
     reason = failure_reason(exc)
-    if task['run_id'] and reason == OPENAI_QUOTA_ERROR:
-        paused = conn.execute("""UPDATE runs SET state='paused',error=%s
-            WHERE id=%s AND state IN ('screening','paused')
-              AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
-                              (OPENAI_QUOTA_ERROR, task['run_id'], task['version'])).rowcount
-        if paused:
-            conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,attempts=attempts-1,error=NULL
-                            WHERE version=%s""", (task['version'],))
-            return
+    if (task["run_id"] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR)
+            and _pause_for_billing(conn, task["run_id"], reason)):
+        conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,attempts=attempts-1,error=NULL
+                        WHERE version=%s""", (task["version"],))
+        return
     budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
     if budget_deferred or isinstance(exc, WorkspaceBlocked):
         retry_at = exc.retry_at if budget_deferred else None

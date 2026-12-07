@@ -11,6 +11,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
+| API, worker | Optional [Jev early exclusion](#switch-screening-engines) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -112,8 +113,9 @@ Before opening signup, set matching positive values for
 API and worker. Both services check these limits at startup. To cap total
 workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
-worker. The cap includes existing workspaces and also requires both provider
-limits.
+worker. The cap includes existing workspaces and also requires the limits for
+each enabled provider. With Jev screening enabled, set a positive
+`ROLEWATCH_JEV_DAILY_CALL_LIMIT` on both services.
 
 The standard screening allowance is 2,500 model calls per workspace per UTC
 day. A job can use more than one call. To give the admin workspace a higher
@@ -126,7 +128,7 @@ Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
 automatically after midnight UTC, and new searches can continue while a run is waiting.
 
-Each workspace has a **$2.50 lifetime provider budget** across OpenAI and Exa.
+Each workspace has a **$2.50 lifetime provider budget** across OpenAI, Exa, and Jev.
 The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
 workspace are exempt. Rolewatch counts historical recorded estimates and uses
 conservative standard pricing to estimate older OpenAI costs from token totals
@@ -140,9 +142,9 @@ account data remain available.
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered
 workspaces or the open signup cap, rounds down, and allows at least one call
-while global capacity remains. Size both limits for a usable share per workspace.
+while global capacity remains. Size each limit for a usable share per workspace.
 An Exa Contents request may include multiple pages. These limits cap calls,
-not the provider bill. At the OpenAI limit, queued screening waits until the
+not the provider bill. At the OpenAI or Jev limit, queued screening waits until the
 next UTC day. Provider limits can leave discovery results partial.
 
 Admin counts current applications and searches. Workspace details show the
@@ -152,8 +154,22 @@ Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
 since metering began. Worker usage events include input tokens, output tokens,
 and estimated OpenAI cost by run when rate and usage metadata are available.
-Jev replays use the operator's Gateway key and run
-outside this ledger.
+Jev calls made in a workspace use the provider ledger. Evaluation panels use
+separate evaluation keys and their own spending caps.
+
+### Switch screening engines
+
+`ROLEWATCH_SCREENING_ENGINE` defaults to `luna`. Setting it to `jev` on the API
+and worker enables an early screening pass. Retained openings continue through
+Luna for fit, recommendations, profile questions, and eligibility research.
+The worker needs both `OPENAI_API_KEY` and `AI_GATEWAY_API_KEY`. Hosted uses Luna
+until the owner approves a default change. To roll back the opt-in route,
+unset the setting or set it to `luna` on both services.
+
+After a daily limit blocks Luna, the retained Jev result stays visible while
+screening waits for the next UTC day. A lifetime limit leaves the Jev result
+visible with an allowance notice. When billing pauses a run, choose **Resume
+screening** on **Search runs** after restoring credit.
 
 ### Review Jev shadow comparisons
 

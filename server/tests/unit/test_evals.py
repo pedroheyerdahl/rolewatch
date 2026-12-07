@@ -264,12 +264,13 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
         assert "evidence" in report["quality"]["failures"][case["id"]]
 
 
-def test_fixture_cli_reuses_the_gateway_key_until_the_call_cap(monkeypatch, capsys):
+def test_jev_fixture_cli_uses_both_providers_with_one_call_cap(tmp_path, monkeypatch, capsys):
     from rolewatch import jev
 
-    panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
-    monkeypatch.setattr("sys.argv", ["evals", "screening_jev", "--dataset", str(panel), "--max-calls", "2"])
+    panel = write_panel(tmp_path / "panel.json", {"id": "first"}, {"id": "second"})
     monkeypatch.setattr(cli, "WORKERS", 1)
+    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
 
@@ -284,10 +285,19 @@ def test_fixture_cli_reuses_the_gateway_key_until_the_call_cap(monkeypatch, caps
         }})
 
     monkeypatch.setattr(jev, "read_response", respond)
-    assert cli.main() == 2
+    monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, **__: {
+        "raw": None, "parsing_error": None,
+        "parsed": {"outcome": "plausible", "reason": "The role owns data pipelines.",
+                   "evidence": [{"quote": DUTY, "fact_ids": []}], "uncertainties": [],
+                   "primary_work": "target", "requirements_fit": "gaps", "central_duty": DUTY,
+                   "eligibility": {"employer": {"country": None, "quote": None, "source": None}, "work_options": []}},
+    }))
+    assert cli.main(["screening", "--dataset", str(panel), "--max-calls", "2"]) == 2
     report = json.loads(capsys.readouterr().out)
-    assert [item["status"] for item in report["items"][:2]] == ["ok", "ok"]
-    assert report["items"][2]["error"] == "call_budget_exhausted"
+    first, second = report["items"]
+    assert first["status"] == "ok" and [call["provider"] for call in first["calls"]] == ["jev", "openai"]
+    assert second["error"] == "call_budget_exhausted"
+    assert report["header"]["route"] == "jev"
     assert report["cost"]["live_calls"] == 2
 
 

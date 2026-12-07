@@ -19,8 +19,9 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import expire_claims, process_next
 
 from rolewatch import screening_runs
-from rolewatch import api, discovery_leads, exa_client, graph, store, worker
-from rolewatch.paid_usage import PaidUsageLimit
+from rolewatch import api, discovery_leads, exa_client, graph, jev, store, worker
+from rolewatch.config import OPENAI_MODEL
+from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
@@ -311,6 +312,136 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
         conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=NULL")
         restarted, = screening_runs.claim_assessments(conn, owner)
         assert restarted["attempt"] == 1
+
+
+@pytest.mark.parametrize(("path", "steps", "outcome", "state"), [
+    ("facts", [], "excluded", "complete"),
+    ("exclusion", ["early_exclusion"], "excluded", "complete"),
+    ("retain", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
+    ("research", ["early_exclusion", "screening_assessment", "eligibility_research", "eligibility_followup"],
+     "plausible", "complete"),
+    ("daily_limit", ["early_exclusion", "screening_assessment"], "needs_review", "queued"),
+    ("lifetime_limit", ["early_exclusion", "screening_assessment"], "needs_review", "complete"),
+    ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
+    ("jev_billing", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
+    ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
+])
+def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
+    from tests.search_fixtures import POSTING
+
+    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "stub")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    if path == "research":
+        monkeypatch.setenv("EXA_API_KEY", "stub")
+
+    duty = "Own production agent workflows." if path != "exclusion" else "Manage staff payroll."
+    posting = {**POSTING, "description": duty, "location_scope": "unknown"}
+    if path == "facts":
+        posting.update(salary="USD 60,000 per year", salary_cap={"currency": "USD", "annual_maximum": 60000})
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "rescreen")
+        assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
+        store.record_presence(conn, "fixture", [store.posting_id(posting)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+
+    eligibility = {"employer": {"country": None, "quote": None, "source": None}, "work_options": []}
+    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(timezone.utc).date(), reason="shared_openai")
+    seen = []
+
+    def observe(provider, step, request, _maximum, _live_call):
+        seen.append(step)
+        if provider == "jev":
+            if path == "jev_malformed":
+                return {"parsed": None, "parsing_error": {"message": "Missing Jev answers"}}
+            if path == "jev_billing":
+                raise HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "Insufficient credit", {}, None)
+            parsed = {}
+            passages = json.loads(request["state"])["passages"]
+            for name, question in request["questions"].items():
+                if question["type"] == "boolean":
+                    parsed[name] = {"probability": 0}
+                    continue
+                choices = question["criteria"]
+                choice = jev.NO_EVIDENCE
+                if name == "work":
+                    choice = "different_work" if path == "exclusion" else "target_work"
+                if name == "work_quote":
+                    choice = next(key for key, value in passages.items() if value == duty)
+                parsed[name] = {"choice": choice, "probabilities": {key: int(key == choice) for key in choices}}
+        elif step == "screening_assessment":
+            if path == "daily_limit" and seen.count(step) == 1:
+                raise limit
+            if path == "lifetime_limit":
+                raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
+            if path == "luna_error":
+                raise OSError("Luna connection lost")
+            parsed = {"outcome": "plausible", "reason": "The role matches the search brief.",
+                      "evidence": [{"quote": duty, "fact_ids": ["agents"]}],
+                      "uncertainties": [], "primary_work": "target", "requirements_fit": "gaps",
+                      "central_duty": duty, "eligibility": eligibility, "profile_question": None}
+        elif step == "eligibility_research":
+            parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Remote anywhere in Brazil."}]}
+        else:
+            assert step == "eligibility_followup"
+            parsed = eligibility
+        return {"parsed": parsed, "parsing_error": None, "input_tokens": 100, "output_tokens": 10,
+                "dollars": 0, "latency_ms": 1, "raw": None, "raw_parsed_model": False, "raised": False}
+
+    def assess_next():
+        with store.db(control=True) as conn:
+            task, = screening_runs.claim_assessments(conn, uuid4())
+        if path == "jev_billing":
+            pending = {**posting, "key": "pending", "url": "https://fixture.com/jobs/pending"}
+            with store.db() as conn:
+                assert store.version_posting(conn, pending, DEMO_PROFILE, run_id)
+                store.record_presence(conn, "fixture", [store.posting_id(posting), store.posting_id(pending)])
+        with replay_provider_calls(observe, providers=("openai", "jev", "exa") if path == "research" else ("openai", "jev")):
+            worker.assess(task, graph.build_graph())
+        return task
+
+    task = assess_next()
+    with store.db() as conn:
+        saved = conn.execute("""SELECT state,result,retry_at,attempts,claim_id,error FROM assessments
+                             WHERE version=%s""", (task["version"],)).fetchone()
+    assert seen == steps, saved["error"]
+    assert saved["state"] == state, saved["error"]
+    assert saved["claim_id"] is None
+    if path == "luna_error":
+        assert saved["result"] is None and saved["retry_at"] is not None and saved["attempts"] == 1
+        assert saved["error"] == "OSError: Luna connection lost"
+        return
+    assert saved["result"]["outcome"] == outcome and saved["result"]["screening_route"] == "jev"
+    expected_model = None if path == "facts" else jev.MODEL if path in (
+        "exclusion", "daily_limit", "lifetime_limit",
+    ) else OPENAI_MODEL
+    assert saved["result"].get("screening_model") == expected_model
+    if path == "daily_limit":
+        assert saved["retry_at"] == limit.retry_at and saved["attempts"] == 0
+        assert saved["result"]["screening_issues"] == ["shared_openai"]
+        with TestClient(api.app) as client:
+            jobs = client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+        assert [(job["version"], job["outcome"]) for job in jobs] == [(task["version"], "needs_review")]
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET retry_at=now()")
+        retry = assess_next()
+        assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
+        assert seen == [*steps, "screening_assessment"]
+        with store.db() as conn:
+            completed = conn.execute("SELECT state,result FROM assessments").fetchone()
+        assert completed["state"] == "complete"
+        assert completed["result"]["screening_model"] == OPENAI_MODEL
+    if path == "lifetime_limit":
+        assert saved["retry_at"] is None and saved["result"]["screening_issues"] == ["account_lifetime"]
+    if path == "jev_malformed":
+        assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable"]
+    if path == "jev_billing":
+        assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable", "jev_billing"]
+        with TestClient(api.app) as client:
+            summary = client.get("/api/runs/latest", params={"include_onboarding": True}).json()
+            assert summary["screening_billing_issue"] == "jev_billing"
+            resumed = client.put(f"/api/runs/{run_id}/screening", json={"paused": False})
+            assert resumed.json() == {"paused": False, "phase": "screening"}
 
 
 @contextmanager

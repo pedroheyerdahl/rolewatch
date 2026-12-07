@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from . import graph, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -313,14 +313,17 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
-    output = graph.invoke({"input": task["input"]})
+    state = {"input": task["input"]}
+    if (saved := task.get("result")) and saved.get("screening_completion_pending"):
+        state["early_card"] = saved
+    output = graph.invoke(state)
     data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]
     with db() as conn:
         screening_runs.record_assessment_result(
-            conn, task, data, issues=output.get("screening_issues", ()),
+            conn, task, data, issues=output.get("screening_issues", ()), deferral=output.get("screening_deferral"),
         )
 
 
@@ -581,6 +584,8 @@ def worker_loop(worker_id, runs, assessments, invite_admin):
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
+    if screening_engine() == "jev" and not jev_api_key():
+        raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

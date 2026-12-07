@@ -73,7 +73,12 @@ it can screen out an opening.
 
 If relevant location eligibility remains unclear, the workflow can look up
 more evidence about where the person can work or where the employer is based.
-The worker runs the workflow in one invocation and records the result.
+The worker and screening benchmark invoke the same graph. Luna runs by
+default. With Jev enabled, the graph checks for a grounded exclusion first and
+otherwise continues through Luna. When a daily allowance prevents Luna from
+finishing, the worker saves the Jev result for the current version and queues a
+retry on that version. Saved results identify their route and producing model
+when a model was used.
 When an otherwise credible match hinges on missing experience with a core
 requirement, the completed assessment can include one reusable profile question.
 Answering it saves editable profile evidence and rechecks open jobs waiting
@@ -84,9 +89,9 @@ Missing evidence stays marked as unclear. Recommended lists openings with
 evidence that the core work and requirements fit, and jobs the user restored.
 All jobs also shows openings with unresolved fit.
 
-Live screening and the Jev shadow replay use the same saved screening criteria
-and the same rules for applying grounded findings. Each assesses the opening’s
-primary work once and checks explicit must-haves independently. Location
+Luna and Jev use the same saved screening criteria and the same rules for
+applying grounded findings. They assess the opening’s primary work and check
+explicit must-haves independently. Location
 exclusions require evidence that the candidate cannot use any allowed work
 arrangement. An empty preference allows remote, hybrid, and on-site work.
 Screening considers the full set of locations advertised for an exact Ashby or

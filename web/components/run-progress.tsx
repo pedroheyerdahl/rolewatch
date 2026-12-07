@@ -16,12 +16,15 @@ const sourceFailureLabels = {
 const billingLabels = {
   exa_billing: 'Exa billing needs attention',
   openai_billing: 'OpenAI billing needs attention',
+  jev_billing: 'Jev billing needs attention',
 } as const;
 
 const budgetLabels = {
   account_screening: 'Daily screening limit reached',
   account_openai: 'Your OpenAI allowance is used up',
   shared_openai: 'Shared OpenAI limit reached',
+  account_jev: 'Your Jev allowance is used up',
+  shared_jev: 'Shared Jev limit reached',
   run_rechecks: 'Daily recheck limit reached for this run',
   unknown: 'Daily limit reached',
 } satisfies Record<ScreeningBudgetReason, string>;
@@ -85,18 +88,21 @@ export function RunProgress({
   const timestamp = run.finished_at ?? run.created_at;
   const failures = new Map<string, number>();
   const notices = new Set<string>();
+  const screeningBilling = run.error === 'jev_billing' ? 'jev_billing' : 'openai_billing';
   if (run.phase === 'cancelled' && run.error) notices.add(run.error);
-  if (run.screening_billing_blocked) notices.add(billingLabels.openai_billing);
+  if (run.screening_billing_blocked) notices.add(billingLabels[screeningBilling]);
   let hasSourceBilling = false;
   let hasAssessmentBilling = false;
+  let hasJevBilling = false;
   let hasBoardLimit = false;
   for (const { category, stage } of run.source_failures) {
     if (category === 'account_lifetime') {
       notices.add('Lifetime provider budget reached');
       continue;
     }
-    if (category === 'exa_billing' || category === 'openai_billing') {
-      if (stage === 'screening') hasAssessmentBilling = true;
+    if (category === 'exa_billing' || category === 'openai_billing' || category === 'jev_billing') {
+      if (category === 'jev_billing') hasJevBilling = true;
+      else if (stage === 'screening') hasAssessmentBilling = true;
       else hasSourceBilling = true;
       notices.add(billingLabels[category]);
       continue;
@@ -181,6 +187,11 @@ export function RunProgress({
                 provider billing.
               </p>
             )}
+            {hasJevBilling && !run.screening_billing_blocked && (
+              <p className="search-outcomes">
+                Screening continued through Luna while Jev was unavailable.
+              </p>
+            )}
             {hasBoardLimit && (
               <p className="search-outcomes">
                 New titles will be checked on the next board refresh after the daily limit resets.
@@ -188,7 +199,8 @@ export function RunProgress({
             )}
             {run.screening_billing_blocked && (
               <p className="search-outcomes">
-                Pending jobs are saved. Select Resume screening once OpenAI billing is restored.
+                Pending jobs are saved. Select Resume screening once{' '}
+                {screeningBilling === 'jev_billing' ? 'Jev' : 'OpenAI'} billing is restored.
               </p>
             )}
             {resumesAt && (
