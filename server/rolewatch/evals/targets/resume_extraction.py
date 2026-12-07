@@ -95,10 +95,14 @@ def score(case, output):
                                             for field, value in values.items())
             if section == "work_history":
                 wanted = {text_key(value) for value in reference.get("responsibilities", [])}
-                got = {text_key(value) for value in sources.get(found.get("id"), [])}
+                source_keys = [text_key(value) for value in sources.get(found.get("id"), [])]
+                display_keys = [text_key(value) for value in found.get("responsibilities", [])]
                 recall["responsibilities"]["expected"] += len(wanted)
-                recall["responsibilities"]["found"] += len(wanted & got)
-                wrong_role += sum(value in ownership and index not in ownership[value] for value in got)
+                recall["responsibilities"]["found"] += len(wanted.intersection(source_keys))
+                wrong_role += sum(
+                    any(value in ownership and index not in ownership[value] for value in (source, display))
+                    for source, display in zip(source_keys, display_keys, strict=True)
+                )
     for kind in ("skills", "languages"):
         wanted = {text_key(value) for value in expected.get(kind, [])}
         got = {text_key(value) for value in actual[kind]}

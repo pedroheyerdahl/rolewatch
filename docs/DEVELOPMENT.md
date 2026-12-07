@@ -81,8 +81,9 @@ recording.
 Review false drops, missed confirmed conflicts, and expected evidence. Every
 exclusion evidence group needs a match, with any one of its alternatives
 accepted. Incomplete comparisons exit with status 2. Production cost and
-latency include recorded calls at their saved values. The report lists live
-spend separately. JSON `null` indicates an unavailable measurement. A fixture
+latency include recorded production calls at their saved values. The report
+lists evaluation spend separately and shows judge calls in the per-step
+measurements. JSON `null` indicates an unavailable measurement. A fixture
 scorecard gives a component verdict. Screening promotion also needs the
 [traffic and adjudication evidence](ai-workflow-rollout/5-screening-default.md)
 supplied as JSON through `--promotion-evidence`. Include the predeclared
@@ -106,6 +107,14 @@ select `luna` or `jev` for `engine`. Use the `model-regression` environment secr
 `ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY`. Choose `prompt-tests` for the
 targeted paid prompt tests.
 
+Use these `dataset` values for the profile panels.
+
+| Target | Dataset |
+| --- | --- |
+| `resume_extraction` | `tests/fixtures/resume_eval.json` |
+| `search_suggestions` | `tests/fixtures/suggestions_eval.json` |
+| `skill_analysis` | `tests/fixtures/skill_analysis_eval.json` |
+
 ```sh
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
@@ -118,6 +127,9 @@ CI reads the target and relative dataset path from each committed report and
 replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
 `--replay` can restore provider settings when run without a baseline.
+
+The skill analysis panel uses fixed batches of four postings. The runner
+rejects `--set application_stats.BATCH_SIZE=...` for this panel.
 
 ## Regenerate the README diagram
 

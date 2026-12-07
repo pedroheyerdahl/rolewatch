@@ -1,6 +1,7 @@
 """Evaluate skill extraction and supported fit claims on application batches."""
 from ... import application_stats as stats
 from ...graph import matching_posting_quote
+from ...resume import contains_text
 from ..scorecard import completed
 from .profile_panel import case_input, parsed_outputs, read_panel
 
@@ -40,6 +41,7 @@ def score(case, result):
     expected = case["expected"]
     skills = {kind: dict.fromkeys(SKILL_METRICS, 0) for kind in PRIORITIES}
     unsupported, fit_correct, claims = [], 0, 0
+    invalid_evidence = False
     for job_id, references in expected.items():
         by_name = {stats.term_key(name): row for row in references for name in [row["name"], *row.get("aliases", [])]}
         found = {}
@@ -47,7 +49,12 @@ def score(case, result):
             name = stats.term_key(item["name"])
             reference = by_name.get(name)
             if reference:
-                found.setdefault(reference["name"], []).append(item)
+                quote = " ".join(item["quote"].split())
+                if any(contains_text(quote, label) for label in (reference["name"], *reference.get("aliases", []))):
+                    found.setdefault(reference["name"], []).append(item)
+                else:
+                    invalid_evidence = True
+                    reference = None
             if item["fit"] != "missing":
                 claims += 1
                 facts = set()
@@ -65,6 +72,7 @@ def score(case, result):
             fit_correct += any(item["fit"] == row["fit"] for item in received)
     returned_all = returned_every_posting(raw, expected.keys())
     failed = [check for check, present in (("unsupported_claim", unsupported),
+                                           ("invalid_skill_evidence", invalid_evidence),
                                            ("incomplete_batch", not returned_all)) if present]
     return {"skills": skills, "fit_correct": fit_correct, "claims": claims,
             "unsupported_claims": len(unsupported), "unsupported": unsupported, "failed_checks": failed,

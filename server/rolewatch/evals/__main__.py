@@ -126,10 +126,11 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     for field in ("input_tokens", "output_tokens"):
         known = [call[field] for call in calls.calls if call[field] is not None]
         usage[field] = sum(known) if known or not calls.calls else None
+    production_calls = [call for call in calls.calls if call["step"] != "eval_judge"]
     return {**item, **pair, "id": item_id, "repeat": repeat, "calls": calls.calls, "usage": usage,
-            "path": " → ".join(call["step"] for call in calls.calls) or "no provider call",
-            "cost_usd": scorecard.total(call["dollars"] for call in calls.calls),
-            "latency_ms": scorecard.total(call["latency_ms"] for call in calls.calls),
+            "path": " → ".join(call["step"] for call in production_calls) or "no provider call",
+            "cost_usd": scorecard.total(call["dollars"] for call in production_calls),
+            "latency_ms": scorecard.total(call["latency_ms"] for call in production_calls),
             "elapsed_ms": None if status == "not_run" else round((perf_counter() - started) * 1_000, 3)}
 
 
@@ -208,6 +209,8 @@ def run(args, target, baseline, evidence):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
         refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
+        # Skill analysis replays fixed batches. The API's batch size does not regroup them.
+        refs.discard("application_stats.BATCH_SIZE")
         overrides = overrides_for(args, refs, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
