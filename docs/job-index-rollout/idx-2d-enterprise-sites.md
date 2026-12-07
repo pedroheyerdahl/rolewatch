@@ -7,7 +7,7 @@
 | Starts after | idx-1 is merged |
 | Class | Neutral for users. New sources feed only the index. |
 | Paid runs | None |
-| Needs the owner | Merge |
+| Needs the owner | Fixed outbound IP or proxy for the crawl, merge |
 
 ## Goal
 
@@ -21,6 +21,7 @@ Cover large employers. Most of them run Workday, Oracle (Recruiting Cloud and Ta
 
 ## Build
 
+0. **Egress check.** In December 2026, Workday answered production with HTTP 429 on the first request of 69 of 70 board checks, even after hours idle. From a residential IP the same requests worked. Before building adapters, read one Workday tenant and one site of each new kind from the production worker. If they are throttled, the owner turns on a fixed outbound IP (Railway Pro) or a proxy for enterprise hosts, and the probe runs again. Report results per kind.
 1. **Workday tenant discovery.** From Workday hosts in the newest Common Crawl index, resolve each tenant's data center and career sites. Read site names from the tenant's robots.txt, which lists one sitemap per career site. Register each site as a `workday` source. Probing is limited to the hosts the index has seen.
 2. **iCIMS, SuccessFactors, Oracle Recruiting Cloud, and Taleo adapters.** Each reads the public career-site listing and job detail the site serves to anonymous visitors, prefers structured `JobPosting` data where the detail page has it, and maps facts into `source_facts`. Each registers its host patterns so idx-2a harvests it.
 3. **Throttling.** Every enterprise kind uses a per-tenant cooldown like Workday's and defers throttled sources to a second pass in the same crawl.
@@ -46,7 +47,7 @@ Tenants and career sites found per kind, openings one crawl adds per kind, detai
 
 **Before merge**
 
-- None.
+- Turn on the fixed outbound IP or proxy if the egress check shows throttling.
 
 **After merge**
 
@@ -58,4 +59,5 @@ Tenants and career sites found per kind, openings one crawl adds per kind, detai
 
 ## Stop and report if
 
+- The egress check still shows throttling after the fixed IP or proxy is on.
 - A kind's anonymous career site needs a token that rotates per session and cannot be read without a browser.
