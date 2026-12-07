@@ -1,10 +1,12 @@
+import { useT } from './locale-provider';
+import { settingsMessages } from '../lib/settings-messages';
 import Link from 'next/link';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
-import { SavedNotice } from './workflow-feedback';
+import { ApiErrorText, SavedNotice } from './workflow-feedback';
 
 export type ResumeAction = 'resume-preview' | 'resume-save';
 
@@ -16,7 +18,7 @@ const resumeTypes = new Map([
 const resumeAccept = Array.from(resumeTypes, ([extension, mime]) => `.${extension},${mime}`).join(
   ',',
 );
-const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'];
+const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'] as const;
 
 export function ResumeImport({
   active,
@@ -49,16 +51,17 @@ export function ResumeImport({
   runAction: (action: { section: ResumeAction; perform: () => Promise<void> }) => void;
   onImported: (saved: Profile) => Promise<void>;
 }) {
+  const t = useT(settingsMessages);
   const [selectedResume, setSelectedResume] = useState<{ file: File; contentType: string } | null>(
     null,
   );
   const [draggingResume, setDraggingResume] = useState(false);
-  const [fileError, setFileError] = useState<string>();
+  const [fileError, setFileError] = useState<'Choose one PDF, DOCX, or TXT file.'>();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
-  const chooseResumeLabel = selectedResume ? 'Choose another résumé' : 'Choose résumé';
-  const resumeError = fileError ?? error;
+  const chooseResumeLabel = selectedResume ? t('Choose another résumé') : t('Choose résumé');
+  const resumeError = fileError ? t(fileError) : error;
   const resumeUploadDescription = resumeError
     ? 'resume-upload-help resume-preview-error'
     : 'resume-upload-help';
@@ -130,20 +133,20 @@ export function ResumeImport({
       data-compact={(!guidedSetup && !!profile.resume && !selectedResume && !preview) || undefined}
     >
       <h2 id="resume-heading" ref={resumeHeading} tabIndex={-1}>
-        Résumé
+        {t('Résumé')}
       </h2>
-      {!preview && imported && <SavedNotice>Résumé imported.</SavedNotice>}
+      {!preview && imported && <SavedNotice>{t('Résumé imported.')}</SavedNotice>}
       {showGuidedNext ? (
         continueSetup
       ) : (
-        <ol className="resume-steps" role="list" aria-label="Résumé autofill steps">
+        <ol className="resume-steps" role="list" aria-label={t('Résumé autofill steps')}>
           {resumeSteps.map((step, index) => (
             <li
               key={step}
               data-complete={index < resumeStep}
               aria-current={index === resumeStep ? 'step' : undefined}
             >
-              {step}
+              {t(step)}
             </li>
           ))}
         </ol>
@@ -168,10 +171,12 @@ export function ResumeImport({
       ) : (
         <>
           <p id="resume-upload-help">
-            Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI
-            service to draft your profile. You can also fill in your profile below.{' '}
+            {t(
+              'Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service to draft your profile. You can also fill in your profile below.',
+            )}{' '}
             <Link href="/privacy" prefetch={false} target="_blank" rel="noreferrer">
-              Privacy notice<span className="sr-only"> (opens in a new tab)</span>
+              {t('Privacy notice')}
+              <span className="sr-only">{t('(opens in a new tab)')}</span>
             </Link>
             .
           </p>
@@ -206,15 +211,17 @@ export function ResumeImport({
               ↑
             </span>
             <strong>
-              {chooseResumeLabel} <span>or drop it here</span>
+              {chooseResumeLabel} <span>{t('or drop it here')}</span>
             </strong>
-            <span id="resume-file-types">PDF with selectable text, DOCX, or TXT · 5 MB max</span>
+            <span id="resume-file-types">
+              {t('PDF with selectable text, DOCX, or TXT · 5 MB max')}
+            </span>
           </label>
           {selectedResume && (
             <div className="resume-selection">
               <div className="resume-filename">
                 <strong>{selectedResume.file.name}</strong>
-                <span>Selected file</span>
+                <span>{t('Selected file')}</span>
               </div>
               <div className="resume-actions" data-pending-action={(busy && !dirty) || undefined}>
                 <button
@@ -227,7 +234,7 @@ export function ResumeImport({
                     setSelectedResume(null);
                   }}
                 >
-                  Clear file
+                  {t('Clear file')}
                 </button>
                 <button
                   type="button"
@@ -242,35 +249,37 @@ export function ResumeImport({
                     });
                   }}
                 >
-                  Autofill profile
+                  {t('Autofill profile')}
                 </button>
               </div>
             </div>
           )}
           {busy && action === 'resume-preview' && (
             <p className="resume-progress" role="status">
-              Reading résumé and preparing profile suggestions…
+              {t('Reading résumé and preparing profile suggestions…')}
             </p>
           )}
           {resumeError && (
             <div id="resume-preview-error" className="error" role="alert">
-              {resumeError}
+              <ApiErrorText message={resumeError} />
             </div>
           )}
           {guidedSetup && !profile.facts.length && !selectedResume && (
             <a className="guided-setup-manual" href="#profile-skills">
-              Add a skill manually
+              {t('Add a skill manually')}
             </a>
           )}
           {profile.resume && (
             <div className="resume-last-import">
-              <span className="resume-filename">Last imported · {profile.resume.filename}</span>
+              <span className="resume-filename">
+                {t('Last imported · {date}', { date: profile.resume.filename })}
+              </span>
               {!guidedSetup && (
-                <Link href="/settings/search-preferences">Review search preferences</Link>
+                <Link href="/settings/search-preferences">{t('Review search preferences')}</Link>
               )}
             </div>
           )}
-          {dirty && <p>Save your profile edits before importing a résumé.</p>}
+          {dirty && <p>{t('Save your profile edits before importing a résumé.')}</p>}
         </>
       )}
     </section>
@@ -298,6 +307,7 @@ function ResumeReviewForm({
   resumeError?: string;
   hasResume: boolean;
 }) {
+  const t = useT(settingsMessages);
   const focusReview = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
   return (
     <form
@@ -309,14 +319,15 @@ function ResumeReviewForm({
     >
       <header className="resume-review-header">
         <h3 ref={focusReview} tabIndex={-1}>
-          Review profile draft
+          {t('Review profile draft')}
         </h3>
         <p className="resume-filename">{preview.filename}</p>
         <p>
-          Check that the draft reflects your experience. Open{' '}
-          <strong>Original résumé wording</strong> where available to compare it with the draft.
+          {t('Check that the draft reflects your experience. Open')}{' '}
+          <strong>{t('Original résumé wording')}</strong>{' '}
+          {t('where available to compare it with the draft.')}
         </p>
-        {hasResume && <p>Saving can update previously imported details.</p>}
+        {hasResume && <p>{t('Saving can update previously imported details.')}</p>}
       </header>
       <fieldset className="form-controls" disabled={busy}>
         {(
@@ -328,7 +339,7 @@ function ResumeReviewForm({
           const items = preview[field];
           return (
             <div key={field}>
-              <h3>{label}</h3>
+              <h3>{t(label)}</h3>
               {items.length ? (
                 <ul className="skill-chips" role="list">
                   {items.map((item) => (
@@ -336,7 +347,7 @@ function ResumeReviewForm({
                       listItem
                       key={item}
                       label={item}
-                      removeLabel={`Remove suggested ${term} ${item}`}
+                      removeLabel={t('Remove suggested {term} {item}', { term: t(term), item })}
                       onRemove={() =>
                         onChange({ ...preview, [field]: items.filter((value) => value !== item) })
                       }
@@ -344,7 +355,7 @@ function ResumeReviewForm({
                   ))}
                 </ul>
               ) : (
-                <p>No {field} suggested.</p>
+                <p>{t(field === 'skills' ? 'No skills suggested.' : 'No languages suggested.')}</p>
               )}
             </div>
           );
@@ -368,7 +379,7 @@ function ResumeReviewForm({
       <footer className="resume-review-footer">
         <div className="resume-actions">
           <button type="button" className="quiet" disabled={busy} onClick={onCancel}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="submit"
@@ -376,17 +387,17 @@ function ResumeReviewForm({
             aria-busy={saving || undefined}
             aria-describedby={resumeError ? 'resume-save-error' : undefined}
           >
-            Save to profile
+            {t('Save to profile')}
           </button>
         </div>
         {saving && (
           <p className="resume-progress" role="status">
-            Saving résumé details to your profile…
+            {t('Saving résumé details to your profile…')}
           </p>
         )}
         {resumeError && (
           <div id="resume-save-error" className="error" role="alert">
-            {resumeError}
+            <ApiErrorText message={resumeError} />
           </div>
         )}
       </footer>

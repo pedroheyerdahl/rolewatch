@@ -1,20 +1,32 @@
+import { useLocale, useT } from './locale-provider';
+import { translate } from '../lib/locale';
+import { apiMessages } from '../lib/api-messages';
+import { settingsMessages } from '../lib/settings-messages';
 import type { ReactNode } from 'react';
 import { WorkspaceIcon } from './workspace-icon';
+
+/** API errors are known only at runtime, so an unlisted one stays in English. */
+export function ApiErrorText({ message }: { message: string }) {
+  return translate(useLocale(), apiMessages, message);
+}
 
 export function RetryAlert({
   error,
   onRetry,
-  label = 'Retry',
+  label,
 }: {
   error: string;
   onRetry: () => void;
   label?: string;
 }) {
+  const t = useT(settingsMessages);
   return (
     <div className="error" role="alert">
-      <span>{error}</span>
+      <span>
+        <ApiErrorText message={error} />
+      </span>
       <button type="button" className="quiet" onClick={onRetry}>
-        {label}
+        {label ?? t('Retry')}
       </button>
     </div>
   );

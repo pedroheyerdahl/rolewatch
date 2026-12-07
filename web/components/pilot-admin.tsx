@@ -1,12 +1,16 @@
 'use client';
 
+import { adminMessages } from '../lib/admin-messages';
+import { translate } from '../lib/locale';
+import { useLocale, useT } from './locale-provider';
+
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from '../lib/api-client';
-import { pluralize } from '../lib/pluralize';
+import { runsMessages } from '../lib/runs-messages';
 import { RUN_PHASES } from '../lib/run-state';
 import type { Run } from '../lib/types';
-import { RetryAlert } from './workflow-feedback';
+import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 
 type Search = Pick<Run, 'phase' | 'created_at'>;
@@ -47,25 +51,6 @@ const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;
 const sendInviteKey = ['admin/send-invitation-email'] as const;
 const cancelInviteKey = ['admin/cancel-invitation'] as const;
-const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
-const dateTime = new Intl.DateTimeFormat('en', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'UTC',
-});
-const number = new Intl.NumberFormat('en');
-const dollars = new Intl.NumberFormat('en', {
-  style: 'currency',
-  currency: 'USD',
-});
-function count(value: number, unit: string, plural?: string) {
-  return `${number.format(value)} ${pluralize(value, unit, plural)}`;
-}
-
-function limit(used: number, cap: number | null) {
-  return cap === null ? number.format(used) : `${number.format(used)} of ${number.format(cap)}`;
-}
-
 type Invitation = { email: string } & (
   | { status: 'blocked'; workspace_id: string }
   | { status: 'ready'; email_sent?: boolean }
@@ -74,10 +59,10 @@ type Invitation = { email: string } & (
 );
 
 const inviteMessages = {
-  already_joined: ' already has access.',
-  already_used: ' has an invitation that was already used.',
-  blocked: ' has a blocked workspace. Unblock it to restore access.',
-};
+  already_joined: '{name} already has access.',
+  already_used: '{name} has an invitation that was already used.',
+  blocked: '{name} has a blocked workspace. Unblock it to restore access.',
+} as const;
 
 function InviteUser({
   initialEmail,
@@ -92,6 +77,7 @@ function InviteUser({
   onSaved: (result: Invitation) => void;
   onViewWorkspace: (id: string, email: string) => void;
 }) {
+  const t = useT(adminMessages);
   const dialog = useRef<HTMLDialogElement>(null);
   const message = useRef<HTMLParagraphElement>(null);
   const [email, setEmail] = useState(initialEmail);
@@ -121,16 +107,15 @@ function InviteUser({
       busy={invite.isPending}
       onClose={onClose}
     >
-      <h2 id="pilot-invite-title">Invite user</h2>
+      <h2 id="pilot-invite-title">{t('Invite user')}</h2>
       {feedback ? (
         <>
           <p ref={message} tabIndex={-1}>
-            <strong>{feedback.email}</strong>
-            {inviteMessages[feedback.status]}
+            {t(inviteMessages[feedback.status], { name: feedback.email })}
           </p>
           <div className="dialog-actions">
             <button type="button" className="quiet" onClick={() => dialog.current?.close()}>
-              Done
+              {t('Done')}
             </button>
             {feedback.status === 'blocked' && (
               <button
@@ -140,7 +125,7 @@ function InviteUser({
                   onViewWorkspace(feedback.workspace_id, feedback.email);
                 }}
               >
-                View workspace
+                {t('View workspace')}
               </button>
             )}
           </div>
@@ -152,9 +137,9 @@ function InviteUser({
             invite.mutate(email);
           }}
         >
-          <p>Use the email address they’ll use to sign in.</p>
+          <p>{t('Use the email address they’ll use to sign in.')}</p>
           <label>
-            Email address{' '}
+            {t('Email address')}{' '}
             <input
               type="email"
               required
@@ -167,7 +152,7 @@ function InviteUser({
           </label>
           {invite.error && (
             <p className="error" role="alert">
-              {invite.error.message}
+              <ApiErrorText message={invite.error.message} />
             </p>
           )}
           <div className="dialog-actions" data-pending-action={invite.isPending || undefined}>
@@ -177,7 +162,7 @@ function InviteUser({
               disabled={invite.isPending}
               onClick={() => dialog.current?.close()}
             >
-              Cancel
+              {t('Cancel')}
             </button>
             <button
               type="submit"
@@ -185,10 +170,10 @@ function InviteUser({
               aria-busy={invite.isPending || undefined}
             >
               {invite.isPending
-                ? 'Approving…'
+                ? t('Approving…')
                 : emailOnApproval
-                  ? 'Approve and email'
-                  : 'Create invitation'}
+                  ? t('Approve and email')
+                  : t('Create invitation')}
             </button>
           </div>
         </form>
@@ -198,6 +183,27 @@ function InviteUser({
 }
 
 export function PilotAdmin() {
+  const t = useT(adminMessages);
+  const runText = useT(runsMessages);
+  const locale = useLocale();
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+  const dateTime = new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'UTC',
+  });
+  const number = new Intl.NumberFormat(locale);
+  const dollars = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' });
+
+  function limit(used: number, cap: number | null) {
+    return cap === null
+      ? number.format(used)
+      : t('{used} of {cap}', {
+          used: number.format(used),
+          cap: number.format(cap),
+        });
+  }
+
   const client = useQueryClient();
   const { data, error, isPending, refetch } = useQuery({
     queryKey: adminQueryKey,
@@ -250,9 +256,7 @@ export function PilotAdmin() {
     mutationFn: async (invitation: PendingInvitation & { resend_if_sent_at: string | null }) => {
       const result = await send<Invitation>('admin/invitations/email', 'POST', invitation);
       if (result.status === 'ready' && result.email_sent === false) {
-        throw new Error(
-          `Rolewatch couldn’t email ${invitation.email}. Try sending the email again.`,
-        );
+        throw new Error('Rolewatch couldn’t email {email}. Try sending the email again.');
       }
       return result;
     },
@@ -313,10 +317,10 @@ export function PilotAdmin() {
   return (
     <section className="pilot-admin" aria-labelledby="pilot-admin-title">
       <header className="app-toolbar pilot-admin-toolbar">
-        <h1 id="pilot-admin-title">Pilot workspaces</h1>
+        <h1 id="pilot-admin-title">{t('Pilot workspaces')}</h1>
         {data?.invitations && (
           <button ref={inviteButton} type="button" onClick={() => setInviteEmail('')}>
-            Invite user
+            {t('Invite user')}
           </button>
         )}
       </header>
@@ -345,7 +349,7 @@ export function PilotAdmin() {
       )}
       {isPending && (
         <p className="panel" role="status">
-          Loading workspaces…
+          {t('Loading workspaces…')}
         </p>
       )}
       {error && <RetryAlert error={error.message} onRetry={() => void refetch()} />}
@@ -353,40 +357,40 @@ export function PilotAdmin() {
         <>
           <dl className="pilot-admin-limits">
             <div>
-              <dt>Workspaces</dt>
+              <dt>{t('Workspaces')}</dt>
               <dd>
                 {limit(data.workspaces.length, data.workspace_limit)}
-                <small>{data.invite_only ? 'Invite-only' : 'Open signup'}</small>
+                <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
               </dd>
             </div>
             <div>
-              <dt>OpenAI calls today</dt>
+              <dt>{t('OpenAI calls today')}</dt>
               <dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd>
             </div>
             <div>
-              <dt>Exa calls today</dt>
+              <dt>{t('Exa calls today')}</dt>
               <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
             </div>
             {data.providers.jev && (
               <div>
-                <dt>Jev calls today</dt>
+                <dt>{t('Jev calls today')}</dt>
                 <dd>{limit(data.providers.jev.calls, data.providers.jev.limit)}</dd>
               </div>
             )}
           </dl>
           {decline.isSuccess && (
             <p className="pilot-admin-feedback" role="status">
-              Request declined.
+              {t('Request declined.')}
             </p>
           )}
           {requests.length > 0 && (
             <section className="panel" aria-labelledby="invite-requests-title">
               <h2 id="invite-requests-title" ref={requestsHeading} tabIndex={-1}>
-                Invite requests
+                {t('Invite requests')}
               </h2>
               {decline.error && (
                 <div className="error" role="alert">
-                  {decline.error.message}
+                  <ApiErrorText message={decline.error.message} />
                 </div>
               )}
               <ul className="pilot-invite-list">
@@ -397,28 +401,28 @@ export function PilotAdmin() {
                       <div>
                         <strong>{email}</strong>
                         <time dateTime={requested_at}>{date.format(new Date(requested_at))}</time>
-                        {source && <small>Source: {source}</small>}
+                        {source && <small>{t('Source: {source}', { source: source })}</small>}
                       </div>
                       <div className="pilot-invite-actions">
                         <button
                           className="quiet"
                           type="button"
-                          aria-label={`Invite ${email}`}
+                          aria-label={t('Invite {email}', { email })}
                           aria-disabled={isDeclining || !data.invitations || undefined}
                           onClick={() => {
                             if (!isDeclining && data.invitations) setInviteEmail(email);
                           }}
                         >
-                          Invite
+                          {t('Invite')}
                         </button>
                         <button
                           className="quiet"
                           type="button"
-                          aria-label={`Decline ${email}`}
+                          aria-label={t('Decline {email}', { email })}
                           disabled={isDeclining}
                           onClick={() => decline.mutate(email)}
                         >
-                          {isDeclining ? 'Declining…' : 'Decline'}
+                          {isDeclining ? t('Declining…') : t('Decline')}
                         </button>
                       </div>
                     </li>
@@ -429,60 +433,64 @@ export function PilotAdmin() {
           )}
           <div className="pilot-admin-filters">
             <label>
-              Find an account{' '}
+              {t('Find an account')}{' '}
               <input
                 ref={searchInput}
                 type="search"
                 value={search}
-                placeholder="Email or WorkOS ID"
+                placeholder={t('Email or WorkOS ID')}
                 onChange={(event) => setSearch(event.target.value)}
               />
             </label>
             <label>
-              <span id="pilot-admin-status">Status</span>
+              <span id="pilot-admin-status">{t('Status')}</span>
               <select
                 aria-labelledby="pilot-admin-status"
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
               >
-                <option value="all">All</option>
-                <option value="active">Active</option>
-                <option value="blocked">Blocked</option>
+                <option value="all">{t('All')}</option>
+                <option value="active">{t('Active')}</option>
+                <option value="blocked">{t('Blocked')}</option>
               </select>
             </label>
-            <p role="status">{count(rows.length, 'workspace')}</p>
+            <p role="status">
+              {t(rows.length === 1 ? '{count} workspace' : '{count} workspaces', {
+                count: number.format(rows.length),
+              })}
+            </p>
           </div>
           {rows.length === 0 ? (
-            <p className="panel">No workspaces match.</p>
+            <p className="panel">{t('No workspaces match.')}</p>
           ) : (
             <div className="pilot-admin-table">
               <table
-                aria-label="Workspace activity and provider usage"
+                aria-label={t('Workspace activity and provider usage')}
                 aria-describedby="pilot-admin-usage-period"
                 role="table"
               >
                 <caption id="pilot-admin-usage-period">
-                  Call counts are lifetime. OpenAI spend covers usage since tracking began.
+                  {t('Call counts are lifetime. OpenAI spend covers usage since tracking began.')}
                 </caption>
                 <thead role="rowgroup">
                   <tr role="row">
                     <th scope="col" role="columnheader">
-                      Account
+                      {t('Account')}
                     </th>
                     <th scope="col" role="columnheader">
-                      Joined
+                      {t('Joined')}
                     </th>
                     <th scope="col" role="columnheader">
-                      Last active
+                      {t('Last active')}
                     </th>
                     <th scope="col" role="columnheader">
-                      Searches
+                      {t('Searches')}
                     </th>
                     <th scope="col" role="columnheader">
-                      Matches
+                      {t('Matches')}
                     </th>
                     <th scope="col" role="columnheader">
-                      Applications
+                      {t('Applications')}
                     </th>
                     <th scope="col" role="columnheader">
                       OpenAI
@@ -507,37 +515,39 @@ export function PilotAdmin() {
                             {row.email ?? row.auth_subject}
                           </button>
                           {row.blocked_at ? (
-                            <small className="pilot-admin-blocked">Blocked</small>
+                            <small className="pilot-admin-blocked">{t('Blocked')}</small>
                           ) : (
-                            <small>Active</small>
+                            <small>{t('Active')}</small>
                           )}
-                          {row.invite_source && <small>Source: {row.invite_source}</small>}
+                          {row.invite_source && (
+                            <small>{t('Source: {source}', { source: row.invite_source })}</small>
+                          )}
                         </th>
-                        <td role="cell" data-label="Joined">
+                        <td role="cell" data-label={t('Joined')}>
                           {row.joined_at ? (
                             <time dateTime={row.joined_at}>
                               {date.format(new Date(row.joined_at))}
                             </time>
                           ) : (
-                            'Unknown'
+                            t('Unknown')
                           )}
                         </td>
-                        <td role="cell" data-label="Last active">
+                        <td role="cell" data-label={t('Last active')}>
                           {row.last_activity_at ? (
                             <time dateTime={row.last_activity_at}>
                               {dateTime.format(new Date(row.last_activity_at))}
                             </time>
                           ) : (
-                            'Unrecorded'
+                            t('Unrecorded')
                           )}
                         </td>
-                        <td role="cell" data-label="Searches">
+                        <td role="cell" data-label={t('Searches')}>
                           {number.format(row.searches)}
                         </td>
-                        <td role="cell" data-label="Matches">
+                        <td role="cell" data-label={t('Matches')}>
                           {number.format(row.matches)}
                         </td>
-                        <td role="cell" data-label="Applications">
+                        <td role="cell" data-label={t('Applications')}>
                           {number.format(row.applications)}
                         </td>
                         {(
@@ -547,9 +557,13 @@ export function PilotAdmin() {
                           ] as const
                         ).map(([provider, calls, estimate]) => (
                           <td key={provider} role="cell" data-label={provider}>
-                            {count(calls, 'call')}
+                            {t(calls === 1 ? '{count} call' : '{count} calls', {
+                              count: number.format(calls),
+                            })}
                             {typeof estimate === 'number' && (
-                              <small>{dollars.format(estimate)} estimated</small>
+                              <small>
+                                {t('{amount} estimated', { amount: dollars.format(estimate) })}
+                              </small>
                             )}
                           </td>
                         ))}
@@ -559,34 +573,42 @@ export function PilotAdmin() {
                           <td colSpan={8} role="cell">
                             <dl>
                               <div>
-                                <dt>WorkOS ID</dt>
+                                <dt>{t('WorkOS ID')}</dt>
                                 <dd>{row.auth_subject}</dd>
                               </div>
                               <div>
-                                <dt>Latest search</dt>
+                                <dt>{t('Latest search')}</dt>
                                 <dd>
                                   {row.latest_search ? (
                                     <>
-                                      {RUN_PHASES[row.latest_search.phase] ??
-                                        row.latest_search.phase}{' '}
+                                      {runText(
+                                        RUN_PHASES[row.latest_search.phase] ??
+                                          row.latest_search.phase,
+                                      )}{' '}
                                       ·{' '}
                                       <time dateTime={row.latest_search.created_at}>
                                         {dateTime.format(new Date(row.latest_search.created_at))}
                                       </time>
                                     </>
                                   ) : (
-                                    'Not started'
+                                    t('Not started')
                                   )}
                                 </dd>
                               </div>
                               {row.last_admin_action && (
                                 <div>
-                                  <dt>{row.last_admin_action.blocked ? 'Blocked' : 'Unblocked'}</dt>
+                                  <dt>
+                                    {row.last_admin_action.blocked ? t('Blocked') : t('Unblocked')}
+                                  </dt>
                                   <dd>
                                     {row.last_admin_action.reason}
                                     <small>
-                                      {dateTime.format(new Date(row.last_admin_action.recorded_at))}{' '}
-                                      by {row.last_admin_action.admin_subject}
+                                      {t('{time} by {admin}', {
+                                        time: dateTime.format(
+                                          new Date(row.last_admin_action.recorded_at),
+                                        ),
+                                        admin: row.last_admin_action.admin_subject,
+                                      })}
                                     </small>
                                   </dd>
                                 </div>
@@ -603,7 +625,7 @@ export function PilotAdmin() {
                                   setPending(row);
                                 }}
                               >
-                                {row.blocked_at ? 'Unblock workspace' : 'Block workspace'}
+                                {row.blocked_at ? t('Unblock workspace') : t('Block workspace')}
                               </button>
                             )}
                           </td>
@@ -618,33 +640,44 @@ export function PilotAdmin() {
           {(invitations.length > 0 || cancelInvite.isSuccess) && (
             <section className="panel" aria-labelledby="pending-invitations-title">
               <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>
-                Pending invitations
+                {t('Pending invitations')}
               </h2>
               {cancelInvite.isSuccess && (
-                <p role="status">Invitation canceled for {cancelInvite.variables.email}.</p>
+                <p role="status">
+                  {t('Invitation canceled for {email}.', { email: cancelInvite.variables.email })}
+                </p>
               )}
               {cancelInvite.error && (
                 <p className="error" role="alert">
-                  {cancelInvite.error.message}
+                  <ApiErrorText message={cancelInvite.error.message} />
                 </p>
               )}
               {emailInvite.error && (
                 <p className="error" role="alert">
-                  {emailInvite.error.message}
+                  <ApiErrorText
+                    message={translate(locale, adminMessages, emailInvite.error.message, {
+                      email: emailInvite.variables?.email ?? '',
+                    })}
+                  />
                 </p>
               )}
               {emailInvite.data?.status === 'ready' &&
                 emailInvite.data.email_sent &&
                 invitations.some((row) => row.email === emailInvite.data?.email) && (
                   <p role="status">
-                    Invitation {emailInvite.variables?.resend_if_sent_at ? 'resent' : 'emailed'} to{' '}
-                    {emailInvite.data.email}.
+                    {t(
+                      emailInvite.variables?.resend_if_sent_at
+                        ? 'Invitation resent to {email}.'
+                        : 'Invitation emailed to {email}.',
+                      { email: emailInvite.data.email },
+                    )}
                   </p>
                 )}
               {failedEmail && (
                 <p className="error" role="alert">
-                  Rolewatch couldn’t email <strong>{failedEmail}</strong>. Try sending the email
-                  again.
+                  {t('Rolewatch couldn’t email {email}. Try sending the email again.', {
+                    email: failedEmail,
+                  })}
                 </p>
               )}
               <ul className="pilot-invite-list">
@@ -652,20 +685,23 @@ export function PilotAdmin() {
                   const isSending = sendingEmails.includes(email);
                   const isCanceling = cancelingEmails.includes(email);
                   const busy = isSending || isCanceling;
-                  const action = email_sent_at ? 'Resend email' : 'Send email';
+
                   return (
                     <li key={email}>
                       <div>
                         <span>{email}</span>
-                        <small>{email_sent_at ? 'Email sent' : 'Email not sent'}</small>
-                        {source && <small>Source: {source}</small>}
+                        <small>{email_sent_at ? t('Email sent') : t('Email not sent')}</small>
+                        {source && <small>{t('Source: {source}', { source: source })}</small>}
                       </div>
                       <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
                         {!data.at_capacity && (
                           <button
                             type="button"
                             className="quiet"
-                            aria-label={`${action} to ${email}`}
+                            aria-label={t(
+                              email_sent_at ? 'Resend email to {email}' : 'Send email to {email}',
+                              { email },
+                            )}
                             disabled={busy}
                             aria-busy={isSending || undefined}
                             onClick={() =>
@@ -676,22 +712,28 @@ export function PilotAdmin() {
                               })
                             }
                           >
-                            {isSending ? 'Sending…' : action}
+                            {isSending
+                              ? t('Sending…')
+                              : t(email_sent_at ? 'Resend email' : 'Send email')}
                           </button>
                         )}
                         <button
                           type="button"
                           className="quiet"
-                          aria-label={`Cancel invite for ${email}`}
+                          aria-label={t('Cancel invite for {email}', { email })}
                           disabled={busy}
                           aria-busy={isCanceling || undefined}
                           onClick={() => {
-                            if (window.confirm(`Cancel the pending invitation for ${email}?`)) {
+                            if (
+                              window.confirm(
+                                t('Cancel the pending invitation for {email}?', { email }),
+                              )
+                            ) {
                               cancelInvite.mutate({ email, approved_at });
                             }
                           }}
                         >
-                          {isCanceling ? 'Canceling…' : 'Cancel invite'}
+                          {isCanceling ? t('Canceling…') : t('Cancel invite')}
                         </button>
                       </div>
                     </li>
@@ -699,7 +741,7 @@ export function PilotAdmin() {
                 })}
               </ul>
               {data.at_capacity && (
-                <p>The pilot is full. You can send invitations when a slot opens.</p>
+                <p>{t('The pilot is full. You can send invitations when a slot opens.')}</p>
               )}
             </section>
           )}
@@ -725,16 +767,18 @@ export function PilotAdmin() {
             }}
           >
             <h2 id="pilot-admin-action">
-              {pending.blocked_at ? 'Unblock workspace?' : 'Block workspace?'}
+              {pending.blocked_at ? t('Unblock workspace?') : t('Block workspace?')}
             </h2>
             <p>{pending.email ?? pending.auth_subject}</p>
             <p>
               {pending.blocked_at
-                ? 'The workspace can sign in and run searches again.'
-                : 'This account loses access and the worker stops starting paid requests for it.'}
+                ? t('The workspace can sign in and run searches again.')
+                : t(
+                    'This account loses access and the worker stops starting paid requests for it.',
+                  )}
             </p>
             <label>
-              Reason{' '}
+              {t('Reason')}{' '}
               <textarea
                 required
                 maxLength={280}
@@ -745,7 +789,7 @@ export function PilotAdmin() {
             </label>
             {change.error && (
               <p className="error" role="alert">
-                {change.error.message}
+                <ApiErrorText message={change.error.message} />
               </p>
             )}
             <div className="dialog-actions" data-pending-action={change.isPending || undefined}>
@@ -755,14 +799,14 @@ export function PilotAdmin() {
                 disabled={change.isPending}
                 onClick={() => dialog.current?.close()}
               >
-                Cancel
+                {t('Cancel')}
               </button>
               <button
                 type="submit"
                 disabled={change.isPending || !reason.trim()}
                 aria-busy={change.isPending || undefined}
               >
-                {pending.blocked_at ? 'Unblock workspace' : 'Block workspace'}
+                {pending.blocked_at ? t('Unblock workspace') : t('Block workspace')}
               </button>
             </div>
           </form>

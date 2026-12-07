@@ -1,3 +1,5 @@
+import { useT } from './locale-provider';
+import { settingsMessages } from '../lib/settings-messages';
 import { useState } from 'react';
 
 export function toggleValue<T>(values: T[], value: T, checked: boolean): T[] {
@@ -44,7 +46,7 @@ export function TagInput({
   values,
   onChange,
   inputLabel,
-  buttonLabel = 'Add',
+  buttonLabel,
   disabled,
   maxLength,
   normalize = (value) => value,
@@ -61,6 +63,7 @@ export function TagInput({
   buttonClassName?: string;
   clearOnDuplicate?: boolean;
 }) {
+  const t = useT(settingsMessages);
   const [draft, setDraft] = useState('');
   const add = () => {
     const value = normalize(draft.trim());
@@ -87,7 +90,7 @@ export function TagInput({
         }}
       />
       <button type="button" className={buttonClassName} disabled={disabled} onClick={add}>
-        {buttonLabel}
+        {buttonLabel ?? t('Add')}
       </button>
     </div>
   );

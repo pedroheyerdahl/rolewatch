@@ -15,7 +15,7 @@ export const RUN_PHASES = {
   partial: 'Completed with issues',
   error: 'Search failed',
   cancelled: 'Cancelled',
-} satisfies Record<Run['phase'], string>;
+} as const satisfies Record<Run['phase'], string>;
 
 export function waitsForScreeningBudget(run: Run) {
   return (
