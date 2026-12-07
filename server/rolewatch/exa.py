@@ -5,6 +5,7 @@ from .exa_client import ContentsError, post
 from .boards.common import public_url, registrable_domain
 
 RESULTS_PER_QUERY = 25
+CAREER_SUBPAGE_LIMIT = 5
 
 
 def search(query: str, *, step, open_web=False, limit=None,
@@ -33,7 +34,7 @@ def search(query: str, *, step, open_web=False, limit=None,
 def career_subpages(url, terms, *, step):
     """Find candidates from a verified careers index. Exact openings are fetched live later."""
     result = post("contents", {
-        "urls": [url], "maxAgeHours": 6, "subpages": 5,
+        "urls": [url], "maxAgeHours": 6, "subpages": CAREER_SUBPAGE_LIMIT,
         "subpageTarget": [*(term[:100] for term in terms[:3]), "job openings"], "highlights": True,
     }, ContentsError, step=step)
     pages = (page for row in result["results"] if isinstance(row, dict)

@@ -4,6 +4,7 @@ import json
 import os
 import re
 from collections import defaultdict
+from decimal import Decimal
 from http.client import HTTPException
 from itertools import batched
 from math import isfinite
@@ -18,13 +19,17 @@ from .graph import (WORK_OPTIONS_RULES, EmployerFinding, PayFinding, PreferenceC
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_call_guard, screening_context)
-from .paid_usage import provider_observer, provider_reply
+from .paid_usage import check_live_provider_call, provider_observer, provider_reply
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db, replay_workspace_id
 from .telemetry import failure_reason
 
 MODEL = "typesafe-ai/jev-1.14.0"
+# Standard text context and USD per million input tokens. Output tokens are free.
+# https://vercel.com/ai-gateway/models/typesafe-ai/jev-1.14.0
+# https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
+JEV_INPUT_PRICING = {"typesafe-ai/jev-1.14.0": (32_768, Decimal("0.042"))}
 TITLE_CONFLICT = "different_work"
 TITLE_CONFIDENCE_CUTOFF = 0.80
 DESCRIPTION_TARGET_FLOOR = 0.20
@@ -72,8 +77,16 @@ def evaluate(state, questions, key, *, step):
         "questions": questions,
     }
     observer = provider_observer.get()
+    maximum_cost = None
+    if observer is not None and (pricing := JEV_INPUT_PRICING.get(payload["model"])):
+        context_tokens, input_rate = pricing
+        # Allow a full context per question, even when the gateway shares the state.
+        maximum_cost = input_rate * context_tokens * max(1, len(questions)) / 1_000_000
 
     def invoke():
+        check_live_provider_call("jev")
+        if observer is not None and maximum_cost is None:
+            raise ValueError(f"No provider reservation pricing for {payload['model']}")
         request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload)
         request.add_unredirected_header("Authorization", f"Bearer {key}")
         if guard := screening_call_guard.get():
@@ -97,10 +110,9 @@ def evaluate(state, questions, key, *, step):
             return answers
         return provider_reply(answers, started, **_reported_usage(response))
 
-    # The current Jev route has no reservation amount.
     if observer is None:
         return invoke()
-    reply = observer("jev", step, payload, None, invoke)
+    reply = observer("jev", step, payload, maximum_cost, invoke)
     if (error := reply["parsing_error"]) is not None:
         if "message" in error:
             raise ValueError(error["message"])

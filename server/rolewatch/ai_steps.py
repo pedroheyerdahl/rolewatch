@@ -45,7 +45,7 @@ STEPS = {
         "preferred.INSPECTIONS_PER_COMPANY", "preferred.MAX_COMPANIES_PER_RUN", "preferred.MAX_ATTEMPTS_PER_DAY",
     ),
     "preferred_search": ("exa.RESULTS_PER_QUERY",),
-    "preferred_careers": ("preferred.INSPECTIONS_PER_COMPANY",),
+    "preferred_careers": ("exa.CAREER_SUBPAGE_LIMIT", "preferred.INSPECTIONS_PER_COMPANY"),
     "offer_lookup": ("discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS",),
     "resume_extraction": ("resume._RESUME_PROMPT", "resume.ResumeSuggestions", "resume.OPENAI_MODEL", "resume.MAX_RESUME_TEXT"),
     "skill_analysis": ("application_stats.PROMPT", "application_stats.BatchSkills",

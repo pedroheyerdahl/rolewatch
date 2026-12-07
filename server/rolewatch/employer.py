@@ -7,6 +7,7 @@ from .telemetry import EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, event, failure_re
 from . import exa_client
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
+from .paid_usage import provider_observer
 from .web_postings import employer_brand
 
 
@@ -69,9 +70,11 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
     issue = None
     day = int(time()) // 86400
     board_url = board[0]["url"] if board else None
+    # The observer handles caching for benchmark arms, including requests with different limits.
+    research_query = _research if provider_observer.get() is None else _research.__wrapped__
     for query in questions:
         try:
-            found = _research(query, official, board_url, company, day)
+            found = research_query(query, official, board_url, company, day)
         except exa_client.ExaError as error:
             reason = failure_reason(error)
             event("employer_research_unavailable", level="warn", provider="exa", reason=reason)

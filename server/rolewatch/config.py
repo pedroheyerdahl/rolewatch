@@ -1,6 +1,7 @@
 """Checked-in Rolewatch runtime settings."""
 
 import os
+from contextvars import ContextVar
 from uuid import UUID
 
 LOCAL_SUBJECT = "rolewatch:local"
@@ -19,6 +20,7 @@ DISCOVERY_MAX_JOBGETHER_LOOKUPS = 8
 DISCOVERY_MAX_STEPS = 22
 DISCOVERY_MAX_SECONDS = 480
 
+replay_providers: ContextVar[frozenset[str] | None] = ContextVar("replay_providers", default=None)
 
 def pilot_enabled() -> bool:
     mode = os.environ.get("ROLEWATCH_AUTH_MODE", "")
@@ -37,10 +39,14 @@ def invite_only_enabled() -> bool:
 
 
 def model_configured():
+    if (providers := replay_providers.get()) is not None:
+        return "openai" in providers
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
 def exa_configured():
+    if (providers := replay_providers.get()) is not None:
+        return "exa" in providers
     return bool(exa_api_key())
 
 

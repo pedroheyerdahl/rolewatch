@@ -1,5 +1,6 @@
 import ast
 import json
+from decimal import Decimal
 from importlib.util import resolve_name
 from inspect import Parameter, signature
 from pathlib import Path
@@ -11,7 +12,7 @@ from langchain_openai import ChatOpenAI
 from openai import LengthFinishReasonError
 from pydantic import ValidationError, create_model
 
-from rolewatch import ai_steps, exa, exa_client, graph, jev, paid_usage
+from rolewatch import ai_steps, config, employer, exa, exa_client, graph, jev, paid_usage, web_postings
 
 
 PACKAGE = Path(ai_steps.__file__).parent
@@ -64,6 +65,7 @@ def test_provider_entry_points_require_a_keyword_step(function):
 def test_provider_replies_round_trip_without_a_workspace_or_keys(monkeypatch, exa_transport, capsys):
     calls = []
     recordings = {}
+    openai_requests = []
 
     def observe(provider, step, request, maximum_cost, live_call):
         key = provider, step, json.dumps(request, sort_keys=True)
@@ -73,6 +75,7 @@ def test_provider_replies_round_trip_without_a_workspace_or_keys(monkeypatch, ex
         return json.loads(recordings[key])
 
     def openai_reply(request):
+        openai_requests.append(json.loads(request.content))
         return httpx.Response(200, json={
             "id": "chatcmpl-ai-steps", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
             "choices": [{"index": 0, "finish_reason": "stop",
@@ -83,10 +86,12 @@ def test_provider_replies_round_trip_without_a_workspace_or_keys(monkeypatch, ex
     exa_transport.body = b'{"results":[{"url":"https://example.com/job"}],"costDollars":{"total":0.007}}'
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     monkeypatch.setattr(jev, "read_response", lambda *_: json.dumps({
-        "answers": {"match": {"probability": 0.8}}, "usage": {"inputTokens": 17, "outputTokens": 0},
+        "answers": {"match": {"probability": 0.8}, "eligible": {"probability": 0.9}},
+        "usage": {"inputTokens": 17, "outputTokens": 0},
         "providerMetadata": {"gateway": {"cost": "0.0001"}},
     }))
-    questions = {"match": {"type": "boolean", "instructions": "Does the title match?"}}
+    questions = {"match": {"type": "boolean", "instructions": "Does the title match?"},
+                 "eligible": {"type": "boolean", "instructions": "Is the candidate eligible?"}}
     with httpx.Client(transport=httpx.MockTransport(openai_reply)) as http:
         monkeypatch.setattr(paid_usage, "init_chat_model", lambda name, **options:
                             ChatOpenAI(model=name.removeprefix("openai:"), api_key="fixture", http_client=http, **options))
@@ -123,7 +128,14 @@ def test_provider_replies_round_trip_without_a_workspace_or_keys(monkeypatch, ex
     assert [(provider, step) for provider, step, _ in calls] == [
         ("openai", "title_triage"), ("exa", "discovery_search"), ("jev", "jev_title_choice"),
     ]
+    assert "max_completion_tokens" not in openai_requests[0]
+    assert openai_requests[1]["max_completion_tokens"] == paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT
+    assert openai_requests[1]["service_tier"] == "default"
+    openai_identity = json.loads(next(iter(recordings))[2])
+    for option in ("max_completion_tokens", "service_tier"):
+        assert openai_identity[option] == openai_requests[1][option]
     assert calls[0][2] > 0 and calls[1][2] > 0
+    assert calls[2][2] == Decimal("0.002752512")
     openai_record, exa_record, jev_record = map(json.loads, recordings.values())
     assert (openai_record["input_tokens"], openai_record["output_tokens"]) == (20, 5)
     assert openai_record["dollars"] > 0
@@ -207,3 +219,102 @@ def test_openai_refusals_and_parse_errors_replay(monkeypatch, finish, content, r
         assert original.raw_message.usage_metadata == replayed.raw_message.usage_metadata
     if isinstance(original, (ModelRefusalError, LengthFinishReasonError)):
         assert json.loads(recorded)["input_tokens"] == 17
+
+
+def test_observed_jev_requires_a_cost_bound_before_dispatch(monkeypatch):
+    monkeypatch.setattr(jev, "MODEL", "typesafe-ai/unpriced")
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Dispatched a Jev request with unknown cost"))
+
+    def observe(_provider, _step, _request, maximum_cost, live_call):
+        assert maximum_cost is None
+        return live_call()
+
+    token = paid_usage.provider_observer.set(observe)
+    try:
+        with pytest.raises(ValueError, match="reservation pricing"):
+            jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="jev_title_choice")
+    finally:
+        paid_usage.provider_observer.reset(token)
+
+
+def test_keyless_replay_runs_page_verification(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(paid_usage, "init_chat_model", lambda *_a, **_kw: pytest.fail("Initialized OpenAI during replay"))
+    url = "https://fixture.com/jobs/engineer"
+    quote = "This exact opening has been filled."
+    pages = {url: web_postings.LivePage(url, quote, "Engineer")}
+
+    def replay(provider, step, request, _maximum_cost, _live_call):
+        assert (provider, step) == ("openai", "page_reader")
+        assert json.loads(request["payload"])["pages"][0]["url"] == url
+        return {"parsed": {"openings": [], "closures": [{"page": 0, "quote": quote}]}, "raw": None,
+                "raw_parsed_model": False, "parsing_error": None, "raised": False}
+
+    with paid_usage.replay_provider_calls(replay, providers={"openai"}):
+        assert not config.exa_configured()
+        assert web_postings.verify_pages(pages).closures == {url: quote}
+    assert config.exa_configured() and not config.model_configured()
+
+
+def test_replay_blocks_live_calls_at_all_three_provider_boundaries(monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(exa_client, "read_response", lambda *_a, **_kw: pytest.fail("Exa dispatched during replay"))
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Jev dispatched during replay"))
+    monkeypatch.setattr(paid_usage, "init_chat_model", lambda *_a, **_kw: pytest.fail("OpenAI dispatched during replay"))
+
+    def dispatch(_provider, _step, _request, _maximum_cost, live_call):
+        return live_call()
+
+    with paid_usage.replay_provider_calls(dispatch, providers={"openai", "exa", "jev"}):
+        assert config.model_configured() and config.exa_configured()
+        model = paid_usage.structured_model("openai:gpt-6-luna", graph.TitleTriage, "offline")
+        with pytest.raises(RuntimeError, match="Live openai"):
+            paid_usage.invoke_openai(model, "offline", {}, step="title_triage")
+        with pytest.raises(RuntimeError, match="Live exa"):
+            exa.search("Engineer", step="discovery_search")
+        with pytest.raises(RuntimeError, match="Live jev"):
+            jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="jev_title_choice")
+
+
+def test_observed_eligibility_research_applies_each_arms_limit(monkeypatch):
+    seen = []
+
+    def observe(_provider, step, request, _maximum_cost, _live_call):
+        assert step == "eligibility_research"
+        seen.append(request["payload"]["numResults"])
+        pages = [{"url": f"https://replay-fixture.com/job/{i}", "text": "We hire in Brazil."}
+                 for i in range(2)]
+        return {"parsed": {"results": pages}, "parsing_error": None}
+
+    posting = {"url": "https://replay-fixture.com/jobs/engineer", "key": "web:fixture", "company": "Fixture",
+               "title": "Engineer"}
+    token = paid_usage.provider_observer.set(observe)
+    try:
+        first, _ = employer.research(posting, "Brazil", need_remote=True, need_employer=False)
+        monkeypatch.setattr(employer, "RESEARCH_RESULT_LIMIT", 1)
+        second, _ = employer.research(posting, "Brazil", need_remote=True, need_employer=False)
+    finally:
+        paid_usage.provider_observer.reset(token)
+    assert seen == [8, 1]
+    assert len(first) == 2 and len(second) == 1
+
+
+def test_preferred_careers_subpage_limit_changes_request_and_step_digest(monkeypatch):
+    counts = []
+
+    def observe(_provider, _step, request, _maximum_cost, _live_call):
+        counts.append(request["payload"]["subpages"])
+        return {"parsed": {"results": []}, "parsing_error": None}
+
+    token = paid_usage.provider_observer.set(observe)
+    try:
+        before = ai_steps.digests()["preferred_careers"]
+        exa.career_subpages("https://fixture.com/careers", ["Engineer"], step="preferred_careers")
+        monkeypatch.setattr(exa, "CAREER_SUBPAGE_LIMIT", 4)
+        exa.career_subpages("https://fixture.com/careers", ["Engineer"], step="preferred_careers")
+        after = ai_steps.digests()["preferred_careers"]
+    finally:
+        paid_usage.provider_observer.reset(token)
+    assert counts == [5, 4]
+    assert before != after

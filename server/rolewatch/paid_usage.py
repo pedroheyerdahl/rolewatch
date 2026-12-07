@@ -3,6 +3,7 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 import re
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
@@ -22,7 +23,7 @@ from openai import ContentFilterFinishReasonError, LengthFinishReasonError
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
-from .config import LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit
+from .config import LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
 from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
@@ -44,6 +45,23 @@ OPENAI_TOKEN_RATES = {
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), Decimal("5.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.01"), Decimal("0.125"), Decimal("0.50")),
 }
+
+
+@contextmanager
+def replay_provider_calls(observer, *, providers):
+    """Enable the recorded providers at workflow gates and disable live dispatch."""
+    replay_token = replay_providers.set(frozenset(providers))
+    observer_token = provider_observer.set(observer)
+    try:
+        yield
+    finally:
+        provider_observer.reset(observer_token)
+        replay_providers.reset(replay_token)
+
+
+def check_live_provider_call(provider):
+    if replay_providers.get() is not None:
+        raise RuntimeError(f"Live {provider} calls are disabled during replay")
 
 
 def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
@@ -178,6 +196,11 @@ class _StructuredOpenAI:
     timeout: int
     include_raw: bool
     reasoning_effort: str | None
+    output_token_limit: int
+
+    @property
+    def budgeted_options(self):
+        return {"max_completion_tokens": self.output_token_limit, "service_tier": "default"}
 
     @cached_property
     def runnable(self):
@@ -188,7 +211,7 @@ class _StructuredOpenAI:
         response_options = {"include_raw": self.include_raw, "prompt_cache_key": key}
         # Bind request options at the chat model, before the raw response wrapper.
         budgeted = model.with_structured_output(
-            self.schema, max_completion_tokens=OPENAI_OUTPUT_TOKEN_LIMIT, service_tier="default", **response_options,
+            self.schema, **self.budgeted_options, **response_options,
         )
         return model.with_structured_output(self.schema, **response_options).configurable_alternatives(
             ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
@@ -205,7 +228,7 @@ def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, rea
         raise ValueError(f"No provider reservation pricing for {name}")
     if len(json.dumps(schema.model_json_schema()).encode()) > OPENAI_SCHEMA_BYTE_LIMIT:
         raise ValueError("The structured output schema exceeds the provider reservation allowance")
-    model = _StructuredOpenAI(name, schema, prompt, timeout, include_raw, reasoning_effort)
+    model = _StructuredOpenAI(name, schema, prompt, timeout, include_raw, reasoning_effort, OPENAI_OUTPUT_TOKEN_LIMIT)
     if provider_observer.get() is None:
         # Preserve normal model initialization. An offline replay does not need an SDK client or key.
         _ = model.runnable
@@ -267,27 +290,30 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     messages = [("system", prompt), ("human", content)]
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
     input_bound = len(prompt.encode()) + len(content.encode()) + 2 * OPENAI_SCHEMA_BYTE_LIMIT
-    upper_usage = {"input_tokens": input_bound, "output_tokens": OPENAI_OUTPUT_TOKEN_LIMIT,
-                   "total_tokens": input_bound + OPENAI_OUTPUT_TOKEN_LIMIT,
-                   "input_token_details": {"cache_creation": input_bound}}
     if isinstance(model, _StructuredOpenAI):
         model_name = model.name.partition(":")[2]
+        output_limit = model.output_token_limit
     else:
         config = getattr(model, "config", None) or {}
         model_name = config.get("metadata", {}).get("rolewatch_openai_model")
+        output_limit = OPENAI_OUTPUT_TOKEN_LIMIT
+    upper_usage = {"input_tokens": input_bound, "output_tokens": output_limit,
+                   "total_tokens": input_bound + output_limit,
+                   "input_token_details": {"cache_creation": input_bound}}
     priced_models = (model_name,) if model_name in OPENAI_TOKEN_RATES else OPENAI_TOKEN_RATES
     maximum_cost = max(_openai_cost(name, upper_usage) for name in priced_models)
     observer = provider_observer.get()
     measured = {}
 
     def invoke():
+        check_live_provider_call("openai")
         call = reserve_call("openai", maximum_cost)
         usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
         try:
             if usage is None:
                 return model.invoke(messages)
             config = {"callbacks": [usage]}
-            if call is not None and call[3]:
+            if observer is not None or (call is not None and call[3]):
                 config["configurable"] = {"rolewatch_openai_request": "budgeted"}
             return model.invoke(messages, config=config)
         except ContentFilterFinishReasonError as error:
@@ -346,7 +372,8 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
         }
 
     request = {"prompt": prompt, "payload": content, "schema": json.dumps(model.schema.model_json_schema()),
-               "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw}
+               "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw,
+               "timeout": model.timeout, **model.budgeted_options}
     reply = observer("openai", step, request, maximum_cost, live_call)
     raw = AIMessage.model_validate(reply["raw"]) if reply["raw"] is not None else None
     if reply["raw_parsed_model"]:
