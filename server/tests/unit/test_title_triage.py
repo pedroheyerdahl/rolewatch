@@ -32,7 +32,7 @@ def test_title_triage_keeps_decisions_from_batches_around_a_failure(monkeypatch)
     assert select("ABCDEF") == {"A", "E"}
     assert source["title_triage"]["titles"] == {"A": True, "B": False, "E": True, "F": False}
     assert source["title_triage_usage"] == {
-        "model_calls": 2, "input_tokens": 20, "output_tokens": 4, "failed_batches": 1,
+        "model_calls": 3, "input_tokens": 20, "output_tokens": 4, "failed_batches": 1,
     }
     assert select("ABCDEF") == {"A", "E"}
 
@@ -55,15 +55,28 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
         if batch == ("C", "D"):
             response = httpx.Response(429, request=httpx.Request("POST", "https://example.com"))
             raise RateLimitError("Out of credits", response=response, body={"code": "insufficient_quota"})
-        return {batch[0]}, {}
+        return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
     monkeypatch.setattr(worker, "triage_titles", triage)
     source = {"title_triage": None}
     assert worker.board_title_filter(source, BRIEF)("ABCDEF") == {"A"}
     assert calls == [("A", "B"), ("C", "D")]
     assert source["triage_billing_blocked"]
-    assert source["title_triage_usage"]["failed_batches"] == 1
+    assert source["title_triage_usage"] == {
+        "model_calls": 2, "input_tokens": 10, "output_tokens": 2, "failed_batches": 1,
+    }
     assert source["title_triage"]["titles"] == {"A": True, "B": False}
+
+
+def test_title_triage_does_not_count_a_local_allowance_refusal_as_a_provider_call(monkeypatch):
+    def triage(_batch, _brief):
+        raise paid_usage.PaidUsageLimit("Local allowance reached", None, reason="account_screening")
+
+    monkeypatch.setattr(worker, "triage_titles", triage)
+    source = {"title_triage": None}
+    assert worker.board_title_filter(source, BRIEF)(["Data Engineer"]) == {"Data Engineer"}
+    assert source["triage_deferred"] == "account_screening"
+    assert source["title_triage_usage"]["model_calls"] == 0
 
 
 def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeypatch, tmp_path):

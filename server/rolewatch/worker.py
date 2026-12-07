@@ -72,6 +72,8 @@ def board_title_filter(source, brief):
                     source["triage_deferred"] = error.reason
                     break
                 except (APIError, ValueError, TimeoutError) as error:
+                    if isinstance(error, (APIError, TimeoutError)):
+                        usage["model_calls"] += 1
                     reason = failure_reason(error)
                 else:
                     for field, amount in batch_usage.items():
