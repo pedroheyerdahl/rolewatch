@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The suite is CPU-bound on one runner. The serial WorkOS pilot file sets the floor of its shard.
+        # The suite is CPU-bound on one runner.
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,6 +147,7 @@ jobs:
             local web_port="$1" workos_port="$2"
             shift 2
             docker compose run -d --no-deps -p "127.0.0.1:$web_port:3000" -p "127.0.0.1:$workos_port:$workos_port" \
+              -v "$PWD/web/tests/fixtures:/app/tests/fixtures:ro" \
               -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE=workos \
               -e ROLEWATCH_SOCIAL_PROVIDERS=google,microsoft,linkedin,apple \
               -e ROLEWATCH_AUTH_CALLBACK_URL="http://localhost:$web_port/auth/callback" \
