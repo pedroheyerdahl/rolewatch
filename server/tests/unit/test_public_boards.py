@@ -84,7 +84,7 @@ def test_workday_retries_then_paces_requests_across_tenants(workday_http, retry_
 
 def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypatch):
     responses, calls, advance = workday_http
-    responses.extend([{"Retry-After": "90"}, b'{"total":0,"jobPostings":[]}'])
+    responses.extend([{"Retry-After": "50"}, b'{"total":0,"jobPostings":[]}'])
     sleeps = []
 
     def sleep(seconds):

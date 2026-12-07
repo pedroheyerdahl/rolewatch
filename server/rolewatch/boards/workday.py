@@ -22,7 +22,7 @@ _WORKDAY_LOCK = Lock()
 _WORKDAY_INTERVAL = 0.5
 _WORKDAY_INLINE_RETRY = 15
 _WORKDAY_COOLDOWN = 60
-_WORKDAY_RETRY_WINDOW = 120
+_WORKDAY_RETRY_WINDOW = 60  # One cooldown: production retries after a second one never succeeded.
 _workday_retry_until = ContextVar("workday_retry_until", default=0.0)
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
 _workday_ready_at = 0.0
