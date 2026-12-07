@@ -9,6 +9,25 @@ import pytest
 from rolewatch import jev, paid_usage, worker
 
 
+def test_jev_defers_a_remote_country_conflict_when_description_offers_an_alternative(monkeypatch):
+    quote = "This opening can be worked remotely from Brazil."
+    posting = {"url": "https://jobs.example.com/engineer", "title": "Data Engineer", "company": "Example",
+               "location": "Remote US", "description": quote}
+    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
+
+    def evaluate(state, questions, _key, *, step):
+        assert step == "early_exclusion"
+        passage = next(key for key, text in state["passages"].items() if text == quote)
+        picks = {"work": "ambiguous", "option_remote": "eligible", "option_remote_quote": passage}
+        return {name: {"probability": 0} if question["type"] == "boolean" else {
+            "choice": (choice := picks.get(name, "no_evidence")),
+            "probabilities": {candidate: int(candidate == choice) for candidate in question["criteria"]},
+        } for name, question in questions.items()}
+
+    monkeypatch.setattr(jev, "evaluate", evaluate)
+    assert jev.assess_posting(posting, profile, "fixture")["location_scope"] == "unknown"
+
+
 def test_shadow_postings_keep_completed_rows_when_budget_runs_out(monkeypatch):
     limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
     assess = Mock(side_effect=[{"outcome": "needs_review"}, limit])

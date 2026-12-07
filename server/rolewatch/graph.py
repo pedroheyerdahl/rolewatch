@@ -370,11 +370,12 @@ def remote_only_arrangement(criteria, source):
 REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()-]+(.+?)\)?|(.+?)[\s,:()-]+remote\)?", re.I)
 
 
-def applicant_countries(source):
+def applicant_country_conflict(source, residence):
+    """Use the opening's own explicit hiring countries."""
     facts = source.get("source_facts", {})
-    if source.get("workplace") in ("hybrid", "onsite") or any(
+    if not residence or source.get("workplace") in ("hybrid", "onsite") or any(
             row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
-        return (), None
+        return None
     rows = facts.get("applicant_locations", [])
     if rows:
         values = [row["value"] if isinstance(row["value"], dict) else {} for row in rows]
@@ -383,22 +384,18 @@ def applicant_countries(source):
     else:
         quote = source.get("advertised_location") or ""
         labels = [REMOTE_COUNTRY_LABEL.fullmatch(label.strip()) for label in quote.split("|")]
-        countries = [country_code(match[1] or match[2]) if match else None for match in labels]
-    return (countries, quote) if all(countries) else ((), None)
-
-
-def applicant_country_conflict(sources, residence):
-    """Cite a complete country restriction unless a verified listing covers the candidate."""
-    if not residence:
+        countries = [country_code(match[1] or match[2], allow_iso_code=False) if match else None for match in labels]
+    if not all(countries) or residence in countries:
         return None
-    proof = None
-    for source in sources:
-        countries, quote = applicant_countries(source)
-        if residence in countries:
-            return None
-        if countries and proof is None:
-            proof = {"quote": quote, "fact_ids": [], "source_url": source["url"]}
-    return proof
+    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
+
+
+def remote_place_covers(place, residence):
+    regions = ("CENTRAL_AMERICA", "SOUTH_AMERICA", "CARIBBEAN") if place == "Latin America" else (
+        place.upper().replace(" ", "_"),
+    )
+    return (place == "Anywhere" or country_code(place) == residence
+            or any(residence in COUNTRIES["regions"].get(region, ()) for region in regions))
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
@@ -420,7 +417,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
                                      else option.arrangement is None)), None)
-    structured_exclusion = None if alternative_offered else applicant_country_conflict(sources, residence)
+    structured_exclusion = None if alternative_offered else applicant_country_conflict(sources[0], residence)
     work_location = grounded_work_location(eligibility.work_location, sources)
     eligible = [proof for option, proof in eligible_options if option.status == "eligible"]
     if structured_exclusion:
@@ -428,9 +425,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
         # Resolve contradictory sources with a quote that actually places remote work in the candidate's market.
         eligible = [work_location["evidence"]] if (
             work_location and work_location["arrangement"] == "remote" and work_location["evidence"] in eligible
-            and any(place == "Anywhere" or country_code(place) == residence
-                    or residence in COUNTRIES["regions"].get(place.upper().replace(" ", "_"), ())
-                    for place in work_location["places"])
+            and any(remote_place_covers(place, residence) for place in work_location["places"])
         ) else []
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
@@ -969,10 +964,6 @@ def check_eligibility(state: State):
     description = posting["description"]
     confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
     remote_only = (arrangement_evidence, remote_advertised)
-    if need_remote and any(source.get("source_facts") for source in external):
-        decision = eligibility_result(state["assessment"], initial, criteria, sources, description, remote_only=remote_only)
-        if decision["location_scope"] == "excluded":
-            return {**updates, "result": decision}
     usage = {}
     try:
         reply, usage = invoke_screening(

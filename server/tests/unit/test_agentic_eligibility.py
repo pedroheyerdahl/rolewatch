@@ -160,6 +160,8 @@ def test_structured_applicant_countries_decide_remote_eligibility(workplace, app
     ("Remote US", "Remote US", "US", "excluded"),
     ("Remote US", "We are a remote-first company.", None, "excluded"),
     ("Remote US", "This opening can be worked remotely from Brazil.", "Brazil", "eligible"),
+    ("Remote US", "We hire for this role remotely across LATAM.", "LATAM", "eligible"),
+    ("Remote, CA", None, None, "unknown"),
     ("United States, Remote", None, None, "excluded"),
     ("Remote US | Brazil (Remote)", None, None, "unknown"),
     ("Remote/Boston/San Francisco | San Francisco, United States", None, None, "unknown"),
@@ -303,19 +305,27 @@ def test_full_screening_checks_advertised_work_arrangement(
         assert decision["remote_evidence"]["quote"] == (f"{location}\n{mode}" if mode else location)
 
 
-@pytest.mark.parametrize("proof", ["posting", "research", "structured_country", "missing", "source_error", "model_error"])
+@pytest.mark.parametrize("proof", [
+    "posting", "research", "research_conflict", "research_hybrid", "missing", "source_error", "model_error",
+])
 def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**screening_postings()[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
     source = {"url": "https://northstarai.com/careers/remote-terms", "text": quote}
-    if proof == "structured_country":
-        quote = "Hires remotely in\nUnited States"
-        source.update(text=quote, source_facts={"applicant_locations": [{"value": {"country": "US", "label": quote}}]})
+    if proof in ("research_conflict", "research_hybrid"):
+        remote = "Remote hiring for this opening is limited to the United States."
+        quote = "This role also offers hybrid work in Brazil." if proof == "research_hybrid" else remote
+        source["text"] = f"{remote}\n{quote}"
     initial = assessment(remote_quote=quote) if proof == "posting" else assessment("unknown", None)
-    followup = assessment(remote_quote=quote).model_dump() if proof == "research" else initial.model_dump()
-    if proof == "research":
-        followup["work_options"][0]["source"] = 1
+    followup = initial.model_copy(deep=True)
+    if proof in ("research", "research_conflict", "research_hybrid"):
+        followup.work_options = [graph.WorkOption(
+            arrangement="hybrid" if proof == "research_hybrid" else "remote",
+            status="excluded" if proof == "research_conflict" else "eligible", source=1, quote=quote,
+        )]
+    if proof == "research_hybrid":
+        followup.work_options.append(graph.WorkOption(arrangement="remote", status="excluded", source=1, quote=remote))
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
@@ -326,14 +336,17 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
     def screen(*_, step):
         if proof == "model_error":
             raise ValueError("Invalid eligibility response")
-        return {"parsed": followup}, {"model_calls": 1}
+        return {"parsed": followup.model_dump()}, {"model_calls": 1}
 
     monkeypatch.setattr(graph, "invoke_screening", screen)
+    profile = DEMO_PROFILE
+    if proof == "research_conflict":
+        profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
     output = graph.build_graph().invoke(
-        {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
+        {"input": {"posting": posting, "profile": profile, "mode": "model"}},
     )
-    assert output.get("model_calls", 0) == int(proof in ("research", "missing"))
-    assert output["result"]["outcome"] == ("excluded" if proof == "structured_country" else "strong")
+    assert output.get("model_calls", 0) == int(proof in ("research", "research_conflict", "research_hybrid", "missing"))
+    assert output["result"]["outcome"] == ("excluded" if proof == "research_conflict" else "strong")
     issues = {"source_error": "employer_research_unavailable", "model_error": "eligibility_followup_unavailable"}
     assert output.get("screening_issues", []) == ([issues[proof]] if proof in issues else [])
     if proof in ("missing", "source_error", "model_error"):

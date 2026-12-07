@@ -6,11 +6,11 @@ COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 COUNTRY_CODES_BY_NAME = {name.casefold(): code for code, name in COUNTRIES["names"].items()}
 
 
-def country_code(value):
+def country_code(value, *, allow_iso_code=True):
     if not isinstance(value, str):
         return None
     value = value.strip()
-    if value in COUNTRIES["names"]:
+    if allow_iso_code and value in COUNTRIES["names"]:
         return value
     return {"us": "US", "usa": "US", "uk": "GB"}.get(
         value.casefold().replace(".", ""), COUNTRY_CODES_BY_NAME.get(value.casefold()),
