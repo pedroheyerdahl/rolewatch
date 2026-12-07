@@ -1,3 +1,7 @@
+import { LanguagePicker } from '../../../components/locale-provider';
+import { translate } from '../../../lib/locale';
+import { getLocale } from '../../../lib/server-locale';
+import { publicMessages } from '../public-messages';
 import { randomInt } from 'node:crypto';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -14,6 +18,7 @@ import {
   campaignQuery,
   inviteRequestPath,
   inviteSource,
+  landingPaths,
   parseGuideSignupEntry,
   signupEntryParam,
   withInviteSource,
@@ -64,11 +69,18 @@ export async function generateMetadata({ searchParams }: EntryPageProps): Promis
     : request === 'invite' && !openSignupEnabled()
       ? 'Request a beta invite'
       : 'Sign in';
-  return { title: `${title} | Rolewatch`, robots: { index: false } };
+  const locale = await getLocale();
+  return {
+    title: `${translate(locale, publicMessages, title)} | Rolewatch`,
+    robots: { index: false },
+  };
 }
 
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
+  const locale = await getLocale();
+  const t = (text: string, values?: Record<string, string>) =>
+    translate(locale, publicMessages, text, values);
   const query = await searchParams;
   const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
@@ -84,33 +96,35 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
     readGuideTopics().some(({ editions }) => editions.some(({ path }) => path === guideVisit.path));
   const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || knownGuide);
   const heading = requesting
-    ? 'Request a beta invite'
+    ? t('Request a beta invite')
     : verifying
-      ? 'Verify your email'
+      ? t('Verify your email')
       : signup
-        ? 'Sign up for Rolewatch'
-        : 'Sign in to Rolewatch';
+        ? t('Sign up for Rolewatch')
+        : t('Sign in to Rolewatch');
   const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
   const providerQuery = signup ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
-  const divider = providers.length > 0 && <div className="sign-in-divider">or</div>;
+  const divider = providers.length > 0 && <div className="sign-in-divider">{t('or')}</div>;
   const inviteNotice = !open && (
     <div className="sign-in-beta">
-      <p>Rolewatch is invite-only during beta.</p>
-      <a href={withInviteSource(inviteRequestPath, source)}>Request an invite</a>
+      <p>{t('Rolewatch is invite-only during beta.')}</p>
+      <a href={withInviteSource(inviteRequestPath, source)}>{t('Request an invite')}</a>
     </div>
   );
   const error =
     problem === 'invite'
       ? open
-        ? 'Use an account with a verified email address.'
-        : 'Use the email address that received your Rolewatch invitation.'
+        ? t('Use an account with a verified email address.')
+        : t('Use the email address that received your Rolewatch invitation.')
       : problem === 'full'
-        ? 'The pilot is full. If you already joined, sign in with the email address you used to sign up.'
+        ? t(
+            'The pilot is full. If you already joined, sign in with the email address you used to sign up.',
+          )
         : problem === 'blocked'
-          ? 'This workspace is blocked. Contact the pilot owner if you need help.'
+          ? t('This workspace is blocked. Contact the pilot owner if you need help.')
           : problem === 'session'
-            ? 'We couldn’t sign you in. Please try again.'
+            ? t('We couldn’t sign you in. Please try again.')
             : null;
   return (
     <div className="public-shell sign-in-shell">
@@ -122,14 +136,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
         />
       )}
       <a className="skip-link" href="#public-content">
-        Skip to content
+        {t('Skip to content')}
       </a>
       <header className="public-header">
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Leaving sign-in uses a full page navigation. */}
-        <a className="brand" href="/">
+        <a className="brand" href={landingPaths[locale]}>
           <span className="brand-mark" aria-hidden="true" />
           Rolewatch
         </a>
+        <LanguagePicker />
       </header>
       <main id="public-content" className="sign-in" tabIndex={-1}>
         <div className="sign-in-panel">
@@ -137,7 +151,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           {(requesting || (signup && !verifying)) && (
             <p>
               <Link href="/privacy" prefetch={false}>
-                Privacy notice
+                {t('Privacy notice')}
               </Link>
             </p>
           )}
@@ -151,27 +165,27 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
               {email ? (
                 <>
                   <p>
-                    Enter the six-digit code we sent to <strong>{email}</strong>.
+                    {t('Enter the six-digit code we sent to')} <strong>{email}</strong>.
                   </p>
                   <EmailVerificationForm action={verifyEmailSignup.bind(null, signup)} />
                 </>
               ) : (
                 <p role="alert">
-                  This verification expired. Start signup again to request a new code.
+                  {t('This verification expired. Start signup again to request a new code.')}
                 </p>
               )}
               <a className="sign-in-back" href={signupPath(signup)}>
-                Back to sign up
+                {t('Back to sign up')}
               </a>
             </>
           ) : (
             <>
               {signup && problem === 'password-confirmation' ? (
-                <p>Finish signing up here by confirming your password.</p>
+                <p>{t('Finish signing up here by confirming your password.')}</p>
               ) : (
                 signup === 'invite' &&
                 !open &&
-                !error && <p>Use the email address on your invitation.</p>
+                !error && <p>{t('Use the email address on your invitation.')}</p>
               )}
               {error && (
                 <p className="error" role="alert">
@@ -190,14 +204,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                       href={`${authStart}${providerQuery}${id}`}
                     >
                       <Image src={providerMarks[id]} width={22} height={22} alt="" unoptimized />
-                      Continue with {label}
+                      {t('Continue with {provider}', { provider: label })}
                     </a>
                   ))}
                   {!signup && (
                     <>
                       {divider}
                       <a className="button-link quiet" href={authStart}>
-                        Continue with email
+                        {t('Continue with email')}
                       </a>
                     </>
                   )}
@@ -205,13 +219,13 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
               )}
               {signup && (
                 <p>
-                  Already have an account? <a href="/sign-in">Sign in</a>
+                  {t('Already have an account?')} <a href="/sign-in">{t('Sign in')}</a>
                 </p>
               )}
               {!signup &&
                 (open ? (
                   <p>
-                    New to Rolewatch? <a href={signupPath('register')}>Sign up</a>
+                    {t('New to Rolewatch?')} <a href={signupPath('register')}>{t('Sign up')}</a>
                   </p>
                 ) : (
                   inviteNotice
@@ -221,7 +235,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
         </div>
         {requesting && (
           <a className="sign-in-back" href="/sign-in">
-            Back to sign in
+            {t('Back to sign in')}
           </a>
         )}
       </main>

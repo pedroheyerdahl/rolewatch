@@ -428,3 +428,17 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
   await expect(page.getByText('Résumé imported.')).toBeVisible();
 });
+
+test('translates an existing résumé validation error on language change', async ({ page }) => {
+  await page.goto('/settings');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'invalid.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('invalid'),
+  });
+  const error = page.locator('#resume-preview-error');
+  await expect(error).toHaveText('Choose one PDF, DOCX, or TXT file.');
+  await page.locator('.account-menu > summary').click();
+  await page.getByLabel('Language', { exact: true }).selectOption('pt-BR');
+  await expect(error).toHaveText('Escolha um arquivo PDF, DOCX ou TXT.');
+});

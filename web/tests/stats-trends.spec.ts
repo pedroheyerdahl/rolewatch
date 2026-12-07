@@ -168,7 +168,11 @@ test('retains verified skills after a batch error and continues on retry', async
 test.describe('on a narrow touch screen', () => {
   test.use({ hasTouch: true, viewport: { width: 320, height: 780 } });
 
-  test('keeps labels readable and charts interactive on a narrow screen', async ({ page }) => {
+  test('keeps labels readable and charts interactive on a narrow screen', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
     await page.route('**/api/stats/applications?*', (route) =>
       route.fulfill({
         json: {
@@ -229,5 +233,26 @@ test.describe('on a narrow touch screen', () => {
     await bars.last().tap();
     await expect(volume.getByRole('tooltip')).toHaveText('66');
     await expect(date).toBeVisible();
+    for (const locale of ['pt-BR', 'es']) {
+      await context.addCookies([{ name: 'rolewatch-locale', value: locale, url: baseURL! }]);
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      const labels = page.locator('.stats-flow-label, .stats-flow-outcome');
+      await expect(labels).toHaveCount(10);
+      const overflowing = await labels.evaluateAll((elements) =>
+        elements.flatMap((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const text = range.getBoundingClientRect();
+          const box = element.closest('foreignObject')!.getBoundingClientRect();
+          return text.right > box.right + 1 ||
+            text.top < box.top - 1 ||
+            text.bottom > box.bottom + 1
+            ? [element.textContent]
+            : [];
+        }),
+      );
+      expect(overflowing).toEqual([]);
+    }
   });
 });

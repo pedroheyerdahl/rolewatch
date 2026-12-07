@@ -128,7 +128,7 @@ test('search crawlers can read the public pages and sitemap without a session', 
   }
   expect((await request.get('/guides/unknown-guide', options)).status()).toBe(404);
   expect(await (await request.get(guidePaths['pt-BR'], options)).text()).toContain(
-    'href="/?utm_source=guide"',
+    'href="/pt-br?utm_source=guide"',
   );
   const entry = await request.get('/sign-in?request=invite', options);
   expect(await entry.text()).toContain('name="robots" content="noindex');
@@ -569,12 +569,16 @@ test.describe('open signup', () => {
     await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
     expect(await events()).toEqual(['signup-cta-clicked']);
 
-    await fillSignupDetails(page, `open-signup-${Date.now()}@example.test`);
-    await submitSignupPasswords(page);
-    await page.getByLabel('Verification code').fill('123456');
-    await page.getByRole('button', { name: 'Verify email' }).click();
+    await page.getByLabel('Nome', { exact: true }).fill('Pilot');
+    await page.getByLabel('Sobrenome').fill('Tester');
+    await page.getByLabel('Email', { exact: true }).fill(`open-signup-${Date.now()}@example.test`);
+    await page.getByLabel('Senha', { exact: true }).fill('Fixture password 74!');
+    await page.getByLabel('Confirmar senha').fill('Fixture password 74!');
+    await page.getByRole('button', { name: 'Criar conta' }).click();
+    await page.getByLabel('Código de verificação').fill('123456');
+    await page.getByRole('button', { name: 'Verificar email' }).click();
     await expect(page).toHaveURL('/inbox');
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Caixa de entrada' })).toBeVisible();
 
     await expect
       .poll(() => conversions)
@@ -586,7 +590,7 @@ test.describe('open signup', () => {
       ]);
     await expect(page.locator('script[data-website-id]')).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Caixa de entrada' })).toBeVisible();
     expect(conversions).toHaveLength(1);
   });
 
@@ -615,7 +619,7 @@ test.describe('open signup', () => {
       buttons.first().click({ button: 'middle' }),
     ]);
     try {
-      await expect(signup.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+      await expect(signup.locator('html')).toHaveAttribute('lang', 'pt-BR');
       await expect.poll(() => tracked).toEqual([`view ${guide}`]);
     } finally {
       view.resolve();
@@ -633,6 +637,7 @@ test.describe('open signup', () => {
     await translationButtons.first().click();
     const translationClick = `guide-signup-clicked ${otherGuide} from ${guidePaths.es}`;
     await expect.poll(() => tracked.at(-1)).toBe(translationClick);
+    await signup.getByLabel('Idioma', { exact: true }).selectOption('en');
     await fillSignupDetails(signup, `guide-signup-${Date.now()}@example.test`);
     await submitSignupPasswords(signup);
     await signup.getByLabel('Verification code').fill('123456');
@@ -792,8 +797,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
     .click();
   const english = page.locator(`h2 a[href="${guidePaths.en}${source}"]`);
   const topic = page.getByRole('region').filter({ has: english });
-  await expect(topic.locator('a[hreflang="pt-BR"]')).toBeVisible();
-  await expect(topic.locator('a[hreflang="es"]')).toBeVisible();
+  await expect(topic.locator('a[hreflang]:not([hreflang="en"])')).toHaveCount(0);
   await english.click();
   const examples = page.locator('table[aria-labelledby="location-examples"]');
   await expect(examples.getByRole('rowheader').first()).toBeVisible();
@@ -805,13 +809,14 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
     'href',
     `/guides${source}`,
   );
-  await page.locator(`article a[href="/${source}"]`).first().click();
-  await expect(page.getByRole('link', { name: 'Request an invite' }).first()).toHaveAttribute(
+  await page.locator(`article a[href="/pt-br${source}"]`).first().click();
+  await expect(page.getByRole('link', { name: 'Pedir um convite' }).first()).toHaveAttribute(
     'href',
     '/sign-in?request=invite&utm_source=community',
   );
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Entrar no Rolewatch' })).toBeVisible();
+  await page.getByLabel('Idioma', { exact: true }).selectOption('en');
   await page.getByRole('link', { name: 'Request an invite' }).click();
   await submitInviteRequest(page, email);
   await signIn(page);

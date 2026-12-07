@@ -1,3 +1,5 @@
+import { useT } from './locale-provider';
+import { settingsMessages } from '../lib/settings-messages';
 import { ACTIVE_RUN_PHASES } from '../lib/run-state';
 import type { OnboardingStatus, Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
@@ -20,16 +22,17 @@ export function FirstSearch({
   onRun: () => void;
   onDismiss: () => void;
 }) {
+  const t = useT(settingsMessages);
   const paused = phase === 'paused';
   const searchInProgress = phase !== undefined && (paused || ACTIVE_RUN_PHASES.includes(phase));
   const step = searchInProgress ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
   const retryMessage =
     phase === 'error'
-      ? 'Your first search couldn’t finish.'
+      ? t('Your first search couldn’t finish.')
       : phase === 'partial'
-        ? 'Your first search finished with incomplete results.'
+        ? t('Your first search finished with incomplete results.')
         : phase === 'cancelled'
-          ? 'Your first search was cancelled.'
+          ? t('Your first search was cancelled.')
           : '';
 
   return (
@@ -38,8 +41,8 @@ export function FirstSearch({
       aria-labelledby="first-search-title"
       data-pending-action={busy || undefined}
     >
-      <h2 id="first-search-title">Find your first roles</h2>
-      <ol className="first-search-steps" role="list" aria-label="First-search steps">
+      <h2 id="first-search-title">{t('Find your first roles')}</h2>
+      <ol className="first-search-steps" role="list" aria-label={t('First-search steps')}>
         {steps.map((label, index) => {
           const done = index === 0 ? status.has_evidence : index === 1 && status.brief_saved;
           return (
@@ -47,8 +50,8 @@ export function FirstSearch({
               <span className="first-search-number" aria-hidden="true">
                 {done ? <WorkspaceIcon name="check" /> : index + 1}
               </span>
-              {label}
-              {done && <span className="sr-only"> complete</span>}
+              {t(label)}
+              {done && <span className="sr-only"> {t('complete')}</span>}
             </li>
           );
         })}
@@ -56,42 +59,47 @@ export function FirstSearch({
       <div className="first-search-next">
         {searchInProgress ? (
           <>
-            <h3 aria-live="polite">Your first search is {paused ? 'paused' : 'running'}</h3>
+            <h3 aria-live="polite">
+              {t(paused ? 'Your first search is paused' : 'Your first search is running')}
+            </h3>
             <p>
               {paused
-                ? 'You can resume screening or cancel this run.'
-                : 'Openings will appear here as Rolewatch checks their location, pay, and fit.'}
+                ? t('You can resume screening or cancel this run.')
+                : t('Openings will appear here as Rolewatch checks their location, pay, and fit.')}
             </p>
             <Link className={paused ? 'button-link' : 'button-link quiet'} href="/runs">
-              {paused ? 'View Search runs' : 'View search progress'}
+              {paused ? t('View Search runs') : t('View search progress')}
             </Link>
           </>
         ) : step === 0 ? (
           <>
-            <h3>Start with your experience</h3>
+            <h3>{t('Start with your experience')}</h3>
             <p>
-              Import a résumé or add a skill manually so Rolewatch can explain how the work fits
-              your background.
+              {t(
+                'Import a résumé or add a skill manually so Rolewatch can explain how the work fits your background.',
+              )}
             </p>
             <Link className="button-link" href="/settings?onboarding=1">
-              Add your experience
+              {t('Add your experience')}
             </Link>
           </>
         ) : step === 1 ? (
           <>
-            <h3>Tell us what you’re looking for</h3>
-            <p>Confirm the work you want and where you live, then add any other preferences.</p>
+            <h3>{t('Tell us what you’re looking for')}</h3>
+            <p>
+              {t('Confirm the work you want and where you live, then add any other preferences.')}
+            </p>
             <Link className="button-link" href="/settings/search-preferences?onboarding=1">
-              Confirm search preferences
+              {t('Confirm search preferences')}
             </Link>
           </>
         ) : (
           <>
-            <h3>{retryMessage || 'Your search is ready'}</h3>
+            <h3>{retryMessage || t('Your search is ready')}</h3>
             <p>
               {retryMessage
-                ? 'Run it again or open Search runs for details.'
-                : 'Rolewatch will look for openings that match your search preferences.'}
+                ? t('Run it again or open Search runs for details.')
+                : t('Rolewatch will look for openings that match your search preferences.')}
             </p>
             <div className="first-search-actions">
               <button
@@ -100,9 +108,9 @@ export function FirstSearch({
                 aria-busy={pendingAction === 'first-search' || undefined}
                 onClick={onRun}
               >
-                {retryMessage ? 'Run search again' : 'Run first search'}
+                {retryMessage ? t('Run search again') : t('Run first search')}
               </button>
-              {retryMessage && <Link href="/runs">View Search runs</Link>}
+              {retryMessage && <Link href="/runs">{t('View Search runs')}</Link>}
             </div>
           </>
         )}
@@ -114,7 +122,7 @@ export function FirstSearch({
         aria-busy={pendingAction === 'dismiss-setup' || undefined}
         onClick={onDismiss}
       >
-        Dismiss setup
+        {t('Dismiss setup')}
       </button>
     </section>
   );

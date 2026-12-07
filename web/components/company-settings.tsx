@@ -1,7 +1,9 @@
+import { useT } from './locale-provider';
+import { settingsMessages } from '../lib/settings-messages';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from '../lib/api-client';
-import { RetryAlert } from './workflow-feedback';
+import { ApiErrorText, RetryAlert } from './workflow-feedback';
 
 type CompanySettingsData = {
   watched: { id: string; name: string; url: string }[];
@@ -9,6 +11,7 @@ type CompanySettingsData = {
 };
 
 export function CompanySettings({ children }: { children?: ReactNode }) {
+  const t = useT(settingsMessages);
   const queryClient = useQueryClient();
   const {
     data: settings,
@@ -40,14 +43,15 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
   return (
     <div id="companies" className="company-settings">
       {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
-      {!settings && !loadError && <p role="status">Loading companies…</p>}
+      {!settings && !loadError && <p role="status">{t('Loading companies…')}</p>}
       <section className="preferences-group" aria-labelledby="watch-heading">
-        <h2 id="watch-heading">Companies to watch</h2>
+        <h2 id="watch-heading">{t('Companies to watch')}</h2>
         {settings && (
           <>
             <p>
-              Paste a job board URL or a posting from that board. Rolewatch checks the whole board
-              on each search. Supported boards include Greenhouse, Lever, and Ashby.
+              {t(
+                'Paste a job board URL or a posting from that board. Rolewatch checks the whole board on each search. Supported boards include Greenhouse, Lever, and Ashby.',
+              )}
             </p>
             <form
               className="add-input"
@@ -69,7 +73,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               }}
             >
               <label>
-                Company name
+                {t('Company name')}
                 <input
                   value={name}
                   readOnly={busy}
@@ -79,7 +83,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                 />
               </label>
               <label>
-                Careers or job URL
+                {t('Careers or job URL')}
                 <input
                   type="url"
                   maxLength={1000}
@@ -90,12 +94,12 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                 />
               </label>
               <button disabled={busy} aria-busy={(busy && matchesAction('watch')) || undefined}>
-                Watch company
+                {t('Watch company')}
               </button>
             </form>
             {matchesAction('watch') && change.error && (
               <div className="error" role="alert">
-                {change.error.message}
+                <ApiErrorText message={change.error.message} />
               </div>
             )}
             {settings.watched.length ? (
@@ -108,7 +112,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                       className="quiet"
                       disabled={busy}
                       aria-busy={(busy && matchesAction('watch', company.id)) || undefined}
-                      aria-label={`Stop watching ${company.name}`}
+                      aria-label={t('Stop watching {name}', { name: company.name })}
                       onClick={() =>
                         change.mutate({
                           section: 'watch',
@@ -117,18 +121,18 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                         })
                       }
                     >
-                      Remove
+                      {t('Remove')}
                     </button>
                     {matchesAction('watch', company.id) && change.error && (
                       <div className="error" role="alert">
-                        {change.error.message}
+                        <ApiErrorText message={change.error.message} />
                       </div>
                     )}
                   </li>
                 ))}
               </ul>
             ) : (
-              <p>No job boards watched.</p>
+              <p>{t('No job boards watched.')}</p>
             )}
           </>
         )}
@@ -136,10 +140,11 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
       </section>
       {settings && (
         <section className="preferences-group" aria-labelledby="avoid-heading">
-          <h2 id="avoid-heading">Companies to avoid</h2>
+          <h2 id="avoid-heading">{t('Companies to avoid')}</h2>
           <p>
-            Enter the company name as it appears on the posting to hide its jobs from the Job inbox
-            and Screened out.
+            {t(
+              'Enter the company name as it appears on the posting to hide its jobs from the Job inbox and Screened out.',
+            )}
           </p>
           <form
             className="add-input"
@@ -160,7 +165,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
             }}
           >
             <label>
-              Company to avoid
+              {t('Company to avoid')}
               <input
                 value={blockedName}
                 readOnly={busy}
@@ -170,12 +175,12 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               />
             </label>
             <button disabled={busy} aria-busy={(busy && matchesAction('block')) || undefined}>
-              Avoid company
+              {t('Avoid company')}
             </button>
           </form>
           {matchesAction('block') && change.error && (
             <div className="error" role="alert">
-              {change.error.message}
+              <ApiErrorText message={change.error.message} />
             </div>
           )}
           {settings.blocked.length ? (
@@ -188,7 +193,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                     className="quiet"
                     disabled={busy}
                     aria-busy={(busy && matchesAction('block', company)) || undefined}
-                    aria-label={`Stop avoiding ${company}`}
+                    aria-label={t('Stop avoiding {name}', { name: company })}
                     onClick={() =>
                       change.mutate({
                         section: 'block',
@@ -198,18 +203,18 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                       })
                     }
                   >
-                    Remove
+                    {t('Remove')}
                   </button>
                   {matchesAction('block', company) && change.error && (
                     <div className="error" role="alert">
-                      {change.error.message}
+                      <ApiErrorText message={change.error.message} />
                     </div>
                   )}
                 </li>
               ))}
             </ul>
           ) : (
-            <p>No companies to avoid.</p>
+            <p>{t('No companies to avoid.')}</p>
           )}
         </section>
       )}

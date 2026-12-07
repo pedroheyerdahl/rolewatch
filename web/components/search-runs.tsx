@@ -1,5 +1,8 @@
 'use client';
 
+import { runsMessages } from '../lib/runs-messages';
+import { useT } from './locale-provider';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { api, jobCountsQuery, refreshQueries } from '../lib/api-client';
@@ -14,7 +17,7 @@ import {
 } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { RunProgress } from './run-progress';
-import { RetryAlert } from './workflow-feedback';
+import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import Link from 'next/link';
 
 function isActiveRun(run: Run) {
@@ -26,6 +29,7 @@ function hasRunWork(run: Run) {
 }
 
 export function SearchRuns() {
+  const t = useT(runsMessages);
   const queryClient = useQueryClient();
   const historyFetchedAt = useRef(0);
   const historyQuery = useQuery({
@@ -128,7 +132,7 @@ export function SearchRuns() {
   const runRows = [
     ...activeRuns.map(runCard),
     <h2 key="recent-runs-heading" className="run-history-label">
-      Recent runs
+      {t('Recent runs')}
     </h2>,
     ...recentRuns.map(runCard),
   ];
@@ -136,12 +140,12 @@ export function SearchRuns() {
     <>
       <header className="app-toolbar runs-toolbar">
         <div>
-          <h1>Search runs</h1>
+          <h1>{t('Search runs')}</h1>
         </div>
         <div className="search-toolbar-actions" data-pending-action={busy || undefined}>
           {searchQueued && (
             <span role="status" className="search-activity">
-              Search queued
+              {t('Search queued')}
             </span>
           )}
           <button
@@ -152,34 +156,40 @@ export function SearchRuns() {
             aria-busy={action?.kind === 'start' || undefined}
             onClick={() => runAction({ kind: 'start' })}
           >
-            {retrySearch ? 'Run search again' : 'Run search'}
+            {retrySearch ? t('Run search again') : t('Run search')}
           </button>
         </div>
       </header>
       {error && (
         <div className="error" role="alert">
-          {error.message}
+          <ApiErrorText message={error.message} />
         </div>
       )}
       {historyQuery.error && (
         <RetryAlert
           error={historyQuery.error.message}
-          label="Refresh"
+          label={t('Refresh')}
           onRetry={() => void historyQuery.refetch({ cancelRefetch: false })}
         />
       )}
       <section className="runs-page">
         <div className="run-history-heading">
-          <h2>Active</h2>
+          <h2>{t('Active')}</h2>
           <Link className="run-schedule-link" href="/settings/schedule">
-            Manage schedule
+            {t('Manage schedule')}
           </Link>
         </div>
-        {historyQuery.isPending && !historyQuery.error && <p role="status">Loading search runs…</p>}
-        {runs && activeRuns.length === 0 && <p className="search-outcomes">No active runs.</p>}
+        {historyQuery.isPending && !historyQuery.error && (
+          <p role="status">{t('Loading search runs…')}</p>
+        )}
+        {runs && activeRuns.length === 0 && (
+          <p className="search-outcomes">{t('No active runs.')}</p>
+        )}
         {runs && runRows}
         {runs && recentRuns.length === 0 && (
-          <p className="search-outcomes">{runs.length ? 'No recent runs.' : 'No searches yet.'}</p>
+          <p className="search-outcomes">
+            {runs.length ? t('No recent runs.') : t('No searches yet.')}
+          </p>
         )}
       </section>
     </>

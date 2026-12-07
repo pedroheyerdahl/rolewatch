@@ -1,5 +1,6 @@
+import { runsMessages } from '../lib/runs-messages';
+import { useLocale, useT } from './locale-provider';
 import { useState } from 'react';
-import { pluralize } from '../lib/pluralize';
 import { RUN_PHASES, waitsForScreeningBudget, type SearchRunAction } from '../lib/run-state';
 import type { Run, ScreeningBudgetReason } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
@@ -62,6 +63,10 @@ export function RunProgress({
   busy: boolean;
   pendingAction?: SearchRunAction;
 }) {
+  const t = useT(runsMessages);
+  const locale = useLocale();
+  const dateLocale = locale === 'en' ? undefined : locale;
+  const formatCount = (count: number) => (locale === 'en' ? count : count.toLocaleString(locale));
   const [expanded, setExpanded] = useState(() => Boolean(onCancel));
   const reused = run.postings?.reused ?? 0;
   const hasResults = run.matches > 0 || run.waiting_for_review > 0 || reused > 0;
@@ -123,7 +128,7 @@ export function RunProgress({
   const finishedSearch =
     run.kind === 'search' && (run.phase === 'ready' || run.phase === 'partial');
   return (
-    <section className="run-progress" aria-label="Search progress">
+    <section className="run-progress" aria-label={t('Search progress')}>
       <details
         className="run-entry"
         open={expanded}
@@ -134,22 +139,22 @@ export function RunProgress({
             <WorkspaceIcon name={phaseIcons[phase]} />
           </span>
           <span className="run-heading">
-            <strong aria-live="polite">{phaseLabel}</strong>
+            <strong aria-live="polite">{t(phaseLabel)}</strong>
             <span className="run-kind">
               {run.kind === 'search'
-                ? 'Full search'
+                ? t('Full search')
                 : rescreen
-                  ? 'Inbox update'
-                  : 'Background update'}
+                  ? t('Inbox update')
+                  : t('Background update')}
             </span>
             {notices.size > 0 && (
               <span className="run-kind" role="status">
-                {[...notices].join(' · ')}
+                {[...notices].map((notice) => t(notice)).join(' · ')}
               </span>
             )}
           </span>
           <time dateTime={timestamp}>
-            {new Date(timestamp).toLocaleString(undefined, {
+            {new Date(timestamp).toLocaleString(dateLocale, {
               dateStyle: 'medium',
               timeStyle: 'short',
             })}
@@ -160,13 +165,15 @@ export function RunProgress({
           <div className="run-body">
             {(hasResults || screening || run.phase === 'partial') && (
               <p className="search-outcomes">
-                <strong>{run.matches}</strong> newly screened{' '}
-                {pluralize(run.matches, 'match', 'matches')} ·{' '}
-                <strong>{run.waiting_for_review}</strong> need review
+                <strong>{formatCount(run.matches)}</strong>{' '}
+                {t(run.matches === 1 ? 'newly screened match' : 'newly screened matches')}
+                {' · '}
+                <strong>{formatCount(run.waiting_for_review)}</strong> {t('need review')}
                 {reused > 0 && (
                   <>
-                    {' '}
-                    · <strong>{reused}</strong> {pluralize(reused, 'assessment')} reused
+                    {' · '}
+                    <strong>{formatCount(reused)}</strong>{' '}
+                    {t(reused === 1 ? 'assessment reused' : 'assessments reused')}
                   </>
                 )}
               </p>
@@ -174,42 +181,55 @@ export function RunProgress({
             {run.phase === 'partial' && (
               <p className="search-outcomes">
                 {rescreen
-                  ? 'Some jobs could not be screened.'
-                  : 'Some sources or jobs could not be checked.'}
+                  ? t('Some jobs could not be screened.')
+                  : t('Some sources or jobs could not be checked.')}
               </p>
             )}
             {(run.phase === 'partial' || run.phase === 'error') && hasSourceBilling && (
-              <p className="search-outcomes">Run a new search once provider billing is restored.</p>
+              <p className="search-outcomes">
+                {t('Run a new search once provider billing is restored.')}
+              </p>
             )}
             {hasAssessmentBilling && (
               <p className="search-outcomes">
-                Screened jobs were saved. Some pay or eligibility checks could not finish because of
-                provider billing.
+                {t(
+                  'Screened jobs were saved. Some pay or eligibility checks could not finish because of provider billing.',
+                )}
               </p>
             )}
             {hasJevBilling && !run.screening_billing_blocked && (
               <p className="search-outcomes">
-                Screening continued through Luna while Jev was unavailable.
+                {t('Screening continued through Luna while Jev was unavailable.')}
               </p>
             )}
             {hasBoardLimit && (
               <p className="search-outcomes">
-                New titles will be checked on the next board refresh after the daily limit resets.
+                {t(
+                  'New titles will be checked on the next board refresh after the daily limit resets.',
+                )}
               </p>
             )}
             {run.screening_billing_blocked && (
               <p className="search-outcomes">
-                Pending jobs are saved. Select Resume screening once{' '}
-                {screeningBilling === 'jev_billing' ? 'Jev' : 'OpenAI'} billing is restored.
+                {t(
+                  'Pending jobs are saved. Select Resume screening once {provider} billing is restored.',
+                  {
+                    provider: screeningBilling === 'jev_billing' ? 'Jev' : 'OpenAI',
+                  },
+                )}
               </p>
             )}
             {resumesAt && (
               <p className="search-outcomes">
-                {phase !== 'budget-wait' && `${budgetLabel}. `}
-                {run.screening_budget_deferred} {pluralize(run.screening_budget_deferred, 'job')}{' '}
-                waiting. Rolewatch will retry automatically after{' '}
+                {phase !== 'budget-wait' && `${t(budgetLabel)}. `}
+                {t(
+                  run.screening_budget_deferred === 1
+                    ? '{count} job waiting. Rolewatch will retry automatically after'
+                    : '{count} jobs waiting. Rolewatch will retry automatically after',
+                  { count: formatCount(run.screening_budget_deferred) },
+                )}{' '}
                 <time dateTime={resumesAt}>
-                  {new Date(resumesAt).toLocaleString(undefined, {
+                  {new Date(resumesAt).toLocaleString(dateLocale, {
                     dateStyle: 'medium',
                     timeStyle: 'short',
                   })}
@@ -220,7 +240,7 @@ export function RunProgress({
             {resumesAt && budgetReasons.length > 1 && (
               <ul className="search-outcomes">
                 {budgetReasons.map((reason) => (
-                  <li key={reason}>{budgetLabels[reason]}</li>
+                  <li key={reason}>{t(budgetLabels[reason])}</li>
                 ))}
               </ul>
             )}
@@ -228,14 +248,21 @@ export function RunProgress({
               budgetReasons.includes('account_screening') &&
               run.screening_daily_call_limit && (
                 <p className="search-outcomes">
-                  Your account can make {run.screening_daily_call_limit.toLocaleString()} screening
-                  calls a day. Some jobs use more than one call.
+                  {t(
+                    'Your account can make {count} screening calls a day. Some jobs use more than one call.',
+                    {
+                      count: run.screening_daily_call_limit.toLocaleString(dateLocale),
+                    },
+                  )}
                 </p>
               )}
             {screening && run.new_versions > 0 && (
               <label className="screening-progress">
                 <span>
-                  {processed} of {run.new_versions} processed
+                  {t('{processed} of {total} processed', {
+                    processed: formatCount(processed),
+                    total: formatCount(run.new_versions),
+                  })}
                 </span>
                 <progress max={run.new_versions} value={processed} />
               </label>
@@ -250,7 +277,7 @@ export function RunProgress({
                     aria-busy={pendingAction === 'retry' || undefined}
                     onClick={onRetry}
                   >
-                    Retry inbox update
+                    {t('Retry inbox update')}
                   </button>
                 )}
                 {onScreeningPause && (
@@ -261,7 +288,7 @@ export function RunProgress({
                     aria-busy={pendingAction === (paused ? 'resume' : 'pause') || undefined}
                     onClick={() => onScreeningPause(!paused)}
                   >
-                    {paused ? 'Resume screening' : 'Pause screening'}
+                    {paused ? t('Resume screening') : t('Pause screening')}
                   </button>
                 )}
                 {onCancel && (
@@ -272,46 +299,44 @@ export function RunProgress({
                     aria-busy={pendingAction === 'cancel' || undefined}
                     onClick={onCancel}
                   >
-                    Cancel run
+                    {t('Cancel run')}
                   </button>
                 )}
               </div>
             )}
             {latest && finishedSearch && hasResults && (
               <Link className="button-link" href="/inbox">
-                Open job inbox
+                {t('Open job inbox')}
               </Link>
             )}
             {latest && run.phase === 'ready' && !hasResults && !rescreen && (
               <Link className="button-link quiet" href="/settings/search-preferences">
-                Review search preferences
+                {t('Review search preferences')}
               </Link>
             )}
             <div className="run-details">
               {run.current_assessment && (
-                <p>
-                  Screening {run.current_assessment.title} at {run.current_assessment.company}
-                </p>
+                <p>{t('Screening {title} at {company}', run.current_assessment)}</p>
               )}
               <dl>
                 <div>
-                  <dt>Started</dt>
-                  <dd>{new Date(run.created_at).toLocaleString()}</dd>
+                  <dt>{t('Started')}</dt>
+                  <dd>{new Date(run.created_at).toLocaleString(dateLocale)}</dd>
                 </div>
                 {!rescreen && (
                   <div>
-                    <dt>Collection steps</dt>
+                    <dt>{t('Collection steps')}</dt>
                     <dd>{run.source_checks}</dd>
                   </div>
                 )}
                 {run.postings && !rescreen && (
                   <>
                     <div>
-                      <dt>New postings</dt>
+                      <dt>{t('New postings')}</dt>
                       <dd>{run.postings.new ?? 0}</dd>
                     </div>
                     <div>
-                      <dt>Rechecks</dt>
+                      <dt>{t('Rechecks')}</dt>
                       <dd>{run.postings.updated ?? 0}</dd>
                     </div>
                   </>
@@ -319,11 +344,11 @@ export function RunProgress({
               </dl>
               {failures.size > 0 && (
                 <>
-                  <p>Source issues</p>
-                  <ul aria-label="Source issues">
+                  <p>{t('Source issues')}</p>
+                  <ul aria-label={t('Source issues')}>
                     {Array.from(failures, ([label, count]) => (
                       <li key={label}>
-                        {label} ({count})
+                        {t(label)} ({formatCount(count)})
                       </li>
                     ))}
                   </ul>

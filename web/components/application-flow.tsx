@@ -1,3 +1,5 @@
+import { statsMessages } from '../lib/stats-messages';
+import { useLocale, useT } from './locale-provider';
 import Link from 'next/link';
 import { useState } from 'react';
 import {
@@ -35,31 +37,32 @@ const outcomeColors = [
   'var(--muted)',
   'var(--uncertain-ink)',
 ];
-const statusLabelWidth = 90;
-const nodeGap = 44;
+const statusLabelWidth = 112;
+const nodeGap = 64;
 const labelGap = 5;
 const flowMargin = { top: 23, right: statusLabelWidth, bottom: 23, left: 2 };
 const axisTick = { fill: 'var(--muted)', fontSize: 'var(--text-small)' };
 
-function applicationCount(count: number) {
-  return `${count} ${count === 1 ? 'application' : 'applications'}`;
+function applicationCount(t: ReturnType<typeof useT>, count: number) {
+  return t(count === 1 ? '{count} application' : '{count} applications', { count });
 }
 
 function ApplicationSankey({ report }: { report: ApplicationReport }) {
+  const t = useT(statsMessages);
   const [selected, setSelected] = useState<number | null>(null);
   const stages = report.flow.map(({ stage, counts }) => ({
-    name: stage,
+    name: t(stage),
     counts,
     count: counts.reduce((total, count) => total + count, 0),
     fill: stageColor,
   }));
   const outcomes = report.outcomes.flatMap(({ label, count }, outcomeIndex) =>
-    count ? [{ name: label, count, fill: outcomeColors[outcomeIndex], outcomeIndex }] : [],
+    count ? [{ name: t(label), count, fill: outcomeColors[outcomeIndex], outcomeIndex }] : [],
   );
   const detail = outcomes.find(({ outcomeIndex }) => outcomeIndex === selected);
   const active = detail?.outcomeIndex;
   const nodes = [
-    { name: 'Applied', count: report.applications, fill: stageColor },
+    { name: t('Applied'), count: report.applications, fill: stageColor },
     ...stages,
     ...outcomes,
   ];
@@ -96,15 +99,15 @@ function ApplicationSankey({ report }: { report: ApplicationReport }) {
 
   return (
     <section className="panel" aria-labelledby="stats-flow-heading">
-      <h2 id="stats-flow-heading">Application flow</h2>
+      <h2 id="stats-flow-heading">{t('Application flow')}</h2>
       <div className="stats-flow-columns" aria-hidden="true">
-        <span>Applied</span>
-        <span>Recorded stage</span>
-        <span>Current status</span>
+        <span>{t('Applied')}</span>
+        <span>{t('Recorded stage')}</span>
+        <span>{t('Current status')}</span>
       </div>
       <div
         role="group"
-        aria-label="Application flow chart"
+        aria-label={t('Application flow chart')}
         aria-describedby="stats-flow-description"
       >
         <p id="stats-flow-description" className="sr-only">
@@ -147,11 +150,11 @@ function ApplicationSankey({ report }: { report: ApplicationReport }) {
                       <button
                         type="button"
                         className="stats-flow-outcome"
-                        aria-label={`${name}, ${applicationCount(count)}`}
+                        aria-label={`${name}, ${applicationCount(t, count)}`}
                         aria-pressed={active === outcome}
                         onClick={() => setSelected(active === outcome ? null : outcome)}
                       >
-                        {name} <strong>{count}</strong>
+                        <span>{name}</span> <strong>{count}</strong>
                       </button>
                     </foreignObject>
                   ) : (
@@ -182,7 +185,11 @@ function ApplicationSankey({ report }: { report: ApplicationReport }) {
           <>
             <p>
               <strong>
-                {detail.name}: {detail.count} of {report.applications} applications
+                {t('{status}: {count} of {total} applications', {
+                  status: detail.name,
+                  count: detail.count,
+                  total: report.applications,
+                })}
               </strong>
             </p>
             <p>
@@ -195,8 +202,9 @@ function ApplicationSankey({ report }: { report: ApplicationReport }) {
           </>
         ) : (
           <p>
-            Open applications use the furthest recorded stage. Closed applications use the stage
-            recorded at closing.
+            {t(
+              'Open applications use the furthest recorded stage. Closed applications use the stage recorded at closing.',
+            )}
           </p>
         )}
       </div>
@@ -260,9 +268,11 @@ function DailyBars({ days }: { days: number }) {
 }
 
 function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
+  const t = useT(statsMessages);
+  const locale = useLocale();
   if (!volume.length) return null;
   const spansYears = volume[0].date.slice(0, 4) !== volume[volume.length - 1].date.slice(0, 4);
-  const dates = new Intl.DateTimeFormat(undefined, {
+  const dates = new Intl.DateTimeFormat(locale === 'en' ? undefined : locale, {
     month: 'short',
     day: 'numeric',
     year: spansYears ? 'numeric' : undefined,
@@ -271,11 +281,11 @@ function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
   const format = (date: string) => dates.format(new Date(`${date}T00:00:00Z`));
   return (
     <section className="panel" aria-labelledby="stats-volume-heading">
-      <h2 id="stats-volume-heading">Applications by day</h2>
-      <p className="stats-meta">First recorded application date (UTC)</p>
+      <h2 id="stats-volume-heading">{t('Applications by day')}</h2>
+      <p className="stats-meta">{t('First recorded application date (UTC)')}</p>
       <BarChart
         className="stats-volume-chart"
-        aria-label="Application counts by day"
+        aria-label={t('Application counts by day')}
         data={volume}
         barCategoryGap={0}
         responsive
@@ -315,7 +325,7 @@ function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
                 className="stats-chart-tooltip"
                 role="tooltip"
                 aria-live="polite"
-                aria-label={`${format(label)}, ${applicationCount(count)}`}
+                aria-label={`${format(label)}, ${applicationCount(t, count)}`}
               >
                 {count}
               </div>
@@ -328,36 +338,39 @@ function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
 }
 
 export function ApplicationFlow({ report }: { report: ApplicationReport }) {
+  const t = useT(statsMessages);
   if (!report.applications)
     return (
       <section className="panel">
-        <h2>No applications in this period</h2>
+        <h2>{t('No applications in this period')}</h2>
         {!report.undated && (
-          <p className="stats-meta">Mark jobs as applied to start tracking their progress.</p>
+          <p className="stats-meta">
+            {t('Mark jobs as applied to start tracking their progress.')}
+          </p>
         )}
-        <Link href="/applications">View applications</Link>
+        <Link href="/applications">{t('View applications')}</Link>
       </section>
     );
   return (
     <>
       <dl className="stats-metrics">
         <div>
-          <dt>Applications</dt>
+          <dt>{t('Applications')}</dt>
           <dd>{report.applications}</dd>
         </div>
         <div>
-          <dt>Active</dt>
+          <dt>{t('Active')}</dt>
           <dd>{report.outcomes[0].count}</dd>
         </div>
         <div>
-          <dt>Interview or later</dt>
+          <dt>{t('Interview or later')}</dt>
           <dd>
             {report.interview_or_later}{' '}
             <small>{Math.round((100 * report.interview_or_later) / report.applications)}%</small>
           </dd>
         </div>
         <div>
-          <dt>Reached offer</dt>
+          <dt>{t('Reached offer')}</dt>
           <dd>{report.offers}</dd>
         </div>
       </dl>

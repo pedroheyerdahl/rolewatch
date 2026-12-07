@@ -1,4 +1,4 @@
-import Landing, { landingMetadata, type LandingSearchParams } from './landing';
+import Landing, { landingMetadata, type LandingSearchParams } from '../(public)/landing';
 
 export const dynamic = 'force-dynamic';
 export const metadata = landingMetadata('en');

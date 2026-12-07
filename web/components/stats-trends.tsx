@@ -1,5 +1,8 @@
 'use client';
 
+import { statsMessages } from '../lib/stats-messages';
+import { useT } from './locale-provider';
+
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery } from '../lib/api-client';
@@ -42,25 +45,31 @@ type SkillReport = {
 };
 
 function SkillEvidence({ skill, analyzed }: { skill: Skill; analyzed: number }) {
+  const t = useT(statsMessages);
   return (
-    <aside className="stats-evidence" aria-label="Selected skill evidence">
+    <aside className="stats-evidence" aria-label={t('Selected skill evidence')}>
       <span className="tag stats-fit" data-fit={skill.fit}>
-        {fitLabels[skill.fit]}
+        {t(fitLabels[skill.fit])}
       </span>
       <h3>{skill.name}</h3>
       <p className="stats-meta">
-        Requested in {skill.postings} of {analyzed} analyzed postings
+        {t('Requested in {count} of {total} analyzed postings', {
+          count: skill.postings,
+          total: analyzed,
+        })}
       </p>
       {skill.fit !== 'documented' && (
         <>
-          <h4>{skill.fit === 'partial' ? 'What to strengthen' : 'What to build'}</h4>
+          <h4>{skill.fit === 'partial' ? t('What to strengthen') : t('What to build')}</h4>
           <p>
             {skill.suggestion ||
-              `Build or document a concrete example of your work with ${skill.name}.`}
+              t('Build or document a concrete example of your work with {skill}.', {
+                skill: skill.name,
+              })}
           </p>
         </>
       )}
-      <h4>Profile evidence</h4>
+      <h4>{t('Profile evidence')}</h4>
       {skill.profile_evidence.length ? (
         <ul className="stats-meta">
           {skill.profile_evidence.map((fact, index) => (
@@ -68,12 +77,12 @@ function SkillEvidence({ skill, analyzed }: { skill: Skill; analyzed: number }) 
           ))}
         </ul>
       ) : (
-        <p className="stats-meta">No supporting evidence in your saved profile.</p>
+        <p className="stats-meta">{t('No supporting evidence in your saved profile.')}</p>
       )}
       <h4>
         {skill.examples.length === 1
-          ? 'Example from an applied role'
-          : 'Examples from applied roles'}
+          ? t('Example from an applied role')
+          : t('Examples from applied roles')}
       </h4>
       {skill.examples.map(({ id, title, company, quote }) => (
         <figure key={id}>
@@ -100,6 +109,7 @@ function Skills({
   onAnalyze: () => void;
   error: Error | null;
 }) {
+  const t = useT(statsMessages);
   const [roleId, setRoleId] = useState<string | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
   const role = report.roles.find(({ id }) => id === roleId);
@@ -119,46 +129,56 @@ function Skills({
     <section className="panel stats-skills" aria-labelledby="stats-skills-heading">
       <div className="stats-skills-head">
         <div>
-          <h2 id="stats-skills-heading">Skills for your target roles</h2>
+          <h2 id="stats-skills-heading">{t('Skills for your target roles')}</h2>
           <p className="stats-meta" role="status">
             {busy && progress
-              ? `Analyzed ${progress} more ${progress === 1 ? 'posting' : 'postings'}…`
-              : `${group.analyzed} of ${group.applications} applied postings analyzed`}
+              ? t(
+                  progress === 1
+                    ? 'Analyzed {count} more posting…'
+                    : 'Analyzed {count} more postings…',
+                  { count: progress },
+                )
+              : t('{count} of {total} applied postings analyzed', {
+                  count: group.analyzed,
+                  total: group.applications,
+                })}
           </p>
         </div>
         {report.has_profile && report.model_available && (remaining > 0 || busy) && (
           <button type="button" onClick={onAnalyze} disabled={busy} aria-busy={busy || undefined}>
             {runningPeriodLabel
-              ? `Analyzing skills (${runningPeriodLabel})…`
+              ? t('Analyzing skills ({period})…', { period: t(runningPeriodLabel) })
               : report.all.analyzed
-                ? 'Analyze remaining postings'
-                : 'Analyze skills'}
+                ? t('Analyze remaining postings')
+                : t('Analyze skills')}
           </button>
         )}
       </div>
       {error && <RetryAlert error={error.message} onRetry={onAnalyze} />}
       {report.all.applications === 0 ? (
-        <p className="stats-meta">No applications in this period.</p>
+        <p className="stats-meta">{t('No applications in this period.')}</p>
       ) : !report.has_profile ? (
         <p className="stats-meta">
-          Add experience in <Link href="/settings">Profile</Link> to compare it with your
-          applications.
+          {t('Add experience in')} <Link href="/settings">{t('Profile')}</Link>{' '}
+          {t('to compare it with your applications.')}
         </p>
       ) : !report.all.available ? (
-        <p className="stats-meta">These applications have no saved job descriptions to analyze.</p>
+        <p className="stats-meta">
+          {t('These applications have no saved job descriptions to analyze.')}
+        </p>
       ) : (
         <>
           {!report.model_available && remaining > 0 && (
-            <p className="stats-meta">Skill analysis is currently unavailable.</p>
+            <p className="stats-meta">{t('Skill analysis is currently unavailable.')}</p>
           )}
-          <div className="stats-roles" role="group" aria-label="Most applied-to job titles">
+          <div className="stats-roles" role="group" aria-label={t('Most applied-to job titles')}>
             <button
               type="button"
               className="quiet"
               aria-pressed={!role}
               onClick={() => chooseRole(null)}
             >
-              All roles <span>{report.all.applications}</span>
+              {t('All roles')} <span>{report.all.applications}</span>
             </button>
             {report.roles.map(({ id, title, applications }) => (
               <button
@@ -174,7 +194,9 @@ function Skills({
           </div>
           {group.available < group.applications && (
             <p className="stats-meta">
-              Only {group.available} of these postings have a saved description.
+              {t('Only {count} of these postings have a saved description.', {
+                count: group.available,
+              })}
             </p>
           )}
           {selected ? (
@@ -182,12 +204,12 @@ function Skills({
               <div
                 className="stats-skill-list"
                 role="group"
-                aria-label="Skills ranked by posting frequency"
+                aria-label={t('Skills ranked by posting frequency')}
               >
                 <div className="stats-skill-columns" aria-hidden="true">
-                  <span>Skill</span>
-                  <span>Postings</span>
-                  <span>Profile evidence</span>
+                  <span>{t('Skill')}</span>
+                  <span>{t('Postings')}</span>
+                  <span>{t('Profile evidence')}</span>
                 </div>
                 {group.skills.map((skill) => (
                   <button
@@ -195,13 +217,18 @@ function Skills({
                     type="button"
                     className="stats-skill-columns stats-skill-row"
                     aria-pressed={skill.id === selected.id}
-                    aria-label={`${skill.name}, ${skill.postings} of ${group.analyzed} postings, ${fitLabels[skill.fit]}`}
+                    aria-label={t('{skill}, {count} of {total} postings, {fit}', {
+                      skill: skill.name,
+                      count: skill.postings,
+                      total: group.analyzed,
+                      fit: t(fitLabels[skill.fit]),
+                    })}
                     onClick={() => setSkillId(skill.id)}
                   >
                     <span>{skill.name}</span>
                     <span>{skill.postings}</span>
                     <span className="tag stats-fit" data-fit={skill.fit}>
-                      {fitLabels[skill.fit]}
+                      {t(fitLabels[skill.fit])}
                     </span>
                   </button>
                 ))}
@@ -211,8 +238,10 @@ function Skills({
           ) : (
             <p className="stats-meta">
               {group.analyzed
-                ? 'No named skill requirements were found in these analyzed postings.'
-                : 'Analyze the saved job descriptions to find recurring skills and compare them with your profile.'}
+                ? t('No named skill requirements were found in these analyzed postings.')
+                : t(
+                    'Analyze the saved job descriptions to find recurring skills and compare them with your profile.',
+                  )}
             </p>
           )}
         </>
@@ -222,6 +251,7 @@ function Skills({
 }
 
 export function StatsTrends() {
+  const t = useT(statsMessages);
   const [period, setPeriod] = useState<Period>(periods[0]);
   const [tab, setTab] = useState<'applications' | 'skills'>('applications');
   const [progress, setProgress] = useState(0);
@@ -271,11 +301,11 @@ export function StatsTrends() {
   return (
     <div className="page-section stats-page">
       <header className="app-toolbar stats-toolbar">
-        <h1>Stats &amp; Trends</h1>
+        <h1>{t('Stats & Trends')}</h1>
         <div className="stats-period">
           <select
             className="control-picker"
-            aria-label="Application date range"
+            aria-label={t('Application date range')}
             value={period.days}
             onChange={(event) => {
               const next = periods.find(({ days }) => days === event.target.value);
@@ -284,37 +314,40 @@ export function StatsTrends() {
           >
             {periods.map(({ days, label }) => (
               <option key={days} value={days}>
-                {label}
+                {t(label)}
               </option>
             ))}
           </select>
           {tab === 'applications' && !!applications.data?.undated && (
             <p className="stats-meta">
-              {applications.data.undated}{' '}
-              {applications.data.undated === 1 ? 'application has' : 'applications have'} no
-              recorded date.
+              {t(
+                applications.data.undated === 1
+                  ? '{count} application has no recorded date.'
+                  : '{count} applications have no recorded date.',
+                { count: applications.data.undated },
+              )}
               {period.days === 'all'
-                ? ' Undated applications are excluded from the volume chart.'
-                : ' Choose All time to include them.'}
+                ? t(' Undated applications are excluded from the volume chart.')
+                : t(' Choose All time to include them.')}
             </p>
           )}
         </div>
       </header>
-      <div className="workspace-tabs" role="group" aria-label="Report sections">
+      <div className="workspace-tabs" role="group" aria-label={t('Report sections')}>
         <button
           type="button"
           aria-pressed={tab === 'applications'}
           onClick={() => setTab('applications')}
         >
-          Applications
+          {t('Applications')}
         </button>
         <button type="button" aria-pressed={tab === 'skills'} onClick={() => setTab('skills')}>
-          Skills
+          {t('Skills')}
         </button>
       </div>
       {activeQuery.isPending && (
         <p className="stats-meta" role="status">
-          Loading report…
+          {t('Loading report…')}
         </p>
       )}
       {activeQuery.isError && (

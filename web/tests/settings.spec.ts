@@ -352,6 +352,14 @@ test('search preferences edit and reload authorization and location controls', a
   await locations.click();
   await page.getByRole('button', { name: 'Clear locations' }).click();
   await expect(locations).toHaveText('Any headquarters');
+
+  await page.locator('.account-menu > summary').click();
+  await page.getByLabel('Language', { exact: true }).selectOption('es');
+  await page.getByLabel('Idioma', { exact: true }).press('Escape');
+  await locations.click();
+  await page.getByLabel('Buscar países o regiones').fill('América del Sur');
+  await page.getByRole('checkbox', { name: 'América del Sur', exact: true }).check();
+  await expect(locations).toHaveText('América del Sur');
 });
 
 test('profile adds a skill and retries a failed skill gap save before removing it', async ({

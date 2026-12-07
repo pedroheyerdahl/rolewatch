@@ -3,6 +3,8 @@ import { Fragment, useEffect, useRef, useState, type ComponentProps } from 'reac
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
 import { sidebarPreferenceKey } from '../lib/browser-preferences';
 import type { JobCounts } from '../lib/types';
+import { useT } from './locale-provider';
+import { workspaceMessages } from '../lib/workspace-messages';
 import { WorkspaceIcon } from './workspace-icon';
 
 export const JOB_VIEWS = {
@@ -36,10 +38,11 @@ export function WorkspaceSidebar({
   canAdmin: boolean;
   signOutAction?: () => Promise<void>;
 }) {
+  const t = useT(workspaceMessages);
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
-  const toggleLabel = collapsed ? 'Expand navigation' : 'Collapse navigation';
+  const toggleLabel = t(collapsed ? 'Expand navigation' : 'Collapse navigation');
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the browser-restored layout after hydration.
@@ -113,7 +116,7 @@ export function WorkspaceSidebar({
     <nav
       className="app-nav"
       id={onNavigate ? undefined : 'workspace-navigation'}
-      aria-label="Workspace"
+      aria-label={t('Workspace')}
     >
       <div className="nav-links">
         {items.map(({ href, label, icon, current, count, divider }) => (
@@ -124,11 +127,11 @@ export function WorkspaceSidebar({
               prefetch={false}
               aria-current={current ? 'page' : undefined}
               onNavigate={onNavigate}
-              title={collapsed && !onNavigate ? label : undefined}
+              title={collapsed && !onNavigate ? t(label) : undefined}
             >
               <span className="nav-label">
                 <WorkspaceIcon name={icon} />
-                <span className="nav-text">{label}</span>
+                <span className="nav-text">{t(label)}</span>
               </span>
               {count !== undefined && count > 0 && <span className="nav-count">{count}</span>}
             </Link>
@@ -161,7 +164,7 @@ export function WorkspaceSidebar({
       <button
         type="button"
         className="icon-button workspace-menu-trigger"
-        aria-label="Menu"
+        aria-label={t('Menu')}
         aria-haspopup="dialog"
         aria-controls="workspace-menu"
         onClick={(event) => {
@@ -183,11 +186,11 @@ export function WorkspaceSidebar({
       >
         <div className="workspace-drawer-body">
           <header className="workspace-drawer-heading">
-            <h2 id="workspace-menu-title">Menu</h2>
+            <h2 id="workspace-menu-title">{t('Menu')}</h2>
             <button
               className="icon-button"
               type="button"
-              aria-label="Close menu"
+              aria-label={t('Close menu')}
               onClick={() => drawer.current?.close()}
             >
               <WorkspaceIcon name="close" />

@@ -871,3 +871,9 @@ body:has(.workspace-drawer[open]) {
     flex-wrap: wrap;
   }
 }
+
+.account-panel .language-picker,
+.drawer-account .language-picker {
+  justify-content: space-between;
+  padding-inline: 0.75rem;
+}
