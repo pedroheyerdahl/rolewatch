@@ -8,7 +8,8 @@ CANONICAL_JOB = "j.duplicate_of IS NULL"
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
 LEFT JOIN assessments a ON a.version = CASE
-    WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
+    WHEN current_assessment.state = 'cancelled' THEN COALESCE(j.previous_assessment_version,
+        CASE WHEN current_assessment.result->>'screening_completion_pending'='true' THEN j.current_version END)
     WHEN current_assessment.result->>'screening_completion_pending'='true' THEN j.current_version
     WHEN current_assessment.state IN ('queued', 'running', 'review', 'error', 'superseded')
         THEN COALESCE(j.previous_assessment_version, j.current_version)
@@ -37,7 +38,8 @@ UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
 REVIEW_PENDING = "current_assessment.state='review'"
-PRELIMINARY_SCREENING = "(a.state IN ('queued','running','error','superseded') AND a.result->>'screening_completion_pending'='true')"
+PRELIMINARY_SCREENING = """(a.state IN ('queued','running','error','superseded','cancelled')
+    AND a.result->>'screening_completion_pending'='true')"""
 ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT} OR {PRELIMINARY_SCREENING})"
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR ((a.state='complete' OR {PRELIMINARY_SCREENING}) AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""

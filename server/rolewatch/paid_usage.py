@@ -110,7 +110,7 @@ def bind_provider_claim_check(check):
         _provider_claim_check.reset(token)
 
 
-def reserve_call(provider, maximum_cost: Decimal):
+def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -129,6 +129,8 @@ def reserve_call(provider, maximum_cost: Decimal):
         reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject()) else maximum_cost
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
+        if before_reserve is not None:
+            before_reserve(conn=conn)
         if check_claim := _provider_claim_check.get():
             check_claim(conn)
         if reserved:

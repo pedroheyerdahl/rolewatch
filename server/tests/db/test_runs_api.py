@@ -326,6 +326,21 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(api_client, conn
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
 
+def test_cancel_keeps_a_first_preliminary_screening_card_visible(api_client, conn, profile):
+    run_id = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, run_id)
+    job_id = store.posting_id(POSTING)
+    record_presence(conn, "fixture", [job_id])
+    conn.execute("""UPDATE assessments SET result='{"outcome":"needs_review","screening_completion_pending":true}'
+                    WHERE run_id=%s""", (run_id,))
+    screening_runs.settle_run(conn, run_id, collected=True)
+
+    assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 200
+    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert [(job["id"], job["outcome"]) for job in jobs] == [(job_id, "needs_review")]
+    assert not claim_test_assessments(conn)
+
+
 @pytest.mark.parametrize(("note", "restored"), [
     pytest.param("", False, id="default-reason"),
     pytest.param("I led that work.", True, id="restored-with-note"),

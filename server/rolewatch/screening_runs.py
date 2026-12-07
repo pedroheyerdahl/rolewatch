@@ -1,5 +1,6 @@
 """Persist search-run and screening transitions for the request and worker paths."""
 from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from openai import APIStatusError
@@ -277,10 +278,10 @@ def reserve_screening_usage(conn):
     """, (screening_call_limit(conn),)).fetchone() is not None
 
 
-def reserve_screening_call(task=None, *, run_id=None):
+def reserve_screening_call(task=None, *, run_id=None, conn=None):
     check_worker_stopping()
     # Reserve both allowances before calling the provider. A failed reservation rolls back both.
-    with db() as conn:
+    with (db() if conn is None else nullcontext(conn)) as conn:
         if run_id is not None:
             check_run_cancelled(conn, run_id, lock=True)
         recheck_run_id = task["run_id"] if task and task["recheck"] else None

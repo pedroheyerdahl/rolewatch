@@ -812,6 +812,22 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
         assert sum(threads.map(try_reserving, [bob] * 6)) == 2
 
 
+def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_database, monkeypatch):
+    from rolewatch import graph, jev, paid_usage, store
+
+    monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "1")
+    assert paid_usage.reserve_call("jev", Decimal("0.01"))
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Jev request passed the provider limit"))
+    token = graph.screening_call_guard.set(screening_runs.reserve_screening_call)
+    try:
+        with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
+            jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="early_exclusion")
+    finally:
+        graph.screening_call_guard.reset(token)
+    with store.db() as conn:
+        assert conn.execute("SELECT used FROM screening_usage").fetchone() is None
+
+
 @pytest.mark.parametrize("transition", ["stays_obsolete", "becomes_obsolete", "becomes_current"])
 def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn, profile, transition):
     from types import SimpleNamespace
@@ -1580,9 +1596,12 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     assert "private candidate evidence" not in output
     report = json.loads(output)["postings"]
     assert (report["sampled"], report["scored"], report["failures"]) == (7, 7, [])
-    assert report["disagreements"]["screened_out"] == 5
+    assert report["disagreements"]["screened_out"] == 4
+    below_pay, = [row["jev"] for row in report["decisions"]
+                  if row["job_id"] == posting_id({"key": "fixture:jev:below-pay"})]
+    assert below_pay["outcome"] == "needs_review"
     assert {item["quote"] for row in report["decisions"] for item in row["jev"]["evidence"]} == {
-        remote, hybrid_canada, onsite_unavailable, on_call, azure, pay,
+        remote, hybrid_canada, onsite_unavailable, on_call, azure,
     }
     assert all([evidence["quote"] for evidence in row["current"]["evidence"]] == [duty] for row in report["decisions"])
     usage = conn.execute("SELECT calls,input_tokens FROM rolewatch_control.provider_usage WHERE provider='jev'").fetchone()

@@ -767,7 +767,8 @@ def early_exclusion(state: State) -> Command[Literal["assess", "__end__"]]:
     card = {**card, "screening_model": jev.MODEL}
     if card["outcome"] == "excluded":
         return Command(update={"result": card}, goto=END)
-    return Command(update={"early_card": card}, goto="assess")
+    issues = card.pop("screening_issues", [])
+    return Command(update={"early_card": card, "screening_issues": issues}, goto="assess")
 
 
 def assess(state: State):
@@ -782,13 +783,13 @@ def assess(state: State):
         update = evaluate({**state, "profile_facts": facts})
     except PaidUsageLimit as error:
         card = state.get("early_card")
-        if (state.get("screening_route") != "jev" or card is None
-                or not (error.work_deferred or error.reason == LIFETIME_BUDGET_ERROR)):
+        if card is None or not (error.work_deferred or error.reason == LIFETIME_BUDGET_ERROR):
             raise
         fallback = {**card, "screening_completion_pending": error.work_deferred}
         notice = "Full screening could not finish within the provider allowance."
         fallback["uncertainties"] = list(dict.fromkeys([*card["uncertainties"], notice]))
-        update = {"result": fallback, "screening_issues": [*issues, error.reason]}
+        update = {"result": fallback, "screening_route": "jev",
+                  "screening_issues": list(dict.fromkeys([*issues, error.reason]))}
         if error.work_deferred:
             update["screening_deferral"] = error
         return update

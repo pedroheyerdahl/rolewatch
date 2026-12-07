@@ -98,12 +98,10 @@ def evaluate(state, questions, key, *, step):
     def invoke():
         request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload)
         request.add_unredirected_header("Authorization", f"Bearer {key}")
-        if guard := screening_call_guard.get():
-            guard()
         started = monotonic()
         if maximum_cost is None:
             raise ValueError(f"No provider reservation pricing for {payload['model']}")
-        reservation = reserve_call("jev", maximum_cost)
+        reservation = reserve_call("jev", maximum_cost, before_reserve=screening_call_guard.get())
         measured = {}
         try:
             body = read_response(request, TIMEOUT)
@@ -461,7 +459,9 @@ def assess_posting(posting, profile, key):
     if (term := selected("required_duty", confident=True)) != NO_EVIDENCE and (quote := passage("required_duty_quote")):
         findings.preference_conflicts.append(PreferenceConflict(kind="required_duty",
                                               preference=questions["required_duty"]["criteria"][term], quote=quote))
-    card = apply_screening_findings(card, findings, posting, profile, criteria)
+    # Luna assesses and confirms pay inferred from posting text.
+    card = apply_screening_findings(card, findings, posting, profile, criteria,
+                                   confirm=lambda finding, _: not isinstance(finding, PayFinding))
     description = posting["description"]
     decision = eligibility_result(card, eligibility, criteria, sources, description)
     if card["outcome"] == "excluded" or decision["location_scope"] != "excluded":
@@ -477,9 +477,15 @@ def assess_posting(posting, profile, key):
     confirmation_questions = {
         name: {"type": "boolean", "instructions": LOCATION_CONFIRMATION.format(name=name)} for name in blocked
     }
-    checks = evaluate(confirmation_state, confirmation_questions, key, step="early_exclusion_location_confirmation")
-    rejected = {name for name in blocked
-                if read_probability(checks[name].get("probability")) >= EVIDENCE_CONFIDENCE_CUTOFF}
+    try:
+        checks = evaluate(confirmation_state, confirmation_questions, key, step="early_exclusion_location_confirmation")
+        rejected = {name for name in blocked
+                    if read_probability(checks[name].get("probability")) >= EVIDENCE_CONFIDENCE_CUTOFF}
+    except PaidUsageLimit as error:
+        if not error.work_deferred:
+            raise
+        rejected = set(blocked)
+        card["screening_issues"] = ["early_exclusion_unavailable", error.reason]
     if rejected:
         eligibility.work_options = [option for index, option in enumerate(eligibility.work_options)
                                     if f"option_{index}" not in rejected]
