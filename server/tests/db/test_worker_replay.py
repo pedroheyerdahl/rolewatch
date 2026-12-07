@@ -955,10 +955,16 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
             monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kw: {
                 "id": 8201469003, "questions": [{"label": proof, "required": True, "fields": []}],
             })
-            monkeypatch.setattr(graph, "invoke_screening", lambda *_, step: ({"parsed": {
-                "employer": {"country": None, "quote": None, "source": None},
-                "work_options": [{"arrangement": None, "status": "excluded", "quote": proof, "source": 1}],
-            }}, {}) if step == "eligibility_followup" else pytest.fail(step))
+            def eligibility_reply(_, prompt, data, *, step):
+                if step == "application_boundary_confirmation":
+                    assert proof in data["application"]
+                    return {"parsed": {"confirmed": True}}, {}
+                assert step == "eligibility_followup"
+                return {"parsed": {"employer": {"country": None, "quote": None, "source": None},
+                                   "work_options": [{"arrangement": None, "status": "excluded",
+                                                     "quote": proof, "source": 1}]}}, {}
+
+            monkeypatch.setattr(graph, "invoke_screening", eligibility_reply)
         with store.db() as conn, monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
             store.save_profile(conn, profile)

@@ -20,7 +20,8 @@ _ASHBY_FORM = """query ApiJobPosting($organizationHostedJobsPageName: String!, $
 }"""
 _HIRING_QUESTION = re.compile(
     r"\b(citizenship|citizen|authori[sz]ation|authori[sz]ed|sponsor\w*|relocat\w*|resid\w*|office|visa"
-    r"|located in|based in|work location|country of employment|work remotely|work from)\b",
+    r"|located in|based in|work location|country of employment|remote|work from|eligible to work|permitted to work"
+    r"|right to work|employment status)\b",
     re.I,
 )
 _MAX_FORM_BYTES = 2_000_000
@@ -48,18 +49,22 @@ class _LeverQuestions(HTMLParser):
 
 
 def _form_questions(fields):
-    questions = []
+    questions = {}
     for question, required, options in fields:
-        if required is not True or not isinstance(question, str) or not _HIRING_QUESTION.search(question):
+        if required is not True or not isinstance(question, str):
+            continue
+        if not (_HIRING_QUESTION.search(question) or any(
+            _HIRING_QUESTION.search(option) for option in options if isinstance(option, str)
+        )):
             continue
         text = " ".join(question.split())
         if not text or len(text) > 500 or any(not isinstance(option, str) or not option.strip() for option in options):
-            continue
+            return None
         choices = [" ".join(option.split()) for option in options]
         entry = f"{text}\nRequired. Options: {' | '.join(choices)}" if choices else f"{text}\nRequired."
-        if entry not in questions and len("\n\n".join([*questions, entry])) <= 2500:
-            questions.append(entry)
-    return "\n\n".join(questions)
+        questions[entry] = None
+    excerpt = "\n\n".join(questions)
+    return excerpt if len(excerpt) <= 2500 else None
 
 
 @lru_cache(maxsize=256)
@@ -100,7 +105,11 @@ def _application_source(host, slug, job_id, _day):
         fields = ((field.get("text"), field.get("required"),
                    [option.get("text") for option in field.get("options") or [] if isinstance(option, dict)])
                   for field in parser.fields)
-    if text := _form_questions(fields):
+    text = _form_questions(fields)
+    if text is None:
+        return {"url": form_url, "text": "The required hiring questions could not be read completely.",
+                "kind": "incomplete_application_form"}
+    if text:
         return {"url": form_url, "text": text, "kind": "application_form"}
 
 

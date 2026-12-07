@@ -33,8 +33,8 @@ Create the shared index and fill it twice a day from every board Rolewatch alrea
    - `crawl_runs`: id, started, finished, state, and per-source counts in `run_steps` style rows so an interrupted crawl resumes.
 2. **Index workspace.** The same migration inserts one row into `rolewatch_control.workspaces` with the subject `rolewatch:index`. Global paid work binds it, so `reserve_call` charges the existing ledger and the daily provider limits apply. Exclude it from signup caps, the admin workspace list, and screening.
 3. **`server/rolewatch/index_store.py`.** The only module that writes `rolewatch_index`. It holds: register a source, record a source read, upsert a posting as a version of an opening (resolved through identity keys, reusing `identity_keys` from `store.py`), and close openings from a complete read. Name the closure guard `MAX_CLOSURE_SHARE` with a default of `0.5`: a read that would close more than that share of a source's open openings closes none and pauses the source for review.
-4. **Seed.** A new `seed-index` command in `python -m rolewatch.pilot` reads every workspace's `sources` rows and every distinct ATS board in `job_sources` and `discovery_leads.board`, and registers each validated board once with origin `workspace`. Run it inside the control transaction and never copy workspace job data.
-5. **Crawl.** A crawl run claimed like other worker work, through a lease, at two named UTC slots (`CRAWL_SLOTS = ("05:00", "17:00")`). It reads every `active` source through `collect_boards` with no title filter and passes known requisitions as `known_keys` so Workday fetches details only for new requisitions. Per-host concurrency is a named constant. A failed or partial read records the failure and preserves state. Five consecutive failures pause a source.
+4. **Seed.** The same migration reads every workspace's `sources` rows and every distinct ATS board in `job_sources` and `discovery_leads.board`, and registers each validated board once with origin `workspace`. It runs inside the migration's control transaction and never copies workspace job data.
+5. **Crawl.** A crawl run claimed like other worker work, through a lease, at two named UTC slots (`CRAWL_SLOTS = ("05:00", "17:00")`). It reads every `active` source through `collect_boards` with no title filter. Workday sources register paused until idx-2d fixes production egress. Per-host concurrency is a named constant. A failed or partial read records the failure and preserves state. Five consecutive failures pause a source.
 6. **Workspace boards keep working.** `source_run` is unchanged in this block. A board a user adds through the API is also registered in the index in the same transaction.
 7. **Admin visibility.** Add counts to the existing admin page: active sources, open openings, openings first seen on the last crawl, and sources paused.
 
@@ -70,8 +70,7 @@ The crawl result on a restored local database: sources registered by the seed, s
 **At deploy**
 
 - Run the migration with `python -m rolewatch.pilot migrate` before deploying the API and worker.
-- Run `python -m rolewatch.pilot seed-index` once.
-- Watch the first two crawls on the admin page. The rollback is pausing every source, which stops the crawl without touching workspaces.
+- Watch the first two crawls on the admin page. The rollback is pausing every source and failing the running crawl, which stops the crawl without touching workspaces.
 
 ## Stop and report if
 

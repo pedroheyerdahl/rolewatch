@@ -146,7 +146,7 @@ def fixture_score(item):
 
 GRAPH_STEPS = ("screening_assessment", "pay_confirmation", "preference_confirmation",
                "requirement_confirmation", "qualification_confirmation", "remote_option_confirmation")
-RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
+RESEARCH_STEPS = ("eligibility_research", "eligibility_followup", "application_boundary_confirmation")
 JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
 
 

@@ -25,6 +25,8 @@ STEPS = {
         "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),
     "eligibility_followup": ("graph.ELIGIBILITY_PROMPT", "graph.EligibilityFollowup", "graph.ELIGIBILITY_MODEL"),
+    "application_boundary_confirmation": ("graph.APPLICATION_BOUNDARY_PROMPT",
+                                          "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL"),
     "remote_option_confirmation": (
         "graph.REMOTE_OPTION_PROMPT", "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),

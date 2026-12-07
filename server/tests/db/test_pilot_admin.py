@@ -301,7 +301,8 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
     def email_state():
         with store.db(control=True) as conn:
             return conn.execute("""SELECT first_matches_email_due_at IS NOT NULL AS due,
-                first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces""").fetchone()
+                first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces
+                WHERE auth_subject='user_alice'""").fetchone()
 
     with store.bind_workspace(store.workspace_id_for_subject("user_alice")):
         finish_search(match=False)

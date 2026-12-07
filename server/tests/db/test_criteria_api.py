@@ -93,11 +93,14 @@ def test_watch_company_from_job(conn, api_client, supported_board):
         assert response.json()["mode"] == ("board" if supported_board else "discovery")
     companies = api_client.get("/api/companies").json()["watched"]
     preferences = api_client.get("/api/criteria").json()
+    indexed = conn.execute("SELECT url FROM rolewatch_index.sources").fetchall()
+    assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
     if supported_board:
         assert [row["url"] for row in companies] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
+        assert indexed == [{"url": companies[0]["url"]}]
         assert preferences["preferred_employers"] == ["Existing"]
     else:
-        assert companies == []
+        assert companies == [] and indexed == []
         assert preferences["preferred_employers"] == ["Existing", "Fixture"]
     assert preferences["skills"] == ["Build data platforms"]
 

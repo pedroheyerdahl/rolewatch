@@ -25,7 +25,7 @@ Cover large employers. Most of them run Workday, Oracle (Recruiting Cloud and Ta
 1. **Workday tenant discovery.** From Workday hosts in the newest Common Crawl index, resolve each tenant's data center and career sites. Read site names from the tenant's robots.txt, which lists one sitemap per career site. Register each site as a `workday` source. Probing is limited to the hosts the index has seen.
 2. **iCIMS, SuccessFactors, Oracle Recruiting Cloud, and Taleo adapters.** Each reads the public career-site listing and job detail the site serves to anonymous visitors, prefers structured `JobPosting` data where the detail page has it, and maps facts into `source_facts`. Each registers its host patterns so idx-2a harvests it.
 3. **Throttling.** Every enterprise kind uses a per-tenant cooldown like Workday's and defers throttled sources to a second pass in the same crawl.
-4. **Detail reads only for new requisitions.** On a crawl, fetch details only for requisitions not already in the index, plus a named share of known ones per crawl to catch edits.
+4. **Detail reads only for new requisitions.** On a crawl, fetch details only for requisitions not already in the index, plus a named share of known ones per crawl to catch edits. idx-1 registers Workday sources paused. Resume them once the egress check passes and this step lands.
 
 ## Leave alone
 

@@ -193,7 +193,9 @@ def test_advertised_remote_countries_are_grounded_in_the_opening(location, quote
 
 @pytest.mark.parametrize(("location", "worksites", "residence", "expected"), [
     ("San Francisco, CA, United States | US Remote | New York, NY",
-     [("San Francisco, CA", "US"), ("US Remote", None), ("New York, NY", None)], "BR", "excluded"),
+     [("San Francisco, CA", "US"), ("US Remote", None), ("New York, NY", "US")], "BR", "excluded"),
+    ("San Francisco, CA, United States | US Remote | Perth, WA",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("Perth, WA", None)], "AU", "unknown"),
     ("San Francisco, CA, United States | US Remote | Toronto, Canada",
      [("San Francisco, CA", "US"), ("US Remote", None), ("Toronto, Canada", "CA")], "CA", "unknown"),
     ("San Francisco, CA, United States | US Remote | Remote",
@@ -523,3 +525,31 @@ def test_work_arrangement_conflict_requires_evidence_for_every_allowed_option(ch
                                   {"residence": "GB", "work_arrangements": choices}, sources, sources[0]["text"])
     assert decision["outcome"] == expected
     assert decision["location_scope"] == ("excluded" if expected == "excluded" else "unknown")
+
+
+@pytest.mark.parametrize(("kind", "confirmed", "expected"), [
+    ("application_form", False, "unknown"),
+    ("application_form", True, "excluded"),
+    ("incomplete_application_form", None, "unknown"),
+])
+def test_form_citation_alone_cannot_exclude(monkeypatch, kind, confirmed, expected):
+    quote = {True: "This role hires applicants based in the United States only.",
+             False: "Are you authorized to work in the United States?",
+             None: "The required hiring questions could not be read completely."}[confirmed]
+    sources = [{"url": "https://boards.example.com/job", "text": "Build production systems."},
+               {"url": "https://boards.example.com/job/apply", "text": quote, "kind": kind}]
+    finding = assessment("excluded", quote)
+    finding.work_options[0].source = 1
+    calls = []
+
+    def verify(_, _prompt, payload, *, step):
+        calls.append(step)
+        assert payload["application"] == quote and payload["residence_country"] == "Brazil"
+        return {"parsed": {"confirmed": confirmed}}, {}
+
+    monkeypatch.setattr(graph, "invoke_screening", verify)
+    graph.confirm_application_boundaries(finding, sources, "Brazil", ["remote"], {})
+    decision = eligibility_result(result("strong", "Matches the role."), finding,
+                                  {"residence": "BR", "work_arrangements": ["remote"]}, sources, sources[0]["text"])
+    assert decision["location_scope"] == expected
+    assert calls == ([] if confirmed is None else ["application_boundary_confirmation"])

@@ -542,7 +542,7 @@ def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
 
 
 FORM_JOB_ID = "d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
-AUTHORIZATION_QUESTION = "What is your authorization to work in the United States?"
+AUTHORIZATION_QUESTION = "Are you legally eligible to work in the United States?"
 
 
 @pytest.mark.parametrize("host", ["jobs.ashbyhq.com", "jobs.lever.co", "job-boards.greenhouse.io"])
@@ -557,8 +557,8 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
             return {"id": 123, "questions": [
                 {"label": AUTHORIZATION_QUESTION, "required": True,
                  "fields": [{"values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
-                {"label": "Are you currently located in France or Spain?", "required": True,
-                 "fields": [{"values": [{"label": "Yes"}, {"label": "I prefer to work remotely from another country"}]}]},
+                {"label": "Which engagement option are you applying for?", "required": True,
+                 "fields": [{"values": [{"label": "U.S. employee"}, {"label": "Remote contractor from Brazil"}]}]},
                 {"label": "Are you a US citizen?", "required": False},
                 {"label": "What is your name?", "required": True},
             ]}
@@ -600,6 +600,21 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
     if host != "jobs.ashbyhq.com":
         assert "Require sponsorship" in source["text"]
     if host == "job-boards.greenhouse.io":
-        assert "I prefer to work remotely from another country" in source["text"]
+        assert "Remote contractor from Brazil" in source["text"]
     if host == "jobs.ashbyhq.com":
         assert source["url"] == f"{posting}/application"
+
+
+def test_oversized_hiring_choices_make_the_whole_form_incomplete(monkeypatch):
+    url = "https://job-boards.greenhouse.io/example/jobs/124"
+    choices = ["U.S. employee", "Remote contractor from Brazil", *[f"Remote option {n}" for n in range(150)]]
+    monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kwargs: {
+        "id": 124, "questions": [
+            {"label": AUTHORIZATION_QUESTION, "required": True, "fields": []},
+            {"label": "Which engagement option are you applying for?", "required": True,
+             "fields": [{"values": [{"label": choice} for choice in choices]}]},
+        ],
+    })
+    result = application.application_source(application.application_target(url))
+    assert result["kind"] == "incomplete_application_form"
+    assert AUTHORIZATION_QUESTION not in result["text"]
