@@ -17,7 +17,25 @@ WORK_ARRANGEMENTS = get_args(WorkArrangement)
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
-WORK_BRIEF_FIELDS = ("titles", "skills", "avoid")
+# The order of fields determines their order in the serialized model payload.
+STAGE_FIELDS = {
+    "title_triage": ("titles", "skills", "avoid"),
+    "preferred_search": ("titles", "skills", "avoid"),
+    "discovery_planner": (
+        "titles", "skills", "avoid", "avoid_required_duties", "target_levels", "employer_locations",
+        "employment_types", "excluded_posting_languages", "exclude_local_payroll", "work_arrangements", "residence",
+    ),
+    "page_reader": ("titles", "skills", "avoid", "residence"),
+    "screening": (
+        "titles", "skills", "avoid", "avoid_required_duties", "residence", "authorized", "employer_locations",
+        "employment_types", "work_arrangements", "excluded_posting_languages", "exclude_local_payroll",
+        "salary_minimum", "salary_target", "pay_currency", "languages", "missing_skills",
+    ),
+}
+CODE_ONLY = {
+    "preferred_employers": "preferred.search_companies",
+    "pay_period": "web/components/pay-range.tsx:PayRange",
+}
 TITLE_REVIEW_RULES = (
     "Use the target responsibilities and skills to recognize related work and alternate titles. "
     "Keep ambiguous or generic titles, related specialties, and roles that could include the target work. "
@@ -132,9 +150,9 @@ def allowed_work_arrangements(criteria: dict) -> list[WorkArrangement]:
     return criteria.get("work_arrangements") or list(WORK_ARRANGEMENTS)
 
 
-def screening_criteria(profile: dict) -> dict:
-    return {key: value for key, value in criteria_from(profile).items()
-            if key not in ("pay_period", "preferred_employers", "target_levels")}
+def stage_brief(criteria: dict, stage: str) -> dict:
+    """Project normalized criteria and any supplied profile settings in payload order."""
+    return {field: criteria[field] for field in STAGE_FIELDS[stage] if field in criteria}
 
 
 def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:

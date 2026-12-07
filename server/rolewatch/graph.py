@@ -15,7 +15,7 @@ from .config import OPENAI_MODEL, exa_configured
 from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
                        WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
-                       quoted_pay_below_minimum, screening_criteria)
+                       quoted_pay_below_minimum, stage_brief)
 from .employer import research
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
@@ -537,7 +537,9 @@ def requirement_exclusion(finding, posting, profile, criteria):
 
 
 def screening_context(posting, profile):
-    criteria = screening_criteria(profile)
+    criteria = stage_brief(profile | criteria_from(profile), "screening")
+    languages = criteria.pop("languages", [])
+    missing_skills = criteria.pop("missing_skills", [])
     return {
         "title": posting["title"], "company": posting["company"],
         "workplace": posting.get("workplace"),
@@ -545,8 +547,8 @@ def screening_context(posting, profile):
         "published_pay": posting.get("salary"), "advertised_employment": posting.get("board_employment"),
         "search_criteria": criteria, "work_arrangements": allowed_work_arrangements(criteria),
         "residence_country": COUNTRIES["names"].get(criteria["residence"]),
-        "candidate_languages": profile.get("languages", []),
-        "candidate_missing_skills": profile.get("missing_skills", []),
+        "candidate_languages": languages,
+        "candidate_missing_skills": missing_skills,
         "requirement_checks": requirement_checks(criteria, profile),
     }
 

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from . import discovery_leads, exa
 from .config import OPENAI_MODEL, exa_configured, model_configured
 from .countries import COUNTRIES
-from .criteria import WORK_BRIEF_FIELDS, criteria_from
+from .criteria import criteria_from, stage_brief
 from .exa_client import ExaError
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import check_run_cancelled, db, digest, lead_suppression, profile_data, reserve_preferred_discovery
@@ -59,7 +59,7 @@ def search_companies(run):
     companies = resumed + remaining[:max(0, MAX_COMPANIES_PER_RUN - len(resumed))]
     model = structured_model(OPENAI_MODEL, CompanySelection, _PROMPT)
     stopped = next((step for step in steps if step["stop"]), None)
-    work_brief = {key: brief[key] for key in WORK_BRIEF_FIELDS}
+    work_brief = stage_brief(brief, "preferred_search")
     titles, responsibilities = work_brief["titles"], work_brief["skills"]
     query_terms = responsibilities[:2] + titles if titles else responsibilities
     terms = [term[:140] for term in query_terms[:3]]

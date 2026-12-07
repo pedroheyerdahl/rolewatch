@@ -1,8 +1,14 @@
 import pytest
 
-from rolewatch.criteria import SearchCriteria, criteria_from
+from rolewatch.criteria import CODE_ONLY, STAGE_FIELDS, SearchCriteria, criteria_from
 
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
+
+
+def test_each_saved_setting_has_an_owner():
+    settings = SearchCriteria.model_fields.keys() | {"residence", "authorized", "languages", "missing_skills"}
+    owned = set(CODE_ONLY).union(*STAGE_FIELDS.values())
+    assert not (unowned := settings - owned), f"Settings without an owner: {', '.join(sorted(unowned))}"
 
 
 def test_saved_criteria_replace_the_defaults():

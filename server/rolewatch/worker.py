@@ -20,7 +20,7 @@ from . import graph, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
-from .criteria import WORK_BRIEF_FIELDS, search_setup_error
+from .criteria import search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import build_graph, screening_call_guard, screening_result, triage_titles
@@ -146,7 +146,7 @@ def source_run(run, *, tracked_board_keys=None):
 
         finished = {row["step_id"] for row in conn.execute(
             "SELECT step_id FROM run_steps WHERE run_id=%s", (run["id"],))}
-    brief = {key: criteria[key] for key in WORK_BRIEF_FIELDS}
+    brief = stage_brief(criteria, "title_triage")
     filters = {}
     checks = []
     saved_triage = {source['id']: source['title_triage'] for source in sources}
