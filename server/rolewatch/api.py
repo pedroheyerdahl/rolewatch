@@ -853,6 +853,32 @@ def require_admin(request: Request):
         raise HTTPException(403, "This page is only available to the Rolewatch admin.")
 
 
+class ProductFeedback(BaseModel):
+    submission_id: UUID
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000,
+                                               pattern=r"^[^\x00]+$")]
+
+
+@app.post("/internal/product-feedback", status_code=201)
+def submit_product_feedback(feedback: ProductFeedback):
+    with db(control=True) as conn:
+        conn.execute("""
+            INSERT INTO rolewatch_control.product_feedback (submission_id, message) VALUES (%s, %s)
+            ON CONFLICT (submission_id) DO NOTHING
+        """, (feedback.submission_id, feedback.message))
+    return {"ok": True}
+
+
+@app.get("/api/admin/product-feedback", dependencies=[Depends(require_admin)])
+def admin_product_feedback(before: int = Query(default=2**63 - 1, gt=0, le=2**63 - 1)):
+    with db(control=True) as conn:
+        entries = conn.execute("""
+            SELECT id, message, received_at FROM rolewatch_control.product_feedback
+            WHERE id < %s ORDER BY id DESC LIMIT 26
+        """, (before,)).fetchall()
+    return {"entries": entries[:25], "next_before": entries[24]["id"] if len(entries) > 25 else None}
+
+
 class WorkspaceInvitationRequest(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
 

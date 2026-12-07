@@ -137,6 +137,9 @@ test('switches workspace language and keeps it across pages and reloads', async 
   await account.click();
   await page.getByLabel('Language', { exact: true }).selectOption('pt-BR');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  await expect(page.getByRole('complementary', { name: 'Beta público' })).toContainText(
+    'O Rolewatch está em beta público.',
+  );
   await expect(page.getByRole('link', { name: 'Configurações', exact: true })).toBeVisible();
   await page.getByLabel('Idioma', { exact: true }).press('Escape');
   await page.getByRole('link', { name: 'Configurações', exact: true }).click();
@@ -154,4 +157,8 @@ test('switches workspace language and keeps it across pages and reloads', async 
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
   await expect(page.getByLabel('Idioma', { exact: true })).toHaveValue('es');
   await expect(page.getByRole('heading', { name: 'Contacto' })).toBeVisible();
+  await page.getByRole('button', { name: 'Enviar comentarios' }).click();
+  await expect(
+    page.getByRole('textbox', { name: '¿Qué falló o qué podría funcionar mejor?' }),
+  ).toBeFocused();
 });

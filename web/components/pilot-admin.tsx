@@ -6,7 +6,7 @@ import { useLocale, useT } from './locale-provider';
 
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { api, send } from '../lib/api-client';
+import { api, apiQuery, send } from '../lib/api-client';
 import { runsMessages } from '../lib/runs-messages';
 import { RUN_PHASES } from '../lib/run-state';
 import type { Run } from '../lib/types';
@@ -51,6 +51,70 @@ const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;
 const sendInviteKey = ['admin/send-invitation-email'] as const;
 const cancelInviteKey = ['admin/cancel-invitation'] as const;
+
+type ProductFeedbackPage = {
+  entries: { id: number; message: string; received_at: string }[];
+  next_before: number | null;
+};
+
+function ProductFeedbackInbox({ dateTime }: { dateTime: Intl.DateTimeFormat }) {
+  const t = useT(adminMessages);
+  const [open, setOpen] = useState(false);
+  const [cursors, setCursors] = useState<number[]>([]);
+  const before = cursors.at(-1);
+  const { data, error, isLoading, refetch } = useQuery({
+    ...apiQuery<ProductFeedbackPage>(`admin/product-feedback${before ? `?before=${before}` : ''}`),
+    enabled: open,
+    retry: false,
+  });
+  const entries = data?.entries ?? [];
+  const older = data?.next_before;
+
+  return (
+    <details
+      className="panel pilot-product-feedback"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>{t('Product feedback')}</summary>
+      {isLoading && <p role="status">{t('Loading feedback…')}</p>}
+      {error && (
+        <RetryAlert error={t('Couldn’t load product feedback.')} onRetry={() => void refetch()} />
+      )}
+      {data && entries.length === 0 && <p>{t('No messages yet.')}</p>}
+      {entries.length > 0 && (
+        <ul>
+          {entries.map((entry) => (
+            <li key={entry.id}>
+              <time dateTime={entry.received_at}>
+                {dateTime.format(new Date(entry.received_at))} UTC
+              </time>
+              <p>{entry.message}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(before || older) && (
+        <div className="beta-feedback-actions">
+          {before && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => setCursors(cursors.slice(0, -1))}
+            >
+              {t('Newer messages')}
+            </button>
+          )}
+          {older && (
+            <button type="button" className="quiet" onClick={() => setCursors([...cursors, older])}>
+              {t('Older messages')}
+            </button>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
+
 type Invitation = { email: string } & (
   | { status: 'blocked'; workspace_id: string }
   | { status: 'ready'; email_sent?: boolean }
@@ -324,6 +388,7 @@ export function PilotAdmin() {
           </button>
         )}
       </header>
+      <ProductFeedbackInbox dateTime={dateTime} />
       {inviteEmail !== null && (
         <InviteUser
           initialEmail={inviteEmail}

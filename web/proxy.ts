@@ -25,6 +25,8 @@ export async function proxy(request: NextRequest) {
   }
 
   const path = request.nextUrl.pathname;
+  const guide = path.startsWith(`${guidesPath}/`);
+  const publicInfo = path === '/privacy' || path === '/contact' || path === guidesPath || guide;
   // Only a first document visit can initialize a browser preference.
   const initializeLocale =
     request.method === 'GET' &&
@@ -43,8 +45,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (request.method === 'GET' || request.method === 'HEAD') {
-    const guide = path.startsWith(`${guidesPath}/`);
-    if (guide || path === guidesPath || path === '/privacy' || path === '/contact') {
+    if (publicInfo) {
       const guideLocale = guide ? readLocale(findGuideEdition(path)?.guide.language) : undefined;
       return rememberDocumentLocale(
         NextResponse.next({ headers: { 'Cache-Control': 'private, no-cache' } }),
@@ -75,7 +76,8 @@ export async function proxy(request: NextRequest) {
   if (path === '/auth/callback') return NextResponse.next();
   const { session, headers } = await authkit(request, { redirectUri: callback.href });
   // API routes return their own 401 and use the verified session forwarded here.
-  const pageNeedsSignIn = !path.startsWith('/api/') && !publicAuthPaths.includes(path);
+  const pageNeedsSignIn =
+    !path.startsWith('/api/') && !publicInfo && !publicAuthPaths.includes(path);
   const response = handleAuthkitProxy(
     request,
     headers,

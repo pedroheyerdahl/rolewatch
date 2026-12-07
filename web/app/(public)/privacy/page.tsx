@@ -28,9 +28,12 @@ export default async function Privacy() {
         'Rolewatch uses Umami to measure landing page visits, referring sites, campaign links, signup and invite button clicks, completed signups, and successful invite requests.',
       account: 'Your account and workspace',
       accountText:
-        'Rolewatch records your email address when you request access or join. If you use a tagged link to request an invite, Rolewatch may also record where the link was shared. If you’re invited, Rolewatch shares your address with Resend to send the invitation. WorkOS handles sign-in. Rolewatch uses session cookies to keep you signed in and your browser remembers your appearance setting.',
+        'Rolewatch records your email address when you request access or join. If you use a tagged link to request an invite, Rolewatch may also record where the link was shared. If you’re invited, Rolewatch shares your address with Resend to send the invitation. WorkOS handles sign-in. Rolewatch uses session cookies to keep you signed in and your browser remembers your appearance setting and whether you dismissed the beta notice.',
       workspace:
         'Your workspace stores your profile, search preferences, saved jobs, application history, and feedback. Rolewatch also records account activity and service usage to operate the pilot and troubleshoot problems. Hosted workspaces are stored on Railway, and database backups can contain workspace information.',
+      feedback: 'Product feedback',
+      feedbackText:
+        'When you send feedback, Rolewatch stores your message and when you sent it so an administrator can review it. You can send feedback without an account.',
       search: 'Résumé import and AI search',
       resume:
         'When you import a résumé, Rolewatch extracts its text and sends it to OpenAI to draft your profile. This can include contact details in the file. You can review and edit the draft before saving it. You can also enter your profile yourself.',
@@ -51,9 +54,12 @@ export default async function Privacy() {
         'O Rolewatch usa o Umami para medir visitas à página inicial, sites de origem, links de campanha, cliques nos botões de cadastro e convite, cadastros concluídos e solicitações de convite enviadas com sucesso.',
       account: 'Sua conta e espaço de trabalho',
       accountText:
-        'O Rolewatch registra seu email quando você solicita acesso ou participa. Se usar um link identificado para solicitar convite, o Rolewatch também pode registrar onde o link foi compartilhado. Se você receber um convite, o Rolewatch compartilha seu email com a Resend para enviá-lo. O WorkOS gerencia a entrada. O Rolewatch usa cookies de sessão para manter você conectado, e seu navegador lembra sua configuração de aparência.',
+        'O Rolewatch registra seu email quando você solicita acesso ou participa. Se usar um link identificado para solicitar convite, o Rolewatch também pode registrar onde o link foi compartilhado. Se você receber um convite, o Rolewatch compartilha seu email com a Resend para enviá-lo. O WorkOS gerencia a entrada. O Rolewatch usa cookies de sessão para manter você conectado, e seu navegador lembra sua configuração de aparência e se você fechou o aviso do beta.',
       workspace:
         'Seu espaço de trabalho armazena seu perfil, preferências de busca, vagas salvas, histórico de candidaturas e feedback. O Rolewatch também registra atividade da conta e uso do serviço para operar o piloto e solucionar problemas. Os espaços de trabalho são hospedados na Railway, e backups do banco de dados podem conter essas informações.',
+      feedback: 'Feedback sobre o Rolewatch',
+      feedbackText:
+        'Quando você envia feedback, o Rolewatch guarda sua mensagem e o horário do envio para que um administrador possa revisar. Você pode enviar feedback sem ter uma conta.',
       search: 'Importação de currículo e busca com IA',
       resume:
         'Quando você importa um currículo, o Rolewatch extrai o texto e o envia à OpenAI para criar um rascunho do seu perfil. Isso pode incluir os dados de contato presentes no arquivo. Você pode revisar e editar o rascunho antes de salvá-lo. Também pode preencher seu perfil por conta própria.',
@@ -74,9 +80,12 @@ export default async function Privacy() {
         'Rolewatch usa Umami para medir visitas a la página principal, sitios de origen, enlaces de campaña, clics en los botones de registro e invitación, registros completados y solicitudes de invitación enviadas correctamente.',
       account: 'Tu cuenta y espacio de trabajo',
       accountText:
-        'Rolewatch registra tu correo cuando solicitas acceso o te unes. Si usas un enlace etiquetado para solicitar una invitación, Rolewatch también puede registrar dónde se compartió. Si recibes una invitación, Rolewatch comparte tu dirección con Resend para enviarla. WorkOS gestiona el inicio de sesión. Rolewatch usa cookies de sesión para mantener tu sesión activa y tu navegador recuerda tu configuración de apariencia.',
+        'Rolewatch registra tu correo cuando solicitas acceso o te unes. Si usas un enlace etiquetado para solicitar una invitación, Rolewatch también puede registrar dónde se compartió. Si recibes una invitación, Rolewatch comparte tu dirección con Resend para enviarla. WorkOS gestiona el inicio de sesión. Rolewatch usa cookies de sesión para mantener tu sesión activa y tu navegador recuerda tu configuración de apariencia y si cerraste el aviso de la beta.',
       workspace:
         'Tu espacio de trabajo almacena tu perfil, preferencias de búsqueda, empleos guardados, historial de postulaciones y comentarios. Rolewatch también registra la actividad de la cuenta y el uso del servicio para operar el piloto y resolver problemas. Los espacios de trabajo están alojados en Railway, y las copias de seguridad de la base de datos pueden contener su información.',
+      feedback: 'Comentarios sobre Rolewatch',
+      feedbackText:
+        'Cuando envías comentarios, Rolewatch guarda tu mensaje y cuándo lo enviaste para que un administrador pueda revisarlo. Puedes enviar comentarios sin tener una cuenta.',
       search: 'Importación de currículum y búsqueda con IA',
       resume:
         'Cuando importas un currículum, Rolewatch extrae su texto y lo envía a OpenAI para crear un borrador de tu perfil. Esto puede incluir los datos de contacto del archivo. Puedes revisar y editar el borrador antes de guardarlo. También puedes completar tu perfil tú mismo.',
@@ -102,6 +111,10 @@ export default async function Privacy() {
         <h2 id="privacy-account">{c.account}</h2>
         <p>{c.accountText}</p>
         <p>{c.workspace}</p>
+      </section>
+      <section aria-labelledby="privacy-product-feedback">
+        <h2 id="privacy-product-feedback">{c.feedback}</h2>
+        <p>{c.feedbackText}</p>
       </section>
       <section aria-labelledby="privacy-search">
         <h2 id="privacy-search">{c.search}</h2>

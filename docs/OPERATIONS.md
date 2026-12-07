@@ -208,6 +208,30 @@ API pre-deploy command with a 120-second timeout. Compose runs it through the
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+### Deploying product feedback (schema version 11)
+
+Pause Railway autodeploys before starting the upgrade. Take web traffic
+offline and let active requests and provider calls finish. Stop every old API
+and worker replica and other database writers, then take and verify a backup
+before running the migration. Run the inspection query in
+[Recover provider reservations after a forced stop](#recover-provider-reservations-after-a-forced-stop)
+and reconcile only reservations you confirm are abandoned. A running schema-10
+API can still pass its health check after migration 11 commits, but it will
+reject invitation approvals.
+
+Deploy the API and worker from the same schema-11 release and check API health.
+If any workspace is unblocked, wait for a `worker_heartbeat` in the new worker
+deployment's logs. With no unblocked workspaces, verify that the new worker
+process stays up without startup errors. On Railway, verify that the API is
+private and the public edge supplies `X-Real-IP` to the web service. Once these
+checks pass, deploy the web service that exposes feedback, reopen traffic, and
+restore autodeploys.
+
+Once migration 11 commits, schema-10 API and worker images will fail to start.
+Deploy a schema-11-compatible fix to retain feedback and workspace changes
+written since the upgrade. If a schema-10 restore is necessary, stop writes
+and preserve the post-upgrade data before restoring the older backup.
+
 ### Deploying the shared worker queue (schema version 10)
 
 Confirm the database is at schema version 9. Rehearse the migration on a

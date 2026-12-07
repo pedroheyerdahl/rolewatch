@@ -24,6 +24,29 @@
   margin-top: 8px;
   color: var(--muted);
 }
+.pilot-product-feedback {
+  margin-bottom: 16px;
+}
+.pilot-product-feedback summary {
+  font-weight: 600;
+}
+.pilot-product-feedback ul {
+  margin-block: 8px;
+  padding: 0;
+  list-style: none;
+}
+.pilot-product-feedback li {
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
+}
+.pilot-product-feedback time {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.pilot-product-feedback li p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .pilot-invite-list {
   margin: 8px 0 12px;
   padding: 0;
