@@ -400,6 +400,16 @@ def remote_place_covers(place, residence):
             or any(residence in COUNTRIES["regions"].get(region, ()) for region in regions))
 
 
+def has_nonremote_alternative(options, arrangements):
+    return any(option.arrangement in ("hybrid", "onsite") and option.status in ("eligible", "unknown")
+               and option.arrangement in arrangements for option in options)
+
+
+def repeats_country_restriction(option, conflict):
+    return (option.source == 0 and " ".join(option.quote.casefold().split())
+            == " ".join(conflict["quote"].casefold().split()))
+
+
 def eligibility_result(card, eligibility, criteria, sources, description, *,
                        confirmed_location=None, remote_only=(None, False)):
     residence = criteria.get("residence")
@@ -413,9 +423,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     remote, remote_proof = "unknown", None
     arrangement_closed = False
     conflict_proofs = []
-    alternative_offered = any(option.arrangement in ("hybrid", "onsite") and option.status in ("eligible", "unknown")
-                              and option.arrangement in arrangements
-                              for option, _ in options)
+    alternative_offered = has_nonremote_alternative((option for option, _ in options), arrangements)
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
                                      else option.arrangement is None)), None)
@@ -428,6 +436,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
         alternative_sources = {
             option.source for option, _ in options
             if "remote" in arrangements and option.status == "eligible" and option.arrangement in (None, "remote")
+            and not repeats_country_restriction(option, structured_exclusion)
             and (option.source != 0 or matching_posting_quote(option.quote, description))
         }
         eligible = [work_location["evidence"]] if (
@@ -878,12 +887,18 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command
 
 def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only):
     arrangement_evidence, remote_advertised = remote_only
-    country_conflict = "remote" in allowed_work_arrangements(criteria) and applicant_country_conflict(
-        sources[0], criteria.get("residence"),
-    )
+    arrangements = allowed_work_arrangements(criteria)
+    country_conflict = None
+    if "remote" in arrangements and not has_nonremote_alternative(
+        (option for option in eligibility.work_options if work_option_evidence(option, sources, description)),
+        arrangements,
+    ):
+        country_conflict = applicant_country_conflict(sources[0], criteria.get("residence"))
     if not (arrangement_evidence or country_conflict):
         return
+    work_location = grounded_work_location(eligibility.work_location, sources) if country_conflict else None
     accepted = []
+    confirmations = {}
     for option in eligibility.work_options:
         check_arrangement = arrangement_evidence and option.arrangement == "remote" and option.status in (
             "eligible", "unknown",
@@ -893,6 +908,8 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
             accepted.append(option)
             continue
         if not citation(option, sources):
+            continue
+        if check_country and repeats_country_restriction(option, country_conflict):
             continue
         if option.source == 0:
             location = sources[0].get("advertised_location") or ""
@@ -905,13 +922,19 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
                 continue
             if not matching_posting_quote(option.quote, description):
                 continue
-        reply, call_usage = invoke_screening(
-            PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": option.quote},
-            step="remote_option_confirmation",
-        )
-        for key, count in call_usage.items():
-            usage[key] = usage.get(key, 0) + count
-        if PreferenceConflictConfirmation.model_validate(reply["parsed"]).confirmed:
+        quote = option.quote
+        if (check_country and work_location and work_location["arrangement"] == "remote"
+                and eligibility.work_location.source == option.source):
+            quote = "\n\n".join(dict.fromkeys((quote, work_location["evidence"]["quote"])))
+        if quote not in confirmations:
+            reply, call_usage = invoke_screening(
+                PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": quote},
+                step="remote_option_confirmation",
+            )
+            for key, count in call_usage.items():
+                usage[key] = usage.get(key, 0) + count
+            confirmations[quote] = PreferenceConflictConfirmation.model_validate(reply["parsed"]).confirmed
+        if confirmations[quote]:
             accepted.append(option)
     eligibility.work_options = accepted
 
