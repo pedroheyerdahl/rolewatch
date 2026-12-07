@@ -191,41 +191,40 @@ def test_advertised_remote_countries_are_grounded_in_the_opening(location, quote
     assert (evidence and evidence["quote"]) == {"eligible": location_quote or quote, "excluded": location}.get(expected)
 
 
-@pytest.mark.parametrize(("location", "worksites", "places", "brazil_option", "research", "expected"), [
-    ("Latvia", [{"label": "Latvia"}], ["Latvia"], False, "other", "excluded"),
-    ("Latvia", [{"label": "Latvia"}], ["Latvia"], False, None, "unknown"),
-    ("Latvia", [{"label": "Latvia"}], ["Latvia"], False, "application_form", "unknown"),
-    ("Latvia", [{"label": "Latvia"}], [], False, None, "unknown"),
-    ("Latvia", [{"label": "Latvia"}], ["Latvia"], True, None, "eligible"),
+@pytest.mark.parametrize(("location", "worksites", "residence", "expected"), [
     ("San Francisco, CA, United States | US Remote | New York, NY",
-     [{"label": "San Francisco, CA", "country": "US"}, {"label": "US Remote"},
-      {"label": "New York, NY"}], ["United States", "New York, NY"], False, None, "excluded"),
-    ("US Remote | Remote | New York, NY",
-     [{"label": "US Remote"}, {"label": "Remote"}, {"label": "New York, NY"}], ["United States"], False, None, "unknown"),
+     [("San Francisco, CA", "US"), ("US Remote", None), ("New York, NY", None)], "BR", "excluded"),
+    ("San Francisco, CA, United States | US Remote | Toronto, Canada",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("Toronto, Canada", "CA")], "CA", "unknown"),
+    ("San Francisco, CA, United States | US Remote | Remote",
+     [("San Francisco, CA", "US"), ("US Remote", None), ("Remote", None)], "BR", "unknown"),
 ])
-def test_assessment_keeps_remote_hiring_areas_separate_from_office_labels(
-    location, worksites, places, brazil_option, research, expected,
-):
-    description = "This opening can also be worked remotely from Brazil." if brazil_option else "Build data systems."
-    posting = {"url": "https://jobs.example.com/a", "location": location, "description": description,
-               "source_facts": {"worksites": [{"value": site} for site in worksites]}}
+def test_remote_country_scope_preserves_unresolved_alternative_worksites(location, worksites, residence, expected):
+    facts = [{"value": {"label": label, "country": country},
+              "source": f"jobPostingInfo.additionalLocations[{index - 1}]" if index else
+              "jobPostingInfo.location, jobRequisitionLocation.country"}
+             for index, (label, country) in enumerate(worksites)]
+    posting = {"url": "https://jobs.example.com/a", "location": location, "description": "Build data systems.",
+               "source_facts": {"worksites": facts}}
+    decision = eligibility_result(result("strong", "Matches the role."), assessment("unknown", None),
+                                  {"residence": residence, "work_arrangements": ["remote"]},
+                                  graph.posting_sources(posting), posting["description"])
+    assert decision["location_scope"] == expected
+
+
+@pytest.mark.parametrize(("offer", "expected"), [(None, "unknown"), ("This is a fully remote role.", "excluded")])
+def test_a_bare_worksite_country_requires_a_grounded_remote_offer(offer, expected):
+    posting = {"url": "https://jobs.example.com/a", "location": "Latvia",
+               "description": offer or "Build data systems.", "source_facts": {"worksites": [{"value": {"label": "Latvia"}}]}}
     finding = assessment("unknown", None)
-    if places:
-        finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=places, quote=location, source=0)
-    if brazil_option:
-        finding.work_options = [graph.WorkOption(arrangement="remote", status="eligible", quote=description, source=0)]
-        finding.work_location = graph.WorkLocationFinding(
-            arrangement="remote", places=["Brazil"], quote=description, source=0,
-        )
-    sources = graph.posting_sources(posting)
-    if research:
-        sources.append({"kind": research, "url": "https://jobs.example.com/about", "text": "No location terms."})
+    finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Latvia"], quote="Latvia", source=0)
+    sources = [*graph.posting_sources(posting), {"url": "https://jobs.example.com/about", "text": "Founded in 2010."}]
     decision = eligibility_result(result("strong", "Matches the role."), finding,
                                   {"residence": "BR", "work_arrangements": ["remote"]},
-                                  sources, posting["description"])
+                                  sources, posting["description"], remote_offer=offer)
     assert decision["location_scope"] == expected
-    if expected == "excluded":
-        assert decision["remote_evidence"]["quote"] == location
+    if offer:
+        assert {item["quote"] for item in decision["evidence"]} == {"Latvia", offer}
 
 
 @pytest.mark.parametrize(("status", "quote", "expected"), [

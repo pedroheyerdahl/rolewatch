@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from rolewatch import employer
+from rolewatch import employer, graph
 from rolewatch.boards import application, ats_lead
 from rolewatch.paid_usage import replay_provider_calls
 
@@ -15,7 +15,8 @@ QUESTION = "What is your authorization to work in the United States?"
 def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host):
     application._application_source.cache_clear()
     path = "jobs/123" if host == "job-boards.greenhouse.io" else JOB_ID
-    posting = f"https://{host}/example/{path}"
+    slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
+    posting = f"https://{host}/{slug}/{path}"
     board, requisition = ats_lead(posting)
     if host == "job-boards.greenhouse.io":
 
@@ -24,6 +25,8 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
             return {"id": 123, "questions": [
                 {"label": QUESTION, "required": True,
                  "fields": [{"values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
+                {"label": "Are you currently located in France or Spain?", "required": True,
+                 "fields": [{"values": [{"label": "Yes"}, {"label": "I prefer to work remotely from another country"}]}]},
                 {"label": "Are you a US citizen?", "required": False},
                 {"label": "What is your name?", "required": True},
             ]}
@@ -32,7 +35,9 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
     elif host == "jobs.ashbyhq.com":
         def read(request, timeout, *, max_bytes):
             assert request.full_url == application._ASHBY_API
-            assert json.loads(request.data)["variables"]["jobPostingId"] == JOB_ID
+            assert json.loads(request.data)["variables"] == {
+                "organizationHostedJobsPageName": "Example Careers", "jobPostingId": JOB_ID,
+            }
             return json.dumps({"data": {"jobPosting": {"id": JOB_ID, "applicationForm": {"sections": [
                 {"fieldEntries": [
                     {"field": {"title": QUESTION}, "isRequired": True},
@@ -63,20 +68,30 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
     assert "citizen" not in source["text"] and "your name" not in source["text"]
     if board["kind"] in ("lever", "greenhouse"):
         assert "Require sponsorship" in source["text"]
+    if board["kind"] == "greenhouse":
+        assert "I prefer to work remotely from another country" in source["text"]
+    if board["kind"] == "ashby":
+        assert source["url"] == f"{posting}/application"
 
 
-def test_research_retains_verified_application_when_employer_search_fails(monkeypatch):
+@pytest.mark.parametrize("configured", [False, True])
+def test_form_research_works_without_employer_search(monkeypatch, configured):
     posting = {"key": "lever:example", "url": f"https://jobs.lever.co/example/{JOB_ID}",
                "title": "AI engineer", "company": "Example"}
     exact_form = {"url": f"{posting['url']}/apply", "text": QUESTION, "kind": "application_form"}
+    monkeypatch.setenv("EXA_API_KEY", "test-exa" if configured else "")
     monkeypatch.setattr(employer, "application_source", lambda *_: exact_form)
 
     def failure(*_args, **_kwargs):
+        assert configured
         raise employer.exa_client.ExaError("Provider unavailable", stop=True)
 
     monkeypatch.setattr(employer.exa_client, "post", failure)
-    sources, _ = employer.research(posting, "Brazil", need_remote=True, need_employer=False)
+    assert graph.needs_research({"eligibility": {}, "result": {"outcome": "strong", "location_scope": "unknown"},
+                                 "input": {"posting": posting, "profile": {"criteria": {"residence": "BR"}}}})
+    sources, issue = employer.research(posting, "Brazil", need_remote=True, need_employer=False)
     assert list(sources) == [exact_form]
+    assert bool(issue) == configured
 
 
 def test_pre_form_recordings_do_not_read_the_live_application(monkeypatch):

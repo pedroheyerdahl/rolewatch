@@ -139,6 +139,21 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
     return sorted(targets)
 
 
+# U.S. Workday listings use postal region abbreviations on additional sites.
+_US_POSTAL_REGIONS = frozenset(
+    "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT "
+    "NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
+)
+
+
+def us_postal_worksite(fact):
+    value = fact["value"]
+    label = value.get("label", "") if isinstance(value, dict) else ""
+    return (fact.get("source", "").startswith("jobPostingInfo.additionalLocations[")
+            and isinstance(label, str) and label.rsplit(",", 1)[-1].strip() in _US_POSTAL_REGIONS
+            and "," in label)
+
+
 def location_fields(info, facts):
     primary = info.get("location")
     requisition_location = info.get("jobRequisitionLocation")

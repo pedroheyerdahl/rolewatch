@@ -8,6 +8,7 @@ from . import exa_client
 from .boards import ats_lead
 from .boards.application import application_source
 from .boards.common import public_url, registrable_domain
+from .config import exa_configured
 from .paid_usage import provider_observer
 from .web_postings import employer_brand
 
@@ -54,23 +55,23 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
     """Return available sources and the screening issue, if any."""
     url = public_url(posting["url"])
     board = ats_lead(url)
+    application = application_source(url, *board) if need_remote and board else None
+    sources = {application["url"]: application} if application else {}
+    if not exa_configured():
+        return tuple(sources.values()), None
     official = None
     if posting["key"].startswith("web:") and not board:
         publisher = (posting.get("raw") or {}).get("publisher") or {}
         official = registrable_domain(public_url(publisher.get("homepage")) or url)
     company = (employer_name or posting["company"]).strip()
     if not company or not (official or board):
-        return (), None
+        return tuple(sources.values()), None
     questions = []
     if need_employer:
         questions.append(f'{company} official company headquarters main office address corporate contact')
     if need_remote:
         modes = " or ".join("on-site" if mode == "onsite" else mode for mode in work_arrangements)
         questions.append(f'{company} careers {posting["title"]} hiring locations in {residence_country} {modes}'.strip())
-    sources = {}
-    application = application_source(url, *board) if need_remote and board else None
-    if application:
-        sources[application["url"]] = application
     issue = None
     day = int(time()) // 86400
     board_url = board[0]["url"] if board else None

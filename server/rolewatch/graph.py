@@ -14,7 +14,9 @@ from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .boards import ats_lead
+from .boards.application import application_available
 from .boards.feeds import UNPLACED_LOCATION
+from .boards.workday import us_postal_worksite
 from .config import OPENAI_MODEL, exa_configured, jev_api_key, screening_engine
 from .countries import COUNTRIES, country_code
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
@@ -65,6 +67,10 @@ class Eligibility(BaseModel):
     work_location: WorkLocationFinding | None = None
     employer: EmployerFinding
     work_options: list[WorkOption] = Field(default_factory=list, max_length=9)
+
+
+class EligibilityFollowup(Eligibility):
+    posting_remote_offer: str | None = Field(default=None, max_length=800)
 
 
 class PayFinding(BaseModel):
@@ -371,9 +377,8 @@ def remote_only_arrangement(criteria, source):
 REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()]+(.+?)\)?|(.+?)[\s,:()]+remote\)?", re.I)
 
 
-def applicant_country_conflict(sources, residence, *, remote_only=False, work_location=None):
+def applicant_country_conflict(source, residence, *, remote_only=False, work_location=None, remote_offer=None):
     """Use the opening's own explicit hiring countries."""
-    source, *research_sources = sources
     facts = source.get("source_facts", {})
     if not residence or source.get("workplace") in ("hybrid", "onsite") or any(
             row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
@@ -390,25 +395,32 @@ def applicant_country_conflict(sources, residence, *, remote_only=False, work_lo
         countries = [country_code(match[1] or match[2], allow_iso_code=False) if match else None
                      for match in remote_labels]
         if remote_only and not all(countries):
-            office_labels = set()
-            for site in facts.get("worksites", ()):
+            remote_countries = set(countries) - {None}
+            worksites = facts.get("worksites", ())
+            us_primary = any(
+                site.get("source") == "jobPostingInfo.location, jobRequisitionLocation.country"
+                and isinstance(value := site["value"], dict) and country_code(value.get("country")) == "US"
+                for site in worksites
+            )
+            covered_labels = set()
+            for site in worksites:
                 value = site["value"]
                 if not isinstance(value, dict) or not isinstance((label := value.get("label")), str) or not label:
                     continue
-                office_labels.add(" ".join(label.casefold().split()))
-                if code := country_code(value.get("country")):
-                    office_labels.add(" ".join(f"{label}, {COUNTRIES['names'][code]}".casefold().split()))
-            if any(countries) and all(
-                country or (label and not country_code(label, allow_iso_code=False)
-                            and not re.search(r"\bremote\b", label, re.I)
-                            and " ".join(label.casefold().split()) in office_labels)
+                code = country_code(value.get("country"))
+                if not code and us_primary and us_postal_worksite(site):
+                    code = "US"
+                if code in remote_countries and not country_code(label, allow_iso_code=False):
+                    covered_labels.add(" ".join(label.casefold().split()))
+                    covered_labels.add(" ".join(f"{label}, {COUNTRIES['names'][code]}".casefold().split()))
+            if remote_countries and all(
+                country or " ".join(label.casefold().split()) in covered_labels
                 for country, label in zip(countries, labels, strict=True)
             ):
-                countries = [country for country in countries if country]
-            elif (len(labels) == 1 and research_sources
-                  and not any(item.get("kind") == "application_form" for item in research_sources)
-                  and (country := country_code(quote, allow_iso_code=False))
-                  and " ".join(quote.casefold().split()) in office_labels
+                countries = remote_countries
+            elif (remote_offer and (country := country_code(quote, allow_iso_code=False))
+                  and any(isinstance(value := site["value"], dict) and value.get("label") == quote
+                          for site in worksites)
                   and work_location and work_location["arrangement"] == "remote"
                   and work_location["evidence"]["source_url"] == source["url"]
                   and work_location["places"] == [COUNTRIES["names"][country]]):
@@ -439,7 +451,7 @@ def repeats_country_restriction(option, conflict):
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
-                       confirmed_location=None, remote_only=(None, False), early_screening=False):
+                       confirmed_location=None, remote_only=(None, False), early_screening=False, remote_offer=None):
     residence = criteria.get("residence")
     arrangements = allowed_work_arrangements(criteria)
     restricts_arrangements = len(arrangements) < len(WORK_ARRANGEMENTS)
@@ -457,7 +469,8 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
                                      else option.arrangement is None)), None)
     work_location = grounded_work_location(eligibility.work_location, sources)
     country_conflict = applicant_country_conflict(
-        sources, residence, remote_only=arrangements == ["remote"], work_location=work_location,
+        sources[0], residence, remote_only=arrangements == ["remote"], work_location=work_location,
+        remote_offer=remote_offer,
     )
     eligible = [proof for option, proof in eligible_options if option.status == "eligible"]
     defer_remote_conflict = False
@@ -495,6 +508,8 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     elif residence and universal_exclusion and not defer_remote_conflict:
         remote, remote_proof = "excluded", universal_exclusion
         conflict_proofs = [remote_proof]
+        if remote_offer and remote_proof == country_conflict:
+            conflict_proofs.append({**remote_proof, "quote": remote_offer})
     elif not defer_remote_conflict and not any(option.status == "unknown" for option, _ in matching):
         blocked = [(option, proof) for option, proof in matching
                    if option.status == "unavailable" or (residence and option.status == "excluded")]
@@ -926,12 +941,14 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command
     return Command(update=update, goto="assess")
 
 
-def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *, prior_options=()):
+def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *,
+                           prior_options=(), remote_offer=None):
     arrangement_evidence, remote_advertised = remote_only
     arrangements = allowed_work_arrangements(criteria)
     work_location = grounded_work_location(eligibility.work_location, sources)
     country_conflict = "remote" in arrangements and applicant_country_conflict(
-        sources, criteria.get("residence"), remote_only=arrangements == ["remote"], work_location=work_location,
+        sources[0], criteria.get("residence"), remote_only=arrangements == ["remote"], work_location=work_location,
+        remote_offer=remote_offer,
     )
     if country_conflict:
         grounded_options = [option for option in eligibility.work_options if work_option_evidence(option, sources, description)]
@@ -1033,10 +1050,12 @@ def assess(state: State):
 
 
 def needs_research(state):
-    if ("eligibility" not in state or state["result"]["outcome"] not in ("strong", "plausible", "needs_review")
-            or not exa_configured()):
+    if "eligibility" not in state or state["result"]["outcome"] not in ("strong", "plausible", "needs_review"):
         return False
-    return any(eligibility_gaps(state["result"], criteria_from(state["input"]["profile"])))
+    posting, profile = (state["input"][key] for key in ("posting", "profile"))
+    need_remote, need_employer = eligibility_gaps(state["result"], criteria_from(profile))
+    return ((need_remote or need_employer) and exa_configured()
+            or need_remote and ats_lead(posting["url"]) is not None and application_available(posting["url"]))
 
 
 def check_eligibility(state: State):
@@ -1064,15 +1083,28 @@ def check_eligibility(state: State):
     usage = {}
     try:
         reply, usage = invoke_screening(
-            Eligibility, ELIGIBILITY_PROMPT,
+            EligibilityFollowup, ELIGIBILITY_PROMPT,
             {"title": posting["title"], "company": posting["company"], "residence_country": country,
              "work_arrangements": allowed_work_arrangements(criteria), "sources": sources},
             step="eligibility_followup",
         )
-        followup = Eligibility.model_validate(reply["parsed"])
+        followup = EligibilityFollowup.model_validate(reply["parsed"])
         work_options = initial.work_options
+        remote_offer = None
         if need_remote:
-            confirm_remote_options(followup, sources, description, usage, criteria, remote_only, prior_options=work_options)
+            if (not any(source.get("kind") == "application_form" for source in external)
+                    and country_code(sources[0].get("advertised_location"), allow_iso_code=False)
+                    and (quote := matching_posting_quote(followup.posting_remote_offer, description))
+                    and quote.casefold() not in posting["title"].casefold()):
+                confirmation, call_usage = invoke_screening(
+                    PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": quote}, step="remote_option_confirmation",
+                )
+                for key, count in call_usage.items():
+                    usage[key] = usage.get(key, 0) + count
+                if PreferenceConflictConfirmation.model_validate(confirmation["parsed"]).confirmed:
+                    remote_offer = quote
+            confirm_remote_options(followup, sources, description, usage, criteria, remote_only,
+                                   prior_options=work_options, remote_offer=remote_offer)
             resolved_modes = {option.arrangement for option in followup.work_options if option.status != "unknown"
                               and work_option_evidence(option, sources, description)}
             work_options = [option for option in work_options
@@ -1084,7 +1116,8 @@ def check_eligibility(state: State):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
         updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, description,
-                                               confirmed_location=confirmed_location, remote_only=remote_only)
+                                               confirmed_location=confirmed_location, remote_only=remote_only,
+                                               remote_offer=remote_offer)
     except PaidUsageLimit as error:
         screening_issues.append(LIFETIME_BUDGET_ERROR if error.reason == LIFETIME_BUDGET_ERROR
                                 else "eligibility_followup_deferred")
@@ -1179,6 +1212,11 @@ A single yes/no question about residence or authorization, a generic applicant
 address field, or an office location alone is insufficient. A form that asks
 about office attendance alongside a Remote Only choice does not make attendance
 mandatory for the remote option. Preserve any explicit broader hiring option.
+
+If the posting lists a single country and the description explicitly offers
+fully remote work for this opening, put the exact sentence from the description
+in posting_remote_offer. Do not use the title, geography label, a benefit, or
+remote work in a general company policy. Otherwise use null.
 """
 
 PREFERENCE_CONFLICT_PROMPT = """Independently verify whether the quoted evidence establishes

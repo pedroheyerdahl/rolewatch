@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from html.parser import HTMLParser
 from time import monotonic, time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from ..config import replay_providers
@@ -17,7 +17,11 @@ _ASHBY_FORM = """query ApiJobPosting($organizationHostedJobsPageName: String!, $
     id applicationForm { sections { isHidden fieldEntries { field isRequired isHidden } } }
   }
 }"""
-_HIRING_QUESTION = re.compile(r"\b(citizenship|citizen|authori[sz]ation|authori[sz]ed|sponsor\w*|relocat\w*|resid\w*|office|visa)\b", re.I)
+_HIRING_QUESTION = re.compile(
+    r"\b(citizenship|citizen|authori[sz]ation|authori[sz]ed|sponsor\w*|relocat\w*|resid\w*|office|visa"
+    r"|located in|based in|work location|country of employment|work remotely|work from)\b",
+    re.I,
+)
 _MAX_FORM_BYTES = 2_000_000
 _GREENHOUSE_HOSTS = {"job-boards.greenhouse.io", "boards.greenhouse.io"}
 _APPLICATION_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co"} | _GREENHOUSE_HOSTS
@@ -71,7 +75,7 @@ def _application_source(host, slug, job_id, _day):
             for question in posting.get("questions") or []
         )
     elif host == "jobs.ashbyhq.com":
-        variables = {"organizationHostedJobsPageName": slug, "jobPostingId": job_id}
+        variables = {"organizationHostedJobsPageName": unquote(slug), "jobPostingId": job_id}
         payload = {"operationName": "ApiJobPosting", "variables": variables, "query": _ASHBY_FORM}
         response = json.loads(read_response(build_request(_ASHBY_API, "application/json", payload), 8,
                                             max_bytes=_MAX_FORM_BYTES))
@@ -98,18 +102,20 @@ def _application_source(host, slug, job_id, _day):
         return {"url": form_url, "text": text, "kind": "application_form"}
 
 
+def application_available(url):
+    recorded = replay_providers.get()
+    return (recorded is None or "ats_form" in recorded) and urlsplit(url).hostname in _APPLICATION_HOSTS
+
+
 def application_source(url, board, requisition):
-    host = urlsplit(url).hostname
-    if host not in _APPLICATION_HOSTS:
+    if not application_available(url):
         return None
+    host = urlsplit(url).hostname
     try:
         job_id = str(int(requisition)) if host in _GREENHOUSE_HOSTS else str(UUID(requisition))
     except (TypeError, ValueError):
         return None
 
-    recorded_providers = replay_providers.get()
-    if recorded_providers is not None and "ats_form" not in recorded_providers:
-        return None
     args = (host, board["name"], job_id, int(time()) // 86400)
 
     def read_form():
