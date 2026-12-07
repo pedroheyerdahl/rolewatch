@@ -1,11 +1,15 @@
 """Bounded HTTP reads shared by public source clients."""
 import json
+from contextlib import nullcontext
+from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from time import time
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 60_000_000
+# The index crawl sets a per-host request slot. Workspace reads leave it unset.
+request_slot = ContextVar("request_slot", default=None)
 
 
 class ResponseTooLarge(ValueError):
@@ -37,7 +41,8 @@ def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
 
 
 def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
-    with OPENER.open(request, timeout=timeout) as response:
+    slot = request_slot.get()
+    with slot(request.full_url) if slot else nullcontext(), OPENER.open(request, timeout=timeout) as response:
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ResponseTooLarge("ATS response exceeded the size limit")

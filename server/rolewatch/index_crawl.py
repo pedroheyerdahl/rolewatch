@@ -1,6 +1,7 @@
 """Read every active index source at the crawl slots with the existing board adapters."""
 from collections import defaultdict
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import BoundedSemaphore, Lock
 from time import monotonic, sleep
@@ -21,33 +22,38 @@ _host_ready_at = defaultdict(float)
 _hosts = Lock()
 
 
-def read_source(source, *, listed):
-    """Read one board, holding a slot on its host. Workday reads details only for new requisitions."""
-    host = urlsplit(source["url"]).hostname
+@contextmanager
+def host_slot(url):
+    """Cap crawl requests per host and back off a host that answers 429 or 503."""
+    host = urlsplit(url).hostname
     with _hosts:
         slot = _host_slots[host]
     with slot:
         if (wait := _host_ready_at[host] - monotonic()) > 0:
             sleep(wait)
         try:
-            if source["kind"] != "workday":
-                return collect(source)
-            known = set(source["known_keys"] or ())
-            new_urls = []
-            for requisition, url in workday.list_requisitions(source).items():
-                key = ats_identity_key(posting_key("workday", source["url"], requisition))
-                listed.add(key)
-                if key not in known:
-                    new_urls.append(url)
-            return collect(source, exact_urls=new_urls) if new_urls else []
-        except (PartialBoardRead, HTTPError) as error:
-            cause = error.__cause__ if isinstance(error, PartialBoardRead) else error
-            # Workday paces its own shared request slot.
-            if (isinstance(cause, HTTPError) and cause.code in (429, 503)
-                    and not isinstance(cause, workday.WorkdayRateLimited)):
-                delay = source_http.retry_after_seconds((cause.headers or {}).get("Retry-After", ""), default=0)
+            yield
+        except HTTPError as error:
+            # Workday paces every tenant through one shared slot and retries on its own.
+            if error.code in (429, 503) and not workday.is_workday_host(host):
+                delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
                 _host_ready_at[host] = monotonic() + max(delay, CRAWL_HOST_BACKOFF_SECONDS)
             raise
+
+
+def read_source(source, *, listed):
+    """Read one board. Workday reads details only for requisitions the index does not have."""
+    source_http.request_slot.set(host_slot)
+    if source["kind"] != "workday":
+        return collect(source)
+    known = set(source["known_keys"] or ())
+    new_urls = []
+    for requisition, url in workday.list_requisitions(source).items():
+        key = ats_identity_key(posting_key("workday", source["url"], requisition))
+        listed.add(key)
+        if key not in known:
+            new_urls.append(url)
+    return collect(source, exact_urls=new_urls) if new_urls else []
 
 
 def run_crawl(run):

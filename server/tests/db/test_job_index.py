@@ -1,7 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
@@ -220,14 +219,3 @@ def test_seed_registers_each_workspace_board_once(disposable_database):
     assert index_store.seed_from_workspaces()["registered"] == 0
     rows = index_rows("SELECT url,origin FROM rolewatch_index.sources ORDER BY url")
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
-
-
-def test_a_rate_limited_host_backs_off_before_the_next_read(boards, monkeypatch):
-    waits = []
-    monkeypatch.setattr(index_crawl, "sleep", waits.append)
-    monkeypatch.setattr(index_crawl, "_host_ready_at", index_crawl.defaultdict(float))
-    boards.rows[BOARD] = HTTPError(BOARD, 429, "Too many requests", {"Retry-After": "90"}, None)
-    with pytest.raises(HTTPError):
-        index_crawl.read_source({"kind": "greenhouse", "url": BOARD, "name": "Acme"}, listed=set())
-    index_crawl.read_source({"kind": "greenhouse", "url": OTHER_BOARD, "name": "Globex"}, listed=set())
-    assert len(waits) == 1 and 85 < waits[0] <= 90

@@ -233,3 +233,22 @@ def test_structured_careers_fields_keep_remote_eligibility_separate_from_office(
     assert facts["applicant_locations"][0]["value"] == {"label": "Brazil"}
     assert facts["workplace"][0]["value"] == "remote"
     assert facts["pay"][0]["value"]["currency"] == "USD"
+
+
+def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
+    from urllib.error import HTTPError
+
+    from rolewatch import index_crawl
+
+    waits = []
+    monkeypatch.setattr(index_crawl, "sleep", waits.append)
+    monkeypatch.setattr(index_crawl, "_host_ready_at", index_crawl.defaultdict(float))
+    for url in ("https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+                "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"):
+        with pytest.raises(HTTPError), index_crawl.host_slot(url):
+            raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)
+    with index_crawl.host_slot("https://boards-api.greenhouse.io/v1/boards/globex/jobs"):
+        pass
+    with index_crawl.host_slot("https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"):
+        pass
+    assert len(waits) == 1 and 85 < waits[0] <= 90

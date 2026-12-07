@@ -80,6 +80,10 @@ def request_context(check_cancelled, *, retry=False):
     return context
 
 
+def is_workday_host(host):
+    return bool(_WORKDAY_HOST.fullmatch(host or ""))
+
+
 def _workday_lead(parts, path):
     host = parts.hostname
     if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
