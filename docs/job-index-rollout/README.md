@@ -36,7 +36,7 @@ No prompt depends on another prompt in its own batch.
 | **idx-2** | [idx-2a. Registry harvest](idx-2a-registry-harvest.md) | ATS boards harvested from the Common Crawl URL index, validated and registered | Neutral for users | \$0 | Merge |
 | | [idx-2b. Coverage bench](idx-2b-coverage-bench.md) | `index_coverage` target: recall against user finds, licensed sample, audit panel, capture and recapture, freshness, spend | Tooling | \$25 | Licensed sample, evaluation keys |
 | | [idx-2c. More ATS adapters](idx-2c-ats-adapters.md) | Recruitee, Personio, BambooHR, JazzHR, Rippling, Pinpoint, and other public board feeds | Neutral for users | \$0 | Merge |
-| | [idx-2d. Enterprise career sites](idx-2d-enterprise-sites.md) | Workday tenant discovery, iCIMS, SAP SuccessFactors, Oracle Recruiting Cloud and Taleo | Neutral for users | \$0 | Merge |
+| | [idx-2d. Enterprise career sites](idx-2d-enterprise-sites.md) | Workday tenant discovery, iCIMS, SAP SuccessFactors, Oracle Recruiting Cloud and Taleo | Neutral for users | \$0, plus Railway Pro or a proxy if throttled | Fixed IP or proxy, merge |
 | **idx-3** | [idx-3a. Match from the index](idx-3a-match-from-index.md) | Workspace runs filter and rank the index and feed today's triage and screening, in shadow next to discovery | Behavior-changing, shadow only | \$10 | Merge |
 | | [idx-3b. Structured-data sites](idx-3b-structured-data-sites.md) | `JobPosting` JSON-LD crawled from sitemaps | Neutral for users | \$0 | Merge |
 | | [idx-3c. Public employment services](idx-3c-employment-services.md) | National vacancy feeds with open or keyed APIs | Neutral for users | \$0 | API keys and terms per feed |
