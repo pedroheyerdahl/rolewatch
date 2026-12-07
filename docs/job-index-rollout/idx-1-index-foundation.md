@@ -70,7 +70,7 @@ The crawl result on a restored local database: sources registered by the seed, s
 **At deploy**
 
 - Run the migration with `python -m rolewatch.pilot migrate` before deploying the API and worker.
-- Watch the first two crawls on the admin page. The rollback is pausing every source, which stops the crawl without touching workspaces.
+- Watch the first two crawls on the admin page. The rollback is pausing every source and failing the running crawl, which stops the crawl without touching workspaces.
 
 ## Stop and report if
 

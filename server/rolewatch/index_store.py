@@ -61,6 +61,8 @@ def queue_crawl(conn, slot):
 
 def claim_crawl(conn, worker_id):
     """Claim the oldest queued crawl, or resume one whose worker lost its lease."""
+    # Workers overlap during a deploy. Serialize claims so the running check sees every committed claim.
+    conn.execute("SELECT pg_advisory_xact_lock(111922)")
     return conn.execute("""
         WITH candidate AS (
             SELECT id FROM rolewatch_index.crawl_runs

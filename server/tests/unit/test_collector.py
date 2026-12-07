@@ -240,12 +240,25 @@ def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
 
     from rolewatch import index_crawl
 
-    waits = []
-    monkeypatch.setattr(index_crawl, "sleep", waits.append)
+    clock, waits = [0.0], []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(index_crawl, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(index_crawl, "sleep", sleep)
     monkeypatch.setattr(index_crawl, "_host_ready_at", index_crawl.defaultdict(float))
     url = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
     with pytest.raises(HTTPError), index_crawl.host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)
+    # Another board on the same host waits out the backoff.
     with index_crawl.host_slot("https://boards-api.greenhouse.io/v1/boards/globex/jobs"):
         pass
-    assert len(waits) == 1 and 85 < waits[0] <= 90
+    assert waits == [90]
+    # A long Retry-After is capped, and a later shorter one does not shorten the backoff.
+    with pytest.raises(HTTPError), index_crawl.host_slot(url):
+        raise HTTPError(url, 503, "Unavailable", {"Retry-After": "86400"}, None)
+    with pytest.raises(HTTPError), index_crawl.host_slot(url):
+        raise HTTPError(url, 429, "Too many requests", {"Retry-After": "0"}, None)
+    assert waits == [90, index_crawl.CRAWL_HOST_BACKOFF_MAX_SECONDS]

@@ -15,6 +15,8 @@ from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
 CRAWL_HOST_CONCURRENCY = 2
 CRAWL_HOST_BACKOFF_SECONDS = 60
+# A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
+CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
 
 _host_slots = defaultdict(lambda: BoundedSemaphore(CRAWL_HOST_CONCURRENCY))
 _host_ready_at = defaultdict(float)
@@ -28,14 +30,17 @@ def host_slot(url):
     with _hosts:
         slot = _host_slots[host]
     with slot:
-        if (wait := _host_ready_at[host] - monotonic()) > 0:
+        # Another request can extend the backoff while this one waits.
+        while (wait := _host_ready_at[host] - monotonic()) > 0:
             sleep(wait)
         try:
             yield
         except HTTPError as error:
             if error.code in (429, 503):
                 delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
-                _host_ready_at[host] = monotonic() + max(delay, CRAWL_HOST_BACKOFF_SECONDS)
+                delay = min(max(delay, CRAWL_HOST_BACKOFF_SECONDS), CRAWL_HOST_BACKOFF_MAX_SECONDS)
+                with _hosts:
+                    _host_ready_at[host] = max(_host_ready_at[host], monotonic() + delay)
             raise
 
 
