@@ -832,7 +832,7 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
 
 
 @pytest.mark.parametrize("late", [False, True])
-def test_experience_answer_can_move_multiple_openings_into_recommended(workspace_database, monkeypatch, late):
+def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_database, monkeypatch, late):
     posting = next(job for job in screening_postings() if job["key"] == "data")
     other = {**posting, "key": "another-data", "company": "Another employer",
              "url": "https://example.test/jobs/another-data"}
@@ -866,8 +866,10 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
         while process_next(pool):
             pass
 
-        browse_path = "/api/jobs/browse?queue=review&shortlist=true"
-        assert client.get(browse_path).json()["jobs"] == []
+        browse_path = "/api/jobs/browse?queue=review"
+        inbox = client.get(browse_path).json()["jobs"]
+        assert {job["id"] for job in inbox} == ({job_id} if late else {job_id, other_id})
+        assert all(job["outcome"] == "needs_review" for job in inbox)
         detail = client.get(f"/api/jobs/{job_id}").json()
         assert detail["profile_question"] == question
         assert client.get(f"/api/jobs/{other_id}").json()["profile_question"] == (None if late else other_question)
@@ -882,8 +884,8 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
         while process_next(pool):
             pass
 
-        recommended = client.get(browse_path).json()["jobs"]
-        assert {job["id"]: job["outcome"] for job in recommended} == {job_id: "strong", other_id: "strong"}
+        inbox = client.get(browse_path).json()["jobs"]
+        assert {job["id"]: job["outcome"] for job in inbox} == {job_id: "strong", other_id: "strong"}
 
 
 def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile(workspace_database, monkeypatch):
@@ -897,7 +899,7 @@ def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile
     })
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
     job_id = store.posting_id(posting)
-    recommended = "/api/jobs/browse?queue=review&shortlist=true"
+    inbox_path = "/api/jobs/browse?queue=review"
     with screening_replay(monkeypatch, []) as (client, pool):
         with store.db() as conn, monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
@@ -910,12 +912,12 @@ def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile
             }), job_id))
             conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (run_id,))
 
-        assert [job_id] == [job["id"] for job in client.get(recommended).json()["jobs"]]
+        assert [job_id] == [job["id"] for job in client.get(inbox_path).json()["jobs"]]
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         while process_next(pool):
             pass
 
-        assert client.get(recommended).json()["jobs"] == []
+        assert client.get(inbox_path).json()["jobs"] == []
         excluded, = client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
         assert excluded["id"] == job_id and excluded["fit"]["location"] == "excluded"
         detail = client.get(f"/api/jobs/{job_id}").json()

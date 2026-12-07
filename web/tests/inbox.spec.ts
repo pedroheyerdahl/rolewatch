@@ -51,16 +51,6 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
 }) => {
   await mockJobWithVerdicts(page);
   await page.goto('/inbox');
-  const sortHelpText = /Recommended shows jobs whose main work matches your brief/;
-  await expect(page.getByRole('combobox', { name: 'Show' })).toHaveAccessibleDescription(
-    sortHelpText,
-  );
-  await expect(page.getByText(sortHelpText)).toBeHidden();
-  const sortHelp = page.locator('summary[aria-label="How Recommended works"]');
-  await sortHelp.press('Enter');
-  await expect(page.getByText(sortHelpText)).toBeVisible();
-  await sortHelp.press('Escape');
-  await expect(page.getByText(sortHelpText)).toBeHidden();
   const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(card).toHaveAttribute('aria-pressed', 'true');
@@ -441,10 +431,7 @@ test('asks about reusable experience only in the job details', async ({ page }) 
   };
   let answered = false;
   await mockLatestRun(page, () => runSummary(false));
-  await page.route('**/api/jobs/browse?*', (route) => {
-    const shortlist = new URL(route.request().url()).searchParams.get('shortlist');
-    return route.fulfill({ json: browseResponse(shortlist ? [] : [job]) });
-  });
+  await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({ json: { ...job, profile_question: answered ? null : question } }),
   );
@@ -455,8 +442,6 @@ test('asks about reusable experience only in the job details', async ({ page }) 
   });
 
   await page.goto('/inbox');
-  await expect(page.getByText('You’re all caught up')).toBeVisible();
-  await page.getByRole('combobox', { name: 'Show' }).selectOption('newest');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const prompt = detail.getByRole('group', {
     name: 'Do you have experience with maintaining production APIs?',
@@ -843,7 +828,11 @@ test('status choices stay visible while counts refresh and can be cleared by key
       },
     });
   });
-  await page.goto('/inbox?sort=newest');
+  await page.goto('/inbox');
+  const sort = page.getByRole('combobox', { name: 'Sort' });
+  await expect(sort.getByRole('option')).toHaveText(['Recommended', 'Recent']);
+  await expect(sort).toHaveValue('recommended');
+  await sort.selectOption({ label: 'Recent' });
   const filters = page.locator('.more-filters > summary');
   const trigger = page.locator('.job-facet > summary').filter({ hasText: 'Status' });
   await expect(trigger).toBeHidden();
@@ -870,6 +859,6 @@ test('status choices stay visible while counts refresh and can be cleared by key
   await notApplied.press('Space');
   await page.getByRole('link', { name: 'Clear filters' }).press('Enter');
   await expect(page).toHaveURL('/inbox?sort=newest');
-  await expect(page.getByRole('combobox', { name: 'Show' })).toHaveValue('newest');
+  await expect(sort).toHaveValue('newest');
   await expect(page.getByRole('searchbox', { name: 'Search titles or companies' })).toBeFocused();
 });

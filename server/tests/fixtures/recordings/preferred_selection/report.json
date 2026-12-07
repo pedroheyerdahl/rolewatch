@@ -1,0 +1,480 @@
+{
+  "header": {
+    "target": "preferred_selection",
+    "revision": "089c718968ee7ac12311b4b50d9a2fa9775ddc17",
+    "dataset": "tests/fixtures/preferred_selection_eval.json",
+    "dataset_version": "preferred-selection-synthetic-v1",
+    "dataset_digest": "18469f8ddc3e827bf8bf36dadb098510bff995c06032e845b0cd7ae2f4777b04",
+    "split": [
+      "regression"
+    ],
+    "mode": "record",
+    "route": "preferred_selection",
+    "policy": null,
+    "models": {
+      "preferred_selection": [
+        "openai:gpt-6-luna"
+      ]
+    },
+    "overrides": {},
+    "step_digests": {
+      "preferred_selection": "8569b888b7e402249eda605966a583b1c8032da6ffb629ca2481c73b8c8abba5"
+    },
+    "providers": [
+      "openai"
+    ],
+    "pricing_date": "2026-12-06",
+    "budget": {
+      "max_usd": 0.25,
+      "max_calls": null
+    },
+    "repeat": 1,
+    "shared_replies": false,
+    "thresholds": {
+      "primary_gain_per_100": 1,
+      "cost_gain_fraction": 0.1,
+      "p95_gain_fraction": 0.1,
+      "overall_p95_ratio": 1.1,
+      "retained_p95_ratio": 1.1
+    },
+    "assembly": "frozen_brief"
+  },
+  "panel": {
+    "version": "preferred-selection-synthetic-v1",
+    "digest": "18469f8ddc3e827bf8bf36dadb098510bff995c06032e845b0cd7ae2f4777b04"
+  },
+  "items": [
+    {
+      "selected_ids": [
+        1,
+        4
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 2,
+      "non_openings_in_pool": 2,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 2,
+      "status": "ok",
+      "input_digest": "cd8fdca4f9d7c2a0544d9c59d0e2da06339c70b419bd200831ed867072beb29f",
+      "expected": {
+        "1": "verified",
+        "2": "not an opening",
+        "3": "not an opening",
+        "4": "verified"
+      },
+      "group": "aster-robotics",
+      "split": "regression",
+      "id": "aster-robotics",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 6.77e-05,
+          "latency_ms": 2342.8739169612527,
+          "input_tokens": 437,
+          "output_tokens": 48
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 437,
+        "output_tokens": 48
+      },
+      "path": "preferred_selection",
+      "cost_usd": 6.77e-05,
+      "latency_ms": 2342.8739169612527,
+      "elapsed_ms": 2343.81
+    },
+    {
+      "selected_ids": [
+        1,
+        3
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 2,
+      "non_openings_in_pool": 2,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 2,
+      "status": "ok",
+      "input_digest": "f4415955baccad98f1c2e566368e9d622a73437a971610a5ad3e7cd709fa395b",
+      "expected": {
+        "1": "verified",
+        "2": "not an opening",
+        "3": "verified",
+        "4": "not an opening"
+      },
+      "group": "harbor-ledger",
+      "split": "regression",
+      "id": "harbor-ledger",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 8.68e-05,
+          "latency_ms": 2691.8083326891065,
+          "input_tokens": 438,
+          "output_tokens": 86
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 438,
+        "output_tokens": 86
+      },
+      "path": "preferred_selection",
+      "cost_usd": 8.68e-05,
+      "latency_ms": 2691.8083326891065,
+      "elapsed_ms": 2692.401
+    },
+    {
+      "selected_ids": [
+        2
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 1,
+      "non_openings_in_pool": 2,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 1,
+      "status": "ok",
+      "input_digest": "b8b5357e6ba421ca12d59fde4f4d38ee0811d70964ddaac734d2fd23f5badf25",
+      "expected": {
+        "1": "not an opening",
+        "2": "verified",
+        "3": "not an opening"
+      },
+      "group": "solstice-maps",
+      "split": "regression",
+      "id": "solstice-maps",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 6.18e-05,
+          "latency_ms": 2221.9674168154597,
+          "input_tokens": 383,
+          "output_tokens": 47
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 383,
+        "output_tokens": 47
+      },
+      "path": "preferred_selection",
+      "cost_usd": 6.18e-05,
+      "latency_ms": 2221.9674168154597,
+      "elapsed_ms": 2222.725
+    },
+    {
+      "selected_ids": [
+        1,
+        3,
+        4
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 1,
+      "verified_in_pool": 2,
+      "non_openings_in_pool": 2,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 2,
+      "status": "ok",
+      "input_digest": "e0e4d55689e8f29b8ec0153190111ddc45678dfef0cd08ee8e96b1616798c6a4",
+      "expected": {
+        "1": "verified",
+        "2": "not an opening",
+        "3": "verified",
+        "4": "not an opening"
+      },
+      "group": "copper-health",
+      "split": "regression",
+      "id": "copper-health",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001721,
+          "latency_ms": 3740.3352074325085,
+          "input_tokens": 431,
+          "output_tokens": 258
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 431,
+        "output_tokens": 258
+      },
+      "path": "preferred_selection",
+      "cost_usd": 0.0001721,
+      "latency_ms": 3740.3352074325085,
+      "elapsed_ms": 3741.017
+    },
+    {
+      "selected_ids": [
+        1,
+        3
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 2,
+      "non_openings_in_pool": 1,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 2,
+      "status": "ok",
+      "input_digest": "218a83d0721980d0d9f33cbd80d95e7b699eb9382ae3fddba25e1e36d591931a",
+      "expected": {
+        "1": "verified",
+        "2": "not an opening",
+        "3": "verified"
+      },
+      "group": "pine-relay",
+      "split": "regression",
+      "id": "pine-relay",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 6.15e-05,
+          "latency_ms": 1267.27241743356,
+          "input_tokens": 375,
+          "output_tokens": 48
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 375,
+        "output_tokens": 48
+      },
+      "path": "preferred_selection",
+      "cost_usd": 6.15e-05,
+      "latency_ms": 1267.27241743356,
+      "elapsed_ms": 1268.028
+    },
+    {
+      "selected_ids": [
+        1
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 1,
+      "non_openings_in_pool": 2,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 1,
+      "status": "ok",
+      "input_digest": "e51ebbc26af01baf1d9c555c9c54251226256615d2716e2fc064690715b007f7",
+      "expected": {
+        "1": "verified",
+        "2": "not an opening",
+        "3": "not an opening"
+      },
+      "group": "fieldstone-labs",
+      "split": "regression",
+      "id": "fieldstone-labs",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 6.23e-05,
+          "latency_ms": 1691.7605008929968,
+          "input_tokens": 378,
+          "output_tokens": 49
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 378,
+        "output_tokens": 49
+      },
+      "path": "preferred_selection",
+      "cost_usd": 6.23e-05,
+      "latency_ms": 1691.7605008929968,
+      "elapsed_ms": 1692.565
+    },
+    {
+      "selected_ids": [
+        1
+      ],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 1,
+      "non_openings_in_pool": 2,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 1,
+      "status": "ok",
+      "input_digest": "a4ab6a9bf03633c704d37e3b4f6324d0f009dc1d456d223dff68201140413563",
+      "expected": {
+        "1": "verified",
+        "2": "not an opening",
+        "3": "not an opening"
+      },
+      "group": "northwind-audio",
+      "split": "regression",
+      "id": "northwind-audio",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 7.31e-05,
+          "latency_ms": 1313.458708114922,
+          "input_tokens": 376,
+          "output_tokens": 71
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 376,
+        "output_tokens": 71
+      },
+      "path": "preferred_selection",
+      "cost_usd": 7.31e-05,
+      "latency_ms": 1313.458708114922,
+      "elapsed_ms": 1314.152
+    },
+    {
+      "selected_ids": [],
+      "missed_openings": 0,
+      "unproductive_selections": 0,
+      "verified_in_pool": 0,
+      "non_openings_in_pool": 3,
+      "unknown_in_pool": 0,
+      "unknown_selected": 0,
+      "verified_selected": 0,
+      "status": "ok",
+      "input_digest": "56daf763a054305738c5c0d11a5877c0224725eeaa0df2d106abfe61984d1fbc",
+      "expected": {
+        "1": "not an opening",
+        "2": "not an opening",
+        "3": "not an opening"
+      },
+      "group": "meridian-grid",
+      "split": "regression",
+      "id": "meridian-grid",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "preferred_selection",
+          "model": "openai:gpt-6-luna",
+          "dollars": 7.82e-05,
+          "latency_ms": 1826.5936244279146,
+          "input_tokens": 367,
+          "output_tokens": 83
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 367,
+        "output_tokens": 83
+      },
+      "path": "preferred_selection",
+      "cost_usd": 7.82e-05,
+      "latency_ms": 1826.5936244279146,
+      "elapsed_ms": 1827.875
+    }
+  ],
+  "quality": {
+    "missed_openings": 0,
+    "unproductive_selections": 1,
+    "verified_in_pool": 11,
+    "non_openings_in_pool": 16,
+    "unknown_in_pool": 0,
+    "unknown_selected": 0,
+    "verified_selected": 11,
+    "companies": 8,
+    "primary_errors": 0,
+    "secondary_errors": 1,
+    "primary_denominator": 11,
+    "secondary_denominator": 16,
+    "verified_openings_per_employer": 1.375,
+    "selection_requests_per_verified_opening": 0.7272727272727273,
+    "usd_per_verified_opening": 6.031818181818182e-05,
+    "groups": 8
+  },
+  "coverage": {
+    "attempted": 8,
+    "completed": 8,
+    "comparable": 8,
+    "total": 8,
+    "by_status": {
+      "ok": 8
+    },
+    "by_error": {}
+  },
+  "cost": {
+    "usd": 0.0006635,
+    "usd_per_item": 8.29375e-05,
+    "usd_per_1000_items": 0.0829375,
+    "estimated_spend_usd": 0.0006635,
+    "unreported_live_cost_upper_bound_usd": 0.0,
+    "live_calls": 8,
+    "by_provider": {
+      "openai": {
+        "calls": 8,
+        "usd": 0.0006635,
+        "unpriced_calls": 0,
+        "basis": "usage estimate"
+      }
+    },
+    "by_step": {
+      "preferred_selection": {
+        "calls": 8,
+        "usd": 0.0006635,
+        "unpriced_calls": 0
+      }
+    }
+  },
+  "latency": {
+    "item": {
+      "count": 8,
+      "p50_ms": 2024.2805206216872,
+      "p95_ms": 3740.3352074325085
+    },
+    "by_step": {
+      "preferred_selection": {
+        "count": 8,
+        "p50_ms": 2024.2805206216872,
+        "p95_ms": 3740.3352074325085
+      }
+    },
+    "by_path": {
+      "preferred_selection": {
+        "count": 8,
+        "p50_ms": 2024.2805206216872,
+        "p95_ms": 3740.3352074325085
+      }
+    },
+    "wall_clock": {
+      "count": 8,
+      "p50_ms": 2025.3,
+      "p95_ms": 3741.017
+    }
+  },
+  "downstream": {
+    "outcomes": {},
+    "forwarded": 0,
+    "cost_usd": null
+  }
+}

@@ -121,9 +121,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const requestedPay = searchParams.get('pay');
   const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
   const eligibility = searchParams.get('eligibility') || '';
-  const shortlist = inInbox && sort === 'recommended';
   const query = new URLSearchParams({ queue });
-  if (shortlist) query.set('shortlist', 'true');
   if (eligibility) query.set('eligibility', eligibility);
   if (q) query.set('q', q);
   if (pay) query.set('pay', pay);
@@ -862,31 +860,14 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   ? 'Roles'
                   : 'Loading roles…'}
             </span>
-            {queue === 'review' && (
-              <div className="sort-controls">
-                <label>
-                  Show{' '}
-                  <select
-                    value={sort}
-                    aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
-                    onChange={(e) => changeFilter('sort', [e.target.value])}
-                  >
-                    <option value="recommended">Recommended</option>
-                    <option value="newest">All jobs</option>
-                  </select>
-                </label>
-                {sort === 'recommended' && (
-                  <Popup className="sort-help">
-                    <summary aria-label="How Recommended works">
-                      <WorkspaceIcon name="info" />
-                    </summary>
-                    <p id="recommended-sort-help" className="popup-panel">
-                      Recommended shows jobs whose main work matches your brief and whose core
-                      requirements are supported by your profile, along with jobs you restored.
-                    </p>
-                  </Popup>
-                )}
-              </div>
+            {inInbox && (
+              <label>
+                Sort{' '}
+                <select value={sort} onChange={(e) => changeFilter('sort', [e.target.value])}>
+                  <option value="recommended">Recommended</option>
+                  <option value="newest">Recent</option>
+                </select>
+              </label>
             )}
             {(queue === 'screened_out' || queue === 'skipped') && (
               <Link href="/feedback">Screening feedback</Link>

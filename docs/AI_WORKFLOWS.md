@@ -176,7 +176,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** An Exa search per employer, then one Luna call that selects which results to verify.
 
-**Benchmark.** Target `preferred_selection`, on saved search results with namesake companies, wrong requisitions, and closed pages. The measures are verified openings per employer and requests per verified opening.
+**Benchmark.** Target `preferred_selection` compares the shortlist with verification of the entire saved result pool. The primary error is a verified opening omitted from the shortlist. The secondary error is a selected result with evidence that it is not a live requisition for the preferred employer. Unreadable pages and inconclusive verification are unknown and excluded from both counts. The scorecard also reports verified openings per employer and selection requests per verified opening.
 
 **Parameters to tune first.** Companies per run, shortlist size, inspections per company, and search depth.
 
@@ -186,7 +186,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** Luna proposes and code grounds every field. The reader treats provider and validation errors as an unavailable page and lets code defects raise.
 
-**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, turns used, and cost per verified opening.
+**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, missed ATS handoffs, turns used, and cost per verified opening. An ATS reference checks whether the reader handed off the exact requisition. The board adapter establishes whether the opening was active. Private scorecards use confirmed references and report how many still need review. [Verification rollout results](ai-workflow-rollout/results/3e.md)
 
 **Parameters to tune first.** Reader turns, characters of each page shown to the model, leads per batch, and follow depth.
 
@@ -309,6 +309,10 @@ python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
 
 Replies are saved by step and request digest, and the request is never stored. The digest covers everything that determines the reply, including the full output schema and the model options.
 
+Use a separate directory for `--record` and a shared reply cache. A cache run can reuse replies from a per-case recording while keeping the original recording format. A recording directory admits one writer at a time.
+
+To replay a shared cache with the same providers and overrides, save the run's report as `report.json` in the cache directory or pass the report with `--baseline`.
+
 A scorecard's cost and latency count every call at the cost and latency saved with its reply, including calls served from a recording. An arm that runs second on a shared cache therefore does not look cheaper. What a run actually spent is reported separately. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
 
 ### 7.4 Datasets and references
@@ -383,7 +387,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Page reader and preferred-employer targets, specific error handling | 5.3, 5.4 | The reader catches every exception | [3e](ai-workflow-rollout/3e-verification.md) |
 | Résumé, suggestion, and skill analysis targets | 5.7 to 5.9 | Not built | [3f](ai-workflow-rollout/3f-profile-workflows.md) |
 | Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
 | Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |

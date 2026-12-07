@@ -140,7 +140,7 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     closing: 'Ready to find your next role?',
   },
   'pt-BR': {
-    languageName: 'Português do Brasil',
+    languageName: 'Português',
     languageMenu: 'Idioma',
     socialLocale: 'pt_BR',
     title: 'Rolewatch | Busca de vagas com IA',

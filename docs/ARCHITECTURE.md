@@ -89,9 +89,10 @@ Answering it saves editable profile evidence and rechecks open jobs waiting
 on that experience, including assessments that finish with the same question
 after the answer is saved. The requirement quote is checked against the posting.
 The inbox shows separate verdicts for role, requirements, location, and pay.
-Missing evidence stays marked as unclear. Recommended lists openings with
-evidence that the core work and requirements fit, and jobs the user restored.
-All jobs also shows openings with unresolved fit.
+Missing evidence stays marked as unclear. The inbox shows screened openings
+awaiting a decision, including openings with unresolved fit and jobs the user
+restored. The inbox defaults to **Recommended** order. **Recent** sorts by
+posting date.
 
 Luna and Jev use the same saved screening criteria and the same rules for
 applying grounded findings. They assess the opening’s primary work and check
@@ -104,7 +105,7 @@ posting. A hybrid or on-site arrangement advertised for the whole opening
 conflicts with a remote-only search unless the employer advertises a fully
 remote option. The screening workflow verifies exceptions cited from the job
 description. If the remote option's hiring area is unclear, the opening stays
-in All jobs for review. Target seniority ranks the inbox, preferred employers
+in the inbox for review. Target seniority ranks the inbox, preferred employers
 guide discovery, and the pay period controls how the candidate's minimum is
 displayed.
 
