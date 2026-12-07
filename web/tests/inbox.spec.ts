@@ -317,6 +317,7 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
+  await mockLatestRun(page, () => ({ ...runSummary(false), full_search_completed: true }));
   const requested: URL[] = [];
   page.on('request', (request) => requested.push(new URL(request.url())));
   const load = (path: string) =>
@@ -327,12 +328,17 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const workspaceNav = await nav.evaluateHandle((element) => element);
   expect((await profile).ok()).toBe(true);
+  await expect(page.getByRole('complementary', { name: 'Public beta' })).toBeVisible();
   await page.waitForLoadState('networkidle');
   expect(requested.some((url) => url.pathname === '/runs')).toBe(false);
   const preferences = Promise.all([load('/api/criteria'), load('/api/companies')]);
   await page.getByRole('link', { name: 'Search preferences', exact: true }).click();
   expect((await preferences).every((response) => response.ok())).toBe(true);
-  expect(requested.some((url) => url.pathname.startsWith('/api/runs'))).toBe(false);
+  expect(
+    requested
+      .filter((url) => url.pathname.startsWith('/api/runs'))
+      .map((url) => url.pathname + url.search),
+  ).toEqual(['/api/runs/latest']);
   await page.goBack();
   await expect(page).toHaveURL('/settings');
   await page.goForward();

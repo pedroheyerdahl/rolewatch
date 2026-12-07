@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { mockLatestRun, runSummary } from './responses.mjs';
 
 test('the account menu saves an appearance override and can follow the system again', async ({
   page,
@@ -132,6 +133,7 @@ test('desktop navigation slides in both directions and respects reduced motion',
 });
 
 test('switches workspace language and keeps it across pages and reloads', async ({ page }) => {
+  await mockLatestRun(page, () => ({ ...runSummary(false), full_search_completed: true }));
   await page.goto('/inbox');
   const account = page.locator('.account-menu > summary');
   await account.click();

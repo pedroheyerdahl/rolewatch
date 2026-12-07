@@ -659,7 +659,9 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert len(screened) == 2
         run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
         assert run["screening_budget_deferred"] == 4 and run["screening_budget_reasons"] == ["run_rechecks"]
-        assert not client.get("/api/runs/latest?include_onboarding=true").json()["search_running"]
+        summary = client.get("/api/runs/latest?include_onboarding=true").json()
+        assert not summary["search_running"]
+        assert summary["search_in_progress"]
 
         next_run = client.post("/api/runs", json={"kind": "search"}).json()
         assert next_run["id"] != run_id

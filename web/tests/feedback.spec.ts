@@ -1,11 +1,46 @@
 import { expect, test } from '@playwright/test';
 import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
+test('refreshes beta eligibility on focus and while a first search is deferred', async ({
+  page,
+}) => {
+  let phase: 'idle' | 'deferred' | 'ready' = 'idle';
+  let reads = 0;
+  await page.clock.install();
+  await mockLatestRun(page, () => {
+    reads++;
+    return {
+      ...runSummary(false),
+      search_in_progress: phase === 'deferred',
+      full_search_completed: phase === 'ready',
+    };
+  });
+  const nextStatus = () => page.waitForResponse('**/api/runs/latest');
+  const initial = nextStatus();
+  await page.goto('/settings');
+  await (await initial).finished();
+  await page.clock.fastForward(31_000);
+  await page.clock.fastForward(31_000);
+  expect(reads).toBe(1);
+
+  phase = 'deferred';
+  const refreshed = nextStatus();
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await (await refreshed).finished();
+  const banner = page.getByRole('complementary', { name: 'Public beta' });
+  await expect(banner).toHaveCount(0);
+  phase = 'ready';
+  await page.clock.fastForward(31_000);
+  await page.clock.fastForward(31_000);
+  await expect(banner).toBeVisible();
+});
+
 test('the inbox takes over feedback after dismissal and keeps a collapsed draft', async ({
   page,
 }) => {
-  await page.goto('/inbox');
+  await mockLatestRun(page, () => ({ ...runSummary(false), full_search_completed: true }));
   const banner = page.getByRole('complementary', { name: 'Public beta' });
+  await page.goto('/inbox');
   await expect(page.locator('.beta-feedback-inbox')).toHaveCount(0);
   await banner.getByRole('button', { name: 'Dismiss beta notice' }).click();
   const trigger = page.getByRole('main').getByRole('button', { name: 'Send feedback' });
@@ -23,8 +58,6 @@ test('the inbox takes over feedback after dismissal and keeps a collapsed draft'
   await expect(draft).toHaveValue('');
   await page.reload();
   await expect(trigger).toBeVisible();
-  await page.goto('/');
-  await expect(banner).toBeHidden();
 });
 
 test('suggestion failures are alerts beside the suggestion action', async ({ page }) => {

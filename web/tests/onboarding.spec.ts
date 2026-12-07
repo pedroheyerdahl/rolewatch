@@ -59,6 +59,7 @@ test(
       route.fulfill({
         json: {
           ...runSummary(phase === 'queued', phase === 'ready' ? '1' : '0'),
+          full_search_completed: phase === 'ready',
           latest_search: phase ? { ...runSummary(phase === 'queued').latest, phase } : null,
           onboarding: {
             brief_saved: briefSaved,
@@ -109,7 +110,9 @@ test(
 
     await page.goto('/inbox');
     const checklist = page.getByRole('region', { name: 'Find your first roles' });
+    const banner = page.getByRole('complementary', { name: 'Public beta' });
     await expect(checklist.getByRole('button', { name: 'Run first search' })).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
     await checklist.getByRole('link', { name: 'Add your experience' }).click();
     await expect(page.getByRole('heading', { name: 'Add your experience' })).toBeFocused();
     await expect(page.getByRole('link', { name: 'Add a skill manually' })).toBeVisible();
@@ -165,6 +168,7 @@ test(
     await expect(
       checklist.getByRole('heading', { name: 'Your first search is running' }),
     ).toBeVisible();
+    await expect(banner).toHaveCount(0);
     await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute(
       'href',
       '/runs',
@@ -173,12 +177,14 @@ test(
     await expect(
       checklist.getByRole('heading', { name: 'Your first search couldn’t finish.' }),
     ).toBeVisible({ timeout: 10_000 });
+    await expect(banner).toHaveCount(0);
     await checklist.getByRole('button', { name: 'Run search again' }).click();
     await expect(
       checklist.getByRole('heading', { name: 'Your first search is running' }),
     ).toBeVisible();
     phase = 'ready';
     await expect(checklist).toHaveCount(0, { timeout: 10_000 });
+    await expect(banner).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
   },
 );

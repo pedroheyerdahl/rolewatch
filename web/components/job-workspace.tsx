@@ -24,7 +24,6 @@ import type {
   JobDetail,
   JobFacetName,
   JobRow,
-  RunSummary,
 } from '../lib/types';
 import {
   jobStatusLabel,
@@ -36,9 +35,9 @@ import {
 } from '../lib/job-status';
 import {
   ACTIVE_RUN_PHASES,
-  ACTIVE_RUN_POLL_MS,
   changeSearchRun,
-  IDLE_RUN_POLL_MS,
+  inboxRunSummaryQuery,
+  runSummaryQuery,
   startSearch,
 } from '../lib/run-state';
 import { JobCard } from './job-card';
@@ -178,17 +177,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   );
   const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
   const summaryQuery = useQuery({
-    ...(runView === 'review'
-      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
-      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
-    enabled: !!runView,
+    ...(runView === 'review' ? inboxRunSummaryQuery : runSummaryQuery),
+    enabled: false,
     subscribed: !!runView,
-    refetchInterval: ({ state }) =>
-      state.data?.polling
-        ? ACTIVE_RUN_POLL_MS
-        : runView === 'review' || state.data?.watching
-          ? IDLE_RUN_POLL_MS
-          : false,
   });
   const runSummary = summaryQuery.data;
   const watching = !!runView && !!runSummary?.watching;

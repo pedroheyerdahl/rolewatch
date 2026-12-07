@@ -76,10 +76,12 @@ const BetaDismissed = createContext(false);
 export function BetaFeedback({
   initiallyDismissed,
   inviteOnly,
+  showBanner,
   children,
 }: {
   initiallyDismissed: boolean;
   inviteOnly: boolean;
+  showBanner: boolean;
   children: ReactNode;
 }) {
   const [dismissed, setDismissed] = useState(initiallyDismissed);
@@ -97,7 +99,7 @@ export function BetaFeedback({
 
   return (
     <BetaDismissed value={dismissed}>
-      {!dismissed && (
+      {!dismissed && showBanner && (
         <FeedbackForm
           banner={{
             label: inviteOnly ? labels.beta : labels.publicBeta,
@@ -115,7 +117,7 @@ export function InboxFeedback() {
   return useContext(BetaDismissed) ? <FeedbackForm /> : null;
 }
 
-function FeedbackForm({
+export function FeedbackForm({
   banner,
 }: {
   banner?: { label: string; notice: string; dismiss: () => void };

@@ -1,10 +1,15 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { invalidateJobs, refreshQueries, send } from './api-client';
+import { apiQuery, invalidateJobs, refreshQueries, send } from './api-client';
 import type { Run, RunSummary } from './types';
 
 export const ACTIVE_RUN_PHASES: Run['phase'][] = ['queued', 'collecting', 'screening'];
 export const ACTIVE_RUN_POLL_MS = 3500;
 export const IDLE_RUN_POLL_MS = 30_000;
+export const inboxRunSummaryQuery = apiQuery<RunSummary>('runs/latest?include_onboarding=true', [
+  'run-latest',
+  'onboarding',
+]);
+export const runSummaryQuery = apiQuery<RunSummary>('runs/latest', ['run-latest']);
 
 export const RUN_PHASES = {
   queued: 'Queued',
@@ -35,7 +40,7 @@ export async function startSearch(queryClient: QueryClient) {
     kind: 'search',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
-  const inboxKey = ['run-latest', 'onboarding'];
+  const inboxKey = inboxRunSummaryQuery.queryKey;
   await queryClient.cancelQueries({ queryKey: inboxKey });
   queryClient.setQueryData<RunSummary>(inboxKey, (summary) =>
     summary && summary.active_run_id !== run.id

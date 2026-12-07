@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { FeedbackForm } from '../../../components/product-feedback';
 import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
 import { getLocale } from '../../../lib/server-locale';
@@ -59,6 +60,7 @@ export default async function Contact() {
         <p>
           {issuesLead} <a href={`${rolewatchRepository}/issues`}>GitHub Issues</a> {issuesHelp}
         </p>
+        <FeedbackForm />
       </section>
     </PublicInfo>
   );

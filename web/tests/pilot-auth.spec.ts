@@ -177,9 +177,7 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   }
   await expect(page.getByText('or', { exact: true })).toBeVisible();
   await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
-  await expect(page.getByRole('complementary', { name: 'Beta', exact: true })).toContainText(
-    'Rolewatch is in beta.',
-  );
+  await expect(page.getByRole('complementary', { name: 'Beta', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'About Rolewatch' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const centerOffset = await page.getByRole('main').evaluate((main) => {
@@ -326,27 +324,29 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL('/inbox');
 }
 
-test('signed-out visitors can retry feedback from a guide and admins receive it once', async ({
+test('signed-out visitors can retry feedback from Contact and admins receive it once', async ({
   page,
 }) => {
   const message = `The remote jobs guide could explain <strong>international applicants</strong>. ${Date.now()}`;
   await page.goto(guidePaths.en);
-  const banner = page.getByRole('complementary', { name: 'Beta', exact: true });
-  await banner.getByRole('button', { name: 'Send feedback' }).click();
-  await banner.getByRole('textbox').fill(message);
+  await expect(page.getByRole('complementary', { name: 'Beta', exact: true })).toHaveCount(0);
+  await page.goto('/contact');
+  const feedback = page.getByRole('region', { name: 'Bugs and feedback' });
+  await feedback.getByRole('button', { name: 'Send feedback' }).click();
+  await feedback.getByRole('textbox').fill(message);
   await page.route(
-    `**${guidePaths.en}`,
+    '**/contact',
     async (route) => {
       await route.fetch();
       await route.abort();
     },
     { times: 1 },
   );
-  await banner.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(banner.getByRole('alert')).toContainText('Try again.');
-  await banner.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(banner.getByRole('status')).toHaveText('Thanks, we got your feedback.');
-  await expect(page).toHaveURL(guidePaths.en);
+  await feedback.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(feedback.getByRole('alert')).toContainText('Try again.');
+  await feedback.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(feedback.getByRole('status')).toHaveText('Thanks, we got your feedback.');
+  await expect(page).toHaveURL('/contact');
   expect((await page.request.get('/api/admin/product-feedback')).status()).toBe(401);
 
   await signIn(page);
@@ -598,9 +598,7 @@ test.describe('open signup', () => {
     await page.setViewportSize({ width: 320, height: 720 });
     const campaign = '?utm_source=community&utm_campaign=launch';
     await page.goto(`/${campaign}&unrelated=ignored`);
-    await expect(page.getByRole('complementary', { name: 'Public beta' })).toContainText(
-      'Rolewatch is in public beta.',
-    );
+    await expect(page.getByRole('complementary', { name: 'Public beta' })).toHaveCount(0);
     await page.locator('summary[aria-label="Language"]').press('Enter');
     await expect(page).toHaveURL(`/${campaign}&unrelated=ignored`);
     await page.getByRole('link', { name: 'Español', exact: true }).click();
