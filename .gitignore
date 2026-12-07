@@ -13,3 +13,10 @@ test-results/
 *.log
 data/
 .DS_Store
+
+# /design-sync scratch
+.ds-sync/
+ds-bundle/
+.design-sync/.cache/
+.design-sync/learnings/
+.design-sync/node_modules

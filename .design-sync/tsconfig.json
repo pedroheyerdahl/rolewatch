@@ -1,0 +1,6 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": { "/icon.svg": ["../web/public/icon.svg"] }
+  }
+}
