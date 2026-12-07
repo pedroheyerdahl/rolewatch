@@ -1,6 +1,9 @@
 import json
+from contextlib import nullcontext
 from io import StringIO
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -11,7 +14,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import screening
+from rolewatch.evals.targets import discovery_run, screening
 from rolewatch.evals.targets.screening import replay_summary
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -690,3 +693,28 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in after["items"])
     assert "Quality subset 1/1 completed" in markdown.read_text()
     assert all(path.stat().st_mode & 0o777 == 0o600 for path in (baseline, candidate, markdown))
+
+
+def test_discovery_eval_refuses_a_nonlocal_postgresql_server(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", "postgresql://remote.example/eval")
+    admin = SimpleNamespace(info=SimpleNamespace(hostaddr="192.0.2.42"))
+    monkeypatch.setattr(discovery_run.psycopg, "connect", lambda *args, **kwargs: nullcontext(admin))
+
+    with pytest.raises(ValueError, match="dedicated local PostgreSQL"):
+        with discovery_run.disposable_database():
+            pytest.fail("The evaluator reached database creation")
+
+
+def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends():
+    stopped = Event()
+
+    def exhaust(*args):
+        raise BudgetExhausted("call_budget_exhausted")
+
+    token = paid_usage.provider_observer.set(exhaust)
+    try:
+        with discovery_run.capture_planner({}, stopped), pytest.raises(BudgetExhausted):
+            paid_usage.provider_observer.get()("openai", "screening_assessment", {}, 0, None)
+    finally:
+        paid_usage.provider_observer.reset(token)
+    assert stopped.is_set()

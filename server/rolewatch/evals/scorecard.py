@@ -234,7 +234,8 @@ def review_digest(header, rows, workspace):
 def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, review_workspace=None):
     comparison = report["comparison"]
     summary = comparison["summary"]
-    if not summary["comparable"] or (summary["unavailable"] and (
+    # The owner compares eligible yield across the three discovery arms.
+    if report["header"]["target"] == "discovery_run" or not summary["comparable"] or (summary["unavailable"] and (
         insufficient_coverage(report)
         or any(not completed(row) and row.get("status") != "input_unavailable"
                for arm in (baseline, candidate) for row in arm.values())
@@ -275,6 +276,11 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     baseline_quality = comparison["summary"].get("baseline") or summarize(list(baseline.values()))
     before = measures(saved, [pair[0] for pair in retained_pairs], baseline_quality)
     after = measures(report, [pair[1] for pair in retained_pairs], report["quality"])
+    if header["target"] == "discovery_planner":
+        if after["inspected_known_verified"] < before["inspected_known_verified"]:
+            return {"verdict": "reject", "component_verdict": "reject"}
+        if not after["verified_inspection_labeled_cases"] or after["verification_unavailable_cases"]:
+            return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
     component = "inconclusive"
     if neutral:
@@ -428,6 +434,19 @@ def markdown(report):
         ])
         if "comparison" in report:
             lines.append(f"Newly dropped protected titles {sum(map(len, report['comparison']['new_protected_drops'].values()))}")
+    if header["target"] == "discovery_run":
+        lines.extend(["", "| Brief | Searches | Inspections | Verified | Visible | Location eligible | Visible and eligible | Wall clock ms |",
+                      "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"])
+        for row in report["items"]:
+            if "verified_openings" in row:
+                lines.append(f"| {row['id']} | {row['searches_used']} | {row['inspections_used']} | "
+                             f"{row['verified_openings']} | {row['visible_openings']} | {row['eligible_openings']} | "
+                             f"{row['visible_eligible_openings']} | {whole(row['elapsed_ms'])} |")
+    if header["target"] == "discovery_planner":
+        lines.extend(["", f"Known verified leads inspected {quality['inspected_known_verified']} "
+                      f"across {quality['verified_inspection_labeled_cases']} labeled cases"])
+        if quality["verification_unavailable_cases"]:
+            lines.append(f"Captures missing verification evidence {quality['verification_unavailable_cases']}")
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])

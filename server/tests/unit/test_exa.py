@@ -65,6 +65,18 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
     assert leads[0]["highlight"] == "Own context retrieval."
 
 
+def test_search_removes_nul_from_lead_text(monkeypatch, exa_transport):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    url = "https://jobs.lever.co/acme/abc"
+    exa_transport.body = json.dumps({"results": [{
+        "url": url, "title": "Platform\x00 engineer", "highlights": ["\x00", "Own context\x00 retrieval."],
+    }]}).encode()
+
+    assert exa.search("Platform engineer", step="discovery_search") == [{
+        "url": url, "title": "Platform engineer", "highlight": "Own context retrieval.",
+    }]
+
+
 def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(
     exa_transport, monkeypatch, record_provider_replies, capsys,
 ):

@@ -63,6 +63,10 @@ def _posting_leads(results, *, open_web=False, domain=None, include_job_boards=F
         if key in leads:
             continue
         highlights = item.get("highlights")
-        excerpt = next((value for value in highlights if isinstance(value, str) and value.strip()), "") if isinstance(highlights, list) else ""
-        leads[key] = {"url": url, "title": str(item.get("title") or url)[:300], "highlight": excerpt[:650]}
+        highlights = highlights if isinstance(highlights, list) else ()
+        # PostgreSQL text cannot hold the NUL bytes that sometimes appear in Exa results.
+        excerpts = (value.replace("\x00", "") for value in highlights if isinstance(value, str))
+        excerpt = next((value for value in excerpts if value.strip()), "")
+        title = str(item.get("title") or "").replace("\x00", "") or url
+        leads[key] = {"url": url, "title": title[:300], "highlight": excerpt[:650]}
     return list(leads.values())

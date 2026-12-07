@@ -188,8 +188,7 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     assert calls["steps"][0]["brief"]["work_arrangements"] == ["remote", "hybrid"]
     assert {row["title"] for row in calls["steps"][0]["jobgether_offers"]} == {offer["title"], "Finance Researcher"}
     assert calls["steps"][0]["brief"]["residence_country"] == "Brazil"
-    assert {"employer_locations", "employment_types", "excluded_posting_languages",
-            "exclude_local_payroll"} <= calls["steps"][0]["brief"].keys()
+    assert {"employer_locations", "employment_types", "excluded_posting_languages"} <= calls["steps"][0]["brief"].keys()
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
     steps = conn.execute("""SELECT step_id,state,seen,error,category FROM run_steps
@@ -285,9 +284,10 @@ def test_discovery_stops_when_model_repeats_a_query(search_stack, monkeypatch, c
     worker.process_run(run)
 
     assert decide.call_count == 2
-    steps = conn.execute("""SELECT step_id FROM run_steps
-        WHERE run_id=%s AND step_id LIKE 'agent:%%' ORDER BY position""", (run["id"],))
-    assert [step["step_id"] for step in steps] == ["agent:step:00", "agent:done"]
+    steps = conn.execute("""SELECT step_id,payload FROM run_steps
+        WHERE run_id=%s AND step_id LIKE 'agent:%%' ORDER BY position""", (run["id"],)).fetchall()
+    assert [step["step_id"] for step in steps] == ["agent:step:00", "agent:step:01", "agent:done"]
+    assert steps[1]["payload"] == {"planner_stopped": True}
 
 
 def test_discovery_does_not_start_searches_after_the_planning_deadline(search_stack, monkeypatch, conn):
@@ -296,10 +296,14 @@ def test_discovery_does_not_start_searches_after_the_planning_deadline(search_st
     clock = iter((0, deadline - 1, deadline))
     monkeypatch.setattr(discovery, "monotonic", lambda: next(clock, deadline))
 
-    worker.process_run(start_search(client, conn))
+    run = start_search(client, conn)
+    worker.process_run(run)
 
     assert len(calls["steps"]) == 1
     assert calls["searches"] == []
+    terminal = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s AND step_id='agent:step:00'",
+                            (run["id"],)).fetchone()
+    assert terminal["payload"] == {"planner_stopped": True}
 
 
 @pytest.mark.parametrize("provider_stops", [False, True], ids=["budget-exhausted", "provider-stops"])
