@@ -415,15 +415,21 @@ def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypa
     assert not list(outside.iterdir())
 
 
-def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys):
+@pytest.mark.parametrize(("target", "dataset", "override", "allowed", "excluded"), [
+    ("screening", "screening_eval.json", "config.UNKNOWN", "graph.ASSESSMENT_MODEL", "jev.MODEL"),
+    ("skill_analysis", "skill_analysis_eval.json", "application_stats.BATCH_SIZE",
+     "application_stats.OPENAI_MODEL", "jev.MODEL"),
+])
+def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys, target, dataset,
+                                                              override, allowed, excluded):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
+    panel = Path(__file__).parents[1] / "fixtures" / dataset
     with pytest.raises(SystemExit, match="2"):
-        cli.main(["screening", "--dataset", str(panel), "--set", "config.UNKNOWN=true"])
-    message = capsys.readouterr().err
-    assert "Unknown override 'config.UNKNOWN'" in message
-    assert "graph.ASSESSMENT_MODEL" in message
-    assert "jev.MODEL" not in message
+        cli.main([target, "--dataset", str(panel), "--set", f"{override}=2"])
+    error, parameters = capsys.readouterr().err.split("Valid constants: ", 1)
+    assert f"Unknown override {override!r}" in error
+    assert allowed in parameters
+    assert override not in parameters and excluded not in parameters
 
 
 @pytest.mark.parametrize("capture_mode", ["record", "cache"])

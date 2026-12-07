@@ -6,12 +6,13 @@ from ..scorecard import completed
 from .profile_panel import case_input, parsed_outputs, read_panel
 
 STEP = "skill_analysis"
+DEFAULT_DATASET = "tests/fixtures/skill_analysis_eval.json"
 PRIORITIES = ("required", "preferred")
 SKILL_METRICS = ("expected", "found", "priority_supported")
 
 
 def cases(args):
-    data, panel = read_panel(args, "skill_analysis_eval.json")
+    data, panel = read_panel(args, DEFAULT_DATASET)
     for row in data["cases"]:
         postings = [{key: item[key] for key in ("id", "title", "description")} for item in row["postings"]]
         expected = {item["id"]: item["skills"] for item in row["postings"]}

@@ -209,8 +209,7 @@ def run(args, target, baseline, evidence):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
         refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
-        # Skill analysis replays fixed batches. The API's batch size does not regroup them.
-        refs.discard("application_stats.BATCH_SIZE")
+        refs -= ai_steps.FIXED_EVAL_REFS
         overrides = overrides_for(args, refs, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
@@ -218,7 +217,7 @@ def run(args, target, baseline, evidence):
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")
             if "jev" in providers and not config.jev_api_key():
                 raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
-        step_digests = ai_steps.digests() if steps else {}
+        step_digests = ai_steps.digests(steps)
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
@@ -227,7 +226,8 @@ def run(args, target, baseline, evidence):
             rows = run_cases(target, cases, args, baseline, recorder)
 
     header = {
-        "target": args.target, "revision": revision(), "dataset": str(args.dataset) if args.dataset else None,
+        "target": args.target, "revision": revision(),
+        "dataset": str(args.dataset) if args.dataset else getattr(target, "DEFAULT_DATASET", None),
         "dataset_version": panel["version"] if panel else None,
         "dataset_digest": panel["digest"] if panel else digest(
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
@@ -236,7 +236,7 @@ def run(args, target, baseline, evidence):
         "route": route or args.target,
         "policy": cases[0].get("policy") if cases else None,
         "models": models, "overrides": overrides,
-        "step_digests": {step: step_digests[step] for step in steps}, "providers": sorted(providers),
+        "step_digests": step_digests, "providers": sorted(providers),
         "pricing_date": PRICING_DATE, "budget": {"max_usd": float(args.max_usd) if args.max_usd is not None else None,
                                                 "max_calls": args.max_calls},
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,

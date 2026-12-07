@@ -7,6 +7,7 @@ from ..scorecard import completed
 from .profile_panel import case_input, parsed_outputs, read_panel, text_key
 
 STEP = "search_suggestions"
+DEFAULT_DATASET = "tests/fixtures/suggestions_eval.json"
 JUDGE_THRESHOLD = 0.5
 JUDGE_INSTRUCTIONS = {
     "direction": "Does suggestion {index} follow the candidate's stated direction? "
@@ -23,7 +24,7 @@ def gateway_key():
 
 
 def cases(args):
-    data, panel = read_panel(args, "suggestions_eval.json")
+    data, panel = read_panel(args, DEFAULT_DATASET)
     recorded_providers = replay_providers.get()
     judge = "jev" in recorded_providers if recorded_providers is not None else bool(gateway_key())
     for row in data["cases"]:
@@ -31,10 +32,11 @@ def cases(args):
             variant = {**row, "id": f"{row['id']}-{direction['id']}"}
             case = case_input(variant, panel, STEP,
                               {"profile": row["profile"], "direction": direction["text"]},
-                              {"judge": judge}, judge=judge)
+                              {"judge": judge})
             if judge:
                 case["steps"] += ("eval_judge",)
-            yield {**case, "judge": judge}
+                case["providers"] += ("jev",)
+            yield case
 
 
 def judge_suggestions(inputs, suggestions):
@@ -52,7 +54,7 @@ def run(case):
     with parsed_outputs(STEP) as raw:
         result = discovery.suggest_search_targets(inputs["profile"], inputs["direction"])
     suggestions = [{"kind": kind, "text": value} for kind in ("titles", "work") for value in getattr(result, kind)]
-    judgments = judge_suggestions(inputs, suggestions) if case["judge"] else None
+    judgments = judge_suggestions(inputs, suggestions) if case["expected"]["judge"] else None
     return suggestions, raw[0], judgments
 
 

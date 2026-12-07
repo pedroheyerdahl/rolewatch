@@ -6,12 +6,13 @@ from ..scorecard import completed
 from .profile_panel import case_input, parsed_outputs, read_panel, text_key
 
 STEP = "resume_extraction"
+DEFAULT_DATASET = "tests/fixtures/resume_eval.json"
 RECORDS = {"work_history": "title", "education": "name", "certifications": "name"}
 KINDS = (*RECORDS, "responsibilities", "skills", "languages")
 
 
 def cases(args):
-    data, panel = read_panel(args, "resume_eval.json")
+    data, panel = read_panel(args, DEFAULT_DATASET)
     for row in data["cases"]:
         yield case_input(row, panel, STEP, {"text": row["text"]}, row["expected"])
 
@@ -24,6 +25,7 @@ def run(case):
 
 def grounding_and_sources(text, raw):
     """Count rejected literals and recover original sources for displayed responsibility rewrites."""
+    # The production result omits rejected values and deduplicates sources for rewrites.
     text = " ".join(text.split())
     counts = {"rejected": 0, "proposed": 0}
 

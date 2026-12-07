@@ -10,17 +10,18 @@ from ...store import digest
 def read_panel(args, filename):
     if args.workspace is not None or args.current_brief:
         raise ValueError("Profile panels use frozen synthetic inputs. Omit --workspace and --current-brief.")
-    default = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / filename
-    data = json.loads((Path(args.dataset) if args.dataset else default).read_text(encoding="utf-8"))
-    if not data.get("version") or not data.get("cases"):
+    path = Path(args.dataset) if args.dataset else Path(__file__).resolve().parents[3] / filename
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]
+            or not isinstance(data.get("cases"), list) or not data["cases"]):
         raise ValueError("A profile panel needs a version and cases.")
     return data, {"version": data["version"], "digest": digest(data)}
 
 
-def case_input(row, panel, step, inputs, expected, *, judge=False):
+def case_input(row, panel, step, inputs, expected):
     return {"id": row["id"], "group": row["group"], "split": row["split"], "panel": panel,
             "input": inputs, "expected": expected, "steps": (step,),
-            "providers": ("openai", "jev") if judge else ("openai",)}
+            "providers": ("openai",)}
 
 
 @contextmanager

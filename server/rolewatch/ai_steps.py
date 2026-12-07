@@ -78,6 +78,8 @@ STEPS = {
 }
 
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
+# The skill panel freezes batch membership and only calls the model step.
+FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE"}
 
 
 def _value(ref):
@@ -88,10 +90,10 @@ def _value(ref):
     return value
 
 
-def digests():
+def digests(steps=None):
     return {
-        step: sha256(json.dumps({ref: _value(ref) for ref in refs}, ensure_ascii=False).encode()).hexdigest()
-        for step, refs in STEPS.items()
+        step: sha256(json.dumps({ref: _value(ref) for ref in STEPS[step]}, ensure_ascii=False).encode()).hexdigest()
+        for step in (STEPS if steps is None else steps)
     }
 
 
