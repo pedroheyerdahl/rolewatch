@@ -1,0 +1,46 @@
+{
+  "pkg": "rolewatch-web",
+  "globalName": "Rolewatch",
+  "shape": "package",
+  "entry": "web/components/design-system.ts",
+  "srcDir": "components",
+  "tsconfig": "../.design-sync/tsconfig.json",
+  "componentSrcMap": {
+    "AccountMenu": "components/account-menu.tsx",
+    "ApplicationFlow": "components/application-flow.tsx",
+    "Chip": "components/input-controls.tsx",
+    "EvidenceQuote": "components/evidence-quote.tsx",
+    "FeedbackCheck": "components/workflow-feedback.tsx",
+    "FirstSearch": "components/first-search.tsx",
+    "JobCard": "components/job-card.tsx",
+    "JobDate": "components/job-card.tsx",
+    "JobFacet": "components/job-facet.tsx",
+    "JobFacts": "components/job-card.tsx",
+    "PayPreferences": "components/pay-preferences.tsx",
+    "Popup": "components/popup.tsx",
+    "ProfileCredentials": "components/profile-records.tsx",
+    "RetryAlert": "components/workflow-feedback.tsx",
+    "RunProgress": "components/run-progress.tsx",
+    "SavedNotice": "components/workflow-feedback.tsx",
+    "StatusBadge": "components/job-card.tsx",
+    "TagInput": "components/input-controls.tsx",
+    "WorkHistory": "components/profile-records.tsx",
+    "WorkspaceDialog": "components/workspace-dialog.tsx",
+    "WorkspaceIcon": "components/workspace-icon.tsx",
+    "WorkspaceSidebar": "components/workspace-sidebar.tsx"
+  },
+  "overrides": {
+    "ApplicationFlow": {
+      "cardMode": "column",
+      "viewport": "900x1000"
+    },
+    "WorkspaceDialog": {
+      "cardMode": "single",
+      "viewport": "720x520"
+    },
+    "WorkspaceIcon": {
+      "cardMode": "column"
+    }
+  },
+  "readmeHeader": ".design-sync/conventions.md"
+}
