@@ -109,6 +109,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     from datetime import datetime, timezone
     from uuid import uuid4
 
+    import pytest
     from psycopg.types.json import Jsonb
     from rolewatch import store
     from rolewatch.evals import __main__ as cli
@@ -121,15 +122,19 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
                         (%s,'live','2025-02-02'),(%s,'rescreen','2025-02-02')""",
                  (old, first, later, rescreen))
 
-    def event(job, version, run, *, employer="Busy", description=None, retired=False):
-        envelope = {"posting": {"company": employer, "description": description or job},
-                    "profile": {"facts": []}, "policy": "historical"}
+    def event(job, version, run, *, employer="Busy", description=None, retired=False, failed=False, url=None):
+        posting = {"key": f"web:{job}", "url": url or f"https://example.test/{job}",
+                   "application_url": "https://example.com/apply", "title": "Engineer",
+                   "company": employer, "description": description or job}
+        envelope = {"posting": posting, "profile": {"facts": []}, "policy": "historical"}
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                        VALUES (%s,'Engineer',%s,%s,%s,'{}') ON CONFLICT DO NOTHING""",
-                     (job, employer, f"https://example.test/{job}", version))
-        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
-                        VALUES (%s,%s,%s,%s,%s,'{"outcome":"excluded"}')""",
-                     (version, job, run, 'superseded' if retired else 'complete', None if retired else Jsonb(envelope)))
+                        VALUES (%s,'Engineer',%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                     (job, employer, posting["url"], version, Jsonb(posting)))
+        state = "error" if failed else "superseded" if retired else "complete"
+        result = None if failed else Jsonb({"outcome": "excluded"})
+        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
+                        VALUES (%s,%s,%s,%s,%s,%s,1)""",
+                     (version, job, run, state, None if retired else Jsonb(envelope), result))
         return envelope
 
     shared_description = "Shared job description"
@@ -141,9 +146,12 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     event("retired", "retired", first, retired=True)
     event("shared-a", "shared-a", first, employer="A", description=shared_description)
     event("shared-b", "shared-b", first, employer="B", description=shared_description)
-    event("reviewed", "reviewed", first)
+    event("failed", "failed", first, employer="Failed", failed=True)
+    event("failed", "successful-retry", later, employer="Failed")
+    reviewed = event("reviewed", "reviewed", first, url="https://example.com/jobs?gh_jid=101")
+    event("unreviewed", "unreviewed", first, url="https://example.com/jobs?gh_jid=102")
     reviewed_file = tmp_path / "reviewed.json"
-    reviewed_file.write_text(json.dumps([{"version": "reviewed"}]))
+    reviewed_file.write_text(json.dumps([{"version": "reviewed", "input": reviewed}]))
     store.record_status(conn, "busy-0", "Decided not to apply")
     conn.execute("UPDATE application_events SET recorded_at='2025-02-03' WHERE job_id='busy-0'")
     conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence,created_at)
@@ -151,23 +159,32 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
 
     monkeypatch.setattr(screening, "replay_workspace_id", lambda workspace: workspace or store.current_workspace_id())
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
+    missing_archive_output = tmp_path / "missing-archive"
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["screening", "--build", str(missing_archive_output)])
+    assert exc.value.code == 2
+    assert "locked_cases.json" in capsys.readouterr().err
+    assert not missing_archive_output.exists()
     outputs = [tmp_path / "one", tmp_path / "two"]
     for output in outputs:
         assert cli.main(["screening", "--build", str(output), "--size", "20", "--seed", "1",
                          "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)]) == 0
     files = [output / "sample.json" for output in outputs]
     assert files[0].read_bytes() == files[1].read_bytes()
-    assert json.JSONDecoder().raw_decode(capsys.readouterr().out)[0]["quality"]["cases"] == 4
+    assert json.JSONDecoder().raw_decode(capsys.readouterr().out)[0]["quality"]["cases"] == 5
     data = json.loads(files[0].read_text())
     traffic = {case["id"]: case for case in data["cases"]}
-    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b"}
+    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed"}
     assert sum(c["quality"] for c in traffic.values() if c["employer"] == "busy") == 3
     assert traffic["busy-0"]["input"] == inputs["busy-0"]
     assert traffic["busy-0"]["user_decision"]["reason"] == "schedule"
     assert traffic["retired"]["input"] is None and not traffic["retired"]["quality"]
     assert data["counts"]["traffic"]["missing_inputs"] == 1
     assert data["counts"]["reviewed_families"]["cases"] == 1
-    assert data["counts"]["rechecks"]["cases"] == 3
+    assert data["counts"]["rechecks"]["cases"] == 4
+    assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
+    assert data["counts"]["traffic"]["by_route"]["unknown"] == 1
+    assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]
     sampled_cases = screening.sample_rows(outputs[0])[1]
     assert len(sampled_cases) == len(traffic)
-    assert sum(case["quality"] for case in sampled_cases) == 4
+    assert sum(case["quality"] for case in sampled_cases) == 5

@@ -52,8 +52,9 @@ ORDER BY d.id
 """
 
 
-def decision_evidence(decision):
-    return None if decision is None else {key: value for key, value in decision.items() if key in DECISION_FIELDS}
+def decision_evidence(decision, *, include_profile_question=False):
+    fields = DECISION_FIELDS | {"profile_question"} if include_profile_question else DECISION_FIELDS
+    return None if decision is None else {key: value for key, value in decision.items() if key in fields}
 
 
 def _restore_archived_pay(graph_input, *, saved_profile):
@@ -197,7 +198,8 @@ def cases(args):
                    "panel": None, "steps": steps, "providers": providers, "compiled": compiled,
                    "workspace": workspace, "policy": POLICY, "route": route, "report_fields": {
                        "version": row["version"], "current": "unavailable", "traffic": True,
-                       "replayable": row["replayable"], "original_result": decision_evidence(row["original_result"]),
+                       "replayable": row["replayable"], "original_result": decision_evidence(
+                           row["original_result"], include_profile_question=True),
                    }}
             continue
         envelope = row["input"]
@@ -228,7 +230,7 @@ def report_fields(case):
 
 
 def score(case, output):
-    decision = decision_evidence(output.get("result"))
+    decision = decision_evidence(output.get("result"), include_profile_question=case.get("traffic", False))
     status = "ok"
     item = {"result": decision}
     if issues := output.get("screening_issues"):

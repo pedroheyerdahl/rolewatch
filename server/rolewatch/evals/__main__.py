@@ -91,7 +91,9 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     error = None
     item = dict(case.get("report_fields", {}))
     status = None
-    if baseline is not None and (issue := scorecard.pairing_issue(baseline.get(item_id), pair)):
+    if baseline is not None and (issue := scorecard.pairing_issue(
+        baseline.get(item_id), pair, require_completed=not case.get("traffic")
+    )):
         status, error = "not_run", issue
     else:
         token = provider_observer.set(partial(recorder.observe, calls))
@@ -278,11 +280,11 @@ def main(argv=None):
             args.markdown.write_text(scorecard.markdown(report), encoding="utf-8")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    if report["coverage"]["completed"] != report["coverage"]["total"]:
-        return 2
-    if args.mode == "replay" and baseline is not None and report["comparison"]["changed_cases"]:
-        return 2
-    if baseline is not None and report["comparison"]["summary"]["unavailable"]:
+    if args.mode == "replay":
+        coverage = report["coverage"]
+        if coverage["completed"] != coverage["total"] or report.get("comparison", {}).get("changed_cases"):
+            return 2
+    elif scorecard.insufficient_coverage(report):
         return 2
     return 0
 

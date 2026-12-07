@@ -30,13 +30,11 @@ def index_cases(items):
     return indexed
 
 
-def pairing_issue(before, after):
+def pairing_issue(before, after, *, require_completed=True):
     if before is None:
         return "baseline_missing"
     if after is None:
         return "candidate_missing"
-    if not completed(before):
-        return "baseline_unavailable"
     if not before.get("input_digest") or not after.get("input_digest"):
         return "input_unverified"
     if before["input_digest"] != after["input_digest"]:
@@ -45,6 +43,8 @@ def pairing_issue(before, after):
                          ("split", "split_changed"), ("group", "group_changed"), ("quality", "quality_membership_changed")):
         if field in before and before.get(field) != after.get(field):
             return issue
+    if require_completed and not completed(before):
+        return "baseline_unavailable"
     return None
 
 
@@ -203,9 +203,24 @@ def quality_summary(summarize, rows):
     return quality
 
 
+def insufficient_coverage(report):
+    coverage = report["coverage"]
+    comparison = report.get("comparison", {}).get("summary")
+    if report["header"].get("split") != ["traffic"]:
+        return coverage["completed"] < coverage["total"] or bool(comparison and comparison["unavailable"])
+    if comparison is None:
+        return (coverage["total"] - coverage["completed"]) * 10 > coverage["total"]
+    statuses = comparison["by_status"]
+    failed = statuses.get("baseline_unavailable", 0) + statuses.get("candidate_unavailable", 0)
+    # Refuse missing or mismatched case identities regardless of the failure allowance.
+    return comparison["unavailable"] != failed or failed * 10 > comparison["case_count"]
+
+
 def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     comparison = report["comparison"]
-    if not comparison["summary"]["comparable"] or comparison["summary"]["unavailable"]:
+    if not comparison["summary"]["comparable"] or (
+        comparison["summary"]["unavailable"] and insufficient_coverage(report)
+    ):
         return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     header = report["header"]
     previous_header = saved.get("header", {})
@@ -222,7 +237,8 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     if neutral and evidence is None:
         return {"verdict": "neutral", "component_verdict": "neutral"}
 
-    pairs = [(baseline[key], candidate[key]) for key in candidate]
+    pairs = [(baseline[key], item) for key, item in candidate.items()
+             if completed(baseline[key]) and completed(item)]
     retained_pairs = [(before, after) for before, after in pairs if all(
         row.get("current") in VISIBLE_OUTCOMES for row in (before, after)
     )]
