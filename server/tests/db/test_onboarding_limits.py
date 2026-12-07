@@ -15,7 +15,7 @@ def test_resume_attempts_are_limited_per_client_before_parsing(onboarding_client
     assert response.status_code == 422
     assert response.json()["detail"] == "This résumé has no readable text."
     with store.db(control=True) as conn:
-        assert conn.execute("SELECT calls FROM rolewatch_control.onboarding_resume_usage").fetchone() is None
+        assert conn.execute("SELECT calls FROM rolewatch_control.onboarding_model_usage").fetchone() is None
 
 
 def test_search_attempts_are_limited_per_client_even_without_matches(onboarding_client, monkeypatch):
@@ -27,6 +27,37 @@ def test_search_attempts_are_limited_per_client_even_without_matches(onboarding_
         assert onboarding_client.post("/api/onboarding/search", headers=first, json=data).status_code == 200
     assert onboarding_client.post("/api/onboarding/search", headers=first, json=data).status_code == 429
     assert onboarding_client.post("/api/onboarding/search", headers=second, json=data).status_code == 200
+
+
+def test_preview_ranks_alternate_titles_within_the_anonymous_call_limit(onboarding_client, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "10")
+    postings = [
+        {"key": str(index), "title": title, "description": "Build production web applications.",
+         "company": "Employer", "location": "Remote, Worldwide"}
+        for index, title in enumerate(["Software Engineer", "DevOps Engineer"])
+    ]
+    monkeypatch.setattr(onboarding, "public_openings", lambda: postings)
+    monkeypatch.setattr(onboarding, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(with_config=lambda **_: None))
+
+    def rank(_model, _prompt, payload):
+        assert payload["search_brief"] == {"titles": ["Software Developer"], "skills": ["Build web applications"]}
+        match = next(row for row in payload["openings"] if row["title"] == "Software Engineer")
+        assert match["description"] == postings[0]["description"]
+        return {"opening_ids": [match["id"]]}
+
+    monkeypatch.setattr(onboarding, "invoke_openai", rank)
+    criteria = {"titles": ["Software Developer"], "skills": ["Build web applications"], "residence": "BR"}
+    first = onboarding_client.post("/api/onboarding/search", json=criteria)
+    assert first.json()["opening"]["title"] == "Software Engineer"
+    limited = onboarding_client.post("/api/onboarding/search", json=criteria)
+    assert limited.status_code == 503
+    assert "Broader matching is temporarily unavailable" in limited.json()["detail"]
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT operation,calls FROM rolewatch_control.onboarding_model_usage").fetchall() == [
+            {"operation": "search", "calls": 1},
+        ]
 
 
 def test_worker_removes_abandoned_resume_drafts_without_new_searches(workspace_database, monkeypatch):

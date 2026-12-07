@@ -83,10 +83,11 @@ People who already joined can sign in in either mode. **Pilot Admin** shows the
 current mode under **Workspaces**.
 
 In open signup, **Find my matches** looks for verified listings on public
-employer feeds. Onboarding résumé extraction uses an anonymous share of the
-configured OpenAI limit and has a ceiling of 20 calls per UTC day. Each client
-can attempt three résumé uploads per UTC day and twelve preview searches per
-UTC hour. Search previews expire after one day, and the worker clears expired
+employer feeds. Résumé extraction and preview ranking have separate shares of
+the configured daily OpenAI limit, with ceilings of 20 and 100 calls per UTC
+day respectively. When ranking is unavailable, the preview uses literal title
+matches. Each client can attempt three résumé uploads per UTC day and twelve
+preview searches per UTC hour. Search previews expire after one day, and the worker clears expired
 previews and their résumé drafts during its periodic maintenance. After
 verification, Rolewatch moves the draft into the new profile and adds the
 postings to the inbox, where regular screening continues.

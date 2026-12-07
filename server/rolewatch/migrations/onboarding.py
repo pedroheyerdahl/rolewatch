@@ -27,11 +27,13 @@ def migrate(conn, _version):
                 AND claimed_by = current_setting('rolewatch.workspace_id')::uuid
             );
 
-        CREATE TABLE rolewatch_control.onboarding_resume_usage (
-            day date PRIMARY KEY,
-            calls integer NOT NULL
+        CREATE TABLE rolewatch_control.onboarding_model_usage (
+            day date NOT NULL,
+            operation text NOT NULL,
+            calls integer NOT NULL,
+            PRIMARY KEY (day, operation)
         );
-        GRANT SELECT ON rolewatch_control.onboarding_resume_usage TO rolewatch_workspace;
+        GRANT SELECT ON rolewatch_control.onboarding_model_usage TO rolewatch_workspace;
 
         CREATE TABLE rolewatch_control.onboarding_attempts (
             window_start timestamptz NOT NULL,

@@ -23,6 +23,7 @@ def test_claiming_a_preview_imports_the_same_posting_and_profile_once(onboarding
     }
     if with_resume:
         monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
+        monkeypatch.setattr(onboarding, "rank_preview_openings", lambda _criteria, candidates: candidates)
 
         def suggest(text, *, anonymous):
             assert anonymous is True
@@ -74,7 +75,7 @@ def test_claiming_a_preview_imports_the_same_posting_and_profile_once(onboarding
         assert conn.execute("SELECT count(*) AS total FROM jobs").fetchone()["total"] == 1
         assert conn.execute("SELECT count(*) AS total FROM assessments").fetchone()["total"] == 1
 
-@pytest.mark.parametrize("check", ["live", "closed", "failed"])
+@pytest.mark.parametrize("check", ["live", "closed", "failed", "failed_with_newer_posting"])
 def test_claim_rechecks_old_preview_without_importing_profile(onboarding_client, monkeypatch, check):
     from datetime import datetime, timedelta, timezone
 
@@ -82,7 +83,7 @@ def test_claim_rechecks_old_preview_without_importing_profile(onboarding_client,
     posting = posting_for(_onboarding_seen_at=seen.isoformat())
     monkeypatch.setattr(onboarding, "public_openings", lambda: [posting])
     def collect(source, **kwargs):
-        if check == "failed":
+        if check.startswith("failed"):
             raise OSError("unavailable")
         return [posting] if check == "live" else []
     monkeypatch.setattr(onboarding.collector, "collect", collect)
@@ -91,12 +92,15 @@ def test_claim_rechecks_old_preview_without_importing_profile(onboarding_client,
         "titles": ["Data Engineer"], "residence": "BR", "profile_draft": {"languages": ["English"]},
     }).json()
     expected_sighting = seen
-    if check == "closed":
+    newer = None
+    if check in ("closed", "failed_with_newer_posting"):
         expected_sighting = seen + timedelta(minutes=30)
         with store.db() as conn:
             run_id = store.enqueue_run(conn, "search")
-            job_id, _, _ = store.ingest_posting(conn, posting, store.profile_data(conn), run_id)
+            workspace_posting = {**posting, "description": "Build new data platforms with Rust.", "salary": "$120,000"}
+            job_id, _, _ = store.ingest_posting(conn, workspace_posting, store.profile_data(conn), run_id)
             store.record_presence(conn, store.digest(BOARD)[:20], [job_id], seen_at=expected_sighting)
+            newer = conn.execute("SELECT posting,current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()
     response = onboarding_client.put(f"/api/onboarding/search/{preview['search_id']}?import_profile=false")
     assert response.json()["opening_id"] == posting_id(posting)
     assert onboarding_client.put(f"/api/onboarding/search/{preview['search_id']}?import_profile=false").json() == response.json()
@@ -104,6 +108,8 @@ def test_claim_rechecks_old_preview_without_importing_profile(onboarding_client,
     assert onboarding_client.get("/api/profile").json() == before
     with store.db() as conn:
         source = conn.execute("SELECT last_seen_at,on_board,last_check_present FROM job_sources WHERE job_id=%s", (posting_id(posting),)).fetchone()
+        if newer:
+            assert conn.execute("SELECT posting,current_version FROM jobs WHERE id=%s", (posting_id(posting),)).fetchone() == newer
     assert source["on_board"] is (check != "closed")
     assert source["last_check_present"] is (check != "closed")
     if check != "live":

@@ -726,7 +726,7 @@ def assess(state: State):
     posting, profile = (state["input"][name] for name in ("posting", "profile"))
     facts = profile_facts(profile)
     criteria = criteria_from(profile)
-    if not facts and not profile.get("languages") and not criteria["skills"]:
+    if not facts and not profile.get("languages") and not (criteria["skills"] or criteria["titles"]):
         return {"result": result("needs_review", "There is no saved profile experience to assess.",
                                  uncertainties=["Compare the opening’s requirements with your experience."])}
     update = evaluate({**state, "profile_facts": facts})

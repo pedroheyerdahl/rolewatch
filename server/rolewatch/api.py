@@ -1432,7 +1432,7 @@ async def onboarding_resume(request: Request):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         with db(control=True) as conn:
-            if not onboarding.reserve_resume_preview(conn):
+            if not onboarding.reserve_preview_model_call(conn, "resume"):
                 raise HTTPException(429, "Résumé import is busy. You can start with your job titles and add a résumé later.")
         try:
             draft = resume.preview({"facts": [], "languages": []}, text, filename, anonymous=True)
@@ -1447,6 +1447,17 @@ async def onboarding_resume(request: Request):
 
 class OnboardingSearchRequest(SearchCriteriaRequest):
     profile_draft: resume.ResumeImport | None = None
+
+
+def rank_onboarding_matches(criteria, candidates):
+    with db(control=True) as conn:
+        if not onboarding.reserve_preview_model_call(conn, "search"):
+            return None
+    try:
+        return onboarding.rank_preview_openings(criteria, candidates)
+    except (OpenAIError, ModelRefusalError, PaidUsageLimit, ValueError) as exc:
+        event("onboarding_ranking_unavailable", level="warn", reason=type(exc).__name__)
+        return None
 
 
 @app.post("/api/onboarding/search")
@@ -1471,7 +1482,10 @@ def onboarding_search(request: OnboardingSearchRequest, http_request: Request):
             raise HTTPException(422, "This draft is too large to save. You can search with your job titles and import a shorter résumé later.")
         profile_skills = request.profile_draft.skills or ()
     try:
-        postings = onboarding.search_openings(criteria, onboarding.public_openings(), profile_skills=profile_skills)
+        postings = onboarding.search_openings(
+            criteria, onboarding.public_openings(), profile_skills=profile_skills,
+            rank_matches=rank_onboarding_matches if model_configured() else None,
+        )
     except RuntimeError as exc:
         raise HTTPException(503, str(exc)) from exc
     if not postings:

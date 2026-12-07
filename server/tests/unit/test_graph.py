@@ -115,6 +115,29 @@ UNKNOWN_ELIGIBILITY = {
 }
 
 
+@pytest.mark.parametrize("location_scope", ["eligible", "excluded"])
+def test_title_only_brief_screens_work_and_eligibility(monkeypatch, postings, location_scope):
+    duty = "Build and maintain data pipelines."
+    restriction = "Remote within Brazil." if location_scope == "eligible" else "Remote within Canada only."
+    posting = {**postings["data"], "description": f"{duty} {restriction}"}
+    profile = {"criteria": {"titles": ["Data Engineer"], "residence": "BR"}, "facts": [], "languages": []}
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    sent, model = model_reply(dict(
+        outcome="strong", reason="Matches the target work.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": []}], primary_work="target", central_duty=duty,
+        requirements_fit="met", eligibility={**UNKNOWN_ELIGIBILITY, "work_options": [
+            {"arrangement": None, "status": location_scope, "quote": restriction, "source": 0},
+        ]},
+    ))
+    monkeypatch.setattr(graph, "structured_model", model)
+    output = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}})
+    assert len(sent) == 1
+    decision = output["result"]
+    assert (decision["primary_work"], decision["requirements_fit"]) == ("target", "unknown")
+    assert decision["location_scope"] == location_scope
+    assert decision["outcome"] == ("excluded" if location_scope == "excluded" else "needs_review")
+
+
 def model_reply(parsed, *, confirmed=True, conflict_confirmed=True):
     from types import SimpleNamespace
 

@@ -819,7 +819,7 @@ def profile_independent_exclusion(result):
     )
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
+def version_posting(conn, posting: dict, profile: dict, run_id, *, seen_at=None) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
@@ -837,6 +837,12 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                                      (posting->'raw') ? 'pay_input_ranges' AS pay_checked,
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
+    if current and seen_at is not None and conn.execute(
+        "SELECT 1 FROM job_sources WHERE job_id=%s AND last_seen_at>%s LIMIT 1",
+        (job_id, seen_at),
+    ).fetchone():
+        record_run_posting(conn, run_id, job_id, "reused")
+        return False
     previous_lead = ats_lead(current["url"]) if current and lead else None
     if (kind == "greenhouse" and lead and previous_lead == lead
             and current["pay_checked"] and "pay_input_ranges" not in raw
@@ -935,7 +941,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=()):
+def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(), seen_at=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
@@ -962,7 +968,7 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
             if repost["status"] in APPLICATION_STAGES:
                 remember_identities(conn, repost["id"], keys)
             return repost["id"], False, "tracked"
-        queued = version_posting(conn, {**posting, "key": repost["key"]}, profile, run_id)
+        queued = version_posting(conn, {**posting, "key": repost["key"]}, profile, run_id, seen_at=seen_at)
         return repost["id"], queued, "verified"
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
@@ -977,12 +983,12 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
         if active_board:
             record_run_posting(conn, run_id, job_id, "reused")
             return job_id, False, "verified"
-        queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
+        queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id, seen_at=seen_at)
         return job_id, queued, "verified"
     if not allow_new and not match and not conn.execute("SELECT 1 FROM jobs WHERE id=%s", (native,)).fetchone():
         return None, False, "title_filtered"
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
-    queued = version_posting(conn, posting, profile, run_id)
+    queued = version_posting(conn, posting, profile, run_id, seen_at=seen_at)
     remember_identities(conn, native, keys)
     return native, queued, suppression or "verified"
 

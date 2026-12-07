@@ -48,6 +48,18 @@ def test_resume_skills_break_ties_between_openings_that_fit_the_search():
     assert onboarding.search_openings(criteria, postings, profile_skills=["Ruby"]) == postings
 
 
+def test_literal_fallback_keeps_cpp_and_csharp_distinct():
+    criteria = SearchCriteria(titles=["C++ Engineer"], residence="BR").model_dump()
+    postings = [
+        {"key": title, "title": title, "company": "Employer", "location": "Remote"}
+        for title in ("C# Engineer", "Senior C++ Engineer")
+    ]
+    assert onboarding.search_openings(criteria, postings, rank_matches=lambda *_: None) == postings[1:]
+    card = onboarding.card({**postings[1], "description": "Experience in C# and C++."},
+                           criteria, profile_skills=["C", "C#", "C++"])
+    assert card["matched_skills"] == ["C#", "C++"]
+
+
 def test_preview_prefers_compatible_remote_geography_over_country_restriction():
     criteria = SearchCriteria(titles=["Data Engineer"], residence="BR", work_arrangements=["remote"]).model_dump()
     source = {"kind": "greenhouse", "name": "Employer", "url": "https://boards-api.greenhouse.io/v1/boards/employer/jobs"}
