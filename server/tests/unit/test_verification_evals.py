@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from rolewatch.evals import __main__ as cli
+from rolewatch.evals import recordings
 from rolewatch.evals.recordings import Recorder
 from rolewatch.evals.targets import page_reader, preferred_selection, verification_build
 from rolewatch.web_postings import LivePage, PageRedirect, WebFindings
@@ -81,6 +82,24 @@ def test_failed_dataset_publish_leaves_destination_available_for_retry(private_b
     assert not (args.build / "review.json").exists()
     build_dataset("page_reader", args, capture)
     assert (args.build / "cases.json").is_file()
+
+
+def test_private_publish_refuses_a_destination_claimed_by_a_cache_writer(private_build_args, monkeypatch):
+    args = private_build_args
+    metadata = recordings.recording_metadata
+
+    def check_destination(directory):
+        if directory != args.build:
+            return metadata(directory)
+        assert not any(directory.iterdir())
+        with pytest.raises(ValueError, match="already being written"):
+            verification_build.build_dataset("page_reader", args, lambda _: pytest.fail("Capture started"))
+        return {}
+
+    monkeypatch.setattr(recordings, "recording_metadata", check_destination)
+    with Recorder("cache", args.build).capture(("openai",)):
+        assert (args.build / "recording.json").is_file()
+        assert not (args.build / "cases.json").exists()
 
 
 def test_private_build_rejects_per_case_recording_as_its_replay_cache(private_build_args):

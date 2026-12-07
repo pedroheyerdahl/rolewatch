@@ -19,7 +19,7 @@ from ...collector import collect, collect_boards, match_board_requisitions
 from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
-from ..recordings import CaseCalls, CaseStopped, Recorder
+from ..recordings import CaseCalls, CaseStopped, Recorder, locked_directory
 from .page_reader import opening
 
 
@@ -80,25 +80,25 @@ def build_dataset(target, args, build):
     if destination == PRIVATE_EVAL_DIR or cache.is_relative_to(destination):
         raise ValueError("Build into a subdirectory and put the replay cache outside the dataset destination.")
     recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls)
-    with recorder.capture(("openai", "exa")):
-        if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+    with locked_directory(destination):
+        if any(destination.iterdir()):
             raise ValueError("The destination already exists and is not empty. Use a new dataset path.")
-        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         workspace = store.replay_workspace_id(args.workspace)
-        token = provider_observer.set(partial(recorder.observe, CaseCalls(target)))
-        try:
-            data, summary = build(workspace)
-            with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
-                staged = Path(directory)
-                if review := data.pop("review", None):
-                    Recorder.save(staged / "review.json", review, indent=2)
-                    summary["review"] = str(args.build / "review.json")
-                Recorder.save(staged / "cases.json", data)
-                staged.rename(destination)
-            return summary | {"dataset": str(args.build / "cases.json")}
-        finally:
-            provider_observer.reset(token)
-            print(f"Build spend: ${recorder.spent:.4f} measured plus up to ${recorder.unreported:.4f} unreported.")
+        with recorder.capture(("openai", "exa")):
+            token = provider_observer.set(partial(recorder.observe, CaseCalls(target)))
+            try:
+                data, summary = build(workspace)
+                with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
+                    staged = Path(directory)
+                    if review := data.pop("review", None):
+                        Recorder.save(staged / "review.json", review, indent=2)
+                        summary["review"] = str(args.build / "review.json")
+                    Recorder.save(staged / "cases.json", data)
+                    staged.rename(destination)
+                return summary | {"dataset": str(args.build / "cases.json")}
+            finally:
+                provider_observer.reset(token)
+                print(f"Build spend: ${recorder.spent:.4f} measured plus up to ${recorder.unreported:.4f} unreported.")
 
 
 def fetch_batch(urls):

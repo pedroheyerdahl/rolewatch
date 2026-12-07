@@ -426,7 +426,8 @@ def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, cap
     assert "jev.MODEL" not in message
 
 
-def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkeypatch, tmp_path):
+@pytest.mark.parametrize("capture_mode", ["record", "cache"])
+def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkeypatch, tmp_path, capture_mode):
     dataset = tmp_path / "panel.json"
     directory = tmp_path / "recording"
     baseline = directory / "report.json"
@@ -449,15 +450,17 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
 
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    model = "openai:gpt-6-luna"
+    model = "openai:gpt-6.1-terra"
     base = ["screening", "--dataset", str(dataset)]
-    assert cli.main([*base, "--record", str(directory), "--max-usd", "1",
+    assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
                      "--set", f"graph.ASSESSMENT_MODEL={model}", "--out", str(baseline)]) == 0
     recorded = json.loads(baseline.read_text())
     assert live == [model]
     assert recorded["cost"]["estimated_spend_usd"] > 0
 
     monkeypatch.delenv("OPENAI_API_KEY")
+    assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
+    assert json.loads(candidate.read_text())["header"]["overrides"] == {"graph.ASSESSMENT_MODEL": model}
     replay_args = [*base, "--replay", str(directory), "--baseline", str(baseline), "--out", str(candidate)]
     assert cli.main(replay_args) == 0
     replayed = json.loads(candidate.read_text())

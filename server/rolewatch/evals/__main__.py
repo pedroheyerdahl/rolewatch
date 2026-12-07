@@ -157,7 +157,13 @@ def replay_settings(args):
     # A cache report selects shared reply files even if the directory also holds a recording.
     if header.get("shared_replies", header.get("mode") == "cache"):
         return header
-    return recording_metadata(args.directory) or header
+    metadata = recording_metadata(args.directory)
+    report = args.directory / "report.json"
+    if metadata.get("shared_replies") and report.is_file():
+        cache_header = read_json(report).get("header", {})
+        if cache_header.get("mode") == "cache" and cache_header.get("target") == args.target:
+            return metadata | {"overrides": cache_header.get("overrides", {})}
+    return metadata or header
 
 
 def run(args, target, baseline, evidence):

@@ -52,6 +52,23 @@ def recording_metadata(directory):
     return {}
 
 
+@contextmanager
+def locked_directory(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f"{directory} is already being written.") from exc
+        # A publisher may have renamed its completed dataset over the directory we opened.
+        if not os.path.samestat(os.fstat(lock), directory.stat()):
+            raise ValueError(f"{directory} changed while acquiring its lock. Retry with the current directory.")
+        yield
+    finally:
+        os.close(lock)
+
+
 class CaseStopped(RuntimeError):
     pass
 
@@ -92,13 +109,7 @@ class Recorder:
             yield
             return
         directory = self.directory
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError(f"Provider replies in {directory} are already being written.") from exc
+        with locked_directory(directory):
             metadata = recording_metadata(directory)
             shared = metadata.get("shared_replies", metadata.get("mode") == "cache")
             if not metadata and not any(directory.glob("*/*/*.json")):
@@ -119,8 +130,6 @@ class Recorder:
             elif not allow_recording_seed:
                 raise ValueError(f"{directory} is a per-case recording. Use a separate directory for the reply cache.")
             yield
-        finally:
-            os.close(lock)
 
     def observe(self, case, provider, step, request, maximum, live_call):
         path = None
