@@ -1,5 +1,6 @@
 """Grounded job assessment and conditional evidence research."""
 import re
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from http.client import HTTPException
@@ -154,7 +155,8 @@ class ModelAssessment(ScreeningFindings):
 
 @dataclass
 class ScreeningAttempt:
-    jev_checkpoint: dict | None = None
+    jev_checkpoint: dict | None
+    save_jev_checkpoint: Callable[[dict], None]
 
 
 class State(TypedDict, total=False):
@@ -780,7 +782,7 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command
         return Command(update={"result": card}, goto=END)
     update = {"early_card": card, "screening_issues": card.pop("screening_issues", [])}
     if runtime.context is not None:
-        runtime.context.jev_checkpoint = update
+        runtime.context.save_jev_checkpoint(update)
     return Command(update=update, goto="assess")
 
 

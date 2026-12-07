@@ -211,7 +211,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
     queue(slow)
     started, release, next_started, stop = Event(), Event(), Event(), Event()
 
-    def assess(task, _graph, _attempt):
+    def assess(task, _):
         if task["workspace_id"] == slow:
             started.set()
             assert release.wait(8)
@@ -272,6 +272,8 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
     assert replacement["claim_id"] != original["claim_id"]
+    with pytest.raises(CancelledError):
+        screening_runs.save_jev_checkpoint(original, {})
     assert not exa_transport.requests
     with store.db() as conn:
         assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
@@ -331,6 +333,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_billing", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
+    ("luna_interrupted", ["early_exclusion", "screening_assessment"], None, "queued"),
 ])
 def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
     monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
@@ -395,6 +398,8 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
             if path == "luna_error" and seen.count(step) == 1:
                 raise OSError("Luna connection lost")
+            if path == "luna_interrupted" and seen.count(step) == 1:
+                raise CancelledError
             parsed = {"outcome": "plausible", "reason": "The role matches the search brief.",
                       "evidence": [{"quote": duty, "fact_ids": ["agents"]}],
                       "uncertainties": [], "primary_work": "target", "requirements_fit": "gaps",
@@ -425,16 +430,23 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
 
     task = assess_next()
     with store.db() as conn:
+        if path == "luna_interrupted":
+            conn.execute("UPDATE assessments SET lease_expires_at=now() WHERE version=%s AND state='running'",
+                         (task["version"],))
+            assert screening_runs.requeue_expired_assessments(conn) == 1
         saved = conn.execute("""SELECT state,result,retry_at,attempts,claim_id,error FROM assessments
                              WHERE version=%s""", (task["version"],)).fetchone()
     assert seen == steps, saved["error"]
     assert saved["state"] == state, saved["error"]
     assert saved["claim_id"] is None
-    if path == "luna_error":
-        assert saved["result"] is None and saved["retry_at"] is not None and saved["attempts"] == 1
-        assert saved["error"] == "OSError: Luna connection lost"
-        with store.db() as conn:
-            conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
+    if path in ("luna_error", "luna_interrupted"):
+        assert saved["result"] is None and saved["attempts"] == 1
+        if path == "luna_error":
+            assert saved["retry_at"] is not None and saved["error"] == "OSError: Luna connection lost"
+            with store.db() as conn:
+                conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
+        else:
+            assert saved["retry_at"] is None and saved["error"] is None
         retry = assess_next()
         assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
         assert seen == [*steps, "screening_assessment"]

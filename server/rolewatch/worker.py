@@ -312,10 +312,14 @@ def process_run(run):
             screening_runs.settle_run(conn, run_id, collected=True)
 
 
-def process_assessment(task, graph, attempt=None):
+def process_assessment(task, graph):
     state = {"input": task["input"]}
     if (saved := task.get("result")) and saved.get("screening_completion_pending"):
         state["early_card"] = saved
+    attempt = ScreeningAttempt(
+        jev_checkpoint=task["input"].get("jev_checkpoint"),
+        save_jev_checkpoint=partial(screening_runs.save_jev_checkpoint, task),
+    )
     output = graph.invoke(state, context=attempt)
     data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
@@ -335,7 +339,6 @@ def assess(task, graph):
     token = screening_call_guard.set(
         partial(screening_runs.reserve_screening_call, task),
     )
-    attempt = ScreeningAttempt()
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
@@ -343,13 +346,12 @@ def assess(task, graph):
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
-            attempt.jev_checkpoint = task["input"].get("jev_checkpoint")
-            process_assessment(task, graph, attempt)
+            process_assessment(task, graph)
     except CancelledError:
         return
     except Exception as exc:
         with db() as conn:
-            screening_runs.record_assessment_failure(conn, task, exc, jev_checkpoint=attempt.jev_checkpoint)
+            screening_runs.record_assessment_failure(conn, task, exc)
     finally:
         screening_call_guard.reset(token)
 
