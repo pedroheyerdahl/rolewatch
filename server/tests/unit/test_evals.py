@@ -666,7 +666,7 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     assert cli.main(with_evidence) == 0
     after = json.loads(candidate.read_text())
     if failure is None:
-        before["items"][1]["result"]["reason"] = "Edited baseline after review."
+        before["items"][1]["screening_features"]["recommended"] = True
         baseline.write_text(json.dumps(before))
         assert cli.main(with_evidence) == 0
         assert json.loads(candidate.read_text())["gate"]["reason"] == "promotion_evidence_mismatch"
@@ -685,7 +685,7 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
         assert before["items"][0]["status"] == ("error" if failure == "timeout" else failure)
     assert before["items"][1]["result"]["profile_question"] == question
     changed = [row for row in after["comparison"]["changed_cases"] if row["changed_fields"]]
-    assert [(row["version"], row["changed_fields"]) for row in changed] == [("1", ["result"])]
+    assert [(row["version"], row["changed_fields"]) for row in changed] == [("1", ["result", "screening_features"])]
     assert after["items"][1]["quality"]
     assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in after["items"])
     assert "Quality subset 1/1 completed" in markdown.read_text()

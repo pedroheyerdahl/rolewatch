@@ -226,7 +226,7 @@ def review_digest(header, rows, workspace):
         "settings": {key: header.get(key) for key in
                      ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
         "items": [{key: row.get(key) for key in
-                   ("id", "quality", "status", "current", "result", "screening_issues", "error", "path",
+                   ("id", "quality", "status", "current", "result", "screening_features", "screening_issues", "error", "path",
                     "cost_usd", "latency_ms")} for row in rows],
     })
 
