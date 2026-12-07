@@ -291,7 +291,7 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
 
     monkeypatch.setattr(worker, "collect", collect)
     monkeypatch.setattr(discovery_leads, "collect", collect)
-    monkeypatch.setattr(worker, "triage_titles", lambda *args: set())
+    monkeypatch.setattr(worker, "triage_titles", lambda *args: (set(), {}))
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": opening, "title": "Data Engineer", "highlight": ""}])
     if not fresh:
         prior = enqueue_run(conn, "live")
