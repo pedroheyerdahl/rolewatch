@@ -958,7 +958,7 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
             def eligibility_reply(_, prompt, data, *, step):
                 if step == "application_boundary_confirmation":
                     assert proof in data["application"]
-                    return {"parsed": {"form_quote": proof, "posting_quote": "United States - Remote"}}, {}
+                    return {"parsed": {"confirmed": True, "form_quote": proof, "posting_quote": "United States - Remote"}}, {}
                 assert step == "eligibility_followup"
                 return {"parsed": {"employer": {"country": None, "quote": None, "source": None},
                                    "work_options": [{"arrangement": None, "status": "excluded",

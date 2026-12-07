@@ -545,8 +545,8 @@ def test_form_citation_alone_cannot_exclude(monkeypatch, kind, confirmed, expect
     def verify(_, _prompt, payload, *, step):
         calls.append(step)
         assert payload["application"] == quote and payload["residence_country"] == "Brazil"
-        return {"parsed": {"form_quote": None,
-                           "posting_quote": "Build production systems." if confirmed else None}}, {}
+        return {"parsed": {"confirmed": confirmed, "form_quote": None,
+                           "posting_quote": "Build production systems."}}, {}
 
     monkeypatch.setattr(graph, "invoke_screening", verify)
     graph.confirm_application_boundaries(finding, sources, "Brazil", ["remote"], {})
@@ -580,3 +580,16 @@ def test_eligibility_followup_cannot_rebind_citations_or_use_form_for_headquarte
     assert update["result"]["outcome"] == "strong"
     assert update["result"]["location_scope"] == "unknown"
     assert "employer_hq_country" not in update["result"]
+
+
+
+def test_incomplete_form_without_other_sources_skips_paid_followup(monkeypatch):
+    source = {"url": "https://jobs.example.com/a/apply", "text": "Form unavailable.", "kind": "incomplete_application_form"}
+    monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((source,), None))
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kwargs: pytest.fail("No usable source"))
+    posting = {"company": "Example", "title": "Engineer", "description": "Build production systems."}
+    update = graph.check_eligibility({
+        "input": {"posting": posting, "profile": {"criteria": {"residence": "BR"}}},
+        "result": {"location_scope": "unknown"}, "eligibility": assessment("unknown", None).model_dump(),
+    })
+    assert update == {"screening_issues": []}

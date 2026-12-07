@@ -68,6 +68,7 @@ class Eligibility(BaseModel):
 
 
 class ApplicationBoundaryConfirmation(BaseModel):
+    confirmed: bool
     form_quote: str | None = Field(max_length=800)
     posting_quote: str | None = Field(max_length=800)
 
@@ -965,11 +966,14 @@ def verify_application_boundary(posting, form, residence_country, arrangements, 
     for name, count in counts.items():
         usage[name] = usage.get(name, 0) + count
     proof = ApplicationBoundaryConfirmation.model_validate(reply["parsed"])
-    if not matching_posting_quote(proof.posting_quote, posting["text"]):
+    if not proof.confirmed or not matching_posting_quote(proof.posting_quote, posting["text"]):
         return None
     if remote_offer:
         return proof.posting_quote
-    return matching_posting_quote(proof.form_quote or candidate_form_quote, form)
+    verified_quote = matching_posting_quote(proof.form_quote, form)
+    if verified_quote and not matching_posting_quote(verified_quote, candidate_form_quote or ""):
+        return verified_quote
+    return matching_posting_quote(candidate_form_quote, form)
 
 
 def confirm_application_boundaries(eligibility, sources, residence_country, arrangements, usage):
@@ -1121,7 +1125,7 @@ def check_eligibility(state: State):
     if research_issue:
         screening_issues.append(research_issue)
     updates = {"screening_issues": screening_issues}
-    if not external:
+    if not any(source.get("kind") != "incomplete_application_form" for source in external):
         return updates
     sources = [*posting_sources(posting), *external]
     arrangement_evidence, remote_advertised = remote_only_arrangement(criteria, sources[0])
@@ -1217,8 +1221,9 @@ choice can share that supported hiring boundary. It does not independently offer
 remote option with evidence of a broader hiring area prevents a role-wide exclusion. Generic country, state,
 and address fields ask where applicants live. They do not offer employment there. In contrast, a question
 that asks where the employment contract will be based can establish eligible hiring options. Read the precise
-purpose of each field. If the form and posting conflict or the boundary remains unclear, return null for both
-quotes. Otherwise quote the exact form restriction as form_quote and a corroborating passage from the
+purpose of each field. If the form and posting conflict or the boundary remains unclear, return confirmed=false and null for both
+quotes. Return confirmed=true only if you independently agree with the claimed exclusion, including the
+proposed form evidence when supplied. Then quote the exact form restriction as form_quote and a corroborating passage from the
 exact posting as posting_quote. A structured worksite country paired with a Remote label can corroborate the
 restriction even when the human-readable label just says Remote. Use one short contiguous passage per
 quote, such as the advertised country field. Do not join fragments or use ellipses. When verified_posting_remote_offer is supplied, the posting already verifies

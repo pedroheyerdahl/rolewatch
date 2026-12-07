@@ -34,20 +34,25 @@ class _LeverQuestions(HTMLParser):
         super().__init__()
         self.fields = []
         self.has_template = False
+        self.incomplete = False
 
     def handle_starttag(self, tag, attrs):
         if tag != "input":
             return
         attrs = dict(attrs)
-        if not (attrs.get("name") or "").endswith("[baseTemplate]") or not attrs.get("value"):
+        if not (attrs.get("name") or "").endswith("[baseTemplate]"):
             return
         try:
-            template = json.loads(attrs["value"])
+            template = json.loads(attrs.get("value") or "")
         except ValueError:
+            self.incomplete = True
             return
-        if isinstance(template, dict) and isinstance(template.get("fields"), list):
-            self.has_template = True
-            self.fields.extend(field for field in template["fields"] if isinstance(field, dict))
+        fields = template.get("fields") if isinstance(template, dict) else None
+        if not isinstance(fields, list) or not all(isinstance(field, dict) for field in fields):
+            self.incomplete = True
+            return
+        self.has_template = True
+        self.fields.extend(fields)
 
 
 def _form_questions(fields):
@@ -114,7 +119,7 @@ def _application_source(host, slug, job_id, _day):
         parser = _LeverQuestions()
         parser.feed(fetch(form_url, "text/html", timeout=8,
                           max_bytes=_MAX_FORM_BYTES).decode("utf-8", errors="replace"))
-        if not parser.has_template:
+        if not parser.has_template or parser.incomplete:
             return _incomplete_form(form_url)
         fields = ((field.get("text"), field.get("required"),
                    [option.get("text") for option in field.get("options") or [] if isinstance(option, dict)])
@@ -162,5 +167,5 @@ def application_source(target):
 
     return observe_provider_call(
         "ats_form", "eligibility_research",
-        {"host": host, "board": slug, "job": job_id, "format": "required_choices_with_read_status"}, 0, observe,
+        {"host": host, "board": slug, "job": job_id, "format": "complete_required_choices"}, 0, observe,
     )["parsed"]

@@ -626,3 +626,13 @@ def test_unreadable_or_oversized_forms_are_incomplete(monkeypatch, read_failed):
     result = application.application_source(application.application_target(url))
     assert result["kind"] == "incomplete_application_form"
     assert AUTHORIZATION_QUESTION not in result["text"]
+
+
+
+def test_lever_does_not_treat_one_valid_template_as_a_complete_read(monkeypatch):
+    url = "https://jobs.lever.co/partial/d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
+    html = """<input name="cards[first][baseTemplate]" value='{"fields":[]}'>
+              <input name="cards[other][baseTemplate]" value="invalid">"""
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
+    result = application.application_source(application.application_target(url))
+    assert result["kind"] == "incomplete_application_form"
