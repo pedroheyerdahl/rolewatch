@@ -489,7 +489,10 @@ test('the empty inbox starts a search and shows progress and incomplete results'
   });
   await page.route('**/api/runs', (route) => {
     expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
+    expect(route.request().postDataJSON()).toEqual({
+      kind: 'search',
+      timezone: expect.any(String),
+    });
     phase = 'queued';
     searchRunning = true;
     activeRun = searchRun.id;
@@ -776,7 +779,10 @@ test('a failed search shows a temporary link to its history even with jobs in th
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
   await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: [{ ...run, phase }] });
-    expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
+    expect(route.request().postDataJSON()).toEqual({
+      kind: 'search',
+      timezone: expect.any(String),
+    });
     phase = 'collecting';
     return route.fulfill({ status: 202, json: { id: run.id } });
   });
