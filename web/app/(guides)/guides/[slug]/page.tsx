@@ -13,16 +13,20 @@ import {
 } from 'react';
 import { GuideView } from '../../../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
-import { readGuideTopics } from '../../../../lib/guides';
+import { LanguageLink } from '../../../../components/locale-provider';
+import { getLocale } from '../../../../lib/server-locale';
+import { readLocale, type Locale } from '../../../../lib/locale';
+import { findGuideEdition } from '../../../../lib/guides';
 import {
   campaignQuery,
   encodeJsonLd,
   guidesPath,
   inviteSource,
+  landingPaths,
   siteOrigin,
   withInviteSource,
 } from '../../../../lib/public-site';
-import { PublicInfo } from '../../public-info';
+import { PublicInfo } from '../../../(public)/public-info';
 
 type GuidePageProps = {
   params: Promise<{ slug: string }>;
@@ -31,38 +35,31 @@ type GuidePageProps = {
 
 const guideLabels: Record<
   string,
-  { index: string; language: string; signup: string; note: string; learn: string }
+  { index: string; language: string; signup: string; learn: string }
 > = {
   en: {
     index: 'All guides',
     language: 'Guide language',
     signup: 'Find jobs with Rolewatch',
-    note: 'Signup and the app are in English.',
     learn: 'See how Rolewatch works',
   },
   es: {
     index: 'Todas las guías',
     language: 'Idioma de la guía',
     signup: 'Buscar empleos con Rolewatch',
-    note: 'El registro y la aplicación están en inglés.',
     learn: 'Conoce Rolewatch',
   },
   'pt-BR': {
     index: 'Todos os guias',
     language: 'Idioma do guia',
     signup: 'Buscar vagas com o Rolewatch',
-    note: 'Cadastro e ferramenta em inglês.',
     learn: 'Conheça o Rolewatch',
   },
 };
 const headingAnchor = /\s+\{#([a-z0-9]+(?:-[a-z0-9]+)*)\}$/;
 
 function findEdition(slug: string) {
-  for (const topic of readGuideTopics()) {
-    const guide = topic.editions.find((edition) => edition.slug === slug);
-    if (guide) return { guide, ...topic };
-  }
-  notFound();
+  return findGuideEdition(`${guidesPath}/${slug}`) ?? notFound();
 }
 
 function GuideTableRow({ children }: ComponentProps<'tr'>) {
@@ -77,7 +74,12 @@ function GuideTableRow({ children }: ComponentProps<'tr'>) {
   return <tr>{cells}</tr>;
 }
 
-function renderGuideBody(body: string, source: string | undefined, signupAction: ReactNode) {
+function renderGuideBody(
+  body: string,
+  source: string | undefined,
+  signupAction: ReactNode,
+  locale: Locale,
+) {
   let sectionId: string | undefined;
   let afterIntroduction = signupAction;
   return compiler(body, {
@@ -89,7 +91,10 @@ function renderGuideBody(body: string, source: string | undefined, signupAction:
         return href;
       }
       const home = href === '/' || href === siteOrigin || href === `${siteOrigin}/`;
-      return withInviteSource(href, source ?? (home ? 'guide' : undefined));
+      return withInviteSource(
+        home ? landingPaths[locale] : href,
+        source ?? (home ? 'guide' : undefined),
+      );
     },
     slugify: (text, defaultSlugify) => headingAnchor.exec(text)?.[1] ?? defaultSlugify(text),
     overrides: { tr: GuideTableRow, th: { props: { scope: 'col' } } },
@@ -134,6 +139,8 @@ export async function generateMetadata({ params }: GuidePageProps): Promise<Meta
 
 export default async function GuidePage({ params, searchParams }: GuidePageProps) {
   const { guide, editions } = findEdition((await params).slug);
+  const guideLocale = readLocale(guide.language);
+  const locale = guideLocale ?? (await getLocale());
   const paramsQuery = await searchParams;
   const source = inviteSource(paramsQuery.utm_source);
   const labels = guideLabels[guide.language] ?? guideLabels.en;
@@ -146,7 +153,6 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
       <Link href={signupEntryPath(campaign, visit)} prefetch={false} className="button-link">
         {labels.signup}
       </Link>
-      <small>{labels.note}</small>
     </div>
   ) : null;
   const dateLabel = new Intl.DateTimeFormat(guide.language, {
@@ -155,7 +161,7 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   }).format(new Date(guide.published));
 
   return (
-    <PublicInfo source={source}>
+    <PublicInfo source={source} guideLocale={locale}>
       {visit && websiteId && (
         <GuideView
           websiteId={websiteId}
@@ -189,22 +195,16 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
               aria-label={labels.language}
               lang={guideLabels[guide.language] ? guide.language : 'en'}
             >
-              {editions.map((edition) =>
-                edition === guide ? (
-                  <span key={edition.slug} aria-current="page" lang={edition.language}>
-                    {edition.languageName}
-                  </span>
-                ) : (
-                  <Link
-                    key={edition.slug}
-                    href={campaign.size ? `${edition.path}?${campaign}` : edition.path}
-                    hrefLang={edition.language}
-                    lang={edition.language}
-                  >
-                    {edition.languageName}
-                  </Link>
-                ),
-              )}
+              {editions.map((edition) => (
+                <LanguageLink
+                  key={edition.slug}
+                  href={campaign.size ? `${edition.path}?${campaign}` : edition.path}
+                  language={edition.language}
+                  current={edition === guide}
+                >
+                  {edition.languageName}
+                </LanguageLink>
+              ))}
             </nav>
           )}
           <h1>{guide.title}</h1>
@@ -213,10 +213,12 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
           </p>
         </header>
         <div className="guide-body">
-          {renderGuideBody(guide.body, source, signupAction)}
+          {renderGuideBody(guide.body, source, signupAction, locale)}
           {signupAction ?? (
             <p>
-              <Link href={withInviteSource('/', source ?? 'guide')}>{labels.learn}</Link>
+              <Link href={withInviteSource(landingPaths[locale], source ?? 'guide')}>
+                {labels.learn}
+              </Link>
             </p>
           )}
         </div>

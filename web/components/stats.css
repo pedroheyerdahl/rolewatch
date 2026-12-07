@@ -92,6 +92,7 @@
   line-height: 1.15;
   paint-order: stroke;
   -webkit-text-stroke: 3px var(--surface);
+  overflow-wrap: anywhere;
 }
 button.stats-flow-outcome {
   display: flex;
@@ -107,6 +108,10 @@ button.stats-flow-outcome {
   color: var(--ink);
   background: var(--surface);
   font-size: var(--text-small);
+}
+button.stats-flow-outcome > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 button.stats-flow-outcome:focus-visible {
   outline-offset: -2px;

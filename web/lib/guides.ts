@@ -93,3 +93,10 @@ export function readGuideTopics() {
   if (process.env.NODE_ENV !== 'production') return loadGuideTopics();
   return (publishedTopics ??= loadGuideTopics());
 }
+
+export function findGuideEdition(path: string) {
+  for (const topic of readGuideTopics()) {
+    const guide = topic.editions.find((edition) => edition.path === path);
+    if (guide) return { guide, ...topic };
+  }
+}

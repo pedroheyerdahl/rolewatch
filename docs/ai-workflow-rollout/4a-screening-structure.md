@@ -18,11 +18,12 @@ Separate the screening policy from the model calls, give both engines the same c
 - `assess_posting` in `server/rolewatch/jev.py`, which passes `confirm=None` and has its own location confirmation.
 - `record_assessment_result` in `server/rolewatch/screening_runs.py` (lines 391 to 410), which saves three issue kinds.
 - [Posting screening](../AI_WORKFLOWS.md#55-posting-screening), [conventions](../AI_WORKFLOWS.md#4-conventions-every-step-follows), and findings 2, 3, and 5 in [review.md](review.md).
+- [Batch 3 screening scorecards](results/batch-3-follow-up.md). Use the development and challenge cases for 4a. Leave the private `screening-sample` sealed until Batch 5 pins both arms.
 
 ## Build
 
 1. **Policy without model calls.** Split `apply_screening_findings` in two. The first function returns the exclusions the findings propose, in today's order, each marked with the confirmation it needs or none. The second, `decide`, takes the findings and the confirmation answers and returns the card. Neither receives a callback or calls a model.
-2. **A `confirm` node.** It asks the confirmations in the order the first function listed them and stops where today's code stops, so the Luna route sends the same requests in the same order as before. The graph becomes `gate`, `early_exclusion`, `assess`, `confirm`, `research`, `decide`. Split `evaluate` so that `assess` builds the payload, calls the model, and grounds the reply.
+2. **A `confirm` node.** It asks the confirmations in the order the first function listed them and stops where today's code stops, so the Luna route sends the same requests in the same order as before. The graph becomes `gate`, `early_exclusion`, `assess`, `confirm`, `research`, `decide`. Split `evaluate` so that `assess` builds the payload, calls the model, and grounds the reply. Move the initial remote-option confirmation out of today’s `assess` into `confirm`. Keep its current eligibility checks, short circuits, and position after the conflict confirmations. When research proposes another remote option, use the same confirmation function before grounding the final decision. Preserve the current research failure behavior.
 3. **Both engines confirm.** Exclusions proposed by `early_exclusion` go through the same `confirm` node. Move Jev's location confirmation out of `jev.assess_posting` into it. A Jev pay exclusion is no longer applied unconfirmed, and a qualification conflict becomes reachable for Jev.
 4. **One rules table.** Put each criterion's rule text in one mapping next to `REQUIREMENT_RULES` in `graph.py`. Build the Luna prompts from it so that every prompt string is byte-identical to today's. Build the Jev questions from the same entries, and delete the separate wording in `jev.py` for role level, local payroll, missing skill, required duty, pay, employer headquarters, and primary work. Where Jev needs a question form, wrap the shared rule text in a short template. List the table and those templates in the `early_exclusion` entry of `ai_steps`. Until this block, most of Jev's question text is inline in `assess_posting` and outside the step digest, so a wording change there does not fail the digest test.
 5. **Failure classes and issues.** Apply [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows): a failed primary call or mandatory-requirement confirmation retries or defers the assessment, and a failed pay confirmation, research request, or follow-up keeps the result. Save every issue kind in `record_assessment_result`, including `model_refusal`, `pay_confirmation_deferred`, `pay_confirmation_unavailable`, `eligibility_followup_deferred`, `eligibility_followup_unavailable`, and `early_exclusion_unavailable`, and show them wherever run issues appear today.
@@ -30,7 +31,7 @@ Separate the screening policy from the model calls, give both engines the same c
 
 ## Leave alone
 
-- Prompt text for every Luna step. The digests for `screening_assessment`, the four confirmations, and `eligibility_followup` must not change.
+- Prompt text for every Luna step. The digests for `screening_assessment`, the five confirmations, and `eligibility_followup` must not change.
 - Confirmation order and short-circuiting. Running them in parallel would add calls.
 - Cutoffs, passage selection, and research budgets.
 - The default route.

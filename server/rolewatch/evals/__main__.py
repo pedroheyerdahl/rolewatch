@@ -173,15 +173,12 @@ def run(args, target, baseline, evidence):
     thresholds = scorecard.promotion_thresholds(evidence)
     recorded = replay_settings(args) if args.mode == "replay" else {}
     args.recorded_route = recorded.get("route")
-    if args.target == "screening" and args.recorded_route is None and "providers" in recorded:
-        args.recorded_route = "jev" if "jev" in recorded["providers"] else "luna"
+    if configure := getattr(target, "configure", None):
+        configure(args, recorded)
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
         if args.mode == "replay":
-            if (args.target == "screening" and not (args.dataset and args.dataset.is_file())
-                    and "providers" not in recorded):
-                raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
@@ -243,7 +240,7 @@ def run(args, target, baseline, evidence):
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
     review_workspace = cases[0]["workspace"] if traffic_sample else None
-    return scorecard.build_report(header, panel, rows, recorder, target.summary, args.baseline_report, baseline,
+    return scorecard.build_report(header, panel, rows, recorder, target, args.baseline_report, baseline,
                                   evidence, review_workspace=review_workspace)
 
 
@@ -278,8 +275,6 @@ def main(argv=None):
         parser.error(f"Unknown target {args.target!r}.")
     args.mode = next((mode for mode in ("record", "replay", "cache") if getattr(args, mode) is not None), "live")
     args.directory = getattr(args, args.mode) if args.mode != "live" else None
-    if args.max_calls is None and args.dataset and args.dataset.is_file() and args.target == "screening":
-        args.max_calls = 120
     try:
         args.baseline_report = read_json(args.baseline) if args.baseline is not None else None
         baseline = scorecard.index_cases(args.baseline_report.get("items")) if args.baseline_report is not None else None
@@ -291,7 +286,7 @@ def main(argv=None):
         else:
             print(rendered, end="")
         if args.markdown:
-            markdown = scorecard.markdown(report)
+            markdown = scorecard.markdown(report, target)
             write_atomic(args.markdown, lambda file: file.write(markdown))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

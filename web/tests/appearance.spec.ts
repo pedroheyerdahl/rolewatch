@@ -130,3 +130,28 @@ test('desktop navigation slides in both directions and respects reduced motion',
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect((await toggleNavigation()).start.width).toBe(64);
 });
+
+test('switches workspace language and keeps it across pages and reloads', async ({ page }) => {
+  await page.goto('/inbox');
+  const account = page.locator('.account-menu > summary');
+  await account.click();
+  await page.getByLabel('Language', { exact: true }).selectOption('pt-BR');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  await expect(page.getByRole('link', { name: 'Configurações', exact: true })).toBeVisible();
+  await page.getByLabel('Idioma', { exact: true }).press('Escape');
+  await page.getByRole('link', { name: 'Configurações', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Perfil', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Perfil', exact: true })).toBeVisible();
+
+  await account.click();
+  await page.getByLabel('Idioma', { exact: true }).selectOption('es');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+  await page.getByLabel('Idioma', { exact: true }).press('Escape');
+  await page.getByRole('link', { name: 'Candidaturas', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Candidaturas', exact: true })).toBeVisible();
+  await page.goto('/contact');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+  await expect(page.getByLabel('Idioma', { exact: true })).toHaveValue('es');
+  await expect(page.getByRole('heading', { name: 'Contacto' })).toBeVisible();
+});

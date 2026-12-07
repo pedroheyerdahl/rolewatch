@@ -1,4 +1,7 @@
 'use client';
+import { useT, useTranslateText } from './locale-provider';
+import { apiMessages } from '../lib/api-messages';
+import { settingsMessages } from '../lib/settings-messages';
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -6,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import Link from 'next/link';
 import { Chip, TagInput } from './input-controls';
-import { RetryAlert, SavedNotice } from './workflow-feedback';
+import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { Fact, Profile } from '../lib/types';
 import { ResumeImport, type ResumeAction, type ResumeReview } from './resume-import';
@@ -42,6 +45,7 @@ function SkillForm({
   placeholder?: string;
   children?: ReactNode;
 }) {
+  const t = useT(settingsMessages);
   const name = value.trim();
   return (
     <form
@@ -69,11 +73,11 @@ function SkillForm({
         aria-busy={adding || undefined}
       >
         <span aria-hidden={adding}>{buttonLabel}</span>
-        <span aria-hidden={!adding}>Adding…</span>
+        <span aria-hidden={!adding}>{t('Adding…')}</span>
       </button>
       {error && (
         <div id={errorId} className="error" role="alert">
-          {error}
+          <ApiErrorText message={error} />
         </div>
       )}
       {children}
@@ -88,6 +92,8 @@ export function ProfileEditor({
   guidedSetup?: boolean;
   active: boolean;
 }) {
+  const t = useT(settingsMessages);
+  const apiText = useTranslateText(apiMessages);
   const queryClient = useQueryClient();
   const profileQuery = useQuery({
     ...apiQuery<Profile>('profile'),
@@ -102,7 +108,7 @@ export function ProfileEditor({
   const [preview, setPreview] = useState<ResumeReview | null>(null);
   const [inputError, setInputError] = useState<{
     section: 'skills' | 'missing';
-    text: string;
+    text: keyof typeof settingsMessages;
   } | null>(null);
 
   const {
@@ -125,8 +131,8 @@ export function ProfileEditor({
     onSuccess: (_, action) => action.clearSkillInput?.(),
   });
   const sectionError = (section: ProfileAction) =>
-    (inputError?.section === section ? inputError.text : undefined) ||
-    (action?.section === section ? actionError?.message : undefined);
+    (inputError?.section === section ? t(inputError.text) : undefined) ||
+    (action?.section === section && actionError ? apiText(actionError.message) : undefined);
   const profileError = profileQuery.error?.message;
   const savedSection = isSuccess && action?.section;
   const addingSection = busy && action?.clearSkillInput && action.section;
@@ -134,7 +140,7 @@ export function ProfileEditor({
   function skillRemovalPending(section: 'skills' | 'missing', key: string) {
     return lockSkills && action?.section === section && action.removedSkill === key;
   }
-  const savedMessage = 'Profile saved.';
+  const savedMessage = t('Profile saved.');
 
   async function applySaved(saved: Profile) {
     await queryClient.cancelQueries({ queryKey: ['profile'] });
@@ -180,7 +186,7 @@ export function ProfileEditor({
         {profileError ? (
           <RetryAlert error={profileError} onRetry={() => void profileQuery.refetch()} />
         ) : (
-          <p role="status">Loading profile…</p>
+          <p role="status">{t('Loading profile…')}</p>
         )}
       </section>
     );
@@ -190,7 +196,7 @@ export function ProfileEditor({
       href="/settings/search-preferences?onboarding=1"
       onNavigate={() => window.scrollTo(0, 0)}
     >
-      Review search preferences
+      {t('Review search preferences')}
     </Link>
   );
   const resumeAction =
@@ -215,13 +221,14 @@ export function ProfileEditor({
     <section className="page-section profile-page">
       {profileError && (
         <div className="error" role="alert">
-          {profileError}
+          <ApiErrorText message={profileError} />
         </div>
       )}
       {!preview && (
         <p className="field-help">
-          For AI screening, Rolewatch sends your saved profile and job postings to its AI service to
-          assess job fit.
+          {t(
+            'For AI screening, Rolewatch sends your saved profile and job postings to its AI service to assess job fit.',
+          )}
         </p>
       )}
       <ResumeImport
@@ -245,7 +252,7 @@ export function ProfileEditor({
       <div hidden={preview !== null}>
         <section className="manual-facts">
           <h2 id="profile-skills" tabIndex={-1}>
-            Skills you have
+            {t('Skills you have')}
           </h2>
           {skills.length ? (
             <ul className="skill-chips" role="list" data-pending-action={lockSkills || undefined}>
@@ -254,7 +261,7 @@ export function ProfileEditor({
                   listItem
                   key={item.id}
                   label={item.name}
-                  removeLabel={`Remove ${item.name}`}
+                  removeLabel={t('Remove {name}', { name: item.name })}
                   disabled={busy || dirty}
                   busy={skillRemovalPending('skills', item.id)}
                   onRemove={() =>
@@ -268,16 +275,16 @@ export function ProfileEditor({
               ))}
             </ul>
           ) : (
-            <p>No skills added yet.</p>
+            <p>{t('No skills added yet.')}</p>
           )}
           <SkillForm
-            label="Add a skill"
-            buttonLabel="Add skill"
+            label={t('Add a skill')}
+            buttonLabel={t('Add skill')}
             value={skill}
             busy={busy}
             adding={addingSection === 'skills'}
             dirty={dirty}
-            placeholder="e.g. Python"
+            placeholder={t('e.g. Python')}
             error={sectionError('skills')}
             errorId="skills-error"
             onChange={(value) => {
@@ -311,11 +318,11 @@ export function ProfileEditor({
           </SkillForm>
         </section>
         <section className="manual-facts">
-          <h2>Skills you don’t have</h2>
-          <p>Rolewatch can screen out a job if it requires a skill you list here.</p>
+          <h2>{t('Skills you don’t have')}</h2>
+          <p>{t('Rolewatch can screen out a job if it requires a skill you list here.')}</p>
           <SkillForm
-            label="Add a missing skill"
-            buttonLabel="Add missing skill"
+            label={t('Add a missing skill')}
+            buttonLabel={t('Add missing skill')}
             value={missingSkill}
             busy={busy}
             adding={addingSection === 'missing'}
@@ -336,7 +343,10 @@ export function ProfileEditor({
                 return;
               }
               if (missingSkills.some((item) => item.toLowerCase() === name.toLowerCase())) {
-                setInputError({ section: 'missing', text: 'That missing skill is already saved.' });
+                setInputError({
+                  section: 'missing',
+                  text: 'That missing skill is already saved.',
+                });
                 return;
               }
               save({
@@ -360,7 +370,7 @@ export function ProfileEditor({
                   listItem
                   key={item}
                   label={item}
-                  removeLabel={`Remove missing skill ${item}`}
+                  removeLabel={t('Remove missing skill {name}', { name: item })}
                   disabled={busy || dirty}
                   busy={skillRemovalPending('missing', item)}
                   onRemove={() =>
@@ -404,13 +414,13 @@ export function ProfileEditor({
               records={profile.certifications ?? []}
               onChange={(certifications) => editProfile({ certifications })}
             />
-            <h3>Languages</h3>
+            <h3>{t('Languages')}</h3>
             <div className="input-chips">
               {profile.languages.map((value) => (
                 <Chip
                   key={value}
                   label={value}
-                  removeLabel={`Remove language ${value}`}
+                  removeLabel={t('Remove language {name}', { name: value })}
                   onRemove={() =>
                     editProfile({ languages: profile.languages.filter((item) => item !== value) })
                   }
@@ -420,8 +430,8 @@ export function ProfileEditor({
             <TagInput
               values={profile.languages}
               onChange={(languages) => editProfile({ languages })}
-              inputLabel="Add a language"
-              buttonLabel="Add language"
+              inputLabel={t('Add a language')}
+              buttonLabel={t('Add language')}
               buttonClassName="quiet"
               maxLength={100}
               clearOnDuplicate={false}
@@ -434,15 +444,16 @@ export function ProfileEditor({
                   event.currentTarget.open = true;
                 }}
               >
-                <summary>Screening notes</summary>
+                <summary>{t('Screening notes')}</summary>
                 <p className="field-help">
-                  Rolewatch uses these notes to assess jobs. Edit or remove them as your experience
-                  changes.
+                  {t(
+                    'Rolewatch uses these notes to assess jobs. Edit or remove them as your experience changes.',
+                  )}
                 </p>
                 {screeningNotes.map((note, index) => (
                   <div key={note.id}>
                     <label>
-                      Screening note {index + 1}
+                      {t('Screening note {number}', { number: index + 1 })}
                       <textarea
                         value={note.text}
                         rows={3}
@@ -461,19 +472,19 @@ export function ProfileEditor({
                     <button
                       type="button"
                       className="quiet"
-                      aria-label={`Remove screening note ${index + 1}`}
+                      aria-label={t('Remove screening note {number}', { number: index + 1 })}
                       onClick={() =>
                         editProfile({ facts: profile.facts.filter((fact) => fact.id !== note.id) })
                       }
                     >
-                      Remove note
+                      {t('Remove note')}
                     </button>
                   </div>
                 ))}
               </details>
             )}
             <button type="submit" aria-busy={(busy && action?.section === 'profile') || undefined}>
-              {busy && action?.section === 'profile' ? 'Saving…' : 'Save profile'}
+              {busy && action?.section === 'profile' ? t('Saving…') : t('Save profile')}
             </button>
             {sectionError('profile') && (
               <div className="error" role="alert">

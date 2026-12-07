@@ -1,4 +1,6 @@
 import './styles.css';
+import { LocaleProvider } from '../components/locale-provider';
+import { getLocale } from '../lib/server-locale';
 import { restoreBrowserPreferences } from '../lib/browser-preferences';
 import { siteOrigin, type LandingLocale } from '../lib/public-site';
 import type { Metadata } from 'next';
@@ -8,16 +10,19 @@ export const siteMetadata: Metadata = {
   description: 'A focused inbox for your next role.',
   icons: { icon: '/icon.svg' },
 };
-export function SiteDocument({
+export async function SiteDocument({
   children,
-  lang = 'en',
+  lang,
 }: Readonly<{ children: React.ReactNode; lang?: LandingLocale }>) {
+  const locale = lang ?? (await getLocale());
   return (
-    <html lang={lang} suppressHydrationWarning>
+    <html lang={locale} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: restoreBrowserPreferences }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <LocaleProvider locale={locale}>{children}</LocaleProvider>
+      </body>
     </html>
   );
 }

@@ -12,7 +12,7 @@ from ... import graph
 from ...config import exa_configured, screening_engine
 from ...queues import CANONICAL_JOB
 from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
-from ..scorecard import VISIBLE_OUTCOMES
+from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
 from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
@@ -145,7 +145,7 @@ def fixture_score(item):
 
 
 GRAPH_STEPS = ("screening_assessment", "pay_confirmation", "preference_confirmation",
-               "requirement_confirmation", "qualification_confirmation")
+               "requirement_confirmation", "qualification_confirmation", "remote_option_confirmation")
 RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
 JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
 
@@ -297,3 +297,62 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def markdown_details(report, _amount, _whole):
+    quality = report["quality"]
+    lines = []
+    if "cases_missing_expected_evidence" in quality:
+        lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
+                      f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
+    return lines
+
+
+def configure(args, recorded):
+    if args.max_calls is None and args.dataset and args.dataset.is_file():
+        args.max_calls = 120
+    if args.mode != "replay":
+        return
+    if "providers" in recorded:
+        if args.recorded_route is None:
+            args.recorded_route = "jev" if "jev" in recorded["providers"] else "luna"
+    elif not (args.dataset and args.dataset.is_file()):
+        raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
+
+
+LEGACY_ROUTE = "luna"
+
+
+def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
+                 challenge_failure, review_workspace):
+    header = report["header"]
+    previous_header = saved.get("header", {})
+    summary = report["comparison"]["summary"]
+    verdict = "inconclusive"
+    if evidence is not None:
+        # The adjudicated cohort is a separate denominator from the fixture panel.
+        quality = evidence.get("adjudicated_quality", {})
+        quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
+        if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
+                                            for field in quality_fields)):
+            if review_workspace is not None:
+                before_digest = review_digest(previous_header, baseline.values(), review_workspace)
+                digests = {"baseline_review_digest": before_digest,
+                           "candidate_review_digest": header.get("review_digest")}
+                if (previous_header.get("review_digest") != before_digest
+                        or any(evidence.get(key) != value for key, value in digests.items())
+                        or quality["case_count"] != summary["candidate"]["quality_completed"]):
+                    return {"verdict": "inconclusive", "component_verdict": component,
+                            "reason": "promotion_evidence_mismatch"}
+            verdict = impact_verdict(
+                {"primary_errors": quality["primary_before"], "secondary_errors": quality["secondary_before"]},
+                {"primary_errors": quality["primary_after"], "secondary_errors": quality["secondary_after"]},
+                header["thresholds"], case_count=quality["case_count"],
+                new_challenge_failure=challenge_failure or bool(evidence.get("new_challenge_failures")),
+                promotion=evidence,
+            )
+            if verdict != "inconclusive" and all(
+                "primary_errors" in arm and "secondary_errors" in arm for arm in (before, after)
+            ) and exceeds_quality_allowance(before, after, case_count):
+                verdict = "reject"
+    return {"verdict": verdict, "component_verdict": component}

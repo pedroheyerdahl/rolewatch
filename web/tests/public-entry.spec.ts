@@ -314,3 +314,40 @@ test('only the current landing and workspace routes are served', async ({ reques
 test('the admin page is unavailable without hosted sign-in', async ({ request }) => {
   expect((await request.get('/admin', { maxRedirects: 0 })).status()).toBe(404);
 });
+
+test('a localized landing starts the preference and ordinary home visits preserve it', async ({
+  page,
+}) => {
+  const workspaceLink = page.locator('.public-header a[href="/inbox"]');
+  await page.goto('/pt-br');
+  await workspaceLink.click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+
+  await page.goto('/');
+  await workspaceLink.click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+
+  await page.goto('/');
+  await page.locator('.language-switch summary').click();
+  await page.getByRole('link', { name: 'English', exact: true }).click();
+  await workspaceLink.click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+test('the guides list shows only editions in the selected language', async ({ page }) => {
+  await page.goto('/guides');
+  const main = page.getByRole('main');
+  const picker = page.getByRole('combobox');
+  for (const locale of ['en', 'pt-BR', 'es']) {
+    if (locale !== 'en') await picker.selectOption(locale);
+    await expect(page.locator('html')).toHaveAttribute('lang', locale);
+    await expect(main.locator(`h2 a[hreflang="${locale}"]`).first()).toBeVisible();
+    await expect(main.locator(`a[hreflang]:not([hreflang="${locale}"])`)).toHaveCount(0);
+  }
+  await page.goto('/guides/remote-jobs-from-brazil');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  await page.getByRole('link', { name: 'Todos os guias' }).click();
+  await expect(page.getByRole('heading', { name: 'Guías', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+  await expect(page.getByRole('combobox')).toHaveValue('es');
+});

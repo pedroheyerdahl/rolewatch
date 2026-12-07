@@ -7,7 +7,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 
 | Surface | Pattern |
 | --- | --- |
-| [Landing page](web/app/(public)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram explains adaptive search. |
+| [Landing page](web/app/(landing)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram explains adaptive search. |
 | [Sign-in](web/app/(public)/sign-in/page.tsx) | Offer one button per configured social provider and a **Continue with email** action. Keep invitation and sign-in errors near the relevant form or actions. After sign-in, open the workspace at `/inbox`. |
 | [Job inbox](web/components/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
 | [Search runs](web/components/search-runs.tsx) | Show queued, collecting, screening, and paused runs under Active, followed by finished runs under Recent runs. Use compact rows with a state icon, neutral status label, run type, and time. Show provider billing issues in the row summary. Active rows start open so controls are visible. Expanded rows show screening outcomes, collection steps, and source issues grouped by category. |

@@ -1,5 +1,7 @@
 'use client';
 
+import { useT } from '../../../components/locale-provider';
+import { publicMessages } from '../public-messages';
 import { useActionState } from 'react';
 import type { SignupResult, VerificationResult } from './entry-actions';
 
@@ -8,13 +10,14 @@ export function EmailSignupForm({
 }: {
   action: (previous: SignupResult, data: FormData) => Promise<SignupResult>;
 }) {
+  const t = useT(publicMessages);
   const [result, submit, pending] = useActionState(action, null);
 
   return (
     <form action={submit} className="entry-form signup-form">
       <div className="signup-name">
         <label>
-          First name
+          {t('First name')}
           <input
             name="firstName"
             autoComplete="given-name"
@@ -24,7 +27,7 @@ export function EmailSignupForm({
           />
         </label>
         <label>
-          Last name
+          {t('Last name')}
           <input
             name="lastName"
             autoComplete="family-name"
@@ -35,7 +38,7 @@ export function EmailSignupForm({
         </label>
       </div>
       <label>
-        Email address
+        {t('Email address')}
         <input
           name="email"
           type="email"
@@ -46,7 +49,7 @@ export function EmailSignupForm({
         />
       </label>
       <label>
-        Password
+        {t('Password')}
         <input
           name="password"
           type="password"
@@ -56,7 +59,7 @@ export function EmailSignupForm({
         />
       </label>
       <label>
-        Confirm password
+        {t('Confirm password')}
         <input
           name="confirmPassword"
           type="password"
@@ -67,11 +70,11 @@ export function EmailSignupForm({
       </label>
       {result && (
         <p className="error" role="alert">
-          {result.error}
+          {t(result.error)}
         </p>
       )}
       <button className="button-link" type="submit" disabled={pending}>
-        {pending ? 'Creating account…' : 'Create account'}
+        {pending ? t('Creating account…') : t('Create account')}
       </button>
     </form>
   );
@@ -82,12 +85,13 @@ export function EmailVerificationForm({
 }: {
   action: (previous: VerificationResult, data: FormData) => Promise<VerificationResult>;
 }) {
+  const t = useT(publicMessages);
   const [result, submit, pending] = useActionState(action, null);
 
   return (
     <form action={submit} className="entry-form signup-form">
       <label>
-        Verification code
+        {t('Verification code')}
         <input
           name="code"
           inputMode="numeric"
@@ -100,13 +104,13 @@ export function EmailVerificationForm({
       {result &&
         ('error' in result ? (
           <p className="error" role="alert">
-            {result.error}
+            {t(result.error)}
           </p>
         ) : (
-          <p role="status">We sent a new code.</p>
+          <p role="status">{t('We sent a new code.')}</p>
         ))}
       <button className="button-link" type="submit" disabled={pending}>
-        Verify email
+        {t('Verify email')}
       </button>
       <button
         className="button-link quiet"
@@ -116,7 +120,7 @@ export function EmailVerificationForm({
         formNoValidate
         disabled={pending}
       >
-        Send a new code
+        {t('Send a new code')}
       </button>
     </form>
   );

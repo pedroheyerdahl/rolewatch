@@ -1,3 +1,5 @@
+import { useLocale, useT, useTranslateText } from './locale-provider';
+import { jobMessages } from '../lib/job-messages';
 import {
   isClosedApplication,
   jobNextAction,
@@ -20,6 +22,10 @@ export function JobDate({
   compact?: boolean;
   hideLabel?: boolean;
 }) {
+  const t = useT(jobMessages);
+  const locale = useLocale();
+  // English keeps the browser's regional date format, such as the Persian calendar.
+  const dateLocale = locale === 'en' ? undefined : locale;
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
   const label = job.status_changed_at
@@ -32,12 +38,12 @@ export function JobDate({
   const timestamp = new Date(date);
   const showYear =
     !compact ||
-    timestamp.toLocaleDateString(undefined, yearOnly) !==
-      new Date().toLocaleDateString(undefined, yearOnly);
+    timestamp.toLocaleDateString(dateLocale, yearOnly) !==
+      new Date().toLocaleDateString(dateLocale, yearOnly);
   return (
     <time dateTime={date}>
-      {hideLabel ? <span className="sr-only">{label} </span> : `${label} `}
-      {timestamp.toLocaleDateString(undefined, {
+      {hideLabel ? <span className="sr-only">{t(label)} </span> : `${t(label)} `}
+      {timestamp.toLocaleDateString(dateLocale, {
         month: 'short',
         day: 'numeric',
         year: showYear ? 'numeric' : undefined,
@@ -47,6 +53,8 @@ export function JobDate({
 }
 
 export function StatusBadge({ job }: { job: JobRow }) {
+  const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const closed = isClosedApplication(job.status);
   let label;
   if (job.screened_out) label = 'Screened out';
@@ -60,27 +68,32 @@ export function StatusBadge({ job }: { job: JobRow }) {
   return (
     <span className={`tag ${style}`}>
       {label === SUBMITTED && <WorkspaceIcon name="check" />}
-      {label}
-      {closed && ` · ${job.closed_at_stage ?? 'Stage unknown'}`}
-      {job.posting_status === 'Posting closed' && ` · ${job.posting_status}`}
+      {text(label)}
+      {closed && ` · ${t(job.closed_at_stage ?? 'Stage unknown')}`}
+      {job.posting_status === 'Posting closed' && ` · ${t(job.posting_status)}`}
     </span>
   );
 }
 
-export function jobLocationLabel(job: JobRow) {
+export function jobLocationLabel(
+  job: JobRow,
+  t: (value: string, values?: Record<string, string | number>) => string = (value) => value,
+) {
   const location = job.location || 'Location unknown';
   const count = location.split(' / ').length;
-  if (count <= 2) return location;
+  if (count <= 2) return job.location ? location : t(location);
 
   const prefix = location.match(/^(?:Remote|Hybrid|On-site) · (?:Posted in )?/)?.[0] ?? '';
-  return `${prefix}${count} locations`;
+  return `${prefix}${t('{count} locations', { count })}`;
 }
 
 export function JobFacts({ job, showDate = true }: { job: JobRow; showDate?: boolean }) {
+  const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   return (
     <div className="job-facts">
       <span>
-        {jobLocationLabel(job)}&nbsp;· {job.salary ?? 'Pay not disclosed'}
+        {jobLocationLabel(job, text)}&nbsp;· {job.salary ?? t('Pay not disclosed')}
       </span>
       {showDate && <JobDate job={job} />}
     </div>
@@ -98,13 +111,15 @@ export function JobCard({
   onOpen: () => void;
   applicationView: boolean;
 }) {
+  const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const nextAction = jobNextAction(job);
   const reason = job.screened_out
     ? job.reason
     : job.skip_reason !== undefined
       ? job.skip_reason
-        ? screeningReasonLabel(job.skip_reason)
-        : 'No reason given'
+        ? text(screeningReasonLabel(job.skip_reason))
+        : t('No reason given')
       : null;
 
   return (
@@ -121,7 +136,11 @@ export function JobCard({
         </div>
         {applicationView ? <JobFacts job={job} showDate={false} /> : <JobDate job={job} compact />}
         {reason && <small className="job-row-reason">{reason}</small>}
-        {nextAction && <small className="job-activity">Next action · {nextAction}</small>}
+        {nextAction && (
+          <small className="job-activity">
+            {t('Next action')} · {nextAction}
+          </small>
+        )}
       </div>
       {applicationView ? (
         <>
@@ -134,8 +153,8 @@ export function JobCard({
         </>
       ) : (
         <>
-          <span className="job-row-location">{jobLocationLabel(job)}</span>
-          <span className="job-row-pay">{job.salary ?? 'Pay not disclosed'}</span>
+          <span className="job-row-location">{jobLocationLabel(job, text)}</span>
+          <span className="job-row-pay">{job.salary ?? t('Pay not disclosed')}</span>
         </>
       )}
     </button>

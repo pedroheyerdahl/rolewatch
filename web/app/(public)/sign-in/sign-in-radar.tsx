@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, type AnimationEvent, type CSSProperties } from 'react';
+import { useT } from '../../../components/locale-provider';
+import { publicMessages } from '../public-messages';
 
 // Each layout keeps all labels readable when shown together in reduced motion.
 // A position is the bearing in degrees, distance from the center in percent, and label side.
@@ -73,6 +75,7 @@ const radarOpenings = [
 const layoutCount = radarOpenings[0].positions.length;
 
 export function SignInRadar({ initialLayoutSeed }: { initialLayoutSeed: number }) {
+  const t = useT(publicMessages);
   const [layout, setLayout] = useState(() => initialLayoutSeed % layoutCount);
 
   function chooseNextLayout(event: AnimationEvent) {
@@ -86,15 +89,15 @@ export function SignInRadar({ initialLayoutSeed }: { initialLayoutSeed: number }
     <aside className="sign-in-preview" aria-labelledby="search-preview-title">
       <div className="sign-in-preview-content">
         <h2 id="search-preview-title">
-          Don’t let your next job fly <span>under the radar.</span>
+          {t('Don’t let your next job fly')} <span>{t('under the radar.')}</span>
         </h2>
-        <p>Discover openings beyond your usual job boards.</p>
+        <p>{t('Discover openings beyond your usual job boards.')}</p>
       </div>
       <div className="sign-in-radar">
         <div className="sign-in-radar-face" aria-hidden="true">
           <span className="sign-in-radar-sweep" onAnimationIteration={chooseNextLayout} />
         </div>
-        <ul role="list" aria-label="Sample job openings" className="sign-in-radar-openings">
+        <ul role="list" aria-label={t('Sample job openings')} className="sign-in-radar-openings">
           {radarOpenings.map(({ role, company, positions }) => {
             const [bearing, distance, labelSide] = positions[layout];
             return (
@@ -105,7 +108,7 @@ export function SignInRadar({ initialLayoutSeed }: { initialLayoutSeed: number }
               >
                 <span className="sign-in-radar-blip" aria-hidden="true" />
                 <div className="sign-in-radar-tag">
-                  <strong>{role}</strong>
+                  <strong>{t(role)}</strong>
                   <span>{company}</span>
                 </div>
               </li>

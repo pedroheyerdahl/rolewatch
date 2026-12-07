@@ -1,3 +1,5 @@
+import { useT, useTranslateText } from './locale-provider';
+import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -21,7 +23,7 @@ import {
 } from '../lib/job-status';
 import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
-import { RetryAlert } from './workflow-feedback';
+import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 // Keep in sync with the mobile workspace styles.
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
@@ -50,9 +52,10 @@ const fitLabels = {
     below_minimum: 'Below minimum',
     unknown: unclearVerdict,
   },
-};
+} as const;
 
 function JobFit({ job }: { job: JobDetail }) {
+  const t = useT(jobMessages);
   const {
     role = 'unclear',
     requirements = 'unknown',
@@ -61,13 +64,21 @@ function JobFit({ job }: { job: JobDetail }) {
   } = job.fit ?? {};
   return (
     <div className="job-fit">
-      {job.outcome === 'strong' && <strong>Strong fit</strong>}
-      {job.outcome === 'plausible' && <strong>Plausible fit</strong>}
-      {job.previous_assessment && <span>Previous assessment</span>}
-      <span>Role · {fitLabels.role[role]}</span>
-      <span>Requirements · {fitLabels.requirements[requirements]}</span>
-      <span>Location · {fitLabels.location[location]}</span>
-      <span>Pay · {fitLabels.pay[pay]}</span>
+      {job.outcome === 'strong' && <strong>{t('Strong fit')}</strong>}
+      {job.outcome === 'plausible' && <strong>{t('Plausible fit')}</strong>}
+      {job.previous_assessment && <span>{t('Previous assessment')}</span>}
+      <span>
+        {t('Role')} · {t(fitLabels.role[role])}
+      </span>
+      <span>
+        {t('Requirements')} · {t(fitLabels.requirements[requirements])}
+      </span>
+      <span>
+        {t('Location')} · {t(fitLabels.location[location])}
+      </span>
+      <span>
+        {t('Pay')} · {t(fitLabels.pay[pay])}
+      </span>
     </div>
   );
 }
@@ -83,6 +94,7 @@ function ScreeningDecision({
   stage: string | null;
   evidence: Evidence[];
 }) {
+  const text = useTranslateText(jobMessages);
   const stages: Record<string, string> = {
     geography: 'Location eligibility',
     eligibility: 'Eligibility rules',
@@ -92,7 +104,7 @@ function ScreeningDecision({
   return (
     <section className="screening-decision">
       <h3>{title}</h3>
-      {stage && <small>{stages[stage] ?? stage}</small>}
+      {stage && <small>{text(stages[stage] ?? stage)}</small>}
       {reason && <p>{reason}</p>}
       {evidence.map((item, index) => (
         <EvidenceQuote key={index} evidence={item} />
@@ -101,10 +113,10 @@ function ScreeningDecision({
   );
 }
 
-function reasonOptions(options: Record<string, string>) {
+function reasonOptions(options: Record<string, string>, t: (value: string) => string) {
   return Object.entries(options).map(([value, label]) => (
     <option key={value} value={value}>
-      {label}
+      {t(label)}
     </option>
   ));
 }
@@ -146,6 +158,7 @@ export function SelectedJob({
   ) => void;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
+  const t = useT(jobMessages);
   const detail = useRef<HTMLElement>(null);
   const {
     data: job,
@@ -179,24 +192,28 @@ export function SelectedJob({
     <aside
       ref={detail}
       className="job-detail"
-      aria-label="Job details"
+      aria-label={t('Job details')}
       tabIndex={job ? 0 : -1}
       data-pending-action={busy || undefined}
     >
       {actionError && (
         <div className="error" role="alert">
-          {actionError}
+          <ApiErrorText message={actionError} />
         </div>
       )}
       {error && (
         <RetryAlert error={error.message} onRetry={() => void refetch({ cancelRefetch: false })} />
       )}
       <div className="job-detail-heading">
-        <button className="icon-button mobile-close" aria-label="Close details" onClick={onClose}>
+        <button
+          className="icon-button mobile-close"
+          aria-label={t('Close details')}
+          onClick={onClose}
+        >
           <WorkspaceIcon name="back" />
         </button>
         {isPlaceholderData ? (
-          <span role="status">Loading {title ?? 'job details'}…</span>
+          <span role="status">{t('Loading {title}…', { title: title ?? t('job details') })}</span>
         ) : (
           job && (
             <>
@@ -227,7 +244,7 @@ export function SelectedJob({
           />
         </div>
       ) : (
-        !error && <p role="status">Loading job details…</p>
+        !error && <p role="status">{t('Loading job details…')}</p>
       )}
     </aside>
   );
@@ -260,6 +277,8 @@ function JobPanel({
   onSelectPosting: (id: string) => void;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
+  const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -298,7 +317,7 @@ function JobPanel({
   );
   const statusPicker = (
     <label className="job-status-field">
-      {job.posting_status ? 'Application stage' : 'Job status'}
+      {job.posting_status ? t('Application stage') : t('Job status')}
       <select
         className="control-picker"
         value={job.status}
@@ -314,7 +333,7 @@ function JobPanel({
       >
         {statuses.map((status) => (
           <option key={status} value={status}>
-            {jobStatusLabel(status)}
+            {text(jobStatusLabel(status))}
           </option>
         ))}
       </select>
@@ -328,7 +347,7 @@ function JobPanel({
         aria-busy={pendingAction === 'watch' || undefined}
         onClick={() => onCompanyAction(job, 'watch')}
       >
-        Watch company
+        {t('Watch company')}
       </button>
       <button
         type="button"
@@ -336,7 +355,7 @@ function JobPanel({
         aria-busy={pendingAction === 'avoid' || undefined}
         onClick={() => onCompanyAction(job, 'avoid')}
       >
-        Avoid company
+        {t('Avoid company')}
       </button>
     </>
   );
@@ -345,8 +364,9 @@ function JobPanel({
       <JobFit job={job} />
       {job.previous_assessment && (
         <p className="field-help">
-          This is the previous screening result. It may reflect earlier search preferences or
-          posting details.
+          {t(
+            'This is the previous screening result. It may reflect earlier search preferences or posting details.',
+          )}
         </p>
       )}
     </>
@@ -381,45 +401,50 @@ function JobPanel({
           >
             <h2 id="decision-title">
               {pending.action === 'close'
-                ? jobStatusLabel(pending.outcome)
+                ? text(jobStatusLabel(pending.outcome))
                 : pending.action === 'skip'
-                  ? 'Skip this role?'
-                  : 'Restore this role?'}
+                  ? t('Skip this role?')
+                  : t('Restore this role?')}
             </h2>
             <p>
-              {pending.job.title} at {pending.job.company}
+              {t('{title} at {company}', {
+                title: pending.job.title,
+                company: pending.job.company,
+              })}
             </p>
             <label>
-              {pending.action === 'close' ? 'Stage at close' : 'Reason (optional)'}
+              {pending.action === 'close' ? t('Stage at close') : t('Reason (optional)')}
               <select
                 value={decisionValue}
                 onChange={(event) => setDecisionValue(event.target.value)}
               >
                 {pending.action === 'close' ? (
                   <>
-                    <option value="">Stage unknown</option>
+                    <option value="">{t('Stage unknown')}</option>
                     {APPLICATION_STAGES.map((stage) => (
-                      <option key={stage}>{stage}</option>
+                      <option key={stage} value={stage}>
+                        {t(stage)}
+                      </option>
                     ))}
                   </>
                 ) : (
                   <>
-                    <option value="">No reason</option>
-                    {reasonOptions(pending.action === 'skip' ? skipReasons : restoreReasons)}
+                    <option value="">{t('No reason')}</option>
+                    {reasonOptions(pending.action === 'skip' ? skipReasons : restoreReasons, text)}
                   </>
                 )}
               </select>
             </label>
             <div className="dialog-actions">
               <button type="button" className="quiet" onClick={closeDecision}>
-                Cancel
+                {t('Cancel')}
               </button>
               <button type="submit" disabled={busy}>
                 {pending.action === 'close'
-                  ? 'Save outcome'
+                  ? t('Save outcome')
                   : pending.action === 'skip'
-                    ? 'Skip role'
-                    : 'Restore to inbox'}
+                    ? t('Skip role')
+                    : t('Restore to inbox')}
               </button>
             </div>
           </form>
@@ -435,7 +460,7 @@ function JobPanel({
       )}
       {job.screened_out && (
         <ScreeningDecision
-          title="Screened out"
+          title={t('Screened out')}
           reason={job.reason}
           stage={job.screening_stage}
           evidence={job.evidence}
@@ -443,24 +468,26 @@ function JobPanel({
       )}
       {original?.restored_from === 'skipped' && !job.has_live_source && (
         <p className="uncertain">
-          Restored from your history. The current availability of this posting is unconfirmed.
+          {t(
+            'Restored from your history. The current availability of this posting is unconfirmed.',
+          )}
         </p>
       )}
       {original?.restored_from === 'skipped' && !job.has_current_assessment && (
-        <p>This posting has no saved assessment.</p>
+        <p>{t('This posting has no saved assessment.')}</p>
       )}
       {original?.outcome && (
         <details className="posting">
-          <summary>Original screening before restore</summary>
+          <summary>{t('Original screening before restore')}</summary>
           <ScreeningDecision
-            title={original.outcome === 'needs_review' ? 'Screening notes' : 'Screened out'}
+            title={original.outcome === 'needs_review' ? t('Screening notes') : t('Screened out')}
             reason={original.reason}
             stage={original.screening_stage}
             evidence={original.evidence}
           />
         </details>
       )}
-      <div className="application-actions" aria-label="Application actions">
+      <div className="application-actions" aria-label={t('Application actions')}>
         {applicationView && statusPicker}
         {canRestore && (
           <>
@@ -469,26 +496,27 @@ function JobPanel({
               aria-busy={pendingAction === 'restore' || undefined}
               onClick={() => void onRestore('', job.id, job.version, job.status)}
             >
-              Restore to inbox
+              {t('Restore to inbox')}
             </button>
             <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>
-              Restore with reason
+              {t('Restore with reason')}
             </button>
           </>
         )}
         {inReview && !!job.alternate_postings?.length && (
           <label className="job-status-field">
-            Job posting
+            {t('Job posting')}
             <select
               className="control-picker"
               value={job.id}
               disabled={busy}
               onChange={(event) => onSelectPosting(event.target.value)}
             >
-              <option value={job.id}>{job.title} (selected)</option>
+              <option value={job.id}>{t('{title} (selected)', { title: job.title })}</option>
               {job.alternate_postings.map((posting, index) => (
                 <option key={posting.id} value={posting.id}>
-                  {posting.title} ({posting.location || `alternate ${index + 1}`})
+                  {posting.title} (
+                  {posting.location || t('alternate {number}', { number: index + 1 })})
                 </option>
               ))}
             </select>
@@ -501,8 +529,8 @@ function JobPanel({
             target="_blank"
             rel="noreferrer"
           >
-            View job post <WorkspaceIcon name="externalLink" />
-            <span className="sr-only"> (opens in a new tab)</span>
+            {t('View job post')} <WorkspaceIcon name="externalLink" />
+            <span className="sr-only">{t(' (opens in a new tab)')}</span>
           </a>
         )}
         {inReview && (
@@ -513,7 +541,7 @@ function JobPanel({
               aria-busy={pendingAction === 'application' || undefined}
               onClick={() => onApplication(job, SUBMITTED)}
             >
-              Mark applied
+              {t('Mark applied')}
             </button>
             <button
               className="quiet"
@@ -521,19 +549,19 @@ function JobPanel({
               aria-busy={pendingAction === 'skip' || undefined}
               onClick={() => prompt('skip')}
             >
-              Skip
+              {t('Skip')}
             </button>
           </>
         )}
         {!inInbox && closingOutcome && (
           <button className="quiet" disabled={busy} onClick={() => promptOutcome(closingOutcome)}>
-            Edit closing stage
+            {t('Edit closing stage')}
           </button>
         )}
         {applicationView && companyActions && (
           <Popup className="job-company-menu">
-            <summary aria-label={`Company actions for ${job.company}`}>
-              Company <WorkspaceIcon name="chevronDown" />
+            <summary aria-label={t('Company actions for {company}', { company: job.company })}>
+              {t('Company')} <WorkspaceIcon name="chevronDown" />
             </summary>
             <div className="popup-panel">{companyActions}</div>
           </Popup>
@@ -544,7 +572,7 @@ function JobPanel({
         <div
           className="company-actions"
           role="group"
-          aria-label={`Company actions for ${job.company}`}
+          aria-label={t('Company actions for {company}', { company: job.company })}
         >
           {companyActions}
         </div>
@@ -552,7 +580,7 @@ function JobPanel({
       {actionFeedback}
       {nextAction && (
         <p className="job-activity">
-          <strong>Next action</strong> · {nextAction}
+          <strong>{t('Next action')}</strong> · {nextAction}
         </p>
       )}
       {!applicationView && assessment}
@@ -560,13 +588,17 @@ function JobPanel({
         original?.version !== job.version &&
         (roleLevel || (!needsReview && job.reason)) && (
           <section className="job-outcome">
-            <h3>{job.outcome === 'needs_review' ? 'Screening notes' : 'Why this role matched'}</h3>
+            <h3>
+              {job.outcome === 'needs_review' ? t('Screening notes') : t('Why this role matched')}
+            </h3>
             {!needsReview && job.reason && <p>{job.reason}</p>}
             {roleLevel && (
               <>
                 <p>
-                  {ROLE_LEVEL_LABELS[roleLevel.level]} ·{' '}
-                  {roleLevel.matches_target ? 'Matches target level' : 'Outside target levels'}
+                  {t(ROLE_LEVEL_LABELS[roleLevel.level])} ·{' '}
+                  {roleLevel.matches_target
+                    ? t('Matches target level')
+                    : t('Outside target levels')}
                 </p>
                 <blockquote>{roleLevel.quote}</blockquote>
               </>
@@ -576,9 +608,11 @@ function JobPanel({
       {inReview && job.profile_question && (
         <div className="posting" role="group" aria-labelledby="profile-question">
           <strong id="profile-question">
-            Do you have experience with {job.profile_question.experience}?
+            {t('Do you have experience with {experience}?', {
+              experience: job.profile_question.experience,
+            })}
           </strong>
-          <p>Your answer updates your profile.</p>
+          <p>{t('Your answer updates your profile.')}</p>
           <div className="profile-answer-actions">
             <button
               type="button"
@@ -587,7 +621,7 @@ function JobPanel({
               aria-busy={pendingAction === 'yes' || undefined}
               onClick={() => onReview('yes')}
             >
-              Yes
+              {t('Yes')}
             </button>
             <button
               type="button"
@@ -596,14 +630,14 @@ function JobPanel({
               aria-busy={pendingAction === 'no' || undefined}
               onClick={() => onReview('no')}
             >
-              No
+              {t('No')}
             </button>
           </div>
         </div>
       )}
       {unacted && job.review_question && (needsReview || job.previous_assessment) && (
         <div className="uncertain">
-          <b>Before applying</b>
+          <b>{t('Before applying')}</b>
           <p>{job.review_question}</p>
           {needsReview && (
             <button
@@ -612,14 +646,14 @@ function JobPanel({
               aria-busy={pendingAction === 'accept' || undefined}
               onClick={() => onReview('accept')}
             >
-              Keep job
+              {t('Keep job')}
             </button>
           )}
         </div>
       )}
       {unacted && job.uncertainties.length > 0 && (
         <details className="posting">
-          <summary>Things to confirm</summary>
+          <summary>{t('Things to confirm')}</summary>
           {job.uncertainties.map((item, index) => (
             <p key={index}>{item}</p>
           ))}
@@ -627,7 +661,7 @@ function JobPanel({
       )}
       {unacted && !job.screened_out && evidence.length > 0 && (
         <details className="posting">
-          <summary>Relevant experience</summary>
+          <summary>{t('Relevant experience')}</summary>
           {evidence.map((item, index) => (
             <blockquote key={`${index}-${item.quote}`}>
               <p>“{item.quote}”</p>
@@ -643,22 +677,22 @@ function JobPanel({
       )}
       {(showFullLocation || locationSource || job.hq_evidence) && (
         <details className="posting" open={!inInbox && !locationSummarized}>
-          <summary>{inInbox ? 'Location evidence' : 'Location and compensation'}</summary>
+          <summary>{inInbox ? t('Location evidence') : t('Location and compensation')}</summary>
           <dl className="posting-facts">
             {(showFullLocation || locationSource) && (
               <>
-                <dt>{applicationView ? 'Location' : 'Work location'}</dt>
+                <dt>{applicationView ? t('Location') : t('Work location')}</dt>
                 <dd>
-                  {showFullLocation && (job.location || 'Location unclear')}
+                  {showFullLocation && (job.location || t('Location unclear'))}
                   {showFullLocation && locationSource && ' '}
                   {locationSource && (
                     <a
                       href={locationSource}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label="Work location source"
+                      aria-label={t('Work location source')}
                     >
-                      Source
+                      {t('Source')}
                     </a>
                   )}
                 </dd>
@@ -666,13 +700,13 @@ function JobPanel({
             )}
             {!inInbox && (
               <>
-                <dt>{applicationView ? 'Published pay' : 'Published compensation'}</dt>
-                <dd>{job.salary ?? 'Not disclosed'}</dd>
+                <dt>{applicationView ? t('Published pay') : t('Published compensation')}</dt>
+                <dd>{job.salary ?? t('Not disclosed')}</dd>
               </>
             )}
             {job.hq_evidence && (
               <>
-                <dt>Employer headquarters</dt>
+                <dt>{t('Employer headquarters')}</dt>
                 <dd>
                   {job.hq_evidence}
                   {job.hq_source && (
@@ -682,9 +716,9 @@ function JobPanel({
                         href={job.hq_source}
                         target="_blank"
                         rel="noreferrer"
-                        aria-label="Employer headquarters source"
+                        aria-label={t('Employer headquarters source')}
                       >
-                        Source
+                        {t('Source')}
                       </a>
                     </>
                   )}
@@ -697,7 +731,7 @@ function JobPanel({
       {applicationView && (
         <details className="posting job-assessment">
           <summary>
-            {job.previous_assessment ? 'Previous screening' : 'Screening assessment'}
+            {job.previous_assessment ? t('Previous screening') : t('Screening assessment')}
           </summary>
           {assessment}
           {job.reason && <p>{job.reason}</p>}
@@ -708,7 +742,7 @@ function JobPanel({
       )}
       {job.description && (
         <details className="posting">
-          <summary>Full job description</summary>
+          <summary>{t('Full job description')}</summary>
           <p className="description">{job.description}</p>
         </details>
       )}

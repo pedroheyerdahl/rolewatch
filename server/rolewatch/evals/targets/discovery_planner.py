@@ -93,3 +93,21 @@ def summary(rows):
             "verified_inspection_labeled_cases": sum("verified_leads" in row["expected"] for row in comparable),
             "verification_unavailable_cases": sum(bool(row["expected"].get("verification_unavailable"))
                                                   for row in comparable)}
+
+
+def markdown_details(report, _amount, _whole):
+    quality = report["quality"]
+    lines = []
+    lines.extend(["", f"Known verified leads inspected {quality['inspected_known_verified']} "
+                  f"across {quality['verified_inspection_labeled_cases']} labeled cases"])
+    if quality["verification_unavailable_cases"]:
+        lines.append(f"Captures missing verification evidence {quality['verification_unavailable_cases']}")
+    return lines
+
+
+def gate_verdict(component, *, before, after, **_):
+    if after["inspected_known_verified"] < before["inspected_known_verified"]:
+        return {"verdict": "reject", "component_verdict": "reject"}
+    if not after["verified_inspection_labeled_cases"] or after["verification_unavailable_cases"]:
+        return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
+    return {"verdict": component, "component_verdict": component}
