@@ -1,0 +1,556 @@
+{
+  "header": {
+    "target": "skill_analysis",
+    "revision": "8874587127a48ae66dcfc7681e836b9de0e590b5",
+    "dataset": "tests/fixtures/skill_analysis_eval.json",
+    "dataset_version": "skill_analysis-v1",
+    "dataset_digest": "92ef7162c9a0ebeedbe03f8c6bc4abc9caa93996f9d99ee2efed46ded1c06717",
+    "split": [
+      "challenge",
+      "development"
+    ],
+    "mode": "record",
+    "route": "skill_analysis",
+    "policy": null,
+    "models": {
+      "skill_analysis": [
+        "openai:gpt-6-luna"
+      ]
+    },
+    "overrides": {},
+    "step_digests": {
+      "skill_analysis": "4eff3bed17ce51056bc24daa8c6f973905e65320df76c05e3b90c35e6cf67cf9"
+    },
+    "providers": [
+      "openai"
+    ],
+    "pricing_date": "2026-12-06",
+    "budget": {
+      "max_usd": 0.15,
+      "max_calls": null
+    },
+    "repeat": 1,
+    "shared_replies": false,
+    "thresholds": {
+      "primary_gain_per_100": 1,
+      "cost_gain_fraction": 0.1,
+      "p95_gain_fraction": 0.1,
+      "overall_p95_ratio": 1.1,
+      "retained_p95_ratio": 1.1
+    },
+    "assembly": "frozen_brief"
+  },
+  "panel": {
+    "version": "skill_analysis-v1",
+    "digest": "92ef7162c9a0ebeedbe03f8c6bc4abc9caa93996f9d99ee2efed46ded1c06717"
+  },
+  "items": [
+    {
+      "skills": {
+        "required": {
+          "expected": 4,
+          "found": 4,
+          "priority_supported": 4
+        },
+        "preferred": {
+          "expected": 4,
+          "found": 4,
+          "priority_supported": 4
+        }
+      },
+      "fit_correct": 7,
+      "claims": 5,
+      "unsupported_claims": 0,
+      "unsupported": [],
+      "failed_checks": [],
+      "batch": {
+        "expected": 4,
+        "returned": 4,
+        "accepted": 4,
+        "returned_all": true
+      },
+      "status": "ok",
+      "input_digest": "2a1a7d58d0fde7e9fcdc377558ca19420a8301d1cb185cb0ac6a10bef441de8c",
+      "expected": {
+        "shoreline-control": [
+          {
+            "name": "RTK GNSS",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "work-rtk"
+            ],
+            "evidence": "Required: RTK GNSS",
+            "aliases": [
+              "RTK GPS"
+            ]
+          },
+          {
+            "name": "total station surveying",
+            "priority": "preferred",
+            "fit": "partial",
+            "fact_ids": [
+              "work-rtk"
+            ],
+            "evidence": "Preferred: total station surveying",
+            "aliases": [
+              "total station"
+            ]
+          }
+        ],
+        "drone-wetlands": [
+          {
+            "name": "drone piloting",
+            "priority": "required",
+            "fit": "missing",
+            "fact_ids": [],
+            "evidence": "drone piloting is a prerequisite",
+            "aliases": [
+              "UAV piloting",
+              "drone operation"
+            ]
+          },
+          {
+            "name": "orthomosaic production",
+            "priority": "preferred",
+            "fit": "documented",
+            "fact_ids": [
+              "work-flight"
+            ],
+            "evidence": "Experience with orthomosaic production is welcome",
+            "aliases": [
+              "orthomosaics",
+              "orthomosaic processing",
+              "orthomosaic generation"
+            ]
+          }
+        ],
+        "salt-marsh-crew": [
+          {
+            "name": "quadrat sampling",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "work-quadrat"
+            ],
+            "evidence": "Required: quadrat sampling"
+          },
+          {
+            "name": "QGIS",
+            "priority": "preferred",
+            "fit": "documented",
+            "fact_ids": [
+              "work-qgis"
+            ],
+            "evidence": "Preferred: QGIS"
+          }
+        ],
+        "brackish-fen": [
+          {
+            "name": "water sample collection",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "work-water"
+            ],
+            "evidence": "water sample collection is essential",
+            "aliases": [
+              "water sampling"
+            ]
+          },
+          {
+            "name": "spectrophotometry",
+            "priority": "preferred",
+            "fit": "missing",
+            "fact_ids": [],
+            "evidence": "spectrophotometry is a plus"
+          }
+        ]
+      },
+      "group": "estuary-monitoring",
+      "split": "development",
+      "id": "estuary-monitoring",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "skill_analysis",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00029,
+          "latency_ms": 4959.1011656448245,
+          "input_tokens": 810,
+          "output_tokens": 418
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 810,
+        "output_tokens": 418
+      },
+      "path": "skill_analysis",
+      "cost_usd": 0.00029,
+      "latency_ms": 4959.1011656448245,
+      "elapsed_ms": 4961.213
+    },
+    {
+      "skills": {
+        "required": {
+          "expected": 3,
+          "found": 3,
+          "priority_supported": 3
+        },
+        "preferred": {
+          "expected": 3,
+          "found": 3,
+          "priority_supported": 3
+        }
+      },
+      "fit_correct": 5,
+      "claims": 5,
+      "unsupported_claims": 0,
+      "unsupported": [],
+      "failed_checks": [],
+      "batch": {
+        "expected": 4,
+        "returned": 4,
+        "accepted": 4,
+        "returned_all": true
+      },
+      "status": "ok",
+      "input_digest": "a79c6ed19848e102d3ac3627613f3d637f6c1e09634c00ee52c3e0635cc02a34",
+      "expected": {
+        "coast-atlas": [
+          {
+            "name": "QGIS",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "work-qgis"
+            ],
+            "evidence": "must know QGIS"
+          },
+          {
+            "name": "ArcGIS Pro",
+            "priority": "preferred",
+            "fit": "partial",
+            "fact_ids": [
+              "work-qgis"
+            ],
+            "evidence": "experience with ArcGIS Pro is welcome"
+          }
+        ],
+        "trail-maintenance": [
+          {
+            "name": "GPX processing",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "skill-gpx"
+            ],
+            "evidence": "Required: GPX processing"
+          },
+          {
+            "name": "OpenStreetMap editing",
+            "priority": "preferred",
+            "fit": "documented",
+            "fact_ids": [
+              "work-osm"
+            ],
+            "evidence": "Preferred: OpenStreetMap editing",
+            "aliases": [
+              "OpenStreetMap"
+            ]
+          }
+        ],
+        "migratory-array": [
+          {
+            "name": "shorebird identification by call",
+            "priority": "required",
+            "fit": "partial",
+            "fact_ids": [
+              "work-birds"
+            ],
+            "evidence": "require shorebird identification by call",
+            "aliases": [
+              "auditory shorebird identification",
+              "bird call identification"
+            ]
+          },
+          {
+            "name": "time-lapse image handling",
+            "priority": "preferred",
+            "fit": "documented",
+            "fact_ids": [
+              "work-camera"
+            ],
+            "evidence": "time-lapse image handling is desirable",
+            "aliases": [
+              "time-lapse photography",
+              "time-lapse imagery",
+              "time-lapse camera operation"
+            ]
+          }
+        ],
+        "five-sites": []
+      },
+      "group": "conservation-mapping",
+      "split": "development",
+      "id": "conservation-mapping",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "skill_analysis",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002505,
+          "latency_ms": 4699.772666208446,
+          "input_tokens": 800,
+          "output_tokens": 341
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 800,
+        "output_tokens": 341
+      },
+      "path": "skill_analysis",
+      "cost_usd": 0.0002505,
+      "latency_ms": 4699.772666208446,
+      "elapsed_ms": 4701.685
+    },
+    {
+      "skills": {
+        "required": {
+          "expected": 4,
+          "found": 4,
+          "priority_supported": 4
+        },
+        "preferred": {
+          "expected": 4,
+          "found": 4,
+          "priority_supported": 4
+        }
+      },
+      "fit_correct": 7,
+      "claims": 4,
+      "unsupported_claims": 0,
+      "unsupported": [],
+      "failed_checks": [],
+      "batch": {
+        "expected": 4,
+        "returned": 4,
+        "accepted": 4,
+        "returned_all": true
+      },
+      "status": "ok",
+      "input_digest": "3b3dcba5e6d6c351913f94c3f0146ad61c966278fb9b5d6eecfa9bef3c6143e0",
+      "expected": {
+        "conductivity": [
+          {
+            "name": "conductivity measurement",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "work-salinity"
+            ],
+            "evidence": "Required: conductivity measurement"
+          },
+          {
+            "name": "ion chromatography",
+            "priority": "preferred",
+            "fit": "missing",
+            "fact_ids": [],
+            "evidence": "Preferred: ion chromatography"
+          }
+        ],
+        "nearshore-markers": [
+          {
+            "name": "quadrat sampling",
+            "priority": "required",
+            "fit": "documented",
+            "fact_ids": [
+              "work-quadrat"
+            ],
+            "evidence": "must be able to run quadrat sampling"
+          },
+          {
+            "name": "RTK GNSS",
+            "priority": "preferred",
+            "fit": "documented",
+            "fact_ids": [
+              "work-rtk"
+            ],
+            "evidence": "Familiarity with RTK GNSS helps",
+            "aliases": [
+              "RTK GPS"
+            ]
+          }
+        ],
+        "pipe-surveys": [
+          {
+            "name": "total station surveying",
+            "priority": "required",
+            "fit": "partial",
+            "fact_ids": [
+              "work-rtk"
+            ],
+            "evidence": "Required: total station surveying",
+            "aliases": [
+              "total station"
+            ]
+          },
+          {
+            "name": "CAD drafting",
+            "priority": "preferred",
+            "fit": "missing",
+            "fact_ids": [],
+            "evidence": "Preferred: CAD drafting",
+            "aliases": [
+              "CAD"
+            ]
+          }
+        ],
+        "e-dna": [
+          {
+            "name": "environmental DNA extraction",
+            "priority": "required",
+            "fit": "missing",
+            "fact_ids": [],
+            "evidence": "Required: environmental DNA extraction",
+            "aliases": [
+              "eDNA extraction",
+              "DNA extraction"
+            ]
+          },
+          {
+            "name": "water sample collection",
+            "priority": "preferred",
+            "fit": "documented",
+            "fact_ids": [
+              "work-water"
+            ],
+            "evidence": "Preferred: water sample collection",
+            "aliases": [
+              "water sampling"
+            ]
+          }
+        ]
+      },
+      "group": "field-to-lab",
+      "split": "challenge",
+      "id": "field-to-lab",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "skill_analysis",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002891,
+          "latency_ms": 5023.970457725227,
+          "input_tokens": 801,
+          "output_tokens": 418
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 801,
+        "output_tokens": 418
+      },
+      "path": "skill_analysis",
+      "cost_usd": 0.0002891,
+      "latency_ms": 5023.970457725227,
+      "elapsed_ms": 5025.317
+    }
+  ],
+  "quality": {
+    "skills": {
+      "required": {
+        "expected": 11,
+        "found": 11,
+        "priority_supported": 11
+      },
+      "preferred": {
+        "expected": 11,
+        "found": 11,
+        "priority_supported": 11
+      }
+    },
+    "fit_correct": 19,
+    "claims": 14,
+    "unsupported_claims": 0,
+    "batches_returned_all": 3,
+    "batches_total": 3,
+    "postings_returned": 12,
+    "postings_accepted": 12,
+    "postings_expected": 12,
+    "primary_errors": 0,
+    "primary_denominator": 14,
+    "secondary_errors": 3,
+    "secondary_denominator": 22,
+    "groups": 3
+  },
+  "coverage": {
+    "attempted": 3,
+    "completed": 3,
+    "comparable": 3,
+    "total": 3,
+    "by_status": {
+      "ok": 3
+    },
+    "by_error": {}
+  },
+  "cost": {
+    "usd": 0.0008296,
+    "usd_per_item": 0.00027653333333333335,
+    "usd_per_1000_items": 0.27653333333333335,
+    "estimated_spend_usd": 0.0008296,
+    "unreported_live_cost_upper_bound_usd": 0.0,
+    "live_calls": 3,
+    "by_provider": {
+      "openai": {
+        "calls": 3,
+        "usd": 0.0008296,
+        "unpriced_calls": 0,
+        "basis": "usage estimate"
+      }
+    },
+    "by_step": {
+      "skill_analysis": {
+        "calls": 3,
+        "usd": 0.0008296,
+        "unpriced_calls": 0
+      }
+    }
+  },
+  "latency": {
+    "item": {
+      "count": 3,
+      "p50_ms": 4959.1011656448245,
+      "p95_ms": 5023.970457725227
+    },
+    "by_step": {
+      "skill_analysis": {
+        "count": 3,
+        "p50_ms": 4959.1011656448245,
+        "p95_ms": 5023.970457725227
+      }
+    },
+    "by_path": {
+      "skill_analysis": {
+        "count": 3,
+        "p50_ms": 4959.1011656448245,
+        "p95_ms": 5023.970457725227
+      }
+    },
+    "wall_clock": {
+      "count": 3,
+      "p50_ms": 4961.213,
+      "p95_ms": 5025.317
+    }
+  },
+  "downstream": {
+    "outcomes": {},
+    "forwarded": 0,
+    "cost_usd": null
+  }
+}
