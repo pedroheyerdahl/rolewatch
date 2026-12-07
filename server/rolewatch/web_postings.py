@@ -3,12 +3,14 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
+from langchain_core.exceptions import ModelRefusalError
+from openai import APIError
 from pydantic import BaseModel, Field
 
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
 from .config import OPENAI_MODEL, model_configured
-from .paid_usage import invoke_openai, structured_model
+from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 
 
 READER_TURNS = 4
@@ -236,7 +238,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
         try:
             model = structured_model(OPENAI_MODEL, Openings, _PAGE_PROMPT)
             findings = invoke_openai(model, _PAGE_PROMPT, {"brief": brief, "pages": model_pages}, step="page_reader")
-        except Exception as exc:
+        except (APIError, PaidUsageLimit, ModelRefusalError, ValueError, TimeoutError, OSError) as exc:
             result.reader_error = exc
             break
         for item in findings.closures:

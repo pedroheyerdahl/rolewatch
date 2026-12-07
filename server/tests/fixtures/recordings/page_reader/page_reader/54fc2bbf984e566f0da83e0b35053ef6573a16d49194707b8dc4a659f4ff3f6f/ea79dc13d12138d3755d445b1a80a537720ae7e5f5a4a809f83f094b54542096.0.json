@@ -1,0 +1,1 @@
+{"parsed": {"openings": [], "closures": [{"page": 0, "quote": "This position has been filled. Applications for this position are closed."}], "follow": []}, "input_tokens": 875, "output_tokens": 97, "dollars": 0.000136, "latency_ms": 1695.779542438686, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}

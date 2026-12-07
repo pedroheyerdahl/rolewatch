@@ -170,5 +170,6 @@ class Recorder:
                     self.spent += actual
 
     @staticmethod
-    def save(path, reply, *, replace=True):
-        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False), replace=replace)
+    def save(path, reply, *, replace=True, indent=None):
+        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False, indent=indent),
+                     replace=replace)

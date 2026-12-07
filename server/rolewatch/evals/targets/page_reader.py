@@ -1,0 +1,122 @@
+"""Replay the production reader against frozen public pages."""
+import json
+import sys
+from statistics import mean
+
+from ... import web_postings
+from ...store import digest
+from ...telemetry import failure_reason
+from ..scorecard import completed, total
+
+
+def read_pages(pages):
+    def restore(page):
+        if page is None:
+            return None
+        if "text" in page:
+            return web_postings.LivePage(page["url"], page["text"], page["title"],
+                                         tuple(tuple(link) for link in page.get("links", ())))
+        return web_postings.PageRedirect(**page)
+
+    return {url: restore(page) for url, page in pages.items()}
+
+
+def reviewed_cases(path, rows):
+    review = json.loads(path.with_name("review.json").read_text(encoding="utf-8"))
+    references = {row["id"]: row for row in review}
+    if len(references) != len(review) or set(references) != {row["id"] for row in rows}:
+        raise ValueError("Page reader review must contain exactly one reference for each saved case.")
+    confirmed = []
+    for row in rows:
+        label = references[row["id"]]
+        if label["confirmed"] is not True:
+            continue
+        expected = label["expected"]
+        if not valid_reference(expected):
+            raise ValueError(f"Invalid page reader reference for {row['id']}.")
+        confirmed.append({**row, "expected": expected})
+    return confirmed
+
+
+def valid_reference(expected):
+    if expected == {}:
+        return True
+    if not isinstance(expected, dict):
+        return False
+    if expected.keys() == {"closure"}:
+        return isinstance(expected["closure"], str) and bool(expected["closure"])
+    if expected.keys() == {"opening"} and isinstance(posting := expected["opening"], dict):
+        return (posting.keys() == {"url", "title", "employer", "publisher"}
+                and all(isinstance(value, str) and value for value in posting.values()))
+    return False
+
+
+def cases(args):
+    if args.dataset is None:
+        raise ValueError("page_reader requires --dataset.")
+    data = json.loads(args.dataset.read_text(encoding="utf-8"))
+    private = data.get("requires_review", False)
+    rows = reviewed_cases(args.dataset, data["cases"]) if private else data["cases"]
+    if private and len(rows) != len(data["cases"]):
+        print(f"Page reader: {len(rows)} confirmed, {len(data['cases']) - len(rows)} awaiting review.", file=sys.stderr)
+    if not rows:
+        raise ValueError("No confirmed page-reader references to score.")
+    panel = {"version": data["version"], "digest": digest(rows)}
+    if private:
+        panel["confirmed_references"] = len(rows)
+        panel["unconfirmed_references"] = len(data["cases"]) - len(rows)
+    for row in rows:
+        yield {**row, "panel": panel, "steps": ("page_reader",), "providers": ("openai",)}
+
+
+def run(case):
+    if not web_postings.model_configured():
+        raise ValueError("Configure the capped OpenAI evaluation key or use --replay.")
+    payload = case["input"]
+    pages = read_pages(payload["pages"])
+    url = payload["lead"]["url"]
+
+    def fetch(urls):
+        return {target: pages[target] for target in urls if target in pages}
+
+    return web_postings.verify_pages(fetch([url]), fetch=fetch, brief=payload["brief"],
+                                     evidence=payload.get("evidence", ()))
+
+
+def opening(posting):
+    return {"url": posting["url"], "title": posting["title"], "employer": posting["company"],
+            "publisher": posting["raw"]["publisher"]["homepage"]}
+
+
+def score(case, findings):
+    if findings.reader_error is not None:
+        return {"status": "unavailable", "error": failure_reason(findings.reader_error)}
+    postings = [opening(posting) for _, posting in sorted(findings.postings.items())]
+    closures = {findings.redirects.get(url, url) for url in findings.closures}
+    expected = case["expected"]
+    original, closed = expected.get("opening"), expected.get("closure")
+    return {"openings": postings, "closures": sorted(closures), "ats_handoffs": sorted(findings.boards),
+            "missed_originals": int(original is not None and original not in postings),
+            "wrong_closures": len(closures - {closed}),
+            "false_verified_openings": sum(posting != original for posting in postings),
+            "verified_openings": int(original is not None and original in postings)}
+
+
+def summary(rows):
+    valid = [row for row in rows if completed(row)]
+    counts = {field: sum(row[field] for row in valid) for field in
+              ("missed_originals", "wrong_closures", "false_verified_openings", "verified_openings")}
+    dollars = total(row["cost_usd"] for row in rows)
+    turns = [sum(call["step"] == "page_reader" for call in row["calls"]) for row in rows]
+    verified = counts["verified_openings"]
+    return {**counts, "confirmed_references": len(rows),
+            "primary_errors": counts["missed_originals"] + counts["wrong_closures"],
+            "secondary_errors": counts["false_verified_openings"],
+            "primary_denominator": len(valid), "secondary_denominator": len(valid),
+            "reader_turns": sum(turns), "mean_turns": mean(turns) if turns else None,
+            "usd_per_verified_opening": dollars / verified if dollars is not None and verified else None}
+
+
+def build(args):
+    from .verification_build import build_page_reader
+    return build_page_reader(args)

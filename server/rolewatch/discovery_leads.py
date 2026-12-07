@@ -1,6 +1,5 @@
 """Persist discovery leads and verify them against employer sources."""
 from collections import defaultdict
-from concurrent.futures import CancelledError
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -469,9 +468,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
                 check_run_cancelled(conn, run_id)
             findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief)
             crawl_failure = crawl_failure or findings.reader_error
-        except CancelledError:
-            raise
-        except Exception as exc:
+        except ExaError as exc:
             failure = _record_web_failure(run_id, exc, batch, remaining, page_step,
                                           preferred=preferred, stop_failure=stop_failure)
             if failure:

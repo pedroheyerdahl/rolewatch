@@ -450,6 +450,18 @@ def markdown(report):
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
+    if header["target"] == "page_reader":
+        pending = (report.get("panel") or {}).get("unconfirmed_references", 0)
+        lines.extend(["", f"Confirmed references {quality['confirmed_references']} · awaiting review {pending}",
+                      f"Missed originals {quality['missed_originals']} · wrong closures {quality['wrong_closures']} · "
+                      f"false verified openings {quality['false_verified_openings']}",
+                      f"Reader turns {quality['reader_turns']} · "
+                      f"cost per verified opening {amount(quality['usd_per_verified_opening'])}"])
+    if header["target"] == "preferred_selection":
+        lines.extend(["", f"Employers {quality['companies']} · unknown results {quality['unknown_in_pool']} · "
+                      f"unknown results shortlisted {quality['unknown_selected']}",
+                      f"Missed openings {quality['missed_openings']} · "
+                      f"non-openings shortlisted {quality['unproductive_selections']}"])
     if failures := quality.get("failures"):
         lines.extend(["", "| Case | Failed checks |", "| --- | --- |"])
         for case_id, checks in failures.items():

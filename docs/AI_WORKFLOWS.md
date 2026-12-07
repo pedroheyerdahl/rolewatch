@@ -176,7 +176,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** An Exa search per employer, then one Luna call that selects which results to verify.
 
-**Benchmark.** Target `preferred_selection`, on saved search results with namesake companies, wrong requisitions, and closed pages. The measures are verified openings per employer and requests per verified opening.
+**Benchmark.** Target `preferred_selection` compares the shortlist with verification of the entire saved result pool. The primary error is a verified opening omitted from the shortlist. The secondary error is a selected result that does not establish an opening. Unknown results are excluded from both counts. The scorecard also reports verified openings per employer and selection requests per verified opening.
 
 **Parameters to tune first.** Companies per run, shortlist size, inspections per company, and search depth.
 
@@ -186,7 +186,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** Luna proposes and code grounds every field. The reader treats provider and validation errors as an unavailable page and lets code defects raise.
 
-**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, turns used, and cost per verified opening.
+**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, turns used, and cost per verified opening. Private scorecards use confirmed references and report how many still need review. [Verification rollout results](ai-workflow-rollout/results/3e.md)
 
 **Parameters to tune first.** Reader turns, characters of each page shown to the model, leads per batch, and follow depth.
 
@@ -383,7 +383,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Page reader and preferred-employer targets, specific error handling | 5.3, 5.4 | The reader catches every exception | [3e](ai-workflow-rollout/3e-verification.md) |
 | Résumé, suggestion, and skill analysis targets | 5.7 to 5.9 | Not built | [3f](ai-workflow-rollout/3f-profile-workflows.md) |
 | Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
 | Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
