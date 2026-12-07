@@ -33,6 +33,8 @@ Produce the two datasets block 5 decides with: a fresh traffic sample with an em
 
 2. **Challenge set.** Add `server/tests/fixtures/screening_challenge.json` in the panel's schema with synthetic postings and profiles. Write at least two pairs for each contrast below. In each pair, one posting establishes the conflict and its twin only resembles it. Every exclusion lists the evidence groups it must cite.
 
+   Set `"split": "challenge"` on every challenge case and give both cases in each contrast pair the same `"group"`, unique to that pair. The impact gate uses `split` to detect new challenge failures and counts distinct `group` values as independent evidence.
+
    | Contrast | Must exclude | Must stay visible |
    |---|---|---|
    | Residence | A stated hiring boundary that omits the residence country | An office address, or a location on a posting that is not marked remote, naming another country |

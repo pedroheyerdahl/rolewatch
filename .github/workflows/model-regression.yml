@@ -12,6 +12,10 @@ on:
         description: Evaluation target
         type: string
         default: screening
+      dataset:
+        description: Dataset path relative to server/
+        type: string
+        default: ''
       engine:
         description: Screening engine for the panel
         type: choice
@@ -39,6 +43,7 @@ jobs:
         env:
           CHECK: ${{ inputs.check }}
           TARGET: ${{ inputs.target }}
+          DATASET: ${{ inputs.dataset }}
           ENGINE: ${{ inputs.engine }}
           OPENAI_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY }}
@@ -47,18 +52,20 @@ jobs:
           if [[ "$target" == screening && "$ENGINE" == jev ]]; then
             target=screening_jev
           fi
-          dataset="tests/fixtures/${target}_eval.json"
-          if [[ "$target" == screening_jev ]]; then
-            dataset=tests/fixtures/screening_eval.json
+          dataset="$DATASET"
+          if [[ -z "$dataset" ]]; then
+            dataset="tests/fixtures/${target}_eval.json"
+            if [[ "$target" == screening_jev ]]; then
+              dataset=tests/fixtures/screening_eval.json
+            fi
+          elif [[ ! "$dataset" =~ ^tests/fixtures/[A-Za-z0-9_/-]+\.json$ ]]; then
+            echo "::error::Dataset must be a JSON fixture path under tests/fixtures/."
+            exit 1
           fi
           results="$RUNNER_TEMP/screening-eval"
           report="$results/report.json"
           args=()
           if [[ "$CHECK" == record ]]; then
-            if [[ "$target" != screening ]]; then
-              echo "::error::This recording is for the default screening panel."
-              exit 1
-            fi
             args=(--record "$results")
           fi
           uv run --locked --python 3.12 --directory server python -m rolewatch.evals "$target" \
@@ -66,7 +73,7 @@ jobs:
           if [[ "$CHECK" == record ]]; then
             bytes=$(find "$results" -type f ! -name report.json ! -name recording.json -exec wc -c {} + | awk '$2 != "total" {sum += $1} END {print sum+0}')
             if (( bytes > 2000000 )); then
-              echo "::error::Screening replies total $bytes bytes and exceed the 2 MB limit."
+              echo "::error::Recorded replies total $bytes bytes and exceed the 2 MB limit."
               exit 1
             fi
           fi
@@ -74,14 +81,14 @@ jobs:
         if: always() && (inputs.check == 'panel' || inputs.check == 'record')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screening-eval-${{ inputs.engine }}
+          name: evaluation-report-${{ inputs.target || 'screening' }}-${{ inputs.engine || 'live' }}
           path: ${{ runner.temp }}/screening-eval/report.json
           retention-days: 30
-      - name: Save synthetic screening recording
+      - name: Save synthetic panel recording
         if: inputs.check == 'record'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screening-recording
+          name: evaluation-recording-${{ inputs.target || 'screening' }}-${{ inputs.engine || 'live' }}
           path: ${{ runner.temp }}/screening-eval
           retention-days: 30
       - name: Run targeted live prompt tests

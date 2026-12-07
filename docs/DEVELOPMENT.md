@@ -94,9 +94,12 @@ postings in `live_retained_p95_before` and `live_retained_p95_after`. Set
 complete. List any `new_challenge_failures`, `lost_warranted_questions`, and
 `lost_supported_recommendations` by case ID.
 
-The **Model regression** workflow runs on trusted `main`. It accepts a
-`target` and still maps `engine=jev` to `screening_jev` for the screening
-panel. Use the `model-regression` environment secrets
+The **Model regression** workflow runs on trusted `main`. For `panel` and
+`record`, set `target` and optionally set `dataset` to a JSON fixture path
+relative to `server/` that matches `^tests/fixtures/[A-Za-z0-9_/-]+\.json$`.
+An empty dataset uses `tests/fixtures/<target>_eval.json`. For screening,
+`engine=jev` selects `screening_jev`, which also defaults to
+`tests/fixtures/screening_eval.json`. Use the `model-regression` environment secrets
 `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and
 `ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY`. Choose `prompt-tests` for the
 targeted paid prompt tests.
@@ -105,13 +108,14 @@ targeted paid prompt tests.
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
 
-From `main`, choose `record` to record the synthetic screening panel with
-a $1 cap. Download the `screening-recording` artifact, then commit it under
-`server/tests/fixtures/recordings/screening/`. CI discovers each recording
-directory, loads the target, dataset, and parameter overrides from its report,
-and replays it without provider keys. A changed case or missing recording
-fails CI. Keep `recording.json` with the replies so `--replay` can restore
-provider settings when run without a baseline.
+Choose `record` to record a synthetic panel with a $1 cap and a 2 MB limit on
+recorded replies. Download the `evaluation-recording-<target>-<engine>`
+artifact and commit it under `server/tests/fixtures/recordings/<name>/`.
+The separate report artifact is named `evaluation-report-<target>-<engine>`.
+CI reads the target and relative dataset path from each committed report and
+replays the panel against that report without provider keys. A changed case or
+missing reply fails replay. Keep `recording.json` with the replies so
+`--replay` can restore provider settings when run without a baseline.
 
 ## Regenerate the README diagram
 
