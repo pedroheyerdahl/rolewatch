@@ -8,6 +8,10 @@ on:
         type: choice
         options: [panel, prompt-tests, record]
         default: panel
+      overrides:
+        description: Space-separated module.CONSTANT=value overrides, such as preferred.SELECTION_ENGINE=jev
+        type: string
+        default: ''
       target:
         description: Evaluation target
         type: string
@@ -42,6 +46,7 @@ jobs:
         if: inputs.check == 'panel' || inputs.check == 'record'
         env:
           CHECK: ${{ inputs.check }}
+          OVERRIDES: ${{ inputs.overrides }}
           TARGET: ${{ inputs.target }}
           DATASET: ${{ inputs.dataset }}
           ENGINE: ${{ inputs.engine }}
@@ -68,6 +73,15 @@ jobs:
           if [[ "$CHECK" == record ]]; then
             args=(--record "$results")
           fi
+          override_pattern='^[a-z_]+(\.[a-z_]+)*\.[A-Z_]+=[][A-Za-z0-9_.:,-]+$'
+          read -ra overrides <<< "$OVERRIDES"
+          for override in "${overrides[@]}"; do
+            if [[ ! "$override" =~ $override_pattern ]]; then
+              echo "::error::Each override must look like module.CONSTANT=value."
+              exit 1
+            fi
+            args+=(--set "$override")
+          done
           uv run --locked --python 3.12 --directory server python -m rolewatch.evals "$target" \
             --dataset "$dataset" --max-usd 1 --out "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}"
           if [[ "$CHECK" == record ]]; then

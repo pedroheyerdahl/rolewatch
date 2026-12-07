@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `6c - ` |
 | Batch | 6, prompted with 6a, 6b, and 6d |
 | Starts after | Batch 5 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -37,6 +38,24 @@ The resolution rate holds or rises with no wrong confident resolution, and cost 
 
 - Work-location research and its follow-up read.
 - The source filter.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the evaluation keys this experiment needs: OpenAI and Exa. Without them it cannot run the paired scorecard and stops.
+- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Decide from the scorecard: adopt, or keep the default.
+- Confirm the Exa plan in use includes Decisions.
+- Check each changed case against its sources.
+
+**After merge**
+
+- None. This candidate runs only against live search, so it has no committed panel. A unit test with a stubbed reply covers it.
+
+**At deploy**
+
+- None while the default is unchanged. If adopted, Exa research requests carry a decision. Check Exa spend per search on the first runs. The rollback is reverting the default of `HEADQUARTERS_SOURCE`.
 
 ## Stop and report if
 

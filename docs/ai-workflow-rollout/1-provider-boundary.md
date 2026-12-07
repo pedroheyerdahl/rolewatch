@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `1 - ` |
 | Batch | 1, alone |
 | Starts after | Nothing. It starts from the current `main`. |
 | Class | Neutral. No prompt, payload, schema, model, or limit value changes. |
@@ -75,6 +76,10 @@ Give every paid call a step name, make provider calls observable and replayable 
 ## Impact evidence
 
 State that no prompt constant, schema class, or payload expression changed, and list each new constant with the literal it replaced. A reviewer checks both in the diff.
+
+## Owner actions
+
+None. This block merged in #286.
 
 ## Stop and report if
 

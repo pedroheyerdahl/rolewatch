@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `3d - ` |
 | Batch | 3, prompted with 3a to 3c, 3e, and 3f |
 | Starts after | Batch 2 is merged |
 | Class | Behavior-changing: the planner's brief projection and, if the gate selects it, the search budget |
@@ -21,7 +22,7 @@ Give discovery two benchmark targets and baselines, stop one bad planner reply f
 
 ## Build
 
-1. **Target `discovery_run`.** One case is a brief. `run` executes `discovery_run` against a disposable database seeded with that brief, with live Exa and a shared `--cache`, and returns the verified openings and the provider usage. While it runs, an observer in the target saves every `discovery_planner` request payload as a case file under `data/evals/discovery-planner/`, together with the saved search criteria its brief was built from. The scorecard reports distinct verified openings, how many screening leaves visible, how many are eligible from the residence country, cost by step, and time to finish.
+1. **Target `discovery_run`.** One case is a brief. `run` executes `discovery_run` against a disposable database seeded with that brief, with live Exa and a shared `--cache`, and returns the verified openings and the provider usage. While it runs, an observer in the target saves every `discovery_planner` request payload as a case file under `data/evals/discovery-planner/`, together with the saved search criteria its brief was built from. Every case declares the `discovery_planner` step, so the budget overrides in step 5 are accepted. The scorecard reports distinct verified openings, how many screening leaves visible, how many are eligible from the residence country, cost by step, and time to finish.
 2. **Target `discovery_planner`.** One case is one saved planner payload and its search criteria. In `run_search_agent`, move the brief construction and the model call into two functions, `planner_brief(criteria)` and `plan_step(data, use_feedback)`, that the loop calls. `run` rebuilds the brief with `planner_brief` and calls `plan_step`, so a change to the projection or the prompt reaches the benchmark through the code production runs. Code scores it: every inspected ID and offer ID exists in the payload, budgets are respected, no query repeats an earlier one, and no query contains a profile detail beyond the work sought, level, and hiring geography. The primary error is an invalid or repeated action. Add a committed synthetic panel of about 12 payloads, `server/tests/fixtures/discovery_planner_eval.json`, record it, and commit the recording.
 3. **Empty step on a bad reply.** In `run_search_agent`, treat a `ModelRefusalError` or a validation failure from the planner as a step with no queries, inspections, or lookups, and record the reason on the run step. Today only `PaidUsageLimit` and `APIError` are caught, so a refusal fails the run. Add a unit test.
 4. **Planner projection.** The planner receives `exclude_local_payroll` and its prompt never uses it. The settings table assigns local payroll to screening. Remove the field from the `discovery_planner` entry in `STAGE_FIELDS`, and show a paired `discovery_planner` scorecard before and after. The candidate arm sends a different brief, so it must make new calls. A candidate arm served entirely from the cache means the change did not reach the target.
@@ -43,6 +44,21 @@ Give discovery two benchmark targets and baselines, stop one bad planner reply f
 ## Impact evidence
 
 The planner baseline, the paired planner scorecard for the projection change, and the three-arm sweep table with openings found, eligible openings, cost by step, incremental cost per additional eligible opening, and time to finish. State the arm the gate selects.
+
+## Owner actions
+
+**Before merge**
+
+- Decide the search budget from the three-arm sweep.
+
+**After merge**
+
+- Run Model regression on `main` with `check=record`, `target=discovery_planner`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/discovery_planner/` in a follow-up pull request. Skip this if the recording was made locally and is already committed.
+
+**At deploy**
+
+- If the search or inspection defaults changed, spend per search changes with them. Check that the OpenAI and Exa daily call limits cover the new budget. The rollback is restoring the previous defaults.
+- A refused or invalid planner reply now yields an empty step. Check the run steps of the first searches for recorded reasons.
 
 ## Stop and report if
 

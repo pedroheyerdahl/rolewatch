@@ -97,7 +97,9 @@ complete. List any `new_challenge_failures`, `lost_warranted_questions`, and
 The **Model regression** workflow runs on trusted `main`. For `panel` and
 `record`, set `target` and optionally set `dataset` to a JSON fixture path
 relative to `server/` that matches `^tests/fixtures/[A-Za-z0-9_/-]+\.json$`.
-An empty dataset uses `tests/fixtures/<target>_eval.json`. For screening,
+An empty dataset uses `tests/fixtures/<target>_eval.json`. Set `overrides` to
+space-separated `module.CONSTANT=value` pairs to pass each one as `--set`, for
+example to record a panel on an engine that is not the default. For screening,
 `engine=jev` selects `screening_jev`, which also defaults to
 `tests/fixtures/screening_eval.json`. Use the `model-regression` environment secrets
 `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and

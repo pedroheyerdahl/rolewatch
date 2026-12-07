@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `3a - ` |
 | Batch | 3, prompted with 3b to 3f |
 | Starts after | Batch 2 is merged |
 | Class | Neutral on the default route. The Jev route is opt-in and measured. |
@@ -34,7 +35,7 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
    - A Jev provider error or malformed reply adds the issue `early_exclusion_unavailable` and continues to `assess`.
    - After Jev retains a posting, a Luna provider error propagates to `record_assessment_failure`, as it does on the Luna route.
    - After Jev retains a posting, a daily `PaidUsageLimit` saves the Jev card as the visible result with its issue and requeues the assessment for `retry_at`, so Luna completes it when the allowance resets. A lifetime limit saves the card with its issue and does not requeue.
-6. **One screening target.** `evals/targets/screening.py` invokes the graph. The route comes from `ROLEWATCH_SCREENING_ENGINE`, and the report header records it. Delete `targets/screening_jev.py`. In `model-regression.yml`, the `engine` input takes `luna` or `jev` and sets that variable. The Jev route needs both the OpenAI key and the AI Gateway key.
+6. **One screening target.** `evals/targets/screening.py` invokes the graph. The route comes from `ROLEWATCH_SCREENING_ENGINE`, and the report header records it. Delete `targets/screening_jev.py`. In `model-regression.yml`, the `engine` input takes `luna` or `jev` and sets that variable. Keep the workflow's `dataset` and `overrides` inputs and its ability to record any target on either route. The Jev route needs both the OpenAI key and the AI Gateway key. A unit test shows that a recording saved on the Jev route replays on that route with the variable unset and no keys.
 7. **Route tests.** In `server/tests/db/test_worker_replay.py`, with replies supplied through the observer, assert the ordered list of provider steps and the saved result for five cases: a structured-fact exclusion (no provider call), a Jev exclusion (`early_exclusion` only), a Jev pass completed by Luna, a pass that reaches research, and a daily limit hit after a Jev pass.
 
 ## Leave alone
@@ -72,6 +73,26 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
    ```
 
    Repeat on `data/evals/screening-reviewed-24/` when it exists. The 24-posting result in PR #275 was measured with the branch's Luna-side changes, so a different result here is expected and is reported as found. Report false drops, missed conflicts, Recommended and profile-question parity, cost per posting, and latency by path. The result informs block 5 and does not block this merge, because the default is unchanged.
+
+3. **Reviewed postings.** List each case the Luna route fails on the 24 reviewed postings by case ID and deciding criterion, without employer names or URLs. For each, say whether a Luna-side change left on the #275 branch at `1a32c73` targets it.
+
+## Owner actions
+
+**Before merge**
+
+- None.
+
+**After merge**
+
+- Close PR #275 without merging. Keep its branch, `screening-eval-iteration`, because the Luna-side changes on it may return.
+- Run Model regression on `main` with `check=record`, `target=screening`, `engine=jev`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/screening_jev/` in a follow-up pull request. Its report is the Jev scorecard for the panel that block 5 reads.
+- After block 3b reports, decide which Luna-side changes from #275 to bring back.
+
+**At deploy**
+
+- Leave `ROLEWATCH_SCREENING_ENGINE` unset on the API and the worker. Hosted stays on Luna until block 5.
+- Trying the Jev route anywhere needs `ROLEWATCH_SCREENING_ENGINE=jev` on the API and the worker, `AI_GATEWAY_API_KEY` on the worker, and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on both. The worker refuses to start on the Jev route without the key.
+- State whether the change needs a migration. A route switch leaves saved assessment versions alone, so it re-screens nothing.
 
 ## Stop and report if
 

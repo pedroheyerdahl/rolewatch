@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `7 - ` |
 | Batch | 7, alone |
 | Starts after | Batch 6 is merged |
 | Class | Neutral |
@@ -52,6 +53,23 @@ Then:
 ## Impact evidence
 
 The condition check for each row with its count, and the unchanged replay.
+
+## Owner actions
+
+**Before merge**
+
+- Run each condition check against the hosted database. The pull request gives the query for each row.
+- Approve each backfill before it runs.
+
+**After merge**
+
+- None.
+
+**At deploy**
+
+- Run each backfill through `python -m rolewatch.pilot` before deploying the code that removes its branch. The pull request gives the exact commands and their order.
+- Remove `ROLEWATCH_JEV_SHADOW` from the worker's environment.
+- No saved assessment version or title cache key may change. Stop the deploy if one does.
 
 ## Stop and report if
 

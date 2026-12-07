@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `4a - ` |
 | Batch | 4, prompted with 4b, 4c, and 4d |
 | Starts after | Batch 3 is merged |
 | Class | Neutral on the default route. The Jev route changes and is measured. |
@@ -45,6 +46,23 @@ Separate the screening policy from the model calls, give both engines the same c
 
 1. **Default route.** The CI replay of the panel and challenge recordings reports zero changed cases and no `needs_recording`, and the Luna step digests are unchanged. A missing recording means a request changed and the refactor is not neutral.
 2. **Jev route.** A paired scorecard, `main` against this branch, with `ROLEWATCH_SCREENING_ENGINE=jev` on the panel and the challenge set with a shared cache. Report exclusions that confirmation removed, exclusions it kept, extra calls per posting, and cost. This informs block 5 and does not block the merge.
+
+## Owner actions
+
+**Before merge**
+
+- None.
+
+**After merge**
+
+- Run Model regression on `main` with `check=record`, `target=screening`, `engine=jev`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/screening_jev/` in a follow-up pull request. The Jev route now confirms its exclusions, so its requests changed and the old recording no longer replays.
+- If `recordings/screening_challenge/` has a Jev variant, record it again the same way with `dataset=tests/fixtures/screening_challenge.json`.
+- The Luna recordings need no run. They must replay unchanged.
+
+**At deploy**
+
+- State whether saving the new issue kinds needs a migration, with its command.
+- Hosted stays on Luna. Runs now show every saved issue kind.
 
 ## Stop and report if
 

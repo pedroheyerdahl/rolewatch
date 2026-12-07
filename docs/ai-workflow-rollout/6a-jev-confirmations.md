@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `6a - ` |
 | Batch | 6, prompted with 6b, 6c, and 6d |
 | Starts after | Batch 5 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -42,6 +43,25 @@ No unsupported exclusion newly passes on the contrast pairs, and cost per confir
 
 - The rule texts, the order of confirmations, and the evidence each one receives. Trimming the description to selected passages for Jev is a separate experiment.
 - The early-exclusion cutoff's value.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the evaluation keys this experiment needs: OpenAI and AI Gateway. Without them it cannot run the paired scorecard and stops.
+- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Decide from the scorecard: adopt, or keep the default.
+
+**After merge**
+
+- None when the agent recorded the panels locally. For each recording that is missing, run Model regression on `main` with `check=record`, `target=screening` for the panel, and again with `dataset=tests/fixtures/screening_challenge.json` under a `screening_challenge_confirmation` name, and commit the downloaded artifact in a follow-up pull request:
+  - `overrides=graph.CONFIRMATION_ENGINE=jev`, committed as `server/tests/fixtures/recordings/screening_confirmation_jev/`.
+  - `overrides=graph.CONFIRMATION_ENGINE=luna`, committed as `server/tests/fixtures/recordings/screening_confirmation_luna/`.
+  - After an adoption, no `overrides`, committed as `server/tests/fixtures/recordings/screening/`.
+
+**At deploy**
+
+- None while the default is unchanged. If adopted, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker before the deploy. The rollback is reverting the default of `CONFIRMATION_ENGINE`.
 
 ## Stop and report if
 

@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `4c - ` |
 | Batch | 4, prompted with 4a, 4b, and 4d |
 | Starts after | Batch 3 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -37,6 +38,26 @@ Apply the impact gate to the selected band on fresh pre-filter board inputs usin
 
 - `TITLE_TRIAGE_PROMPT`.
 - The cache key, apart from adding the engine and band so decisions from one engine are not reused by the other.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the evaluation keys this experiment needs: OpenAI and AI Gateway. Without them it cannot run the paired scorecard and stops.
+- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Decide from the scorecard: adopt, or keep the default.
+
+**After merge**
+
+- None when the agent recorded the panels locally. For each recording that is missing, run Model regression on `main` with `check=record`, `target=title_triage`, and commit the downloaded artifact in a follow-up pull request:
+  - `overrides=graph.TITLE_TRIAGE_ENGINE=jev`, committed as `server/tests/fixtures/recordings/title_triage_jev/`.
+  - `overrides=graph.TITLE_TRIAGE_ENGINE=luna`, committed as `server/tests/fixtures/recordings/title_triage_luna/`.
+  - After an adoption, no `overrides`, committed as `server/tests/fixtures/recordings/title_triage/`.
+
+**At deploy**
+
+- None while the default is unchanged. If adopted, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker before the deploy. The rollback is reverting the default of `TITLE_TRIAGE_ENGINE`.
+- The title cache key includes the engine and the band, so each board decides its titles again once after a switch. State the estimated cost.
 
 ## Stop and report if
 

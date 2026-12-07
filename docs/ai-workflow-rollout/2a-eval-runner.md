@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `2a - ` |
 | Batch | 2, prompted with 2b |
 | Starts after | Batch 1 is merged |
 | Class | Neutral. Tooling only. |
@@ -63,6 +64,10 @@ One command benchmarks any AI step and reports quality, cost, and latency: `pyth
 ## Impact evidence
 
 The paid recording run's scorecard, and a comparison of its per-case outcomes with the latest Model regression artifact for `main`. List any case that differs and state whether a repeat reproduces it.
+
+## Owner actions
+
+None. This block merged in #290, and its recording in #291.
 
 ## Stop and report if
 
