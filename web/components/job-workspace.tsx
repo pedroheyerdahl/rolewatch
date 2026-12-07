@@ -12,6 +12,7 @@ import {
 } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
+import { InboxFeedback } from './product-feedback';
 import type {
   SearchPreferencesData,
   JobBrowse,
@@ -686,6 +687,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           </div>
         )}
       </header>
+      {inInbox && <InboxFeedback />}
       {runView === 'review' && runSummary?.screening_billing_blocked && (
         <WorkspaceNotice isError>
           <span>

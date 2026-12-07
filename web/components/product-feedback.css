@@ -1,0 +1,105 @@
+.beta-feedback-banner {
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-surface);
+  color: var(--ink);
+}
+
+.beta-feedback-banner .beta-feedback-inner {
+  max-width: 1110px;
+  margin-inline: auto;
+  padding: 6px clamp(16px, 3vw, 32px);
+}
+
+.beta-feedback-inbox {
+  margin-bottom: 20px;
+}
+
+.app-toolbar:has(+ .beta-feedback-inbox) {
+  margin-bottom: 8px;
+}
+
+.beta-feedback-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.beta-feedback-row p {
+  flex: 1;
+  font-size: var(--text-control);
+}
+
+.beta-feedback-trigger {
+  flex: none;
+  min-height: 36px;
+  font-size: var(--text-control);
+}
+
+.beta-feedback-inbox .beta-feedback-trigger {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  padding-inline: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.beta-feedback-dismiss {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
+}
+
+.beta-feedback-dismiss:hover {
+  background: var(--hover-surface);
+}
+
+.beta-feedback-form {
+  display: grid;
+  gap: 8px;
+  max-width: 34rem;
+  padding-block: 8px 12px;
+}
+
+.beta-feedback-form label {
+  font-weight: 600;
+}
+
+.beta-feedback-form p[role='alert'] {
+  color: var(--error-ink);
+}
+
+.beta-feedback-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.beta-feedback-success {
+  padding-block: 6px;
+}
+
+@media (max-width: 760px) {
+  .beta-feedback-banner .beta-feedback-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+  }
+
+  .beta-feedback-banner .beta-feedback-trigger {
+    justify-self: start;
+  }
+
+  .beta-feedback-dismiss {
+    grid-area: 1 / 2;
+    align-self: start;
+  }
+
+  .beta-feedback-trigger,
+  .beta-feedback-actions button {
+    min-height: 44px;
+  }
+}

@@ -1,7 +1,6 @@
-import { isIP } from 'node:net';
 import { getWorkOS } from '@workos-inc/authkit-nextjs';
 import { getIronSession } from 'iron-session';
-import { cookies, headers } from 'next/headers';
+import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { apiOrigin } from '../../../lib/api-upstream';
 import {
@@ -13,6 +12,7 @@ import {
   type SignupMode,
 } from '../../../lib/auth-mode';
 import { completeSignIn } from '../../../lib/complete-sign-in';
+import { publicFormAttempt } from '../../../lib/public-form';
 
 export type InviteRequestResult = { submitted: true } | { error: string } | null;
 type SignupFields = { firstName: string; lastName: string; email: string };
@@ -25,28 +25,6 @@ type PendingVerification = {
   token: string;
   userId: string;
 };
-
-const requestsByIp = new Map<string, number>();
-let requestWindow = 0;
-
-async function publicFormAttempt(form: 'invite' | 'signup') {
-  const requestHeaders = await headers();
-  const address = requestHeaders.get('x-real-ip') ?? '';
-  const ipAddress = isIP(address) ? address : undefined;
-  const userAgent = requestHeaders.get('user-agent') ?? undefined;
-  if (!ipAddress || !process.env.RAILWAY_ENVIRONMENT_ID) {
-    return { ipAddress, userAgent, limited: false };
-  }
-  const hour = Math.floor(Date.now() / 3_600_000);
-  if (hour !== requestWindow) {
-    requestsByIp.clear();
-    requestWindow = hour;
-  }
-  const key = `${form}:${ipAddress}`;
-  const attempts = requestsByIp.get(key) ?? 0;
-  if (attempts < 10) requestsByIp.set(key, attempts + 1);
-  return { ipAddress, userAgent, limited: attempts >= 10 };
-}
 
 export async function submitInviteRequest(
   source: string | undefined,

@@ -1,6 +1,32 @@
 import { expect, test } from '@playwright/test';
 import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
+test('the inbox takes over feedback after dismissal and keeps a collapsed draft', async ({
+  page,
+}) => {
+  await page.goto('/inbox');
+  const banner = page.getByRole('complementary', { name: 'Public beta' });
+  await expect(page.locator('.beta-feedback-inbox')).toHaveCount(0);
+  await banner.getByRole('button', { name: 'Dismiss beta notice' }).click();
+  const trigger = page.getByRole('main').getByRole('button', { name: 'Send feedback' });
+  await trigger.click();
+  const draft = page.getByRole('textbox', { name: 'What went wrong, or what could work better?' });
+  await expect(draft).toBeFocused();
+  await draft.fill('The job list stopped updating.');
+  await trigger.click();
+  await expect(draft).toBeHidden();
+  await trigger.click();
+  await expect(draft).toHaveValue('The job list stopped updating.');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(draft).toHaveValue('');
+  await page.reload();
+  await expect(trigger).toBeVisible();
+  await page.goto('/');
+  await expect(banner).toBeHidden();
+});
+
 test('suggestion failures are alerts beside the suggestion action', async ({ page }) => {
   await page.route('**/api/profile/work-suggestions', (route) =>
     route.fulfill({ status: 503, json: { detail: 'Suggestions unavailable' } }),

@@ -19,13 +19,13 @@ export async function proxy(request: NextRequest) {
   }
 
   const path = request.nextUrl.pathname;
+  const publicInfo =
+    path === '/privacy' ||
+    path === '/contact' ||
+    path === guidesPath ||
+    path.startsWith(`${guidesPath}/`);
   if (request.method === 'GET' || request.method === 'HEAD') {
-    if (
-      path === '/privacy' ||
-      path === '/contact' ||
-      path === guidesPath ||
-      path.startsWith(`${guidesPath}/`)
-    ) {
+    if (publicInfo) {
       return NextResponse.next({ headers: { 'Cache-Control': 'no-cache' } });
     }
     if (
@@ -51,7 +51,8 @@ export async function proxy(request: NextRequest) {
   if (path === '/auth/callback') return NextResponse.next();
   const { session, headers } = await authkit(request, { redirectUri: callback.href });
   // API routes return their own 401 and use the verified session forwarded here.
-  const pageNeedsSignIn = !path.startsWith('/api/') && !publicAuthPaths.includes(path);
+  const pageNeedsSignIn =
+    !path.startsWith('/api/') && !publicInfo && !publicAuthPaths.includes(path);
   const response = handleAuthkitProxy(
     request,
     headers,

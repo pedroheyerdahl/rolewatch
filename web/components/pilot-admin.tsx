@@ -2,7 +2,7 @@
 
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { api, send } from '../lib/api-client';
+import { api, apiQuery, send } from '../lib/api-client';
 import { pluralize } from '../lib/pluralize';
 import { RUN_PHASES } from '../lib/run-state';
 import type { Run } from '../lib/types';
@@ -58,6 +58,69 @@ const dollars = new Intl.NumberFormat('en', {
   style: 'currency',
   currency: 'USD',
 });
+
+type ProductFeedbackPage = {
+  entries: { id: number; message: string; received_at: string }[];
+  next_before: number | null;
+};
+
+function ProductFeedbackInbox() {
+  const [open, setOpen] = useState(false);
+  const [cursors, setCursors] = useState<number[]>([]);
+  const before = cursors.at(-1);
+  const { data, error, isLoading, refetch } = useQuery({
+    ...apiQuery<ProductFeedbackPage>(`admin/product-feedback${before ? `?before=${before}` : ''}`),
+    enabled: open,
+    retry: false,
+  });
+  const entries = data?.entries ?? [];
+  const older = data?.next_before;
+
+  return (
+    <details
+      className="panel pilot-product-feedback"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>Product feedback</summary>
+      {isLoading && <p role="status">Loading feedback…</p>}
+      {error && (
+        <RetryAlert error="Couldn’t load product feedback." onRetry={() => void refetch()} />
+      )}
+      {data && entries.length === 0 && <p>No messages yet.</p>}
+      {entries.length > 0 && (
+        <ul>
+          {entries.map((entry) => (
+            <li key={entry.id}>
+              <time dateTime={entry.received_at}>
+                {dateTime.format(new Date(entry.received_at))} UTC
+              </time>
+              <p>{entry.message}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(before || older) && (
+        <div className="beta-feedback-actions">
+          {before && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => setCursors(cursors.slice(0, -1))}
+            >
+              Newer messages
+            </button>
+          )}
+          {older && (
+            <button type="button" className="quiet" onClick={() => setCursors([...cursors, older])}>
+              Older messages
+            </button>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
+
 function count(value: number, unit: string, plural?: string) {
   return `${number.format(value)} ${pluralize(value, unit, plural)}`;
 }
@@ -320,6 +383,7 @@ export function PilotAdmin() {
           </button>
         )}
       </header>
+      <ProductFeedbackInbox />
       {inviteEmail !== null && (
         <InviteUser
           initialEmail={inviteEmail}

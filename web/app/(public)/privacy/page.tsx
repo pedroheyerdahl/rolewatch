@@ -31,13 +31,21 @@ export default function Privacy() {
           link to request an invite, Rolewatch may also record where the link was shared. If you’re
           invited, Rolewatch shares your address with Resend to send the invitation. WorkOS handles
           sign-in. Rolewatch uses session cookies to keep you signed in and your browser remembers
-          your appearance setting.
+          your appearance setting and whether you dismissed the beta notice.
         </p>
         <p>
           Your workspace stores your profile, search preferences, saved jobs, application history,
           and feedback. Rolewatch also records account activity and service usage to operate the
           pilot and troubleshoot problems. Hosted workspaces are stored on Railway, and database
           backups can contain workspace information.
+        </p>
+      </section>
+
+      <section aria-labelledby="privacy-product-feedback">
+        <h2 id="privacy-product-feedback">Product feedback</h2>
+        <p>
+          When you send feedback, Rolewatch stores your message and when you sent it so an
+          administrator can review it. You can send feedback without an account.
         </p>
       </section>
 

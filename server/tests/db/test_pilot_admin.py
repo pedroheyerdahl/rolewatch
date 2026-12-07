@@ -24,6 +24,39 @@ from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, record_usage, re
 from tests.search_fixtures import POSTING
 
 
+def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    admin, member = token(), token("user_bob", "bob@example.test")
+    for email, headers in (("alice@example.test", admin), ("bob@example.test", member)):
+        store.allow_workspace_email(email)
+        assert pilot_client.get("/api/session", headers=headers).status_code == 200
+
+    submit, review = "/internal/product-feedback", "/api/admin/product-feedback"
+    submission_id = str(uuid4())
+    for invalid in (" ", "a" * 2001, "contains\x00null"):
+        assert pilot_client.post(submit, json={"submission_id": submission_id, "message": invalid}).status_code == 422
+    payload = {"submission_id": submission_id, "message": "  Search stalled.\nThen I retried.  "}
+    assert pilot_client.post(submit, json=payload).status_code == 201
+    assert pilot_client.post(submit, json=payload).status_code == 201
+    assert pilot_client.get(review).status_code == 401
+    assert pilot_client.get(review, headers=member).status_code == 403
+    response = pilot_client.get(review, headers=admin)
+    assert response.status_code == 200
+    data = response.json()
+    assert [item["message"] for item in data["entries"]] == ["Search stalled.\nThen I retried."]
+    assert data["next_before"] is None
+    with store.db(control=True) as conn:
+        assert not conn.execute("""SELECT has_table_privilege('rolewatch_workspace',
+            'rolewatch_control.product_feedback', 'SELECT') AS can_read""").fetchone()["can_read"]
+        conn.execute("""INSERT INTO rolewatch_control.product_feedback (submission_id, message)
+            SELECT gen_random_uuid(), format('Message %s', n) FROM generate_series(1, 25) n""")
+    page = pilot_client.get(review, headers=admin).json()
+    assert len(page["entries"]) == 25
+    assert page["entries"][0]["message"] == "Message 25"
+    older = pilot_client.get(review, headers=admin, params={"before": page["next_before"]}).json()
+    assert older == data
+
+
 def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
