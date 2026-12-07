@@ -24,6 +24,8 @@ export function JobDate({
 }) {
   const t = useT(jobMessages);
   const locale = useLocale();
+  // English keeps the browser's regional date format, such as the Persian calendar.
+  const dateLocale = locale === 'en' ? undefined : locale;
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
   const label = job.status_changed_at
@@ -36,12 +38,12 @@ export function JobDate({
   const timestamp = new Date(date);
   const showYear =
     !compact ||
-    timestamp.toLocaleDateString(locale, yearOnly) !==
-      new Date().toLocaleDateString(locale, yearOnly);
+    timestamp.toLocaleDateString(dateLocale, yearOnly) !==
+      new Date().toLocaleDateString(dateLocale, yearOnly);
   return (
     <time dateTime={date}>
       {hideLabel ? <span className="sr-only">{t(label)} </span> : `${t(label)} `}
-      {timestamp.toLocaleDateString(locale, {
+      {timestamp.toLocaleDateString(dateLocale, {
         month: 'short',
         day: 'numeric',
         year: showYear ? 'numeric' : undefined,
