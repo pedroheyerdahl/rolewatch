@@ -53,6 +53,17 @@ class SearchSchedule(BaseModel):
         return {**settings, "anchor": now.astimezone(timezone.utc).isoformat()}
 
 
+def weekly_from(now, zone_name):
+    """Repeat a search weekly at this local time, the default until the user picks a schedule."""
+    try:
+        zone = ZoneInfo(zone_name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo("UTC")
+    local = now.astimezone(zone)
+    return SearchSchedule(mode="weekly", times=[local.strftime("%H:%M")], weekdays=[local.weekday()],
+                          timezone=zone.key).stored(now)
+
+
 def public_schedule(rule):
     return {key: value for key, value in rule.items() if key != "anchor"}
 

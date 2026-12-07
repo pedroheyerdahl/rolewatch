@@ -136,6 +136,17 @@ def test_saved_schedule_waits_for_preferences_and_can_pause(api_client, poll, sl
     assert len(api_client.get("/api/runs").json()) == 1
 
 
+def test_first_search_defaults_to_weekly_and_keeps_a_chosen_schedule(api_client):
+    assert api_client.put("/api/criteria", json={"residence": "BR", "skills": ["Build pipelines"]}).status_code == 200
+    assert api_client.post("/api/runs", json={"kind": "search", "timezone": "America/Sao_Paulo"}).status_code == 202
+    default = api_client.get("/api/schedule").json()
+    assert default["mode"] == "weekly" and default["timezone"] == "America/Sao_Paulo"
+
+    assert api_client.put("/api/schedule", json={"mode": "daily", "times": []}).status_code == 200
+    assert api_client.post("/api/runs", json={"kind": "search", "timezone": "UTC"}).status_code == 202
+    assert api_client.get("/api/schedule").json()["times"] == []
+
+
 def test_off_slot_poll_does_not_wait_for_profile_edits(workspace_database, slot, monkeypatch):
     with TestClient(api.app) as client:
         assert client.put("/api/schedule", json={"mode": "daily", "times": ["19:00"],
