@@ -559,6 +559,8 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
                  "fields": [{"values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
                 {"label": "Which engagement option are you applying for?", "required": True,
                  "fields": [{"values": [{"label": "U.S. employee"}, {"label": "Remote contractor from Brazil"}]}]},
+                {"label": "Select the country for this employment contract.", "required": True,
+                 "fields": [{"values": [{"label": "United States"}, {"label": "Brazil"}]}]},
                 {"label": "Are you a US citizen?", "required": False},
                 {"label": "What is your name?", "required": True},
             ]}
@@ -601,6 +603,7 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
         assert "Require sponsorship" in source["text"]
     if host == "job-boards.greenhouse.io":
         assert "Remote contractor from Brazil" in source["text"]
+        assert "United States | Brazil" in source["text"]
     if host == "jobs.ashbyhq.com":
         assert source["url"] == f"{posting}/application"
 

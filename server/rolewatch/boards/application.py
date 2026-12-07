@@ -53,9 +53,7 @@ def _form_questions(fields):
     for question, required, options in fields:
         if required is not True or not isinstance(question, str):
             continue
-        if not (_HIRING_QUESTION.search(question) or any(
-            _HIRING_QUESTION.search(option) for option in options if isinstance(option, str)
-        )):
+        if not options and not _HIRING_QUESTION.search(question):
             continue
         text = " ".join(question.split())
         if not text or len(text) > 500 or any(not isinstance(option, str) or not option.strip() for option in options):
@@ -148,5 +146,6 @@ def application_source(target):
         return provider_reply(read_form(), started, dollars=0)
 
     return observe_provider_call(
-        "ats_form", "eligibility_research", {"host": host, "board": slug, "job": job_id}, 0, observe,
+        "ats_form", "eligibility_research",
+        {"host": host, "board": slug, "job": job_id, "format": "required_choices"}, 0, observe,
     )["parsed"]

@@ -545,7 +545,8 @@ def test_form_citation_alone_cannot_exclude(monkeypatch, kind, confirmed, expect
     def verify(_, _prompt, payload, *, step):
         calls.append(step)
         assert payload["application"] == quote and payload["residence_country"] == "Brazil"
-        return {"parsed": {"confirmed": confirmed}}, {}
+        return {"parsed": {"form_quote": None,
+                           "posting_quote": "Build production systems." if confirmed else None}}, {}
 
     monkeypatch.setattr(graph, "invoke_screening", verify)
     graph.confirm_application_boundaries(finding, sources, "Brazil", ["remote"], {})
@@ -553,3 +554,29 @@ def test_form_citation_alone_cannot_exclude(monkeypatch, kind, confirmed, expect
                                   {"residence": "BR", "work_arrangements": ["remote"]}, sources, sources[0]["text"])
     assert decision["location_scope"] == expected
     assert calls == ([] if confirmed is None else ["application_boundary_confirmation"])
+
+
+def test_eligibility_followup_cannot_rebind_citations_or_use_form_for_headquarters(monkeypatch):
+    quote = "Do you have authorization to work in Canada?"
+    source = {"url": "https://jobs.example.com/a/apply", "text": quote, "kind": "application_form"}
+    initial = assessment("excluded", quote)
+    initial.work_options[0].source = 1
+    employer = {"country": "CA", "quote": quote, "source": 1}
+
+    monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((source,), None))
+
+    def reply(_, _prompt, _payload, *, step):
+        assert step == "eligibility_followup"
+        return {"parsed": {"employer": employer, "work_options": []}}, {}
+
+    monkeypatch.setattr(graph, "invoke_screening", reply)
+    card = result("strong", "Matches the role.")
+    posting = {"url": "https://jobs.example.com/a", "company": "Example",
+               "title": "Engineer", "description": "Build production systems."}
+    update = graph.check_eligibility({
+        "input": {"posting": posting, "profile": {"criteria": {"residence": "BR", "employer_locations": ["US"]}}},
+        "assessment": card, "result": {**card, "location_scope": "unknown"}, "eligibility": initial.model_dump(),
+    })
+    assert update["result"]["outcome"] == "strong"
+    assert update["result"]["location_scope"] == "unknown"
+    assert "employer_hq_country" not in update["result"]
