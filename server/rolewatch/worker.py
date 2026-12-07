@@ -380,7 +380,7 @@ def assess(task, graph):
     except Exception as exc:
         with db() as conn:
             screening_runs.record_assessment_failure(
-                conn, task, exc, issues=attempt.issues, draft=attempt.failed_confirmation,
+                conn, task, exc, issues=attempt.issues, draft_result=attempt.failed_confirmation,
             )
     finally:
         screening_call_guard.reset(token)

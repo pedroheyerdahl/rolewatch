@@ -615,7 +615,7 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc, *, issues=(), draft=None):
+def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     if blocked:
@@ -631,12 +631,7 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft=None):
     retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
     previous = None
     if not deferred and not retry and (refusal or reason == LIFETIME_BUDGET_ERROR or "screening_confirmation_unavailable" in categories):
-        previous = task.get("result") or {}
-        if draft is not None:
-            previous = {**previous, **draft.card}
-            cited = {fact_id for item in draft.card["evidence"] for fact_id in item["fact_ids"]}
-            if cited:
-                previous["profile_facts"] = [fact for fact in draft.facts if fact["id"] in cited]
+        previous = draft_result or task.get("result") or {}
     question = previous.get("profile_question") if previous else None
     # Match the successful completion lock order before publishing the question.
     profile = profile_data(conn, lock=True) if question else None
@@ -662,7 +657,7 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft=None):
         notice = {LIFETIME_BUDGET_ERROR: "Full screening could not finish within the lifetime provider allowance."}.get(reason)
         if notice is None:
             notice = detail if refusal else "A mandatory screening check could not finish."
-        fallback = {**previous, "outcome": "needs_review", "reason": notice,
+        fallback = {**previous, "outcome": "needs_review", "requirements_fit": "unknown", "reason": notice,
                     "screening_stage": "assessment", "screening_completion_pending": False,
                     "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),
                     "screening_issues": sorted(categories | set(previous.get("screening_issues", ())))}

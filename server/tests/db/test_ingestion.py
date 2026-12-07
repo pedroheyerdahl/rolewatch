@@ -681,7 +681,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
 
 @pytest.mark.parametrize("failure", ["daily", "lifetime", "lifetime_with_location_conflict", "missing_answer", "remote_after_switch"])
 def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile, failure):
-    from rolewatch import graph, store
+    from rolewatch import graph, jev, store
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 
     duty = POSTING["description"]
@@ -704,8 +704,10 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     if failure == "remote_after_switch":
         monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
         old_draft = {"route": "jev", "draft": {"card": graph.result("needs_review", "Older Jev draft.")}}
-        conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{screening_confirmation_checkpoint}', %s)
-                      WHERE run_id=%s""", (Jsonb(old_draft), run))
+        provisional = {**old_draft["draft"]["card"], "screening_model": jev.MODEL, "screening_route": "jev",
+                       "screening_completion_pending": True, "location_scope": "eligible"}
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{screening_confirmation_checkpoint}', %s),result=%s
+                      WHERE run_id=%s""", (Jsonb(old_draft), Jsonb(provisional), run))
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
     if failure.startswith("lifetime"):
         limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
@@ -728,7 +730,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
             if failure == "missing_answer":
                 parsed.update(outcome="needs_review", profile_question={"experience": experience, "quote": duty})
             if failure == "remote_after_switch":
-                parsed["requirement_conflicts"] = []
+                parsed.update(requirements_fit="gaps", requirement_conflicts=[])
         elif step == "remote_option_confirmation":
             checks.append(step)
             parsed = None
@@ -768,6 +770,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
         assert uncertainty in result["uncertainties"]
         assert result["profile_facts"] == [fact]
         assert result["outcome"] == "needs_review"
+        assert result["requirements_fit"] == "unknown"
         if failure == "missing_answer":
             assert result["screening_issues"] == ["screening_confirmation_unavailable"]
             recheck = conn.execute("""SELECT a.state,a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
@@ -776,9 +779,11 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
         elif failure == "remote_after_switch":
             assert checks == ["assess", "remote_option_confirmation"] * screening_runs.MAX_ATTEMPTS
             assert result["screening_issues"] == ["screening_confirmation_unavailable"]
+            assert result["screening_route"] == "luna" and result["screening_model"] == graph.ASSESSMENT_MODEL
+            assert result["location_scope"] == "unknown"
         else:
             expected_location = "unknown" if failure == "lifetime_with_location_conflict" else "eligible"
-            assert (result["location_scope"], result["requirements_fit"]) == (expected_location, "unknown")
+            assert result["location_scope"] == expected_location
         return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,

@@ -239,7 +239,7 @@ class Exclusion:
 class ScreeningAttempt:
     save_screening_checkpoint: Callable[[dict], None]
     issues: list[str] = field(default_factory=list)
-    failed_confirmation: AssessmentDraft | None = None
+    failed_confirmation: dict | None = None
 
 
 class State(TypedDict, total=False):
@@ -1351,7 +1351,12 @@ def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Li
     except (APIError, ModelRefusalError, ValueError, LengthFinishReasonError):
         issues.append("screening_confirmation_unavailable")
         if runtime.context is not None:
-            runtime.context.failed_confirmation = draft
+            cited = {fact_id for item in draft.card["evidence"] for fact_id in item["fact_ids"]}
+            runtime.context.failed_confirmation = {
+                **draft.card, "screening_model": jev.MODEL if early else ASSESSMENT_MODEL,
+                "screening_route": state["screening_route"],
+                "profile_facts": [fact for fact in draft.facts if fact["id"] in cited],
+            }
         raise
     if early:
         card = {**updates["decision"], "screening_model": jev.MODEL}
