@@ -32,31 +32,20 @@ def register_workspace_board(conn, kind, url, employer):
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
 
 
-def seed_from_workspaces():
+def seed_from_workspaces(conn):
     """Register every board any workspace watches or found, reading only board URLs."""
-    with db(control=True) as conn:
-        boards = conn.execute("""
-            SELECT kind, url, name FROM sources
-            UNION SELECT board->>'kind', board->>'url', board->>'name' FROM discovery_leads
-            WHERE board->>'kind' IS NOT NULL AND board->>'url' IS NOT NULL
-        """).fetchall()
-        before = conn.execute("SELECT count(*) AS n FROM rolewatch_index.sources").fetchone()["n"]
-        invalid = 0
-        for board in boards:
-            if is_jobgether_repost_board(board["url"]):
-                continue
-            try:
-                register_source(conn, board["kind"], board["url"], board["name"] or board["url"], "workspace")
-            except ValueError:
-                invalid += 1
-        after = conn.execute("SELECT count(*) AS n FROM rolewatch_index.sources").fetchone()["n"]
-        # Links to boards known only from job rows would need workspace job content to resolve.
-        known = {digest(board["url"])[:20] for board in boards}
-        unresolved = sum(row["source_id"] not in known for row in conn.execute("""
-            SELECT DISTINCT source_id FROM job_sources js WHERE source_id NOT LIKE 'web:%'
-              AND NOT EXISTS (SELECT FROM sources s WHERE s.workspace_id=js.workspace_id AND s.id=js.source_id)
-        """))
-    return {"boards": len(boards), "registered": after - before, "invalid": invalid, "unresolved_links": unresolved}
+    boards = conn.execute("""
+        SELECT kind, url, name FROM sources
+        UNION SELECT board->>'kind', board->>'url', board->>'name' FROM discovery_leads
+        WHERE board->>'kind' IS NOT NULL AND board->>'url' IS NOT NULL
+    """).fetchall()
+    for board in boards:
+        if is_jobgether_repost_board(board["url"]):
+            continue
+        try:
+            register_source(conn, board["kind"], board["url"], board["name"] or board["url"], "workspace")
+        except ValueError:
+            pass  # An invalid saved board stays out of the index.
 
 
 def due_slot(now):

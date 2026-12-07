@@ -83,3 +83,5 @@ def migrate(conn, _version):
     """)
     conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
                  (INDEX_WORKSPACE_ID, INDEX_SUBJECT))
+    from ..index_store import seed_from_workspaces  # index_store imports store, which imports this module.
+    seed_from_workspaces(conn)

@@ -205,11 +205,15 @@ def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_databa
         store.replay_workspace_id(None)
 
 
-def test_seed_registers_each_workspace_board_once(disposable_database):
+def test_index_migration_registers_each_workspace_board_once(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before_index:
+        before_index.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        store.migrate()
+    workspace = uuid4()
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')",
-                     (LOCAL_WORKSPACE_ID,))
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+                     (workspace,))
+    with store.bind_workspace(workspace), store.db() as conn:
         store.add_source(conn, "Acme", "greenhouse", BOARD)
         run_id = store.enqueue_run(conn, "search")
         for url, board in (("https://job-boards.greenhouse.io/acme/jobs/1", BOARD),
@@ -217,7 +221,6 @@ def test_seed_registers_each_workspace_board_once(disposable_database):
             conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,board,state)
                             VALUES (%s,%s,'Engineer','','query',%s,'verified')""",
                          (run_id, url, Jsonb({"kind": "greenhouse", "name": "Board", "url": board})))
-    assert index_store.seed_from_workspaces()["registered"] == 2
-    assert index_store.seed_from_workspaces()["registered"] == 0
+    assert store.migrate() == 1
     rows = index_rows("SELECT url,origin FROM rolewatch_index.sources ORDER BY url")
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
