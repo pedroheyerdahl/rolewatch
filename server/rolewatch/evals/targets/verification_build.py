@@ -1,12 +1,15 @@
 """Build private verification datasets from a local hosted snapshot."""
+import argparse
 import json
 from collections import Counter, defaultdict
 from contextlib import nullcontext
 from dataclasses import asdict
+from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import batched
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 from psycopg.conninfo import conninfo_to_dict
 
@@ -17,13 +20,14 @@ from ...collector import collect, collect_boards, match_board_requisitions
 from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
-from ..recordings import CaseCalls, Recorder
+from ..recordings import CaseCalls, CaseStopped, Recorder
 from .page_reader import opening
 
 
 PAGE_SAMPLE_SIZE = 40
 MIN_READABLE_LEADS = 25
 MIN_OFFER_LEADS = 8
+PRIVATE_EVAL_DIR = Path(__file__).resolve().parents[4] / "data" / "evals"
 LEADS = """
     WITH indexes AS (
         SELECT search->>'source_url' AS url FROM run_steps, jsonb_array_elements(payload->'searches') AS search
@@ -43,25 +47,42 @@ LEADS = """
 """
 
 
-def build_dataset(args, build):
-    if args.mode != "cache" or args.max_usd is None or args.max_usd > 4:
-        raise ValueError("--build requires --cache and --max-usd no greater than 4.")
-    if args.dataset or args.current_brief or args.repeat != 1 or args.set or args.baseline or args.out or args.markdown:
-        raise ValueError("--build creates a frozen dataset. Run comparisons separately with --dataset.")
+def build_main(target, build, *, default_max_usd):
+    parser = argparse.ArgumentParser(description=f"Build the private {target} dataset from a local restore.")
+    parser.add_argument("--build", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--workspace", type=UUID)
+    parser.add_argument("--cache", type=Path, default=PRIVATE_EVAL_DIR / "3e-cache", metavar="DIR")
+    parser.add_argument("--max-usd", default=default_max_usd, help="Spend limit for this invocation.")
+    parser.add_argument("--max-calls", type=int)
+    args = parser.parse_args()
+    try:
+        args.max_usd = Decimal(args.max_usd)
+    except InvalidOperation:
+        parser.error("--max-usd must be a dollar amount.")
+    if not args.max_usd.is_finite() or not 0 <= args.max_usd <= 4:
+        parser.error("--max-usd must be between 0 and 4.")
+    if args.max_calls is not None and args.max_calls < 1:
+        parser.error("--max-calls must be positive.")
+    try:
+        print(json.dumps(build_dataset(target, args, build), indent=2))
+    except (OSError, ValueError, CaseStopped) as exc:
+        parser.error(str(exc))
+
+
+def build_dataset(target, args, build):
     database = conninfo_to_dict(store.database_url())
     if database.get("host") not in {"localhost", "127.0.0.1", "::1"} or database.get("hostaddr"):
         raise ValueError("--build requires a local restored database.")
     if not config.model_configured() or not config.exa_configured():
         raise ValueError("Configure the capped OpenAI and Exa evaluation keys.")
-    private = Path(__file__).resolve().parents[4] / "data" / "evals"
-    if not all(path.resolve().is_relative_to(private) for path in (args.build, args.cache)):
+    if not all(path.resolve().is_relative_to(PRIVATE_EVAL_DIR) for path in (args.build, args.cache)):
         raise ValueError("Store private datasets and caches under data/evals/.")
     output = args.build / "cases.json"
     review_file = args.build / "review.json"
     if output.exists() or review_file.exists():
         raise ValueError("The dataset already exists. Use a new path to preserve its references.")
     recorder = Recorder("cache", args.cache, max_usd=args.max_usd, max_calls=args.max_calls)
-    calls = CaseCalls(args.target)
+    calls = CaseCalls(target)
     workspace = store.replay_workspace_id(args.workspace)
     token = provider_observer.set(partial(recorder.observe, calls))
     try:

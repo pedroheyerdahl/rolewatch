@@ -57,6 +57,7 @@ def summary(rows):
             "usd_per_verified_opening": dollars / verified if dollars is not None and verified else None}
 
 
-def build(args):
-    from .verification_build import build_dataset, preferred_selection_dataset
-    return build_dataset(args, preferred_selection_dataset)
+if __name__ == "__main__":
+    from .verification_build import build_main, preferred_selection_dataset
+
+    build_main("preferred_selection", preferred_selection_dataset, default_max_usd="2.25")

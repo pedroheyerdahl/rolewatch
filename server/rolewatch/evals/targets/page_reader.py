@@ -130,6 +130,7 @@ def summary(rows):
             "usd_per_verified_opening": dollars / verified if dollars is not None and verified else None}
 
 
-def build(args):
-    from .verification_build import build_dataset, page_reader_dataset
-    return build_dataset(args, page_reader_dataset)
+if __name__ == "__main__":
+    from .verification_build import build_main, page_reader_dataset
+
+    build_main("page_reader", page_reader_dataset, default_max_usd="1.25")
