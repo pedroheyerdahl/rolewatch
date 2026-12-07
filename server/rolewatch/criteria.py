@@ -23,7 +23,7 @@ STAGE_FIELDS = {
     "preferred_search": ("titles", "skills", "avoid"),
     "discovery_planner": (
         "titles", "skills", "avoid", "avoid_required_duties", "target_levels", "employer_locations",
-        "employment_types", "excluded_posting_languages", "work_arrangements", "residence",
+        "employment_types", "excluded_posting_languages", "exclude_local_payroll", "work_arrangements", "residence",
     ),
     "page_reader": ("titles", "skills", "avoid", "residence"),
     "screening": (

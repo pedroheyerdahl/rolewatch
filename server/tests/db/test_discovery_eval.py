@@ -65,7 +65,7 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
     assert len(captures) == 2
     assert captures[0]["input"]["payload"]["searches_left"] == 1
     assert captures[0]["input"]["payload"]["inspections_left"] == 3
-    assert "exclude_local_payroll" not in captures[0]["input"]["payload"]["brief"]
+    assert captures[0]["input"]["payload"]["brief"]["exclude_local_payroll"] is True
     assert captures[0]["input"]["criteria"]["exclude_local_payroll"] is True
 
     assert main(args) == 0

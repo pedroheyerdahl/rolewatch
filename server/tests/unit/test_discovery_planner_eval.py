@@ -45,16 +45,14 @@ def test_planner_projection_cache_misses_and_keyless_replay(monkeypatch, tmp_pat
     cache = tmp_path / "cache"
     report, paired, replay = [tmp_path / name for name in ("baseline.json", "candidate.json", "replayed.json")]
     args = ["discovery_planner", "--dataset", str(PANEL), "--max-usd", "1"]
-    fields = criteria.STAGE_FIELDS["discovery_planner"]
-    before = (*fields[:-2], "exclude_local_payroll", *fields[-2:])
-
-    with monkeypatch.context() as baseline:
-        baseline.setitem(criteria.STAGE_FIELDS, "discovery_planner", before)
-        assert main([*args, "--cache", str(cache), "--out", str(report)]) == 0
+    assert main([*args, "--cache", str(cache), "--out", str(report)]) == 0
     baseline_calls = len(calls)
     assert baseline_calls == 12
     assert all("exclude_local_payroll" in call["brief"] for call in calls)
 
+    fields = criteria.STAGE_FIELDS["discovery_planner"]
+    monkeypatch.setitem(criteria.STAGE_FIELDS, "discovery_planner",
+                        tuple(field for field in fields if field != "exclude_local_payroll"))
     assert main([*args, "--cache", str(cache), "--baseline", str(report), "--out", str(paired)]) == 0
     assert len(calls) == 2 * baseline_calls
     assert all("exclude_local_payroll" not in call["brief"] for call in calls[baseline_calls:])
