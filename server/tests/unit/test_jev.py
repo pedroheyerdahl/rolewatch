@@ -9,6 +9,16 @@ import pytest
 from rolewatch import graph, jev, paid_usage, worker
 
 
+def test_jev_can_restore_a_draft_with_more_preference_findings_than_luna_returns():
+    eligibility = graph.Eligibility(employer=graph.EmployerFinding(country=None, quote=None, source=None))
+    findings = graph.ScreeningFindings(eligibility=eligibility)
+    findings.preference_conflicts = [
+        graph.PreferenceConflict(kind="missing_skill", preference=f"Skill {index}", quote=f"Skill {index} is required.")
+        for index in range(6)
+    ]
+    assert graph.ScreeningFindings.model_validate(findings.model_dump()) == findings
+
+
 @pytest.mark.parametrize(("option_status", "employer_locations", "expected"), [
     ("eligible", [], "needs_review"),
     ("unknown", [], "needs_review"),

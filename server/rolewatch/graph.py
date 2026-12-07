@@ -181,7 +181,7 @@ QUALIFICATION_CONFLICT_RULE = SCREENING_RULES["qualification"]
 
 class ScreeningFindings(BaseModel):
     eligibility: Eligibility
-    preference_conflicts: list[PreferenceConflict] = Field(default_factory=list, max_length=5)
+    preference_conflicts: list[PreferenceConflict] = Field(default_factory=list)
     requirement_conflicts: list[RequirementConflict] = Field(default_factory=list, max_length=3)
     qualification_conflict: Evidence | None = None
     pay: PayFinding | None = None
@@ -196,6 +196,7 @@ class ProfileQuestion(BaseModel):
 
 
 class ModelAssessment(ScreeningFindings):
+    preference_conflicts: list[PreferenceConflict] = Field(default_factory=list, max_length=5)
     outcome: Literal["strong", "plausible", "excluded", "needs_review"]
     reason: str = Field(min_length=10, max_length=650)
     evidence: list[Evidence] = Field(max_length=5)
