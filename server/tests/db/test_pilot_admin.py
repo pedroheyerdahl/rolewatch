@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +18,7 @@ from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, discovery, exa, exa_client, source_http, store, worker
+from rolewatch import screening_runs, api, discovery, exa, exa_client, source_http, store, worker
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, record_usage, reserve_call
 from tests.search_fixtures import POSTING
@@ -218,9 +220,7 @@ def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, 
     assert attempts == []
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        dispatcher = worker.WorkspaceDispatcher(pool, pool)
-        dispatcher.dispatch(tick=0)
-    worker.deliver_invite_request_email("user_alice")
+        list(pool.map(worker.deliver_invite_request_email, ["user_alice", "user_alice"]))
     [(key, message)] = attempts
     assert key and message["to"] == ["alice@example.test"]
     assert email in message["text"] and "https://rolewatch.example/admin" in message["text"]
@@ -641,9 +641,12 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     with store.bind_workspace(bob_id), pytest.raises(store.WorkspaceBlocked):
         reserve_call("openai", Decimal("0.01"))
 
-    monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert [turn.result() for turn in worker.WorkspaceDispatcher(pool, pool).dispatch(0)] == [alice_id]
+    for workspace_id in (alice_id, bob_id):
+        with store.bind_workspace(workspace_id), store.db() as conn:
+            store.enqueue_run(conn, "live")
+    with store.db(control=True) as conn:
+        assert screening_runs.claim_run(conn, uuid4())["workspace_id"] == alice_id
+        assert screening_runs.claim_run(conn, uuid4()) is None
 
     rows = pilot_client.get("/api/admin/workspaces", headers=alice).json()["workspaces"]
     blocked = next(row for row in rows if row["auth_subject"] == "user_bob")

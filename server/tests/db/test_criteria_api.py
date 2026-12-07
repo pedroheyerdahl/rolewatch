@@ -2,9 +2,12 @@ from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from threading import Event
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+
+from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import api, screening_runs, worker
 from rolewatch.criteria import SearchCriteria
@@ -274,8 +277,8 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
     worker.process_run(run)
     assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
 
-    task, = screening_runs.claim_assessments(conn)
-    assert task["actionable"] and task["job_id"] == job_id
+    task, = claim_test_assessments(conn)
+    assert task["job_id"] == job_id
     assert task["run_id"] == run_id
     assert task["version"] != original["version"]
     assert task["input"]["profile"]["facts"] == facts
@@ -312,7 +315,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert api_client.get('/api/runs/latest').json()['active_run_id'] == rescreen['id']
 
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    assert worker.work_once(None)
+    assert process_next(None)
     job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assert job['scope'] == 'unknown' and job['current_version'] != before
     queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
@@ -357,10 +360,10 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(w
         try:
             assert first.result(timeout=3).status_code == 200
             with store.db() as conn:
-                assert screening_runs.claim_run(conn)["kind"] == "rescreen"
+                assert screening_runs.claim_run(conn, uuid4())["kind"] == "rescreen"
             with store.db() as conn:
-                screening_runs.recover_work(conn)
-            processing = pool.submit(copy_context().run, worker.work_once, None)
+                expire_claims(conn)
+            processing = pool.submit(copy_context().run, process_next, None)
             assert preparing.wait(3)
             for minimum in (85000, 90000):
                 save = pool.submit(client.put, "/api/criteria", json={**criteria, "salary_minimum": minimum})
@@ -375,7 +378,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(w
         finally:
             resume.set()
         assert processing.result(timeout=5)
-        assert worker.work_once(None)
+        assert process_next(None)
         assert client.get("/api/criteria").json()["salary_minimum"] == 90000
 
     with store.db() as conn:
@@ -413,7 +416,7 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, mo
     if rescreen:
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-        assert worker.work_once(None)
+        assert process_next(None)
     current = conn.execute("""SELECT a.version, a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
                               WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
@@ -421,7 +424,7 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, mo
         effective = current["input"]["profile"]["criteria"]
         expected = store.screening_profile({"criteria": settings})["criteria"]
         assert all(effective[key] == expected[key] for key in preference)
-        task = next(task for task in screening_runs.claim_assessments(conn) if task["version"] == current["version"])
+        task = next(task for task in claim_test_assessments(conn) if task["version"] == current["version"])
         assert task["recheck"] is (state == "complete")
 
 

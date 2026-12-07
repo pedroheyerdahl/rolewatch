@@ -1,7 +1,9 @@
 import json
+from contextvars import copy_context
 from contextlib import nullcontext
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
@@ -125,9 +127,41 @@ def search_stack(api_client, monkeypatch, search_connections):
     return api_client, calls
 
 
+def expire_claims(conn):
+    for table in ("runs", "assessments"):
+        conn.execute(f"UPDATE {table} SET lease_expires_at=clock_timestamp() WHERE state='running'")
+    screening_runs.requeue_expired_runs(conn)
+    screening_runs.requeue_expired_assessments(conn)
+
+
+def claim_test_assessments(conn):
+    # Borrow the control role on the rollback connection so claims can see test rows before commit.
+    with conn.transaction():
+        role = conn.execute("SHOW role").fetchone()["role"]
+        if role == "rolewatch_workspace":
+            conn.execute("RESET ROLE")
+        tasks = screening_runs.claim_assessments(conn, uuid4())
+        if role == "rolewatch_workspace":
+            conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    return tasks
+
+
+def process_next(pool):
+    with worker.db() as conn:
+        run = screening_runs.claim_run(conn, uuid4())
+        tasks = [] if run else claim_test_assessments(conn)
+    if run:
+        worker.run_claimed(run)
+    elif tasks:
+        pending = [pool.submit(copy_context().run, worker.assess, task, worker.SCREENING_GRAPH) for task in tasks]
+        for future in pending:
+            future.result()
+    return bool(run or tasks)
+
+
 def start_search(client, conn):
     run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
-    run = screening_runs.claim_run(conn)
+    run = screening_runs.claim_run(conn, uuid4())
     assert str(run["id"]) == run_id
     return run
 

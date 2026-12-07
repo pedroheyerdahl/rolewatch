@@ -2,11 +2,14 @@ import json
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import httpx
 from openai import APIConnectionError, APITimeoutError, InternalServerError
 
 import pytest
+
+from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import screening_runs
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
@@ -260,7 +263,7 @@ def test_discovery_provider_failure_keeps_board_results_and_reports_source_issue
     monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k: model)
     client.post("/api/runs", json={"kind": "search"}).raise_for_status()
 
-    assert worker.work_once(None)
+    assert process_next(None)
 
     result = client.get("/api/runs").json()[0]
     assert (result["phase"], result["pending_assessments"]) == ("screening", 1)
@@ -352,7 +355,7 @@ def test_resumed_inspection_consumes_a_new_slot(workspace_database, monkeypatch,
     query = "Open web recheck" if recheck else "agent:step:00"
     with db() as conn:
         run_id = enqueue_run(conn, "search")
-        screening_runs.claim_run(conn)
+        screening_runs.claim_run(conn, uuid4())
         if recheck:
             screening_runs.save_run_step(conn, run_id, "agent:rechecks", query, seen=1)
         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
@@ -370,8 +373,8 @@ def test_resumed_inspection_consumes_a_new_slot(workspace_database, monkeypatch,
     with pytest.raises(KeyboardInterrupt):
         discovery_leads.verify_web_leads(run_id, inspection_limit=limit)
     with db() as conn:
-        screening_runs.recover_work(conn)
-        assert screening_runs.claim_run(conn)["id"] == run_id
+        expire_claims(conn)
+        assert screening_runs.claim_run(conn, uuid4())["id"] == run_id
 
     discovery_leads.verify_web_leads(run_id, inspection_limit=limit)
 
@@ -560,8 +563,8 @@ def test_interrupted_search_spends_its_reservation_before_resume(search_stack, c
     search.return_value = []
     assert client.get("/api/runs").json()[0]["source_failures"] == []
 
-    screening_runs.recover_work(conn)
-    resumed = screening_runs.claim_run(conn)
+    expire_claims(conn)
+    resumed = screening_runs.claim_run(conn, uuid4())
     assert resumed["id"] == run["id"]
     worker.process_run(resumed)
 
@@ -716,7 +719,7 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
     assert version_posting(conn, posting, profile, run["id"])
     assert not version_posting(conn, posting, profile, run["id"])
-    task, = screening_runs.claim_assessments(conn)
+    task, = claim_test_assessments(conn)
     assert task["attempts"] == 1
     conn.execute("UPDATE assessments SET state='error',error='boom' WHERE version=%s", (task["version"],))
     assert version_posting(conn, posting, profile, run["id"])
@@ -765,7 +768,7 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
         criteria = {"residence": "BR", "salary_minimum": minimum, "skills": ["Build production AI systems"]}
         assert client.put("/api/criteria", json=criteria).status_code == 200
         worker.process_run(start_search(client, conn))
-        assert not screening_runs.claim_assessments(conn)
+        assert not claim_test_assessments(conn)
         assert client.put("/api/companies/block", json={**employer, "blocked": False}).status_code == 200
 
     second = start_search(client, conn)
@@ -773,8 +776,8 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
 
     progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
     assert (progress["phase"], progress["new_versions"], progress["pending_assessments"]) == ("screening", 1, 1)
-    task, = screening_runs.claim_assessments(conn)
-    assert task["actionable"] and task["run_id"] == second["id"]
+    task, = claim_test_assessments(conn)
+    assert task["run_id"] == second["id"]
     assert task["input"]["profile"]["criteria"]["salary_minimum"] == minimum
     assert (task["version"] != original["version"]) == edit_criteria
 
@@ -970,7 +973,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
     assessment = graph.build_graph()
-    while tasks := screening_runs.claim_assessments(conn):
+    while tasks := claim_test_assessments(conn):
         for task in tasks:
             worker.assess(task, assessment)
     inbox = client.get("/api/jobs/browse", params={"queue": "review", "eligibility": "unknown", "pay": "undisclosed"}).json()
@@ -993,7 +996,7 @@ def test_exa_split_verifies_readable_pages_beside_an_oversized_page(search_stack
 
     monkeypatch.setattr(discovery_leads, "get_live_pages", contents)
     run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
-    assert worker.work_once(None)
+    assert process_next(None)
     states = {row["url"]: row["state"] for row in conn.execute(
         "SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,))}
     assert states == {job: "verified", oversized: "unverified"}
@@ -1017,7 +1020,7 @@ def test_exa_split_rechecks_run_limits(search_stack, monkeypatch, conn, limit, s
 
     contents = Mock(side_effect=oversized)
     monkeypatch.setattr(discovery_leads, "get_live_pages", contents)
-    assert worker.work_once(None)
+    assert process_next(None)
     assert contents.call_count == 1
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == state
 
