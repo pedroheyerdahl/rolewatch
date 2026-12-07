@@ -23,7 +23,7 @@ Decide from measurement whether to crawl more or less often than twice a day, an
 1. **Cadence sample.** For a random named share of sources per kind, crawl hourly for one week alongside the normal slots. Report, per kind, how many openings opened and closed between slots, the hours by which twice-daily crawls missed them, and what crawling at 1, 2, 4, and 6 slots a day would cost in requests and worker time.
 2. **Discovery budget.** From idx-4a's scorecards and the cost of each added source's openings over time, report the marginal cost per added opening at the current budget, and where it starts to rise.
 3. **Recommendation.** A table per source kind with the recommended slots and the expected change in misses and spend, plus a recommended discovery budget. Change the constants in this pull request only as the owner decides.
-4. **Retire the folder.** Delete `docs/job-index-rollout/`. Move any measurement a standing decision cites into [AI workflows](../AI_WORKFLOWS.md) or [the architecture](../ARCHITECTURE.md) as one sentence with its sample size.
+4. **Retire the folder.** Delete `docs/job-index-rollout/`. Remove every link to it, including the sentence in the opening paragraph of AI workflows and the links from the AI workflow rollout if that folder still exists. Move any measurement a standing decision cites into [AI workflows](../AI_WORKFLOWS.md) or [the architecture](../ARCHITECTURE.md) as one sentence with its sample size.
 
 ## Leave alone
 

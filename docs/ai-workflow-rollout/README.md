@@ -9,7 +9,7 @@ Each prompt is self-contained and is handed to one agent as written. [review.md]
 **A number is a batch.** Every prompt with the same number is handed out at the same time, from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
 
 ```text
-1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a to d) ─► 5 ─► 6 (a to d) ─► 7
+1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a, c) ─► 5 ─► 6 (a to d) ─► 7
 ```
 
 No prompt depends on another prompt in its own batch. Every prompt depends only on earlier batches.

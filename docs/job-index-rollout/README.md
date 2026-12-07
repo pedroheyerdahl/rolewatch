@@ -20,7 +20,7 @@ The cut follows the boundary in [pipeline and boundaries](../AI_WORKFLOWS.md#3-p
 
 ## How the numbering works
 
-Numbering follows the [AI workflow rollout](../ai-workflow-rollout/README.md#how-the-numbering-works), with an `idx-` prefix so the two never collide. A number is a batch. Every prompt with the same number starts from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
+Prompts carry an `idx-` prefix so they never collide with other rollouts. A number is a batch. Every prompt with the same number starts from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
 
 ```text
 idx-1 ─► idx-2 (a to d) ─► idx-3 (a to d) ─► idx-4 (a to c) ─► idx-5 ─► idx-6
@@ -44,10 +44,12 @@ No prompt depends on another prompt in its own batch.
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | Daily budget | Set the daily budget |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
 | | [idx-4c. Shared enrichment](idx-4c-shared-enrichment.md) | Model-read posting facts extracted once per opening and reused by every workspace | Behavior-changing | \$8 | Gate decision |
-| **idx-5** | [idx-5. Cutover](idx-5-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$10 | Gate decision |
+| **idx-5** | [idx-5. Cutover](idx-5-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
 | **idx-6** | [idx-6. Cadence and spend review](idx-6-cadence-and-spend.md) | Bench-driven decision on crawl frequency and discovery budget, folder deleted | Tooling | \$10 | Decide cadence and budget |
 
 ## Running alongside the AI workflow rollout
+
+This section schedules the job index against the AI workflow rollout, which is still running. The AI workflow rollout's block 7 deletes its own folder, so nothing else here depends on it.
 
 The two rollouts run as interleaved waves. In each wave, one rollout batch and one index batch start from the same `main` and touch different code. A wave is finished when both batches are merged or closed. Within a wave, merge the rollout's pull requests first, then rebase and merge the index ones.
 
@@ -81,14 +83,14 @@ Places where two prompts in one batch touch the same file:
 
 1. Read [AGENTS.md](../../AGENTS.md), [the architecture](../ARCHITECTURE.md), and [AI workflows](../AI_WORKFLOWS.md) first. The prompt wins where it is more specific.
 2. Find functions by name. Line numbers move while the AI workflow rollout runs in parallel.
-3. **The AI workflow conventions apply to every new model or paid call.** A new call gets a step name passed to `invoke_openai`, `exa_client.post`, or `jev.evaluate`, an entry in `ai_steps`, named parameters, an eval target under `server/rolewatch/evals/targets/`, a committed synthetic panel recording where its input can be synthetic, and the [impact gate](../AI_WORKFLOWS.md#76-impact-gate). [Conventions](../AI_WORKFLOWS.md#4-conventions-every-step-follows)
+3. **The AI workflow conventions apply to every new model or paid call.** A call to OpenAI, Exa, or Jev goes through `invoke_openai`, `exa_client.post`, or `jev.evaluate`. Every other paid provider gets one observed provider function of its own in the style of `invoke_openai`, added by the first prompt that uses it: the embedding provider (idx-3a), the SERP API and Adzuna (idx-2b), and Careerjet and Jooble (idx-4a). That function takes a required step name, reserves its worst-case cost, writes usage under its own ledger name with a daily limit, and hands each call to the observer, so `--max-usd`, replay, and the ledger apply. Each new call gets an entry in `ai_steps`, named parameters, an eval target under `server/rolewatch/evals/targets/`, a committed synthetic panel recording where its input can be synthetic, and the [impact gate](../AI_WORKFLOWS.md#76-impact-gate). [Conventions](../AI_WORKFLOWS.md#4-conventions-every-step-follows)
 4. **Global work has its own ledger identity.** Crawling, harvesting, discovery, and enrichment belong to no user. idx-1 provisions one index workspace row in `rolewatch_control.workspaces` with the subject `rolewatch:index`. Every paid call in global work binds that workspace, so the existing per-provider ledger and daily limits apply without a second ledger.
 5. **Writes to the index go through one module.** idx-1 creates `server/rolewatch/index_store.py`. Later prompts extend it and do not write index tables from elsewhere.
 6. **Closures need a complete read.** A source read that failed, was partial, returned an empty listing where the last read had openings, or dropped more than the named threshold never closes openings. The last known state is preserved. This is the global form of the rule in [AGENTS.md](../../AGENTS.md).
 7. **Aggregators are leads.** An aggregator's ad is never the opening. A public employment service is the publisher of an opening only when no employer posting exists. [Publishers and aggregators](../AI_WORKFLOWS.md#31-publishers-and-aggregators)
 8. **Crawling is polite.** Identify the crawler in the `User-Agent` with a contact URL, honour robots.txt, cap concurrency per host, back off on 429 and 503, and never fetch behind a login. LinkedIn, Indeed, and Glassdoor are out of scope.
 9. **Leave section 8 of AI workflows alone.** It belongs to the AI workflow rollout. A prompt that changes a standing decision writes it into the section that owns it. idx-5 writes the standing description of the index.
-10. Each prompt has a section named **Owner actions**. End the pull request description with a section of that name, and repeat it as the last thing in your final message, as described in the [AI workflow rollout](../ai-workflow-rollout/README.md#what-every-prompt-assumes) item 11.
+10. Each prompt has a section named **Owner actions**. End the pull request description with a section of that name, and repeat it as the last thing in your final message. List every step the owner must take by hand, in order, under three headings: before merge, after merge, and at deploy. Start from the prompt's list, drop what you already did, and add what you found. Give exact inputs for each Model regression run, the directory each downloaded recording is committed to, every environment variable to set or remove on the API or the worker, every migration or backfill with its command, whether saved assessments re-version and what re-screening costs, and the rollback. Write "None" under a heading with no step. A step you could not do yourself is never reported as done.
 11. Paid runs use evaluation keys, pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`.
 12. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
 

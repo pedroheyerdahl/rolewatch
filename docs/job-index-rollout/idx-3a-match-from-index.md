@@ -26,8 +26,9 @@ Let a workspace run take its candidates from the index instead of searching the 
 1. **Embeddings.** Embed each opening's title and the first named number of characters of its description once, on first sight, with a step named `index_embedding` listed in `ai_steps`. Store vectors with pgvector in `rolewatch_index`. The model and dimension are named constants. Embedding is global work and binds the index workspace.
 2. **Match step.** `server/rolewatch/index_match.py` with one function: the match projection of the brief and the run's window go in, ranked opening IDs come out. It filters in SQL to open openings first seen since the workspace's last completed match, excluding blocked employers and openings already decided in the workspace. It keeps openings whose workplace, location eligibility, or pay is unknown. It ranks by vector similarity to an embedding of the brief's target work and keeps the top `MATCH_CANDIDATES`, default 300.
 3. **Into the workspace.** Candidates enter through `ingest_posting` with the opening's current version and its identity keys, so a candidate already in the workspace from a watched board is reused, not duplicated. Title triage then screening run unchanged.
-4. **Shadow mode.** Behind `INDEX_MATCH_MODE` with values `off`, `shadow`, and `live`, default `off`. In `shadow`, a full search runs discovery as today and also runs the match step, then records which openings each path produced, which the other path missed, and what each cost. Shadow candidates are triaged and screened in a dry run that writes nothing to the inbox. The dry run is capped per workspace per day by a named constant.
-5. **Eval target `index_match`.** A case is a saved brief and a frozen index snapshot with labeled openings from past decisions. It reports recall of applied and recommended openings in the top `MATCH_CANDIDATES`, and cost per run.
+4. **Title triage path.** Index candidates go through the same batching, batch cap, and failure handling as `board_title_filter`, by calling the function that owns them rather than a copy. Their title decisions are cached per workspace in one record for index candidates, keyed by the same context digest a board uses, alongside the per-board records in `sources.title_triage`. Factor the shared part out of `board_title_filter` if needed, without changing its behavior for boards.
+5. **Shadow mode.** Behind `INDEX_MATCH_MODE` with values `off`, `shadow`, and `live`, default `off`. In `shadow`, a full search runs discovery as today and also runs the match step, then records which openings each path produced, which the other path missed, and what each cost. It also records the share of each path's candidates dropped by title triage and the share excluded by screening, by criterion, because the index sends far fewer clearly off-target titles than a board does. Shadow candidates are triaged and screened in a dry run that writes nothing to the inbox. The dry run is capped per workspace per day by a named constant.
+6. **Eval target `index_match`.** A case is a saved brief and a frozen index snapshot with labeled openings from past decisions. It reports recall of applied and recommended openings in the top `MATCH_CANDIDATES`, and cost per run.
 
 ## Leave alone
 
@@ -40,6 +41,7 @@ Let a workspace run take its candidates from the index instead of searching the 
 - A database test shows a candidate that already exists in the workspace is reused with its decisions preserved.
 - A database test shows `shadow` mode leaves the inbox and `run_postings` exactly as `off` does.
 - A test shows openings with unknown eligibility or pay pass the filter.
+- A test shows index candidates are split by the title batch cap and that a failed batch passes its titles through, as on a board.
 - The `index_match` panel replays in CI.
 - The unit, database, and browser suites pass.
 

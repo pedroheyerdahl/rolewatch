@@ -28,7 +28,7 @@ Create the shared index and fill it twice a day from every board Rolewatch alrea
 1. **Schema.** Add a migration to `MIGRATIONS` that creates schema `rolewatch_index` with these tables. Workspace roles get `SELECT` only. Writes run in control transactions.
    - `sources`: id, kind, canonical URL (unique), employer name, origin (`workspace`, `harvest`, `discovery`, `feed`), state (`active`, `paused`, `retired`), consecutive failures, last complete read, last yield, created and updated times.
    - `openings`: id, canonical identity keys (`text[]`, indexed with GIN), title, employer, current version, state (`open`, `closed`), first seen, last seen, closed at, and `published_at` when the source gives one.
-   - `posting_versions`: opening id, version digest, the standard posting as `jsonb` without `raw`, source id, seen at. Add a column for the object-storage key of `raw`, null for now.
+   - `posting_versions`: opening id, version digest, the whole standard posting as `jsonb` including `raw`, source id, seen at. `version_posting`, the repost-grouping key in `store.py`, Greenhouse pay reuse, and the known-requisition queries in `worker.py` all read `raw`, so an index posting must carry it exactly as a board read does.
    - `opening_sources`: opening id, source id, last seen, present on the last complete read.
    - `crawl_runs`: id, started, finished, state, and per-source counts in `run_steps` style rows so an interrupted crawl resumes.
 2. **Index workspace.** The same migration inserts one row into `rolewatch_control.workspaces` with the subject `rolewatch:index`. Global paid work binds it, so `reserve_call` charges the existing ledger and the daily provider limits apply. Exclude it from signup caps, the admin workspace list, and screening.
@@ -50,6 +50,7 @@ Create the shared index and fill it twice a day from every board Rolewatch alrea
 - A test shows a read that would close more than `MAX_CLOSURE_SHARE` closes nothing and pauses the source.
 - A test shows a workspace-role connection can read and cannot write `rolewatch_index`, and the index workspace never appears in screening claims.
 - An interrupted crawl resumes from its saved steps without reading finished sources again.
+- A database test shows a posting read by the crawl and the same posting read from a watched board yield an identical `posting_versions` payload, so ingesting either into a workspace gives the same job row and version.
 - The unit, database, and browser suites pass.
 
 ## Impact evidence

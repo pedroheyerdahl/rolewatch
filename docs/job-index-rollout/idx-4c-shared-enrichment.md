@@ -39,7 +39,7 @@ Read the facts of a posting that need a model once, for every workspace, instead
 
 ## Impact evidence
 
-A paired screening scorecard against `main` on the current sample and challenge set, judged by the screening gate: false drops, lost recommendations and warranted questions, all-in cost per screened opening at today's workspace count and at ten times that, and p95.
+A paired screening scorecard against `main` on a new sample built with the screening sample builder, never the sample block 5 of the AI workflow rollout used, plus the challenge set. Run it on every selectable screening route, judged by the screening gate on each: false drops, lost recommendations and warranted questions, all-in cost per screened opening at today's workspace count and at ten times that, and p95.
 
 ## Owner actions
 
@@ -51,7 +51,7 @@ A paired screening scorecard against `main` on the current sample and challenge 
 
 **After merge**
 
-- Re-record the screening panels on the new default, as the pull request lists.
+- Re-record the screening panel for every selectable engine, as the pull request lists.
 
 **At deploy**
 
@@ -59,4 +59,4 @@ A paired screening scorecard against `main` on the current sample and challenge 
 
 ## Stop and report if
 
-- The paired run newly loses a warranted recommendation or profile question.
+- The paired run newly loses a warranted recommendation or profile question on any selectable route.
