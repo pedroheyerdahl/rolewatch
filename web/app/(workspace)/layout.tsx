@@ -2,10 +2,18 @@ import { signOut } from '@workos-inc/authkit-nextjs';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { pilotCallback, pilotEnabled } from '../../lib/auth-mode';
+import { QueryProvider } from '../../components/query-provider';
 import Workspace from '../../components/workspace';
+import { SiteDocument, siteMetadata } from '../site-document';
 import { workspaceSession } from './session';
+import '../../components/workspace.css';
+import '../../components/jobs.css';
+import '../../components/settings.css';
+import '../../components/pilot-admin.css';
+import '../../components/stats.css';
 
 export const dynamic = 'force-dynamic';
+export const metadata = siteMetadata;
 
 async function signOutAction() {
   'use server';
@@ -24,12 +32,16 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
       }
     : undefined;
   return (
-    <Workspace
-      account={account}
-      canAdmin={canAdmin}
-      signOutAction={signedInMode ? signOutAction : undefined}
-    >
-      {children}
-    </Workspace>
+    <SiteDocument>
+      <QueryProvider>
+        <Workspace
+          account={account}
+          canAdmin={canAdmin}
+          signOutAction={signedInMode ? signOutAction : undefined}
+        >
+          {children}
+        </Workspace>
+      </QueryProvider>
+    </SiteDocument>
   );
 }

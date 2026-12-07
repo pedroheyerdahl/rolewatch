@@ -1,4 +1,6 @@
 export const siteOrigin = 'https://rolewatch.app';
+export const landingPaths = { en: '/', 'pt-BR': '/pt-br', es: '/es' } as const;
+export type LandingLocale = keyof typeof landingPaths;
 export const guidesPath = '/guides';
 export const signupEntryParam = 'signup_entry';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];

@@ -72,7 +72,7 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(sitemap.headers()['content-type']).toContain('xml');
   const urls = await sitemap.text();
   expect(urls).toContain('<loc>https://rolewatch.app/</loc>');
-  for (const path of ['/guides', ...Object.values(guidePaths)]) {
+  for (const path of ['/pt-br', '/es', '/guides', ...Object.values(guidePaths)]) {
     expect(urls).toContain(`<loc>${origin}${path}</loc>`);
   }
   expect(urls).not.toMatch(/\/sign-in|\/inbox|utm_source/);
@@ -85,6 +85,20 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(html).toContain('name="google-site-verification"');
   expect(html).toContain('name="msvalidate.01"');
   expect(html).toContain('"@type":"WebSite"');
+  expect(html).toMatch(/hreflang="pt-BR" href="https:\/\/rolewatch\.app\/pt-br"/i);
+
+  for (const [path, label] of [
+    ['/pt-br', 'Pedir um convite'],
+    ['/es', 'Solicitar una invitación'],
+  ]) {
+    const localizedLanding = await request.get(`${path}?utm_source=linkedin`, options);
+    expect(localizedLanding.status()).toBe(200);
+    const localizedHtml = await localizedLanding.text();
+    expect(localizedHtml).toMatch(/hreflang="en" href="https:\/\/rolewatch\.app\/?"/i);
+    expect(localizedHtml).toContain(`rel="canonical" href="${origin}${path}"`);
+    expect(localizedHtml).toContain(label);
+    expect(localizedHtml).toContain('/sign-in?request=invite&amp;utm_source=linkedin');
+  }
 
   const index = await request.get('/guides', options);
   expect(index.status()).toBe(200);
@@ -189,6 +203,10 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   ).toBeHidden();
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+
+  await page.goto('/');
+  await page.locator('summary[aria-label="Language"]').press('Enter');
+  await expect(page.locator('.language-switch .popup-panel')).toBeInViewport({ ratio: 1 });
 });
 
 test('desktop signup radar reveals seven jobs and respects reduced motion', async ({ page }) => {
@@ -494,18 +512,54 @@ async function captureUmami(
 test.describe('open signup', () => {
   test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
 
-  test('verifies a new account and records the landing conversion once', async ({
-    page,
-    context,
-  }) => {
+  test('switches to Portuguese and records the verified signup once', async ({ page, context }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
     await captureUmami(context, (event) => {
       conversions.push(event);
     });
 
-    await page.goto('/?utm_source=community&utm_campaign=launch&unrelated=ignored');
-    await page.getByRole('link', { name: 'Find my matches' }).first().click();
+    await page.setViewportSize({ width: 320, height: 720 });
+    const campaign = '?utm_source=community&utm_campaign=launch';
+    await page.goto(`/${campaign}&unrelated=ignored`);
+    await page.locator('summary[aria-label="Language"]').press('Enter');
+    await expect(page).toHaveURL(`/${campaign}&unrelated=ignored`);
+    await page.getByRole('link', { name: 'Español', exact: true }).click();
+    await expect(page).toHaveURL(`/es${campaign}`);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      'Dedica menos tiempo a buscar empleo.',
+    );
+    const language = page.locator('summary[aria-label="Idioma"]');
+    await language.click();
+    await page.getByRole('link', { name: 'Português do Brasil', exact: true }).click();
+    await expect(page).toHaveURL(`/pt-br${campaign}`);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await language.press('Enter');
+    const english = page.getByRole('link', { name: 'English', exact: true });
+    await expect(english).toHaveAttribute('href', `/${campaign}`);
+    await english.press('Escape');
+    await expect(language).toBeFocused();
+    await expect(english).toBeHidden();
+
+    await expect
+      .poll(() =>
+        page.evaluate((campaign) => {
+          const filter = Reflect.get(window, 'umamiFilterLanding');
+          return ['/', '/pt-br', '/es', '/inbox'].map(
+            (path) =>
+              filter?.('event', { url: `${path}${campaign}&unrelated=ignored#details` })?.url ??
+              null,
+          );
+        }, campaign),
+      )
+      .toEqual([
+        new URL(`/${campaign}`, page.url()).href,
+        new URL(`/pt-br${campaign}`, page.url()).href,
+        new URL(`/es${campaign}`, page.url()).href,
+        null,
+      ]);
+    await page.getByRole('link', { name: 'Começar minha busca' }).first().click();
     await expect(page).toHaveURL(
       '/sign-in?mode=register&utm_source=community&utm_campaign=launch&signup_entry=landing',
     );

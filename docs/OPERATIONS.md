@@ -24,8 +24,9 @@ at a separate database.
 
 To enable landing page analytics, add `rolewatch.app` in Umami Cloud and set
 `UMAMI_WEBSITE_ID` to the tracking code’s website ID on the Railway web service.
-For invite-only signup, use the landing path `/` in Umami and the events `invite-cta-clicked` and
-`invite-request-submitted` for the funnel. Use `invite-request-submitted` as
+For invite-only signup, start the Umami funnel with the landing path for the language
+you want to measure (`/` for English, `/pt-br` for Brazilian Portuguese, or `/es` for Spanish), followed by
+`invite-cta-clicked` and `invite-request-submitted`. Use `invite-request-submitted` as
 the conversion event in the Attribution report.
 For open signup, use `signup-cta-clicked` and `signup-completed`. The completion
 event counts a newly created workspace after sign-in succeeds and carries the

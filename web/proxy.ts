@@ -1,7 +1,13 @@
 import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
 import { pilotCallback, pilotEnabled } from './lib/auth-mode';
-import { guidesPath } from './lib/public-site';
+import { guidesPath, landingPaths } from './lib/public-site';
+
+const publicAuthPaths: readonly string[] = [
+  ...Object.values(landingPaths),
+  '/sign-in',
+  '/auth/start',
+];
 
 export async function proxy(request: NextRequest) {
   const pilot = pilotEnabled();
@@ -45,8 +51,7 @@ export async function proxy(request: NextRequest) {
   if (path === '/auth/callback') return NextResponse.next();
   const { session, headers } = await authkit(request, { redirectUri: callback.href });
   // API routes return their own 401 and use the verified session forwarded here.
-  const pageNeedsSignIn =
-    !path.startsWith('/api/') && path !== '/' && path !== '/sign-in' && path !== '/auth/start';
+  const pageNeedsSignIn = !path.startsWith('/api/') && !publicAuthPaths.includes(path);
   const response = handleAuthkitProxy(
     request,
     headers,

@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import {
   campaignKeys,
   campaignQuery,
+  landingPaths,
   parseGuideSignupEntry,
   signupCompletedCookie,
   signupEntryParam,
@@ -182,7 +183,7 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
           if (type !== 'event') return null;
 
           const url = new URL(payload.url, location.origin);
-          const landing = url.pathname === '/';
+          const landing = ${JSON.stringify(Object.values(landingPaths))}.includes(url.pathname);
           const inviteRequest = url.pathname === '/sign-in' &&
             payload.name === 'invite-request-submitted';
           if (!landing && !inviteRequest) return null;
