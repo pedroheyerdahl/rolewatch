@@ -87,17 +87,20 @@ def test_only_completed_runs_supply_verification_labels_for_captured_cases(tmp_p
     assert "verification_unavailable" not in cases["saved-capture"]["expected"]
 
 
-def test_versioned_panel_does_not_make_an_incomplete_capture_verified(tmp_path):
+@pytest.mark.parametrize("capture_metadata", [
+    {"id": "partial-capture", "run_complete": False},
+    {"id": "123456789abcdef0123456789abcdef0-00"},
+])
+def test_versioned_panel_does_not_make_an_incomplete_capture_verified(tmp_path, capture_metadata):
     data = json.loads(PANEL.read_text())
-    capture = {**data["cases"][0], "id": "partial-capture", "run_complete": False,
-               "expected": {"verified_leads": [1]}}
+    capture = {**data["cases"][0], **capture_metadata, "expected": {"verified_leads": [1]}}
     data["cases"].append(capture)
     panel = tmp_path / "mixed.json"
     panel.write_text(json.dumps(data))
 
     cases = {case["id"]: case for case in discovery_planner.cases(SimpleNamespace(dataset=panel))}
 
-    expected = cases["partial-capture"]["expected"]
+    expected = cases[capture["id"]]["expected"]
     assert expected["verification_unavailable"] is True
     assert "verified_leads" not in expected
 

@@ -21,7 +21,9 @@ def cases(args):
         panel = {"version": data["version"], "digest": digest(data)} if data.get("version") else None
         for saved in data.get("cases", [data]):
             expected = {"valid_actions": True, **saved.get("expected", {})}
-            captured = panel is None or "run_complete" in saved
+            # Older captures have the generated run-group ID and step index but no completion marker.
+            captured = (panel is None or "run_complete" in saved
+                        or re.fullmatch(r"[0-9a-f]{32}-[0-9]{2,}", str(saved["id"])) is not None)
             if captured and not (saved.get("run_complete") is True and "verified_leads" in expected):
                 expected.pop("verified_leads", None)
                 expected["verification_unavailable"] = True
