@@ -5,7 +5,7 @@ import type { OnboardingStatus, Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import Link from 'next/link';
 
-const steps = ['Experience', 'Search preferences', 'First search'];
+const steps = ['Experience', 'Search preferences', 'First search'] as const;
 
 export function FirstSearch({
   status,

@@ -348,4 +348,6 @@ test('the guides list shows only editions in the selected language', async ({ pa
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await page.getByRole('link', { name: 'Todos os guias' }).click();
   await expect(page.getByRole('heading', { name: 'Guías', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+  await expect(page.getByRole('combobox')).toHaveValue('es');
 });

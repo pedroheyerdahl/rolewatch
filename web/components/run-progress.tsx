@@ -68,7 +68,6 @@ export function RunProgress({
 }) {
   const t = useT(runsMessages);
   const locale = useLocale();
-  const dateLocale = locale === 'en' ? undefined : locale;
   const formatCount = (count: number) => (locale === 'en' ? count : count.toLocaleString(locale));
   const [expanded, setExpanded] = useState(() => Boolean(onCancel));
   const reused = run.postings?.reused ?? 0;
@@ -161,7 +160,7 @@ export function RunProgress({
             )}
           </span>
           <time dateTime={timestamp}>
-            {new Date(timestamp).toLocaleString(dateLocale, {
+            {new Date(timestamp).toLocaleString(locale, {
               dateStyle: 'medium',
               timeStyle: 'short',
             })}
@@ -236,7 +235,7 @@ export function RunProgress({
                   { count: formatCount(run.screening_budget_deferred) },
                 )}{' '}
                 <time dateTime={resumesAt}>
-                  {new Date(resumesAt).toLocaleString(dateLocale, {
+                  {new Date(resumesAt).toLocaleString(locale, {
                     dateStyle: 'medium',
                     timeStyle: 'short',
                   })}
@@ -258,7 +257,7 @@ export function RunProgress({
                   {t(
                     'Your account can make {count} screening calls a day. Some jobs use more than one call.',
                     {
-                      count: run.screening_daily_call_limit.toLocaleString(dateLocale),
+                      count: run.screening_daily_call_limit.toLocaleString(locale),
                     },
                   )}
                 </p>
@@ -328,7 +327,7 @@ export function RunProgress({
               <dl>
                 <div>
                   <dt>{t('Started')}</dt>
-                  <dd>{new Date(run.created_at).toLocaleString(dateLocale)}</dd>
+                  <dd>{new Date(run.created_at).toLocaleString(locale)}</dd>
                 </div>
                 {!rescreen && (
                   <div>

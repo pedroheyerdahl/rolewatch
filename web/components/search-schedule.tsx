@@ -18,7 +18,15 @@ type Schedule = {
   weekdays?: number[];
   timezone: string | null;
 };
-const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const days = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+] as const;
 const timeZones = Intl.supportedValuesOf('timeZone');
 
 function zoneSearchText(value: string) {
@@ -131,7 +139,7 @@ function TimeZonePicker({
   );
 }
 
-function describe(schedule: Schedule, t: ReturnType<typeof useT>) {
+function describe(schedule: Schedule, t: ReturnType<typeof useT<typeof settingsMessages>>) {
   if (schedule.mode === 'weekly')
     return t('Searches on {days} at {time}.', {
       days: schedule.weekdays?.map((day) => t(days[day])).join(', ') || '',

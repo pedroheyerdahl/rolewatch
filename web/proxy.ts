@@ -46,15 +46,8 @@ export async function proxy(request: NextRequest) {
     const guide = path.startsWith(`${guidesPath}/`);
     if (guide || path === guidesPath || path === '/privacy' || path === '/contact') {
       const guideLocale = guide ? readLocale(findGuideEdition(path)?.guide.language) : undefined;
-      const renderInGuideLocale =
-        guideLocale && guideLocale !== request.cookies.get(localeCookie)?.value;
-      if (renderInGuideLocale) request.cookies.set(localeCookie, guideLocale);
-
       return rememberDocumentLocale(
-        NextResponse.next({
-          request: renderInGuideLocale ? { headers: request.headers } : undefined,
-          headers: { 'Cache-Control': 'private, no-cache' },
-        }),
+        NextResponse.next({ headers: { 'Cache-Control': 'private, no-cache' } }),
         guideLocale,
       );
     }

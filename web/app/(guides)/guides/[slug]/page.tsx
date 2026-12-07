@@ -26,7 +26,7 @@ import {
   siteOrigin,
   withInviteSource,
 } from '../../../../lib/public-site';
-import { PublicInfo } from '../../public-info';
+import { PublicInfo } from '../../../(public)/public-info';
 
 type GuidePageProps = {
   params: Promise<{ slug: string }>;

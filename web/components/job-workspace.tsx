@@ -1,6 +1,6 @@
 'use client';
 
-import { useT } from './locale-provider';
+import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import type { MessageValues } from '../lib/locale';
 import { workspaceMessages } from '../lib/workspace-messages';
@@ -105,6 +105,7 @@ function WorkspaceNotice({
 
 export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const workspaceText = useT(workspaceMessages);
   const jobView = JOB_VIEWS[queue];
   const inInbox = queue === 'review';
@@ -239,7 +240,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{
-    message: string;
+    message: keyof typeof jobMessages;
     values?: MessageValues;
     jobId?: string;
     autoDismiss?: boolean;
@@ -585,7 +586,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const statusFilter = (
     <JobFacet
       label={t('Status')}
-      optionLabel={(value) => t(jobStatusLabel(value))}
+      optionLabel={(value) => text(jobStatusLabel(value))}
       options={metadata?.facets.status}
       optionsFailed={metadataQuery.isError}
       selected={filters.status}

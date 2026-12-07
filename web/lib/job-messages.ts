@@ -1,4 +1,6 @@
-export const jobMessages: Record<string, readonly [string, string]> = {
+import type { Messages } from './locale';
+
+export const jobMessages = {
   'Strong fit': ['Ótima compatibilidade', 'Buena compatibilidad'],
   'Plausible fit': ['Possível compatibilidade', 'Posible compatibilidad'],
   'Previous assessment': ['Avaliação anterior', 'Evaluación anterior'],
@@ -305,4 +307,4 @@ export const jobMessages: Record<string, readonly [string, string]> = {
   '{title} at {company}': ['{title} em {company}', '{title} en {company}'],
   '{title} (selected)': ['{title} (selecionada)', '{title} (seleccionado)'],
   'alternate {number}': ['alternativa {number}', 'alternativa {number}'],
-};
+} as const satisfies Messages;

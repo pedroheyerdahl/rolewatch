@@ -1,6 +1,6 @@
 'use client';
 
-import { useT } from './locale-provider';
+import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 
 import { useQuery } from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import type { FeedbackEntry } from '../lib/types';
 
 export function ScreeningFeedback() {
   const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const { data, error, refetch } = useQuery(
     apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'),
   );
@@ -41,7 +42,7 @@ export function ScreeningFeedback() {
               : entry.source === 'screened'
                 ? t('Restored screened role')
                 : t('Restored skipped role')}{' '}
-            · {t(screeningReasonLabel(entry.reason))}
+            · {text(screeningReasonLabel(entry.reason))}
           </p>
           <div className="feedback-entry-heading">
             <h2>{entry.title}</h2>

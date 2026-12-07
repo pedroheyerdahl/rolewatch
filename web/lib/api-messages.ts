@@ -194,4 +194,49 @@ export const apiMessages = {
     'Adicione o trabalho que você procura em Preferências de busca.',
     'Añade el trabajo que buscas en Preferencias de búsqueda.',
   ],
+  'Could not prepare a résumé draft. Try again or add your experience manually in Profile.': [
+    'Não foi possível preparar um rascunho do currículo. Tente novamente ou adicione sua experiência manualmente em Perfil.',
+    'No se pudo preparar un borrador del currículum. Inténtalo de nuevo o añade tu experiencia manualmente en Perfil.',
+  ],
+  'Your profile is too large to save. Remove some experience or skill entries and try again.': [
+    'Seu perfil é grande demais para ser salvo. Remova algumas experiências ou habilidades e tente novamente.',
+    'Tu perfil es demasiado grande para guardarlo. Elimina algunas experiencias o habilidades e inténtalo de nuevo.',
+  ],
+  'Keep at most 40 entries in each résumé section.': [
+    'Mantenha no máximo 40 itens em cada seção do currículo.',
+    'Mantén como máximo 40 entradas en cada sección del currículum.',
+  ],
+  'Skills must be between 1 and 100 characters.': [
+    'As habilidades devem ter entre 1 e 100 caracteres.',
+    'Las habilidades deben tener entre 1 y 100 caracteres.',
+  ],
+  'Keep at most 20 languages.': [
+    'Mantenha no máximo 20 idiomas.',
+    'Mantén como máximo 20 idiomas.',
+  ],
+  'Choose a valid IANA time zone.': [
+    'Escolha um fuso horário IANA válido.',
+    'Elige una zona horaria IANA válida.',
+  ],
+  'Choose a time in hours and minutes.': [
+    'Escolha um horário em horas e minutos.',
+    'Elige una hora en horas y minutos.',
+  ],
+  'Choose at least one weekday and a time.': [
+    'Escolha pelo menos um dia da semana e um horário.',
+    'Elige al menos un día de la semana y una hora.',
+  ],
+  "Use the original employer's job board for postings found on Jobgether.": [
+    'Use o site de vagas original do empregador para vagas encontradas no Jobgether.',
+    'Usa el portal de empleo original del empleador para las ofertas encontradas en Jobgether.',
+  ],
+  'Use a supported company board or a job link from that board, such as Greenhouse, Lever, or Ashby.':
+    [
+      'Use um site de vagas de empresa compatível ou um link de vaga desse site, como Greenhouse, Lever ou Ashby.',
+      'Usa un portal de empleo de empresa compatible o un enlace a una oferta de ese portal, como Greenhouse, Lever o Ashby.',
+    ],
+  'Other requests are holding the remaining lifetime provider budget. Try again shortly.': [
+    'Outras solicitações estão reservando o restante do orçamento vitalício de provedores. Tente novamente em instantes.',
+    'Otras solicitudes están reservando el resto del presupuesto vitalicio de proveedores. Inténtalo de nuevo en breve.',
+  ],
 } as const satisfies Messages;

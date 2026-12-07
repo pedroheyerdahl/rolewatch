@@ -233,12 +233,17 @@ test.describe('on a narrow touch screen', () => {
     await bars.last().tap();
     await expect(volume.getByRole('tooltip')).toHaveText('66');
     await expect(date).toBeVisible();
-    for (const locale of ['pt-BR', 'es']) {
+    for (const [locale, recruiterScreen] of [
+      ['pt-BR', 'Triagem com recrutador'],
+      ['es', 'Evaluación inicial'],
+    ]) {
       await context.addCookies([{ name: 'rolewatch-locale', value: locale, url: baseURL! }]);
       await page.reload();
       await expect(page.locator('html')).toHaveAttribute('lang', locale);
       const labels = page.locator('.stats-flow-label, .stats-flow-outcome');
       await expect(labels).toHaveCount(10);
+      // Measure the translated labels, which are longer than the English fallback.
+      await expect(labels.filter({ hasText: recruiterScreen })).toHaveCount(1);
       const overflowing = await labels.evaluateAll((elements) =>
         elements.flatMap((element) => {
           const range = document.createRange();

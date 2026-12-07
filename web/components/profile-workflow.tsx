@@ -1,5 +1,6 @@
 'use client';
-import { useT } from './locale-provider';
+import { useT, useTranslateText } from './locale-provider';
+import { apiMessages } from '../lib/api-messages';
 import { settingsMessages } from '../lib/settings-messages';
 
 import { useState } from 'react';
@@ -92,6 +93,7 @@ export function ProfileEditor({
   active: boolean;
 }) {
   const t = useT(settingsMessages);
+  const apiText = useTranslateText(apiMessages);
   const queryClient = useQueryClient();
   const profileQuery = useQuery({
     ...apiQuery<Profile>('profile'),
@@ -106,7 +108,7 @@ export function ProfileEditor({
   const [preview, setPreview] = useState<ResumeReview | null>(null);
   const [inputError, setInputError] = useState<{
     section: 'skills' | 'missing';
-    text: string;
+    text: keyof typeof settingsMessages;
   } | null>(null);
 
   const {
@@ -130,7 +132,7 @@ export function ProfileEditor({
   });
   const sectionError = (section: ProfileAction) =>
     (inputError?.section === section ? t(inputError.text) : undefined) ||
-    (action?.section === section ? actionError?.message : undefined);
+    (action?.section === section && actionError ? apiText(actionError.message) : undefined);
   const profileError = profileQuery.error?.message;
   const savedSection = isSuccess && action?.section;
   const addingSection = busy && action?.clearSkillInput && action.section;

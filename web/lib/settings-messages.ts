@@ -1,10 +1,11 @@
-export const settingsMessages: Record<string, readonly [string, string]> = {
+import type { Messages } from './locale';
+
+export const settingsMessages = {
   'Find your first roles': ['Encontre suas primeiras vagas', 'Encuentra tus primeras vacantes'],
   'First-search steps': ['Etapas da primeira busca', 'Pasos de la primera búsqueda'],
   Experience: ['Experiência', 'Experiencia'],
   'Search preferences': ['Preferências de busca', 'Preferencias de búsqueda'],
   'First search': ['Primeira busca', 'Primera búsqueda'],
-  ' complete': [' concluído', ' completado'],
   'Your first search couldn’t finish.': [
     'Sua primeira busca não pôde ser concluída.',
     'Tu primera búsqueda no pudo terminar.',
@@ -509,4 +510,4 @@ export const settingsMessages: Record<string, readonly [string, string]> = {
   'Entry-level': ['Inicial', 'Inicial'],
   'Mid-level': ['Intermediário', 'Intermedio'],
   'Staff / Principal': ['Especialista / Principal', 'Especialista / Principal'],
-};
+} as const satisfies Messages;

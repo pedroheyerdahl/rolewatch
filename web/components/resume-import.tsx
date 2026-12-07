@@ -18,7 +18,7 @@ const resumeTypes = new Map([
 const resumeAccept = Array.from(resumeTypes, ([extension, mime]) => `.${extension},${mime}`).join(
   ',',
 );
-const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'];
+const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'] as const;
 
 export function ResumeImport({
   active,
@@ -56,12 +56,12 @@ export function ResumeImport({
     null,
   );
   const [draggingResume, setDraggingResume] = useState(false);
-  const [fileError, setFileError] = useState<string>();
+  const [fileError, setFileError] = useState<'Choose one PDF, DOCX, or TXT file.'>();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
   const chooseResumeLabel = selectedResume ? t('Choose another résumé') : t('Choose résumé');
-  const resumeError = fileError ?? error;
+  const resumeError = fileError ? t(fileError) : error;
   const resumeUploadDescription = resumeError
     ? 'resume-upload-help resume-preview-error'
     : 'resume-upload-help';
@@ -261,7 +261,7 @@ export function ResumeImport({
           )}
           {resumeError && (
             <div id="resume-preview-error" className="error" role="alert">
-              <ApiErrorText message={t(resumeError)} />
+              <ApiErrorText message={resumeError} />
             </div>
           )}
           {guidedSetup && !profile.facts.length && !selectedResume && (
@@ -397,7 +397,7 @@ function ResumeReviewForm({
         )}
         {resumeError && (
           <div id="resume-save-error" className="error" role="alert">
-            <ApiErrorText message={t(resumeError)} />
+            <ApiErrorText message={resumeError} />
           </div>
         )}
       </footer>

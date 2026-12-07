@@ -1,4 +1,4 @@
-import { useT } from './locale-provider';
+import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useQuery } from '@tanstack/react-query';
@@ -52,7 +52,7 @@ const fitLabels = {
     below_minimum: 'Below minimum',
     unknown: unclearVerdict,
   },
-};
+} as const;
 
 function JobFit({ job }: { job: JobDetail }) {
   const t = useT(jobMessages);
@@ -94,7 +94,7 @@ function ScreeningDecision({
   stage: string | null;
   evidence: Evidence[];
 }) {
-  const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const stages: Record<string, string> = {
     geography: 'Location eligibility',
     eligibility: 'Eligibility rules',
@@ -104,7 +104,7 @@ function ScreeningDecision({
   return (
     <section className="screening-decision">
       <h3>{title}</h3>
-      {stage && <small>{t(stages[stage] ?? stage)}</small>}
+      {stage && <small>{text(stages[stage] ?? stage)}</small>}
       {reason && <p>{reason}</p>}
       {evidence.map((item, index) => (
         <EvidenceQuote key={index} evidence={item} />
@@ -278,6 +278,7 @@ function JobPanel({
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const t = useT(jobMessages);
+  const text = useTranslateText(jobMessages);
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -332,7 +333,7 @@ function JobPanel({
       >
         {statuses.map((status) => (
           <option key={status} value={status}>
-            {t(jobStatusLabel(status))}
+            {text(jobStatusLabel(status))}
           </option>
         ))}
       </select>
@@ -400,7 +401,7 @@ function JobPanel({
           >
             <h2 id="decision-title">
               {pending.action === 'close'
-                ? t(jobStatusLabel(pending.outcome))
+                ? text(jobStatusLabel(pending.outcome))
                 : pending.action === 'skip'
                   ? t('Skip this role?')
                   : t('Restore this role?')}
@@ -429,7 +430,7 @@ function JobPanel({
                 ) : (
                   <>
                     <option value="">{t('No reason')}</option>
-                    {reasonOptions(pending.action === 'skip' ? skipReasons : restoreReasons, t)}
+                    {reasonOptions(pending.action === 'skip' ? skipReasons : restoreReasons, text)}
                   </>
                 )}
               </select>
