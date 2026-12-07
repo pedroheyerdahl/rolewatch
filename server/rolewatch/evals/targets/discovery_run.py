@@ -4,8 +4,10 @@ import os
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
+from ipaddress import ip_address
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
+from time import sleep
 from uuid import uuid4
 
 import psycopg
@@ -18,7 +20,7 @@ from ... import config, discovery, discovery_leads, screening_runs, store, worke
 from ...criteria import criteria_from, search_setup_error
 from ...paid_usage import provider_observer
 from ...queues import JOBS, LOCATION_SCOPE, TO_REVIEW
-from ..recordings import Recorder
+from ..recordings import CaseStopped, Recorder
 from ..scorecard import completed
 from .screening import GRAPH_STEPS, RESEARCH_STEPS
 
@@ -51,6 +53,8 @@ def disposable_database():
     database_name = f"rolewatch_eval_{uuid4().hex}"
     name = sql.Identifier(database_name)
     with psycopg.connect(admin_url, autocommit=True) as admin:
+        if (address := admin.info.hostaddr) and not ip_address(address).is_loopback:
+            raise ValueError("Discovery run requires a dedicated local PostgreSQL server.")
         admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
         try:
             url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
@@ -65,7 +69,7 @@ def disposable_database():
 
 
 @contextmanager
-def capture_planner(case):
+def capture_planner(case, stopped):
     observer = provider_observer.get()
     group = uuid4().hex
     captures = []
@@ -79,7 +83,11 @@ def capture_planner(case):
             path = CAPTURE_ROOT / group / f"{case_id}.json"
             Recorder.save(path, saved)
             captures.append((path, saved))
-        return observer(provider, step, request, maximum, call)
+        try:
+            return observer(provider, step, request, maximum, call)
+        except CaseStopped:
+            stopped.set()
+            raise
 
     token = provider_observer.set(observe)
     try:
@@ -88,16 +96,26 @@ def capture_planner(case):
         provider_observer.reset(token)
 
 
-def screen_openings(run_id):
+def screen_openings(run_id, stopped):
     with store.db() as conn:
         screening_runs.settle_run(conn, run_id, collected=True)
     worker_id = uuid4()
     with ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as pool:
-        while True:
+        while not stopped.is_set():
             with store.db(control=True) as conn:
                 tasks = screening_runs.claim_assessments(conn, worker_id)
+                if not tasks:
+                    delay = conn.execute("""
+                        SELECT extract(epoch FROM min(a.retry_at) - now()) AS delay
+                        FROM assessments a JOIN runs r ON r.id=a.run_id
+                        WHERE a.run_id=%s AND r.state='screening' AND a.state='queued'
+                          AND NOT a.budget_deferred AND a.retry_at>now()
+                    """, (run_id,)).fetchone()["delay"]
             if not tasks:
-                return
+                if delay is None:
+                    return
+                sleep(float(delay))
+                continue
             pending = [pool.submit(copy_context().run, worker.assess, task, worker.SCREENING_GRAPH) for task in tasks]
             while pending:
                 done, pending = wait(pending, timeout=5)
@@ -114,17 +132,18 @@ def run(case):
         with store.db() as conn:
             store.save_profile(conn, {**store.profile_data(conn), "criteria": criteria})
             run_id = store.enqueue_run(conn, "search")
-        with capture_planner(case) as captures:
+        stopped = Event()
+        with capture_planner(case, stopped) as captures:
             discovery.discovery_run(run_id)
-        with store.db() as conn:
-            leads = conn.execute("SELECT url FROM discovery_leads WHERE run_id=%s AND state='verified'", (run_id,))
-            verified_urls = {row["url"] for row in leads}
-        for path, saved in captures:
-            saved["expected"] = {"verified_leads": [lead["id"] for lead in saved["input"]["payload"]["leads"]
-                                                   if lead["url"] in verified_urls]}
-            Recorder.save(path, saved)
+            with store.db() as conn:
+                leads = conn.execute("SELECT url FROM discovery_leads WHERE run_id=%s AND state='verified'", (run_id,))
+                verified_urls = {row["url"] for row in leads}
+            for path, saved in captures:
+                saved["expected"] = {"verified_leads": [lead["id"] for lead in saved["input"]["payload"]["leads"]
+                                                       if lead["url"] in verified_urls]}
+                Recorder.save(path, saved)
 
-        screen_openings(run_id)
+            screen_openings(run_id, stopped)
         with store.db() as conn:
             openings = conn.execute(f"""
                 SELECT j.url, j.title, j.company, ({TO_REVIEW}) AS visible, {LOCATION_SCOPE} AS location_scope

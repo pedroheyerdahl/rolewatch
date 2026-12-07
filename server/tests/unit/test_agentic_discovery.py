@@ -8,23 +8,19 @@ from rolewatch import discovery
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep, choose_leads, next_searches
 
 
-@pytest.mark.parametrize(("bad_reply", "message"), [
-    (ModelRefusalError(), "Discovery planner refused the request."),
-    (None, "Discovery planner returned an invalid reply."),
-])
-def test_bad_planner_reply_saves_empty_step_and_continues(monkeypatch, bad_reply, message):
-    query = DiscoveryQuery(scope="web", query="Remote data engineering Brazil")
-    replies = iter([bad_reply, DiscoveryStep(queries=[query], inspect=[]), DiscoveryStep(queries=[], inspect=[])])
-    calls, saved = [], []
+def run_with_planner_replies(monkeypatch, replies, previous=()):
+    replies = iter(replies)
+    requests, searches, saved = [], [], []
 
-    def invoke(*_args, **_kwargs):
+    def invoke(_model, _prompt, data, **kwargs):
+        requests.append(data)
         reply = next(replies)
         if isinstance(reply, Exception):
             raise reply
         return reply
 
-    def search(searches, _residence, progress):
-        calls.extend(item["query"] for item in searches)
+    def search(batch, _residence, _progress):
+        searches.extend(item["query"] for item in batch)
         return []
 
     class Rows(list):
@@ -33,7 +29,7 @@ def test_bad_planner_reply_saves_empty_step_and_continues(monkeypatch, bad_reply
 
         fetchall = list.copy
 
-    conn = SimpleNamespace(execute=lambda *_args: Rows())
+    conn = SimpleNamespace(execute=lambda query, *_args: Rows(previous if "step_id LIKE" in query else ()))
     monkeypatch.setattr(discovery, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(discovery, "profile_data", lambda _: {"criteria": {"residence": "BR"}})
     monkeypatch.setattr(discovery, "check_run_cancelled", lambda *_args, **_kwargs: None)
@@ -43,14 +39,55 @@ def test_bad_planner_reply_saves_empty_step_and_continues(monkeypatch, bad_reply
     monkeypatch.setattr(discovery.screening_runs, "save_run_step", lambda *_args, **step: saved.append(step))
     monkeypatch.setattr(discovery.discovery_leads, "save_discovery", lambda _conn, _id, step, *_args, **_kwargs:
                         saved.append(step))
-
     discovery.run_search_agent("fixture-run")
+    return requests, searches, saved
+
+
+@pytest.mark.parametrize(("bad_reply", "message"), [
+    (ModelRefusalError(), "Discovery planner refused the request."),
+    (None, "Discovery planner returned an invalid reply."),
+])
+def test_bad_planner_reply_saves_empty_step_and_continues(monkeypatch, bad_reply, message):
+    query = DiscoveryQuery(scope="web", query="Remote data engineering Brazil")
+    _, searches, saved = run_with_planner_replies(monkeypatch, [
+        bad_reply, DiscoveryStep(queries=[query], inspect=[]), DiscoveryStep(queries=[], inspect=[]),
+    ])
 
     first = saved[0]
     assert first["step_id"] == "agent:step:00" and first["state"] == "ok"
     assert first["error"] == message and first["payload"] == {}
-    assert calls == [query.query]
+    assert searches == [query.query]
     assert [step["step_id"] for step in saved[1:]] == ["agent:step:01", "agent:step:01", "agent:done"]
+    assert "error" not in saved[-1]
+
+
+def test_refused_feedback_step_persists_fallback_to_the_brief(monkeypatch):
+    previous = [{"payload": {
+        "searches": [{"query": "Early broad search", "domains": [], "seen": 1, "error": None}],
+        "decision_examples": [{"id": "application:17", "reason": None}],
+    }, "error": None}]
+    query = DiscoveryQuery(scope="web", query="Fallback search")
+    requests, searches, saved = run_with_planner_replies(monkeypatch, [
+        ModelRefusalError(), DiscoveryStep(queries=[query], inspect=[]), DiscoveryStep(queries=[], inspect=[]),
+    ], previous)
+
+    assert "feedback_examples" in requests[0]
+    assert "feedback_examples" not in requests[1]
+    assert saved[0]["payload"] == {"feedback_exhausted": True}
+    assert saved[0]["error"] == "Discovery planner refused the request."
+    assert searches == [query.query]
+
+
+def test_exhausting_planner_steps_with_no_valid_reply_records_failure_on_resume(monkeypatch):
+    monkeypatch.setattr(discovery, "DISCOVERY_MAX_STEPS", 2)
+    previous = [{"payload": {}, "error": "Discovery planner refused the request."}]
+    _, searches, saved = run_with_planner_replies(monkeypatch, [None], previous)
+
+    assert searches == []
+    assert saved[0]["state"] == "ok"
+    assert saved[-1]["step_id"] == "agent:done"
+    assert saved[-1]["state"] == "error"
+    assert saved[-1]["error"] == "Discovery planner never returned a valid reply."
 
 
 def test_agent_can_choose_only_fresh_observed_leads():

@@ -124,6 +124,8 @@ class DiscoveryStep(BaseModel):
 
 
 PLANNER_REPLY_ERRORS = (ModelRefusalError, ValidationError, JSONDecodeError, OutputParserException, LengthFinishReasonError)
+_PLANNER_REFUSED = "Discovery planner refused the request."
+_PLANNER_INVALID = "Discovery planner returned an invalid reply."
 
 
 def planner_brief(criteria):
@@ -435,8 +437,9 @@ def run_search_agent(run_id):
     deadline = monotonic() + DISCOVERY_MAX_SECONDS
     with db() as conn:
         check_run_cancelled(conn, run_id)
-        step_payloads = [row["payload"] for row in conn.execute("""SELECT payload FROM run_steps
-            WHERE run_id=%s AND step_id LIKE 'agent:step:%%' ORDER BY position""", (run_id,))]
+        agent_steps = conn.execute("""SELECT payload,error FROM run_steps
+            WHERE run_id=%s AND step_id LIKE 'agent:step:%%' ORDER BY position""", (run_id,)).fetchall()
+        step_payloads = [row["payload"] for row in agent_steps]
         offers_step = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s AND step_id='jobgether:jobs'",
                                    (run_id,)).fetchone()
         criteria = criteria_from(profile_data(conn))
@@ -449,6 +452,8 @@ def run_search_agent(run_id):
     brief = planner_brief(criteria)
     residence = criteria["residence"]
 
+    bad_replies = sum(row["error"] in (_PLANNER_REFUSED, _PLANNER_INVALID) for row in agent_steps)
+    planner_replied = len(agent_steps) > bad_replies
     previous_searches = [search for payload in step_payloads for search in payload.get("searches", [])]
     if any(payload.get("feedback_exhausted") for payload in step_payloads):
         feedback = []
@@ -499,8 +504,7 @@ def run_search_agent(run_id):
         try:
             step = plan_step(data, use_feedback)
         except PLANNER_REPLY_ERRORS as exc:
-            planner_issue = ("Discovery planner refused the request." if isinstance(exc, ModelRefusalError)
-                             else "Discovery planner returned an invalid reply.")
+            planner_issue = _PLANNER_REFUSED if isinstance(exc, ModelRefusalError) else _PLANNER_INVALID
         except PaidUsageLimit as exc:
             failures.append({"error": str(exc), "category": source_failure_category(failure_reason(exc))})
             break
@@ -511,6 +515,8 @@ def run_search_agent(run_id):
                 failures.append({"error": message, "category": source_failure_category(reason)})
                 break
             step = DiscoveryStep(queries=[], inspect=[])
+        else:
+            planner_replied = True
         payload = {}
         progress = {"step_id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok", "payload": payload}
         if index == 0 and feedback:
@@ -518,8 +524,12 @@ def run_search_agent(run_id):
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=bool(planner_issue))
             if planner_issue:
+                if use_feedback:
+                    payload["feedback_exhausted"] = True
+                    feedback = []
                 screening_runs.save_run_step(conn, run_id, **progress, error=planner_issue)
         if planner_issue:
+            bad_replies += 1
             continue
         if monotonic() >= deadline:
             break
@@ -592,6 +602,8 @@ def run_search_agent(run_id):
         if stopped:
             break
     done = {"step_id": "agent:done", "name": "Discovery agent"}
+    if bad_replies and not planner_replied:
+        failures.append({"error": "Discovery planner never returned a valid reply.", "category": "failed"})
     if not stopped:
         failures.extend(history[-1] for history in lookups.values() if history and history[-1])
     _record_failures(done, failures)

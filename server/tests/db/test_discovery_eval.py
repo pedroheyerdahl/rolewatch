@@ -1,10 +1,11 @@
 import json
 import os
+from threading import Event
 
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from rolewatch import discovery, discovery_leads, exa_client, graph, paid_usage, source_http
+from rolewatch import discovery, discovery_leads, exa_client, graph, paid_usage, screening_runs, source_http, store, worker
 from rolewatch.evals.__main__ import main
 from rolewatch.evals.targets import discovery_run
 from tests.search_fixtures import POSTING
@@ -73,3 +74,34 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
     assert second["cost"]["live_calls"] == 0
     assert len(exa_calls) == 1
     assert second["items"][0]["openings"] == first["items"][0]["openings"]
+
+
+def test_screen_openings_waits_for_a_scheduled_retry(workspace_database, monkeypatch, profile):
+    attempts, waits = [], []
+
+    def assess(task, _graph):
+        attempts.append(task["attempt"])
+        if task["attempt"] == 1:
+            raise TimeoutError("transient fixture failure")
+        with store.db() as conn:
+            screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
+
+    def advance_retry(seconds):
+        waits.append(seconds)
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
+
+    monkeypatch.setattr(worker, "process_assessment", assess)
+    monkeypatch.setattr(discovery_run, "sleep", advance_retry)
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "search")
+        assert store.version_posting(conn, POSTING, profile, run_id)
+        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.save_run_step(conn, run_id, "agent:done", "Discovery agent")
+
+    discovery_run.screen_openings(run_id, Event())
+
+    assert attempts == [1, 2]
+    assert len(waits) == 1 and 0 < waits[0] <= 15
+    with store.db() as conn:
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"

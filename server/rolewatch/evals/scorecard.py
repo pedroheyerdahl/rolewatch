@@ -276,6 +276,9 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     baseline_quality = comparison["summary"].get("baseline") or summarize(list(baseline.values()))
     before = measures(saved, [pair[0] for pair in retained_pairs], baseline_quality)
     after = measures(report, [pair[1] for pair in retained_pairs], report["quality"])
+    if (header["target"] == "discovery_planner"
+            and after["inspected_known_verified"] < before["inspected_known_verified"]):
+        return {"verdict": "reject", "component_verdict": "reject"}
     has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
     component = "inconclusive"
     if neutral:
@@ -437,6 +440,9 @@ def markdown(report):
                 lines.append(f"| {row['id']} | {row['searches_used']} | {row['inspections_used']} | "
                              f"{row['verified_openings']} | {row['visible_openings']} | {row['eligible_openings']} | "
                              f"{row['visible_eligible_openings']} | {whole(row['elapsed_ms'])} |")
+    if header["target"] == "discovery_planner":
+        lines.extend(["", f"Known verified leads inspected {quality['inspected_known_verified']} "
+                      f"across {quality['verified_inspection_labeled_cases']} labeled cases"])
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])

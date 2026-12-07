@@ -82,4 +82,5 @@ def summary(rows):
     comparable = [row for row in rows if completed(row)]
     failures = {row["id"]: row["failed_checks"] for row in comparable if row["failed_checks"]}
     return {"primary_errors": len(failures), "primary_denominator": len(comparable), "secondary_errors": 0,
-            "failures": failures, "inspected_known_verified": sum(row["inspected_known_verified"] for row in comparable)}
+            "failures": failures, "inspected_known_verified": sum(row["inspected_known_verified"] for row in comparable),
+            "verified_inspection_labeled_cases": sum("verified_leads" in row["expected"] for row in comparable)}
