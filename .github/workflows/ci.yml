@@ -91,13 +91,18 @@ jobs:
         run: |
           docker compose exec -T db createdb -U rolewatch rolewatch_test
           uv run --locked --python 3.12 --directory server python -m pytest -q \
-            tests/db --durations=10 --cov=rolewatch --cov-branch --cov-append --cov-report=term-missing
+            tests/db -n 4 --durations=10 --cov=rolewatch --cov-branch --cov-append --cov-report=term-missing
 
   browser:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.required_result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The suite is CPU-bound on one runner. The serial WorkOS pilot file sets the floor of its shard.
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,44 +113,33 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Check frontend lint and formatting
+      - name: Install frontend dependencies for the Playwright runner
         working-directory: web
         run: |
           npm ci --no-audit --prefer-offline
-          npm run lint
-          npm run format:check
           playwright_version=$(node -p "require('@playwright/test/package.json').version")
           echo "PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v${playwright_version}-noble" >> "$GITHUB_ENV"
           echo "NPM_DOWNLOADS=$(npm config get cache)/_cacache" >> "$GITHUB_ENV"
 
       - name: Build and start the app
-        # Node actions have access to the Actions cache credentials BuildKit needs.
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          ACTIONS_CACHE_SERVICE_V2: 'true'
           OPENAI_API_KEY: browser-test-placeholder
-        with:
-          script: |
-            const webCache = 'type=gha,scope=browser-web';
-            const build = {
-              cache_from: [webCache + ',timeout=15s'],
-              additional_contexts: {'npm-downloads': process.env.NPM_DOWNLOADS},
-            };
-            if (context.eventName === 'push') {
-              // Export intermediate layers so the Docker npm install can be reused.
-              build.cache_to = [webCache + ',mode=max,timeout=45s,ignore-error=true'];
-            }
-            const input = Buffer.from(JSON.stringify({services: {web: {build}}}));
-
-            await exec.exec('bash', ['-eo', 'pipefail', '-c', `
-              docker pull "$PLAYWRIGHT_IMAGE" &
-              playwright_pull_pid=$!
-              trap 'kill "$playwright_pull_pid" 2>/dev/null || true' EXIT
-              docker compose -f compose.yaml -f - up -d --build --wait
-              curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
-              wait "$playwright_pull_pid"
-              trap - EXIT
-            `], {input});
+        run: |
+          docker pull "$PLAYWRIGHT_IMAGE" &
+          playwright_pull_pid=$!
+          # The backend builds and starts while the slower web image builds.
+          { docker compose build api && docker compose up -d --wait worker; } &
+          backend_pid=$!
+          trap 'kill "$playwright_pull_pid" "$backend_pid" 2>/dev/null || true' EXIT
+          # Seed Docker's npm install with the downloads the runner restored.
+          # Restoring Docker layers from the Actions cache was slower and varied from 14s to 73s.
+          printf 'services: {web: {build: {additional_contexts: {npm-downloads: "%s"}}}}\n' "$NPM_DOWNLOADS" |
+            docker compose -f compose.yaml -f - build web
+          wait "$backend_pid"
+          docker compose up -d --wait
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
+          wait "$playwright_pull_pid"
+          trap - EXIT
 
       - name: Start WorkOS browser fixtures
         run: |
@@ -184,13 +178,13 @@ jobs:
             --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
             --env CI=true --env ROLEWATCH_BROWSER_URL \
             --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_OPEN_SIGNUP_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
-            "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4
+            "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4 --shard=${{ matrix.shard }}/3
 
       - name: Upload browser failure traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-failure-traces
+          name: playwright-failure-traces-${{ matrix.shard }}
           path: web/test-results/**/trace.zip
           if-no-files-found: ignore
           retention-days: 7
@@ -199,14 +193,38 @@ jobs:
         if: failure()
         run: docker compose logs --tail 100
 
+  web-lint:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.required_result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check frontend lint and formatting
+        working-directory: web
+        run: |
+          npm ci --no-audit --prefer-offline
+          npm run lint
+          npm run format:check
+
   tests:
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, server, browser]
+    needs: [changes, server, browser, web-lint]
     steps:
       - name: Require all test jobs
         env:
           REQUIRED_RESULT: ${{ needs.changes.outputs.required_result || 'success' }}
           SERVER: ${{ needs.server.result }}
           BROWSER: ${{ needs.browser.result }}
-        run: test "$SERVER" = "$REQUIRED_RESULT" && test "$BROWSER" = "$REQUIRED_RESULT"
+          WEB_LINT: ${{ needs.web-lint.result }}
+        run: |
+          test "$SERVER" = "$REQUIRED_RESULT" && test "$BROWSER" = "$REQUIRED_RESULT" &&
+            test "$WEB_LINT" = "$REQUIRED_RESULT"
