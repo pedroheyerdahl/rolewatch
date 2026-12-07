@@ -143,9 +143,9 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     languageName: 'Português',
     languageMenu: 'Idioma',
     socialLocale: 'pt_BR',
-    title: 'Rolewatch | Busca de vagas com IA',
+    title: 'Rolewatch | Vagas remotas de tecnologia que aceitam o Brasil',
     description:
-      'O Rolewatch usa IA para buscar vagas além dos sites de emprego e avaliar quais combinam com seu perfil. Veja os resultados e acompanhe suas candidaturas em um só lugar.',
+      'O Rolewatch usa IA para encontrar vagas remotas de tecnologia em empresas de outros países que aceitam candidatos no Brasil. Veja quais combinam com seu perfil e acompanhe suas candidaturas em um só lugar.',
     previewAlt: 'Lista de vagas do Rolewatch e análise de compatibilidade de uma vaga',
     skipLink: 'Ir para o conteúdo',
     account: 'Conta',
@@ -155,9 +155,9 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     requestInvite: 'Pedir um convite',
     findMatches: 'Começar minha busca',
     inviteNote: 'Acesso por convite durante o piloto.',
-    hero: 'Passe menos tempo procurando vagas.',
+    hero: 'Encontre vagas remotas de tecnologia que aceitam candidatos no Brasil.',
     intro:
-      'A IA do Rolewatch vasculha a internet por você, muito além dos sites de emprego. Ela filtra as vagas pelo seu perfil e reúne os resultados numa única caixa de entrada, pra você decidir onde vale a pena se candidatar.',
+      'A IA do Rolewatch procura vagas de desenvolvimento, dados e outras áreas de tecnologia em empresas do mundo todo, muito além dos sites de emprego. Ela confere no anúncio de onde a empresa aceita contratar, filtra as vagas pelo seu perfil e reúne os resultados numa única caixa de entrada, pra você decidir onde vale a pena se candidatar.',
     orbit: { pause: 'Pausar animação de fundo', resume: 'Retomar animação de fundo' },
     playback: {
       blocked: 'Reproduzir demonstração',
@@ -223,13 +223,13 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     search: {
       title: 'Uma busca aprofundada, feita para você',
       paragraphs: [
-        'O Rolewatch parte do seu currículo e dos seus critérios para buscar, em várias etapas, o tipo de trabalho que você procura.',
-        'Ele consulta plataformas de recrutamento e segue pistas até as páginas de carreira das empresas. A busca considera tanto as palavras-chave quanto o significado delas e encontra vagas com títulos que talvez você nem pensasse em pesquisar.',
-        'O Rolewatch confirma as vagas na fonte e usa IA para avaliar e ordenar os resultados de acordo com suas preferências. As vagas mais compatíveis aparecem no topo da lista.',
+        'O Rolewatch parte do seu currículo e dos seus critérios para buscar, em várias etapas, o tipo de trabalho que você procura. Por exemplo: uma vaga sênior de engenharia de dados, 100% remota, em uma empresa de fora que contrate quem mora no Brasil.',
+        'Ele consulta plataformas de recrutamento e segue pistas até as páginas de carreira das empresas. A busca considera tanto as palavras-chave quanto o significado delas e encontra vagas como “Data Engineer, Remote (LATAM)” ou “Analytics Engineer, Remote (Worldwide)”, com títulos que talvez você nem pensasse em pesquisar.',
+        'O Rolewatch confirma as vagas na fonte e usa IA para avaliar e ordenar os resultados de acordo com suas preferências. As vagas mais compatíveis aparecem no topo da lista. Quando o anúncio não deixa claro se a empresa contrata no Brasil, a vaga continua na lista, marcada para você conferir.',
       ],
       diagramLabel:
         'Seu currículo e seus critérios orientam a busca adaptativa. As vagas verificadas aparecem no seu painel, onde você decide a quais se candidatar e acompanha suas candidaturas. As candidaturas recentes e os motivos para pular vagas ajudam a orientar as próximas buscas.',
-      brief: ['Seu currículo e seus critérios', 'Experiência, localização e salário'],
+      brief: ['Seu currículo e seus critérios', 'Experiência, trabalho remoto do Brasil e salário'],
       adaptive: 'Busca adaptativa',
       process: ['Ampliar a busca', 'Seguir pistas', 'Verificar'],
       inbox: ['Vagas verificadas', 'Avaliadas e ordenadas por IA'],
