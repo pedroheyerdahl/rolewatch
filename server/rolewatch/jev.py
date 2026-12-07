@@ -463,7 +463,7 @@ def assess_posting(posting, profile, key):
     card = apply_screening_findings(card, findings, posting, profile, criteria,
                                    confirm=lambda finding, _: not isinstance(finding, PayFinding))
     description = posting["description"]
-    decision = eligibility_result(card, eligibility, criteria, sources, description, early_screening=True)
+    decision = eligibility_result(card, eligibility, criteria, sources, description)
     if card["outcome"] == "excluded" or decision["location_scope"] != "excluded":
         return decision
 
@@ -491,7 +491,7 @@ def assess_posting(posting, profile, key):
     if rejected:
         eligibility.work_options = [option for index, option in enumerate(eligibility.work_options)
                                     if f"option_{index}" not in rejected]
-        decision = eligibility_result(card, eligibility, criteria, sources, description, early_screening=True)
+        decision = eligibility_result(card, eligibility, criteria, sources, description)
     return decision
 
 
