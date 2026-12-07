@@ -6,6 +6,7 @@ from time import time
 from .telemetry import EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, event, failure_reason
 from . import exa_client
 from .boards import ats_lead
+from .boards.application import application_source
 from .boards.common import public_url, registrable_domain
 from .paid_usage import provider_observer
 from .web_postings import employer_brand
@@ -67,6 +68,9 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
         modes = " or ".join("on-site" if mode == "onsite" else mode for mode in work_arrangements)
         questions.append(f'{company} careers {posting["title"]} hiring locations in {residence_country} {modes}'.strip())
     sources = {}
+    application = application_source(url, *board) if need_remote and board else None
+    if application:
+        sources[application["url"]] = application
     issue = None
     day = int(time()) // 86400
     board_url = board[0]["url"] if board else None
@@ -83,5 +87,6 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
                 break
             issue = "employer_research_unavailable"
             continue
-        sources.update((source["url"], source) for source in found)
+        sources.update((source["url"], source) for source in found
+                       if not application or source["url"] != application["url"])
     return tuple(sources.values())[:8], issue

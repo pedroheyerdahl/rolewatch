@@ -1,0 +1,131 @@
+"""Read hiring questions from the exact public application form."""
+import json
+import re
+from functools import lru_cache
+from html.parser import HTMLParser
+from time import monotonic, time
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from ..config import replay_providers
+from ..paid_usage import observe_provider_call, provider_observer, provider_reply
+from ..source_http import build_request, fetch, fetch_json, read_response
+
+_ASHBY_API = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting"
+_ASHBY_FORM = """query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {
+  jobPosting(organizationHostedJobsPageName: $organizationHostedJobsPageName, jobPostingId: $jobPostingId) {
+    id applicationForm { sections { isHidden fieldEntries { field isRequired isHidden } } }
+  }
+}"""
+_HIRING_QUESTION = re.compile(r"\b(citizenship|citizen|authori[sz]ation|authori[sz]ed|sponsor\w*|relocat\w*|resid\w*|office|visa)\b", re.I)
+_MAX_FORM_BYTES = 2_000_000
+_GREENHOUSE_HOSTS = {"job-boards.greenhouse.io", "boards.greenhouse.io"}
+_APPLICATION_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co"} | _GREENHOUSE_HOSTS
+
+
+class _LeverQuestions(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.fields = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "input":
+            return
+        attrs = dict(attrs)
+        if not (attrs.get("name") or "").endswith("[baseTemplate]") or not attrs.get("value"):
+            return
+        try:
+            template = json.loads(attrs["value"])
+        except ValueError:
+            return
+        if isinstance(template, dict) and isinstance(template.get("fields"), list):
+            self.fields.extend(field for field in template["fields"] if isinstance(field, dict))
+
+
+def _form_questions(fields):
+    questions = []
+    for question, required, options in fields:
+        if required is not True or not isinstance(question, str) or not _HIRING_QUESTION.search(question):
+            continue
+        text = " ".join(question.split())
+        if not text or len(text) > 500 or any(not isinstance(option, str) or not option.strip() for option in options):
+            continue
+        choices = [" ".join(option.split()) for option in options]
+        entry = f"{text}\nRequired. Options: {' | '.join(choices)}" if choices else f"{text}\nRequired."
+        if entry not in questions and len("\n\n".join([*questions, entry])) <= 2500:
+            questions.append(entry)
+    return "\n\n".join(questions)
+
+
+@lru_cache(maxsize=256)
+def _application_source(host, slug, job_id, _day):
+    if host in _GREENHOUSE_HOSTS:
+        form_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}?questions=true"
+        posting = fetch_json(form_url, timeout=8, max_bytes=_MAX_FORM_BYTES)
+        if str(posting.get("id")) != job_id:
+            return None
+        fields = (
+            (question.get("label"), question.get("required"),
+             [option.get("label") for field in question.get("fields") or []
+              for option in field.get("values") or []])
+            for question in posting.get("questions") or []
+        )
+    elif host == "jobs.ashbyhq.com":
+        variables = {"organizationHostedJobsPageName": slug, "jobPostingId": job_id}
+        payload = {"operationName": "ApiJobPosting", "variables": variables, "query": _ASHBY_FORM}
+        response = json.loads(read_response(build_request(_ASHBY_API, "application/json", payload), 8,
+                                            max_bytes=_MAX_FORM_BYTES))
+        posting = (response.get("data") or {}).get("jobPosting") or {}
+        if posting.get("id") != job_id:
+            return None
+        fields = (
+            (field.get("title"), entry.get("isRequired"),
+             [option.get("label") for option in (field.get("selectableValues") or []) if isinstance(option, dict)])
+            for section in (posting.get("applicationForm") or {}).get("sections") or [] if not section.get("isHidden")
+            for entry in section.get("fieldEntries") or [] if not entry.get("isHidden")
+            if isinstance((field := entry.get("field")), dict) and not field.get("isPrivate") and not field.get("isDeactivated")
+        )
+        form_url = f"https://{host}/{slug}/{job_id}/application"
+    else:
+        form_url = f"https://{host}/{slug}/{job_id}/apply"
+        parser = _LeverQuestions()
+        parser.feed(fetch(form_url, "text/html", timeout=8,
+                          max_bytes=_MAX_FORM_BYTES).decode("utf-8", errors="replace"))
+        fields = ((field.get("text"), field.get("required"),
+                   [option.get("text") for option in field.get("options") or [] if isinstance(option, dict)])
+                  for field in parser.fields)
+    if text := _form_questions(fields):
+        return {"url": form_url, "text": text, "kind": "application_form"}
+
+
+def application_source(url, board, requisition):
+    host = urlsplit(url).hostname
+    if host not in _APPLICATION_HOSTS:
+        return None
+    try:
+        job_id = str(int(requisition)) if host in _GREENHOUSE_HOSTS else str(UUID(requisition))
+    except (TypeError, ValueError):
+        return None
+
+    recorded_providers = replay_providers.get()
+    if recorded_providers is not None and "ats_form" not in recorded_providers:
+        return None
+    args = (host, board["name"], job_id, int(time()) // 86400)
+
+    def read_form():
+        try:
+            read = _application_source.__wrapped__ if provider_observer.get() else _application_source
+            return read(*args)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+
+    if provider_observer.get() is None:
+        return read_form()
+
+    def observe():
+        started = monotonic()
+        return provider_reply(read_form(), started, dollars=0)
+
+    return observe_provider_call(
+        "ats_form", "eligibility_research", {"host": host, "board": args[1], "job": job_id}, 0, observe,
+    )["parsed"]
