@@ -1,4 +1,56 @@
-from rolewatch.discovery import DiscoveryQuery, choose_leads, next_searches
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.exceptions import ModelRefusalError
+
+from rolewatch import discovery
+from rolewatch.discovery import DiscoveryQuery, DiscoveryStep, choose_leads, next_searches
+
+
+@pytest.mark.parametrize(("bad_reply", "message"), [
+    (ModelRefusalError(), "Discovery planner refused the request."),
+    (None, "Discovery planner returned an invalid reply."),
+])
+def test_bad_planner_reply_saves_empty_step_and_continues(monkeypatch, bad_reply, message):
+    query = DiscoveryQuery(scope="web", query="Remote data engineering Brazil")
+    replies = iter([bad_reply, DiscoveryStep(queries=[query], inspect=[]), DiscoveryStep(queries=[], inspect=[])])
+    calls, saved = [], []
+
+    def invoke(*_args, **_kwargs):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def search(searches, _residence, progress):
+        calls.extend(item["query"] for item in searches)
+        return []
+
+    class Rows(list):
+        def fetchone(self):
+            return None
+
+        fetchall = list.copy
+
+    conn = SimpleNamespace(execute=lambda *_args: Rows())
+    monkeypatch.setattr(discovery, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(discovery, "profile_data", lambda _: {"criteria": {"residence": "BR"}})
+    monkeypatch.setattr(discovery, "check_run_cancelled", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(discovery, "structured_model", lambda *_args: None)
+    monkeypatch.setattr(discovery, "invoke_openai", invoke)
+    monkeypatch.setattr(discovery, "search_batch", search)
+    monkeypatch.setattr(discovery.screening_runs, "save_run_step", lambda *_args, **step: saved.append(step))
+    monkeypatch.setattr(discovery.discovery_leads, "save_discovery", lambda _conn, _id, step, *_args, **_kwargs:
+                        saved.append(step))
+
+    discovery.run_search_agent("fixture-run")
+
+    first = saved[0]
+    assert first["step_id"] == "agent:step:00" and first["state"] == "ok"
+    assert first["error"] == message and first["payload"] == {}
+    assert calls == [query.query]
+    assert [step["step_id"] for step in saved[1:]] == ["agent:step:01", "agent:step:01", "agent:done"]
 
 
 def test_agent_can_choose_only_fresh_observed_leads():

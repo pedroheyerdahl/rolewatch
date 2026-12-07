@@ -90,7 +90,7 @@ def test_discovery_planner_payload(stub_db, monkeypatch, capture_payload):
         "brief": {
             **WORK, "avoid_required_duties": ["on-call"], "target_levels": ["senior"],
             "employer_locations": ["Canada", "Europe"], "employment_types": ["contract"],
-            "excluded_posting_languages": ["de"], "exclude_local_payroll": True,
+            "excluded_posting_languages": ["de"],
             "work_arrangements": ["remote"], "residence_country": "Brazil",
         },
         "searches_left": discovery.DISCOVERY_MAX_SEARCHES, "inspections_left": 4,

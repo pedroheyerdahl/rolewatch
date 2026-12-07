@@ -1,0 +1,167 @@
+"""Measure discovery and its downstream screening in a new database per brief."""
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager
+from contextvars import copy_context
+from pathlib import Path
+from threading import Lock
+from uuid import uuid4
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+from ... import config, discovery, discovery_leads, screening_runs, store, worker
+from ...criteria import criteria_from, search_setup_error
+from ...paid_usage import provider_observer
+from ...queues import JOBS, LOCATION_SCOPE, TO_REVIEW
+from ..recordings import Recorder
+from ..scorecard import completed
+from .screening import GRAPH_STEPS, RESEARCH_STEPS
+
+
+CAPTURE_ROOT = Path(__file__).resolve().parents[4] / "data/evals/discovery-planner"
+STEPS = ("discovery_planner", "discovery_search", "offer_lookup", "page_fetch", "page_reader",
+         *GRAPH_STEPS, *RESEARCH_STEPS)
+_MIGRATION_LOCK = Lock()
+
+
+def cases(args):
+    if args.mode != "cache" or args.max_usd is None or args.dataset is None:
+        raise ValueError("Discovery run requires --dataset, a shared --cache, and --max-usd.")
+    if not (config.model_configured() and config.exa_configured()):
+        raise ValueError("Set the evaluation OPENAI_API_KEY and EXA_API_KEY for discovery run.")
+    if not os.environ.get("ROLEWATCH_EVAL_DB_URL"):
+        raise ValueError("Set ROLEWATCH_EVAL_DB_URL to a local PostgreSQL server that can create databases.")
+    dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
+    for case in dataset["cases"]:
+        criteria = criteria_from({"criteria": case["input"]["criteria"]})
+        if error := search_setup_error(criteria):
+            raise ValueError(error)
+        yield {**case, "input": {"criteria": criteria}, "expected": case.get("expected", {}),
+               "steps": STEPS, "providers": ("openai", "exa")}
+
+
+@contextmanager
+def disposable_database():
+    admin_url = os.environ["ROLEWATCH_EVAL_DB_URL"]
+    database_name = f"rolewatch_eval_{uuid4().hex}"
+    name = sql.Identifier(database_name)
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
+        try:
+            url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
+            with (ConnectionPool(url, kwargs={"row_factory": dict_row}, min_size=1) as pool,
+                  store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
+                # Migrations can create the workspace role shared by every database on this server.
+                with _MIGRATION_LOCK:
+                    store.migrate(provision_local=True)
+                yield
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
+
+
+@contextmanager
+def capture_planner(case):
+    observer = provider_observer.get()
+    group = uuid4().hex
+    captures = []
+
+    def observe(provider, step, request, maximum, call):
+        if step == "discovery_planner":
+            case_id = f"{group}-{len(captures):02}"
+            payload = json.loads(request["payload"])
+            saved = {"id": case_id, "group": case["group"], "split": "development",
+                     "input": {"criteria": case["input"]["criteria"], "payload": payload}}
+            path = CAPTURE_ROOT / group / f"{case_id}.json"
+            Recorder.save(path, saved)
+            captures.append((path, saved))
+        return observer(provider, step, request, maximum, call)
+
+    token = provider_observer.set(observe)
+    try:
+        yield captures
+    finally:
+        provider_observer.reset(token)
+
+
+def screen_openings(run_id):
+    with store.db() as conn:
+        screening_runs.settle_run(conn, run_id, collected=True)
+    worker_id = uuid4()
+    with ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as pool:
+        while True:
+            with store.db(control=True) as conn:
+                tasks = screening_runs.claim_assessments(conn, worker_id)
+            if not tasks:
+                return
+            pending = [pool.submit(copy_context().run, worker.assess, task, worker.SCREENING_GRAPH) for task in tasks]
+            while pending:
+                done, pending = wait(pending, timeout=5)
+                for future in done:
+                    future.result()
+                if pending:
+                    with store.db(control=True) as conn:
+                        screening_runs.renew_leases(conn, worker_id)
+
+
+def run(case):
+    criteria = case["input"]["criteria"]
+    with disposable_database():
+        with store.db() as conn:
+            store.save_profile(conn, {**store.profile_data(conn), "criteria": criteria})
+            run_id = store.enqueue_run(conn, "search")
+        with capture_planner(case) as captures:
+            discovery.discovery_run(run_id)
+        with store.db() as conn:
+            leads = conn.execute("SELECT url FROM discovery_leads WHERE run_id=%s AND state='verified'", (run_id,))
+            verified_urls = {row["url"] for row in leads}
+        for path, saved in captures:
+            saved["expected"] = {"verified_leads": [lead["id"] for lead in saved["input"]["payload"]["leads"]
+                                                   if lead["url"] in verified_urls]}
+            Recorder.save(path, saved)
+
+        screen_openings(run_id)
+        with store.db() as conn:
+            openings = conn.execute(f"""
+                SELECT j.url, j.title, j.company, ({TO_REVIEW}) AS visible, {LOCATION_SCOPE} AS location_scope
+                {JOBS}
+                WHERE j.id IN (SELECT COALESCE(found.duplicate_of, found.id)
+                    FROM discovery_leads l JOIN jobs found ON found.id=l.job_id
+                    WHERE l.run_id=%s AND l.state='verified')
+                ORDER BY j.url
+            """, (run_id,)).fetchall()
+            steps = conn.execute("SELECT step_id,state,error,payload FROM run_steps WHERE run_id=%s ORDER BY position",
+                                 (run_id,)).fetchall()
+            run_state = conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"]
+
+    return {"openings": openings, "planner_requests": len(captures), "run_state": run_state,
+            "searches_used": sum(len(step["payload"].get("searches", ())) for step in steps
+                                 if step["step_id"].startswith("agent:step:")),
+            "inspections_used": next((step["payload"].get("inspected", 0) for step in steps
+                                      if step["step_id"] == discovery_leads._PAGE_INSPECTIONS), 0),
+            "source_issues": [step["step_id"] for step in steps if step["state"] in {"error", "partial"}],
+            "empty_bad_replies": sum(bool(step["error"]) for step in steps
+                                     if step["step_id"].startswith("agent:step:") and step["state"] == "ok")}
+
+
+def score(_case, output):
+    openings = output["openings"]
+    status = ({"current": "complete"} if output["run_state"] == "complete" else
+              {"current": "unavailable", "status": "incomplete", "error": output["run_state"]})
+    return {**output, **status,
+            "verified_openings": len(openings), "visible_openings": sum(bool(row["visible"]) for row in openings),
+            "eligible_openings": sum(row["location_scope"] == "eligible" for row in openings),
+            "visible_eligible_openings": sum(bool(row["visible"]) and row["location_scope"] == "eligible"
+                                             for row in openings)}
+
+
+def summary(rows):
+    fields = ("searches_used", "inspections_used", "verified_openings", "visible_openings", "eligible_openings",
+              "visible_eligible_openings")
+    comparable = [row for row in rows if completed(row)]
+    return {"primary_errors": 0, "secondary_errors": 0, "primary_denominator": 0, "secondary_denominator": 0,
+            "yield": {field: sum(row[field] for row in comparable) for field in fields} if comparable else {}}

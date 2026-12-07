@@ -31,6 +31,8 @@ in parallel within a per-run budget. Full searches also check Hacker News Jobs.
 Later queries can cite recent application and skip decisions to refine discovery.
 A resumed run reuses the feedback saved with its discovery progress. If a
 feedback step yields no usable query, the worker continues from the Search Brief.
+A planner refusal or invalid reply is recorded as an empty step and the worker
+continues planning within the run's limits.
 The Search Brief and posting evidence govern screening.
 
 ### Source verification

@@ -1,13 +1,15 @@
 """An adaptive search over observed leads, with persisted run steps."""
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from json import JSONDecodeError
 from time import monotonic
 from typing import Literal
 
+from langchain_core.exceptions import ModelRefusalError, OutputParserException
 from langchain_core.runnables import RunnableLambda
-from openai import APIError
+from openai import APIError, LengthFinishReasonError
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import discovery_leads, exa, jobgether, screening_runs, source_http
 from .boards import PUBLIC_JOB_DOMAINS, ats_lead
@@ -119,6 +121,24 @@ class DiscoveryStep(BaseModel):
     queries: list[DiscoveryQuery] = Field(max_length=DISCOVERY_SEARCHES_PER_STEP)
     inspect: list[int] = Field(max_length=4)
     resolve_jobgether: list[int] = Field(default_factory=list, max_length=4)
+
+
+PLANNER_REPLY_ERRORS = (ModelRefusalError, ValidationError, JSONDecodeError, OutputParserException, LengthFinishReasonError)
+
+
+def planner_brief(criteria):
+    brief = stage_brief(criteria, "discovery_planner")
+    residence = brief.pop("residence")
+    brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
+    brief["residence_country"] = COUNTRIES["names"][residence]
+    return brief
+
+
+def plan_step(data, use_feedback):
+    prompt = PROMPT + _FEEDBACK_PROMPT if use_feedback else PROMPT
+    with stage("discovery_model", provider="model"):
+        decide = structured_model(PLANNER_MODEL, DiscoveryStep, prompt)
+        return DiscoveryStep.model_validate(invoke_openai(decide, prompt, data, step="discovery_planner"))
 
 
 class SearchTargetSuggestions(BaseModel):
@@ -419,17 +439,15 @@ def run_search_agent(run_id):
             WHERE run_id=%s AND step_id LIKE 'agent:step:%%' ORDER BY position""", (run_id,))]
         offers_step = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s AND step_id='jobgether:jobs'",
                                    (run_id,)).fetchone()
-        brief = criteria_from(profile_data(conn))
-        reasons = _search_feedback_reasons(brief)
+        criteria = criteria_from(profile_data(conn))
+        reasons = _search_feedback_reasons(criteria)
         if step_payloads:
             feedback = [item for item in step_payloads[0].get("decision_examples", [])
                         if item["reason"] is None or item["reason"] in reasons]
         else:
             feedback = search_feedback(conn, reasons)
-    brief = stage_brief(brief, "discovery_planner")
-    residence = brief.pop("residence")
-    brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
-    brief["residence_country"] = COUNTRIES["names"][residence]
+    brief = planner_brief(criteria)
+    residence = criteria["residence"]
 
     previous_searches = [search for payload in step_payloads for search in payload.get("searches", [])]
     if any(payload.get("feedback_exhausted") for payload in step_payloads):
@@ -477,11 +495,12 @@ def run_search_agent(run_id):
         use_feedback = bool(feedback and searches_left and feedback_used < min(brief_queries, _FEEDBACK_QUERY_LIMIT))
         if use_feedback:
             data["feedback_examples"] = feedback
-        prompt = PROMPT + _FEEDBACK_PROMPT if use_feedback else PROMPT
+        planner_issue = None
         try:
-            with stage("discovery_model", provider="model"):
-                decide = structured_model(PLANNER_MODEL, DiscoveryStep, prompt)
-                step = invoke_openai(decide, prompt, data, step="discovery_planner")
+            step = plan_step(data, use_feedback)
+        except PLANNER_REPLY_ERRORS as exc:
+            planner_issue = ("Discovery planner refused the request." if isinstance(exc, ModelRefusalError)
+                             else "Discovery planner returned an invalid reply.")
         except PaidUsageLimit as exc:
             failures.append({"error": str(exc), "category": source_failure_category(failure_reason(exc))})
             break
@@ -492,8 +511,16 @@ def run_search_agent(run_id):
                 failures.append({"error": message, "category": source_failure_category(reason)})
                 break
             step = DiscoveryStep(queries=[], inspect=[])
+        payload = {}
+        progress = {"step_id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok", "payload": payload}
+        if index == 0 and feedback:
+            payload["decision_examples"] = feedback
         with db() as conn:
-            check_run_cancelled(conn, run_id)
+            check_run_cancelled(conn, run_id, lock=bool(planner_issue))
+            if planner_issue:
+                screening_runs.save_run_step(conn, run_id, **progress, error=planner_issue)
+        if planner_issue:
+            continue
         if monotonic() >= deadline:
             break
         urls, lookup_ids = [], []
@@ -502,10 +529,6 @@ def run_search_agent(run_id):
             lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         searches = next_searches(step.queries, previous_searches, searches_left, rows=rows,
                                  feedback_ids={item["id"] for item in data.get("feedback_examples", ())})
-        payload = {}
-        progress = {"step_id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok", "payload": payload}
-        if index == 0 and feedback:
-            payload["decision_examples"] = feedback
         if searches:
             if len(searches) == 1:
                 progress["name"] = searches[0]["query"]

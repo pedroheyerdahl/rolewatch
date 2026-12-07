@@ -383,7 +383,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Planner targets, empty step on a bad reply | 5.2 | A refusal can fail the run | [3d](ai-workflow-rollout/3d-discovery.md) |
 | Page reader and preferred-employer targets, specific error handling | 5.3, 5.4 | The reader catches every exception | [3e](ai-workflow-rollout/3e-verification.md) |
 | Résumé, suggestion, and skill analysis targets | 5.7 to 5.9 | Not built | [3f](ai-workflow-rollout/3f-profile-workflows.md) |
 | Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |

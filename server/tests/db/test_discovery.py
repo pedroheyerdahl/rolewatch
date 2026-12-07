@@ -188,8 +188,7 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     assert calls["steps"][0]["brief"]["work_arrangements"] == ["remote", "hybrid"]
     assert {row["title"] for row in calls["steps"][0]["jobgether_offers"]} == {offer["title"], "Finance Researcher"}
     assert calls["steps"][0]["brief"]["residence_country"] == "Brazil"
-    assert {"employer_locations", "employment_types", "excluded_posting_languages",
-            "exclude_local_payroll"} <= calls["steps"][0]["brief"].keys()
+    assert {"employer_locations", "employment_types", "excluded_posting_languages"} <= calls["steps"][0]["brief"].keys()
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
     steps = conn.execute("""SELECT step_id,state,seen,error,category FROM run_steps
