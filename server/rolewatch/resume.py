@@ -123,7 +123,7 @@ def model_suggestions(text):
     try:
         model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
                                  timeout=40, reasoning_effort="none")
-        output = invoke_openai(model, _RESUME_PROMPT, text)
+        output = invoke_openai(model, _RESUME_PROMPT, text, step="resume_extraction")
         suggestions = ResumeSuggestions.model_validate(output)
     except PaidUsageLimit:
         raise

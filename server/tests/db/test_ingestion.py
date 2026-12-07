@@ -660,7 +660,7 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
     calls = iter([None, limit, None, None])
 
-    def invoke(schema, *_):
+    def invoke(schema, *_, step):
         if error := next(calls):
             raise error
         parsed = {"confirmed": True}
@@ -719,7 +719,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
-    def screen(_schema, _prompt, data):
+    def screen(_schema, _prompt, data, *, step):
         if _schema is graph.PreferenceConflictConfirmation:
             assert data["quote"] == requirement
             assert data["profile_facts"] == [missing_experience]

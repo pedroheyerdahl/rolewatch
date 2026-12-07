@@ -233,7 +233,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
     monkeypatch.setattr(graph, "research", lambda *_args, **_kw:
                         ((), "employer_research_unavailable") if proof == "source_error" else ((source,), None))
 
-    def screen(*_):
+    def screen(*_, step):
         if proof == "model_error":
             raise ValueError("Invalid eligibility response")
         return {"parsed": followup}, {"model_calls": 1}
@@ -275,7 +275,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         "model_calls": 1, "input_tokens": 120, "output_tokens": 30,
     })
     monkeypatch.setattr(graph, "research", research)
-    monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({"parsed": {
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_, step: ({"parsed": {
         "employer": {"country": employer_country, "quote": (address if usable else "Unverified evidence") if employer_country else None,
                      "source": 1 if employer_country else None},
     }}, {"model_calls": 1, "input_tokens": 40, "output_tokens": 10}))

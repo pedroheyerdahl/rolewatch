@@ -21,6 +21,7 @@ from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOA
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category
 from .web_postings import verify_pages
 
+LEADS_PER_BATCH = 10
 OPEN_WEB_RECHECK = "Open web recheck"
 _PAGE_INSPECTIONS = "agent:pages"
 
@@ -383,7 +384,7 @@ def _read_web_pages(run_id, urls, deadline):
                 check_run_cancelled(conn, run_id)
         batch = pending.pop()
         try:
-            pages.update(get_live_pages(batch))
+            pages.update(get_live_pages(batch, step="page_fetch"))
         except ContentsResponseTooLarge as exc:
             overflow = exc
             if len(batch) > 1:
@@ -405,9 +406,9 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
     initial = [lead["url"] for lead in leads if preferred or lead["query"] != OPEN_WEB_RECHECK]
     planned = set(initial[:max(0, inspection_limit - payload.get("inspected", 0))])
     handled = set()
-    for start in range(0, len(leads), 10):
-        batch = [lead for lead in leads[start:start + 10] if lead["url"] not in handled]
-        remaining = leads[start + 10:]
+    for start in range(0, len(leads), LEADS_PER_BATCH):
+        batch = [lead for lead in leads[start:start + LEADS_PER_BATCH] if lead["url"] not in handled]
+        remaining = leads[start + LEADS_PER_BATCH:]
         crawl_failure = None
 
         def reserve_inspections(targets, recheck_urls=(), *, hold=0):

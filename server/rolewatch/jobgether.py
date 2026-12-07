@@ -76,7 +76,7 @@ def candidates(brief):
 def employer_leads(offer):
     """Search for employer pages and leave title and employer matching to the agent."""
     title, company = offer["title"], offer["company"]
-    hits = exa.search(f"{title} at {company} exact employer job posting", open_web=True, limit=6)
+    hits = exa.search(f"{title} at {company} exact employer job posting", open_web=True, limit=6, step="offer_lookup")
     leads = []
     for hit in hits:
         host = urlsplit(hit["url"]).hostname or ""

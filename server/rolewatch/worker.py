@@ -16,14 +16,14 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import screening_runs
+from . import graph, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
+from .graph import build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
@@ -47,7 +47,7 @@ SCREENING_GRAPH = build_graph()
 
 
 def board_title_filter(source, brief):
-    context_key = digest([SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
+    context_key = digest([SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False

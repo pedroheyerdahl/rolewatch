@@ -188,4 +188,4 @@ def employer_pages(postings):
     home = f"https://{registrable_domain(first_url)}/"
     navigation = "\n".join(f"[Open job]({url})" for url in postings)
     pages = {**postings, home: (f"{company} develops software.\n{navigation}", company)}
-    return lambda urls: {url: web_postings.LivePage(url, *pages[url]) for url in urls if url in pages}
+    return lambda urls, *, step: {url: web_postings.LivePage(url, *pages[url]) for url in urls if url in pages}

@@ -224,7 +224,7 @@ def analyze_postings(jobs, facts, missing):
         "postings": [{key: job[key] for key in ("id", "title", "description")} for job in jobs],
         "profile_facts": facts,
         "candidate_missing_skills": missing,
-    })
+    }, step="skill_analysis")
     output = BatchSkills.model_validate(value).postings
     if len(output) != len(descriptions) or {item.id for item in output} != descriptions.keys():
         raise ValueError("Skill analysis did not return a result for every posting.")

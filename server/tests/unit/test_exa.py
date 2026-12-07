@@ -53,7 +53,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
         ],
         "costDollars": {"total": 0.007},
     }).encode()
-    leads = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT")
+    leads = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT", step="discovery_search")
     sent = exa_transport.requests[0]
     body = json.loads(sent.data)
     assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "PT"
@@ -76,7 +76,7 @@ def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_tra
         ],
     }]}).encode()
 
-    leads = exa.career_subpages("https://alpha.com/careers", ["Data Engineer"])
+    leads = exa.career_subpages("https://alpha.com/careers", ["Data Engineer"], step="preferred_careers")
 
     payload = json.loads(exa_transport.requests[0].data)
     assert payload["maxAgeHours"] == 6
@@ -90,7 +90,7 @@ def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_tra
 def test_no_key_fails_before_network(monkeypatch, exa_transport):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     with pytest.raises(exa_client.ExaError, match="EXA_API_KEY"):
-        exa.search("Test")
+        exa.search("Test", step="discovery_search")
     assert not exa_transport.requests
 
 
@@ -104,7 +104,7 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     remote = "https://researchfixture.com/careers"
     calls = []
 
-    def search(endpoint, payload):
+    def search(endpoint, payload, *, step):
         assert endpoint == "search"
         about_employer = "headquarters" in payload["query"]
         calls.append(about_employer)
@@ -132,7 +132,7 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
     posting = {"key": f"web:{url}", "company": "Research Fixture", "title": "Engineer", "url": url,
                "raw": {"publisher": {"homepage": "https://researchfixture.com/"}} if publisher else {}}
 
-    def search(endpoint, payload):
+    def search(endpoint, payload, *, step):
         assert payload["includeDomains"] == [domain]
         return {"results": [{"url": official, "text": "Headquarters evidence"}]}
 
@@ -171,14 +171,14 @@ def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypat
         "results": [{"url": "https://newemployer.com/openings/123?utm_source=search"},
                     {"url": "https://newemployer.com/openings/123#apply"},
                     {"url": "https://127.0.0.1/internal"}]}).encode()
-    leads = exa.search("remote research engineering positions", open_web=True)
+    leads = exa.search("remote research engineering positions", open_web=True, step="discovery_search")
     body = json.loads(exa_transport.requests[0].data)
     assert "includeDomains" not in body and "startPublishedDate" not in body
     assert [lead["url"] for lead in leads] == ["https://newemployer.com/openings/123"]
 
 
 def test_search_resolves_employer_greenhouse_alias(monkeypatch):
-    monkeypatch.setattr(exa, "post", lambda *_: {"results": [
+    monkeypatch.setattr(exa, "post", lambda *_, step: {"results": [
         {"url": "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=search"},
         {"url": "https://job-boards.greenhouse.io/phdata/jobs/8084122"},
         {"url": "https://careers.cookunity.com/open-roles?gh_jid=8019593003"},
@@ -186,7 +186,7 @@ def test_search_resolves_employer_greenhouse_alias(monkeypatch):
         {"url": "https://www.phdata.io/jobs?gh_jid=1&gh_jid=2"},
         {"url": "https://jobs.lever.co/acme"},
     ]})
-    leads = exa.search("Role")
+    leads = exa.search("Role", step="discovery_search")
     assert [lead["url"] for lead in leads] == [
         "https://job-boards.greenhouse.io/phdata/jobs/8084122",
         "https://job-boards.greenhouse.io/cookunity/jobs/8019593003",
@@ -202,6 +202,6 @@ def test_site_search_includes_employer_subdomains_but_rejects_lookalikes(monkeyp
         {"url": "https://tulipsoftware.com.lookalike.net/careers/engineer"},
         {"url": "https://jobs.ashbyhq.com/other/engineer"},
     ]}).encode()
-    leads = exa.search("Data Engineer openings", site="tulipsoftware.com")
+    leads = exa.search("Data Engineer openings", site="tulipsoftware.com", step="discovery_search")
     assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com", "*.tulipsoftware.com"]
     assert [lead["url"] for lead in leads] == [url, "https://careers.tulipsoftware.com/jobs/42"]

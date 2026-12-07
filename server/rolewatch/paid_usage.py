@@ -3,10 +3,13 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from hashlib import sha256
+from time import monotonic
 
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import UsageMetadataCallbackHandler
@@ -14,11 +17,18 @@ from langchain_core.exceptions import ModelRefusalError
 from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import ConfigurableField
-from openai import ContentFilterFinishReasonError
+from langchain_openai.chat_models.base import OpenAIRefusalError
+from openai import ContentFilterFinishReasonError, LengthFinishReasonError
+from openai.types.chat import ChatCompletion
+from pydantic import BaseModel, ValidationError
 
 from .config import LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db
 from .telemetry import LIFETIME_BUDGET_ERROR, event
+
+# The observer receives (provider, step, request, maximum_cost, live_call).
+# live_call returns a JSON-ready reply; replay can return that reply without calling it.
+provider_observer = ContextVar("provider_observer", default=None)
 
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
@@ -154,6 +164,40 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
               workspace_id=str(workspace), cost_usd=float(cost))
 
 
+def provider_reply(parsed, started, *, input_tokens=None, output_tokens=None, dollars=None, parsing_error=None):
+    return {"parsed": parsed, "input_tokens": input_tokens, "output_tokens": output_tokens,
+            "dollars": float(dollars) if dollars is not None else None,
+            "latency_ms": (monotonic() - started) * 1_000, "parsing_error": parsing_error}
+
+
+@dataclass(frozen=True)
+class _StructuredOpenAI:
+    name: str
+    schema: type[BaseModel]
+    prompt: str
+    timeout: int
+    include_raw: bool
+    reasoning_effort: str | None
+
+    @cached_property
+    def runnable(self):
+        options = {} if self.reasoning_effort is None else {"reasoning_effort": self.reasoning_effort}
+        key = "rolewatch-" + sha256(self.prompt.encode()).hexdigest()[:24]
+        # The worker owns retries so each provider attempt goes through the call ledger.
+        model = init_chat_model(self.name, timeout=self.timeout, max_retries=0, **options)
+        response_options = {"include_raw": self.include_raw, "prompt_cache_key": key}
+        # Bind request options at the chat model, before the raw response wrapper.
+        budgeted = model.with_structured_output(
+            self.schema, max_completion_tokens=OPENAI_OUTPUT_TOKEN_LIMIT, service_tier="default", **response_options,
+        )
+        return model.with_structured_output(self.schema, **response_options).configurable_alternatives(
+            ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
+        ).with_config(metadata={"rolewatch_openai_model": self.name.partition(":")[2]})
+
+    def invoke(self, *args, **kwargs):
+        return self.runnable.invoke(*args, **kwargs)
+
+
 @lru_cache(maxsize=16)
 def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, reasoning_effort=None):
     provider, _, model_name = name.partition(":")
@@ -161,21 +205,64 @@ def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, rea
         raise ValueError(f"No provider reservation pricing for {name}")
     if len(json.dumps(schema.model_json_schema()).encode()) > OPENAI_SCHEMA_BYTE_LIMIT:
         raise ValueError("The structured output schema exceeds the provider reservation allowance")
-    options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
-    key = "rolewatch-" + sha256(prompt.encode()).hexdigest()[:24]
-    # The worker owns retries so each provider attempt goes through the call ledger.
-    model = init_chat_model(name, timeout=timeout, max_retries=0, **options)
-    response_options = {"include_raw": include_raw, "prompt_cache_key": key}
-    # Bind request options at the chat model, before the raw response wrapper.
-    budgeted = model.with_structured_output(
-        schema, max_completion_tokens=OPENAI_OUTPUT_TOKEN_LIMIT, service_tier="default", **response_options,
-    )
-    return model.with_structured_output(schema, **response_options).configurable_alternatives(
-        ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
-    ).with_config(metadata={"rolewatch_openai_model": model_name})
+    model = _StructuredOpenAI(name, schema, prompt, timeout, include_raw, reasoning_effort)
+    if provider_observer.get() is None:
+        # Preserve normal model initialization. An offline replay does not need an SDK client or key.
+        _ = model.runnable
+    return model
 
 
-def invoke_openai(model, prompt: str, payload: str | dict):
+def _encode_openai_error(error):
+    if error is None:
+        return None
+    data = {"type": type(error).__name__, "message": str(error)}
+    if isinstance(error, ValidationError):
+        # Pydantic formats some validation errors differently for JSON input.
+        _, (title, _, input_type, hide_input) = error.__reduce__()
+        data.update(title=title, errors=json.loads(error.json(include_url=False)),
+                    input_type=input_type, hide_input=hide_input)
+    elif isinstance(error, json.JSONDecodeError):
+        data.update(message=error.msg, doc=error.doc, pos=error.pos)
+    elif isinstance(error, LengthFinishReasonError):
+        data["completion"] = error.completion.model_dump(mode="json")
+    return data
+
+
+def _decode_openai_error(data, raw):
+    if data is None:
+        return None
+    kind, message = data["type"], data["message"]
+    if kind == "ValidationError":
+        return ValidationError.from_exception_data(
+            data["title"], data["errors"], input_type=data["input_type"], hide_input=data["hide_input"],
+        )
+    if kind == "JSONDecodeError":
+        return json.JSONDecodeError(message, data["doc"], data["pos"])
+    if kind == "LengthFinishReasonError":
+        return LengthFinishReasonError(completion=ChatCompletion.model_validate(data["completion"]))
+    if kind == "OpenAIRefusalError":
+        return OpenAIRefusalError(message, raw_message=raw)
+    if kind == "ModelRefusalError":
+        return ModelRefusalError(message, raw_message=raw)
+    if kind == "ValueError":
+        return ValueError(message)
+    if kind == "TypeError":
+        return TypeError(message)
+    raise ValueError(f"Unknown recorded OpenAI parsing error: {kind}")
+
+
+def _completion_usage(completion) -> UsageMetadata | None:
+    if completion is None or (tokens := completion.usage) is None:
+        return None
+    usage: UsageMetadata = {"input_tokens": tokens.prompt_tokens, "output_tokens": tokens.completion_tokens,
+                            "total_tokens": tokens.total_tokens}
+    if details := tokens.prompt_tokens_details:
+        usage["input_token_details"] = {"cache_read": details.cached_tokens or 0,
+                                        "cache_creation": details.cache_write_tokens or 0}
+    return usage
+
+
+def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
@@ -183,43 +270,91 @@ def invoke_openai(model, prompt: str, payload: str | dict):
     upper_usage = {"input_tokens": input_bound, "output_tokens": OPENAI_OUTPUT_TOKEN_LIMIT,
                    "total_tokens": input_bound + OPENAI_OUTPUT_TOKEN_LIMIT,
                    "input_token_details": {"cache_creation": input_bound}}
-    config = getattr(model, "config", None) or {}
-    model_name = config.get("metadata", {}).get("rolewatch_openai_model")
+    if isinstance(model, _StructuredOpenAI):
+        model_name = model.name.partition(":")[2]
+    else:
+        config = getattr(model, "config", None) or {}
+        model_name = config.get("metadata", {}).get("rolewatch_openai_model")
     priced_models = (model_name,) if model_name in OPENAI_TOKEN_RATES else OPENAI_TOKEN_RATES
-    call = reserve_call("openai", max(_openai_cost(name, upper_usage) for name in priced_models))
-    usage = UsageMetadataCallbackHandler() if call is not None else None
-    try:
-        if usage is None:
-            return model.invoke(messages)
-        config = {"callbacks": [usage]}
-        if call[3]:
-            config["configurable"] = {"rolewatch_openai_request": "budgeted"}
-        return model.invoke(messages, config=config)
-    except ContentFilterFinishReasonError as error:
-        # The SDK can raise before LangChain has a response or runs its usage callback.
-        filtered_usage: UsageMetadata | None = None
-        if error.completion is not None and (tokens := error.completion.usage) is not None:
-            filtered_usage = {"input_tokens": tokens.prompt_tokens, "output_tokens": tokens.completion_tokens,
-                              "total_tokens": tokens.total_tokens}
-            if details := tokens.prompt_tokens_details:
-                filtered_usage["input_token_details"] = {"cache_read": details.cached_tokens or 0,
-                                                         "cache_creation": details.cache_write_tokens or 0}
-            if usage is not None and not usage.usage_metadata:
+    maximum_cost = max(_openai_cost(name, upper_usage) for name in priced_models)
+    observer = provider_observer.get()
+    measured = {}
+
+    def invoke():
+        call = reserve_call("openai", maximum_cost)
+        usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
+        try:
+            if usage is None:
+                return model.invoke(messages)
+            config = {"callbacks": [usage]}
+            if call is not None and call[3]:
+                config["configurable"] = {"rolewatch_openai_request": "budgeted"}
+            return model.invoke(messages, config=config)
+        except ContentFilterFinishReasonError as error:
+            # The SDK can raise before LangChain has a response or runs its usage callback.
+            filtered_usage = _completion_usage(error.completion)
+            if filtered_usage is not None and usage is not None and not usage.usage_metadata:
                 usage.usage_metadata[error.completion.model or ""] = filtered_usage
-        raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
-    finally:
-        if usage is not None:
-            reported = usage.usage_metadata.values()
-            input_tokens = sum(item["input_tokens"] for item in reported)
-            output_tokens = sum(item["output_tokens"] for item in reported)
-            details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
-            estimates = [cost for name, tokens in usage.usage_metadata.items()
-                         if (cost := _openai_cost(name, tokens)) is not None]
-            estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
-            record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
-            if reported:
-                event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
-                      output_tokens=output_tokens,
-                      cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
-                      cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
-                      cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
+            raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
+        except LengthFinishReasonError as error:
+            if observer is not None and not usage.usage_metadata and (tokens := _completion_usage(error.completion)):
+                usage.usage_metadata[error.completion.model or ""] = tokens
+            raise
+        finally:
+            if usage is not None:
+                reported = usage.usage_metadata.values()
+                input_tokens = sum(item["input_tokens"] for item in reported)
+                output_tokens = sum(item["output_tokens"] for item in reported)
+                details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
+                estimates = [cost for name, tokens in usage.usage_metadata.items()
+                             if (cost := _openai_cost(name, tokens)) is not None]
+                estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
+                if call is not None:
+                    record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
+                if reported:
+                    measured.update(input_tokens=input_tokens, output_tokens=output_tokens, dollars=estimated_dollars)
+                    event("openai_input_usage", provider="openai", step=step,
+                          workspace_id=str(call[0]) if call is not None else None, input_tokens=input_tokens,
+                          output_tokens=output_tokens,
+                          cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
+                          cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
+                          cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
+
+    if observer is None:
+        return invoke()
+
+    def live_call():
+        started = monotonic()
+        raw = parsed = error = None
+        raised = False
+        try:
+            result = invoke()
+            if model.include_raw:
+                raw, parsed, error = result["raw"], result["parsed"], result["parsing_error"]
+            else:
+                parsed = result
+        except (ModelRefusalError, ValueError, LengthFinishReasonError) as exc:
+            error = exc
+            raw = exc.raw_message if isinstance(exc, ModelRefusalError) else None
+            raised = True
+        return {
+            **provider_reply(parsed.model_dump(mode="json") if parsed is not None else None, started,
+                             parsing_error=_encode_openai_error(error), **measured),
+            "raw": raw.model_dump(mode="json") if raw is not None else None,
+            "raw_parsed_model": raw is not None and isinstance(raw.additional_kwargs.get("parsed"), BaseModel),
+            "raised": raised,
+        }
+
+    request = {"prompt": prompt, "payload": content, "schema": json.dumps(model.schema.model_json_schema()),
+               "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw}
+    reply = observer("openai", step, request, maximum_cost, live_call)
+    raw = AIMessage.model_validate(reply["raw"]) if reply["raw"] is not None else None
+    if reply["raw_parsed_model"]:
+        raw.additional_kwargs["parsed"] = model.schema.model_validate(raw.additional_kwargs["parsed"])
+    parsed = model.schema.model_validate(reply["parsed"]) if reply["parsed"] is not None else None
+    error = _decode_openai_error(reply["parsing_error"], raw)
+    if reply["raised"]:
+        raise error
+    if model.include_raw:
+        return {"raw": raw, "parsed": parsed, "parsing_error": error}
+    return parsed

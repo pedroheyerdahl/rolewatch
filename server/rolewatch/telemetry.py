@@ -16,7 +16,7 @@ LIFETIME_BUDGET_ERROR = 'account_lifetime'
 
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
-           'reason', 'stage', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
+           'reason', 'stage', 'step', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
            'queued_runs', 'queued_assessments', 'last_successful_search_at',
            'assessment_inputs_retired',

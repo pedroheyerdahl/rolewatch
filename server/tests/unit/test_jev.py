@@ -82,7 +82,7 @@ def test_description_replay_reviews_disagreements_and_uncertain_keeps(monkeypatc
         assert skip_titles(sample["decisions"]) == {"Data Engineer", ambiguous_keep, target_keep}
         return [{"title": title, "description": description}, {"title": ambiguous_keep, "description": "A newer description."}]
 
-    def evaluate(state, questions, key):
+    def evaluate(state, questions, key, *, step):
         assert state["search_brief"] == sample["brief"]
         conflict = {"choice": "different_work", "probabilities": {"target_work": 0, "different_work": 1, "ambiguous": 0}}
         ambiguous = {"choice": "ambiguous", "probabilities": {"target_work": 0, "different_work": 0, "ambiguous": 1}}

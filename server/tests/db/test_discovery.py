@@ -61,9 +61,9 @@ def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_
         target = POSTING["url"] if redirect == "board" else "https://fixture.com/careers/engineer"
         employer_page = employer_pages({target: ("Build data pipelines. [Apply now](/apply)", "Data Engineer | Fixture")})
 
-        def live_pages(urls):
+        def live_pages(urls, *, step):
             redirects = {lead["url"]: web_postings.PageRedirect(target)} if lead["url"] in urls else {}
-            return redirects | (employer_page(urls) if redirect == "employer_page" else {})
+            return redirects | (employer_page(urls, step=step) if redirect == "employer_page" else {})
 
         def inspect_story(messages, **_config):
             leads = json.loads(messages[-1][1])["leads"]
@@ -113,7 +113,7 @@ def test_uninspected_hacker_news_lead_returns_on_the_next_search(search_stack, m
 def test_employer_link_redirect_checks_the_exact_ats_requisition(search_stack, monkeypatch, conn):
     _, calls = search_stack
     redirect = "https://fixture-careers.com/engineering"
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {
         redirect: web_postings.PageRedirect(POSTING["url"]),
     } if redirect in urls else {})
 
@@ -328,7 +328,7 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
     calls = []
     page = web_postings.LivePage(pending, "Northshore Data", "Careers")
 
-    def inspect(urls):
+    def inspect(urls, *, step):
         calls.extend(urls)
         if provider_stops:
             raise exa_client.ContentsError("Rate limit", stop=True)
@@ -363,7 +363,7 @@ def test_resumed_inspection_consumes_a_new_slot(workspace_database, monkeypatch,
 
     fetched = []
 
-    def inspect(urls):
+    def inspect(urls, *, step):
         fetched.extend(urls)
         if len(fetched) == 1:
             raise KeyboardInterrupt
@@ -656,7 +656,7 @@ def test_discovery_agent_prioritizes_actionable_leads_under_backlog(
 ):
     client, calls = search_stack
     run = start_search(client, conn)
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls, *, step: {})
     conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
         SELECT %s,'https://example.test/jobs/' || number,'Backlog','','agent:step:' || %s,%s
         FROM generate_series(1, 66) AS number""", (run["id"], backlog_step, backlog))
@@ -681,7 +681,7 @@ def test_preferred_inspection_debits_initial_pages_and_keeps_general_budget(sear
     assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == len(urls)
     fetched = []
 
-    def get_pages(batch):
+    def get_pages(batch, *, step):
         fetched.extend(batch)
         return {}
 
@@ -812,7 +812,7 @@ def test_discovery_paths_share_one_read_per_board(search_stack, configure_prefer
         *board_leads, *web_leads])
     linked = "https://jobs.ashbyhq.com/fixture/linked"
     page = web_postings.LivePage(web_leads[0]["url"], f"[Open role]({linked})", "Careers")
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {page.url: page} if page.url in urls else {})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {page.url: page} if page.url in urls else {})
     findings = web_postings.Openings(openings=[], follow=[web_postings.PageLink(page=0, link=0)])
     monkeypatch.setattr(web_postings, "structured_model", lambda *_a: Mock(invoke=Mock(return_value=findings)))
     run = start_search(client, conn)
@@ -948,8 +948,8 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
         })
 
     monkeypatch.setattr(exa, "search", search)
-    monkeypatch.setattr(exa, "post", lambda *_: {"results": []})
-    def fetch(urls):
+    monkeypatch.setattr(exa, "post", lambda *_, step: {"results": []})
+    def fetch(urls, *, step):
         return {u: web_postings.PageRedirect(url) if u == alias else web_postings.LivePage(u, *pages[u])
                 for u in urls if u == alias or u in pages}
 
@@ -989,10 +989,10 @@ def test_exa_split_verifies_readable_pages_beside_an_oversized_page(search_stack
     pages = employer_pages({job: ("ContentsFixture. Build pipelines.", "Data Engineer | ContentsFixture")})
     monkeypatch.setattr(exa, "search", lambda *_a, **_k: [{"url": url, "title": "Engineer", "highlight": ""} for url in (job, oversized)])
 
-    def contents(urls):
+    def contents(urls, *, step):
         if oversized in urls:
             raise exa_client.ContentsResponseTooLarge("Oversized response")
-        return pages(urls)
+        return pages(urls, step=step)
 
     monkeypatch.setattr(discovery_leads, "get_live_pages", contents)
     run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
@@ -1012,7 +1012,7 @@ def test_exa_split_rechecks_run_limits(search_stack, monkeypatch, conn, limit, s
     for module in (discovery, discovery_leads):
         monkeypatch.setattr(module, "monotonic", clock)
 
-    def oversized(_urls):
+    def oversized(_urls, *, step):
         if limit == "cancelled":
             assert client.post(f"/api/runs/{run_id}/cancel").json() == {"cancelled": True}
         clock.return_value = config.DISCOVERY_MAX_SECONDS
@@ -1043,7 +1043,7 @@ def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_s
         return found
 
     monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=follow_index))
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {u: pages[u] for u in urls})
     run_id = queue_discovery_leads(conn, url, index)
     discovery_leads.verify_web_leads(run_id, urls=[url])
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -1073,12 +1073,12 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
         found.follow = [web_postings.PageLink(page=0, link=index) for index in (0, 1)]
         return found
 
-    def read(urls):
+    def read(urls, *, step):
         if follow in urls:
             if failure == "fetch":
                 raise exa_client.ContentsError("Exa returned HTTP 429.", stop=True)
             return {follow: web_postings.LivePage(follow, "Other openings", "Careers")}
-        return fetch(urls)
+        return fetch(urls, step=step)
 
     monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=follow_index))
     monkeypatch.setattr(discovery_leads, "get_live_pages", read)
@@ -1096,7 +1096,7 @@ def test_selected_pages_take_priority_over_follow_up_links(search_stack, monkeyp
     urls = [f"https://example.test/jobs/{i}" for i in range(30)]
     read = []
 
-    def get_pages(targets):
+    def get_pages(targets, *, step):
         read.extend(targets)
         return {url: web_postings.LivePage(url, "Fixture", "Fixture") for url in targets}
 
@@ -1153,7 +1153,7 @@ def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_sta
         index: web_postings.LivePage(index, f"[Data Engineer]({posting})", "Careers | Northshore Data"),
         posting: web_postings.LivePage(posting, "Northshore Data. Build production AI pipelines.", "Data Engineer | Northshore Data"),
     }
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {url: pages[url] for url in urls})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {url: pages[url] for url in urls})
 
     run = start_search(client, conn)
     worker.process_run(run)
@@ -1178,7 +1178,7 @@ def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_st
         return [*web, *LEADS]
 
     contents_calls = []
-    def contents(urls):
+    def contents(urls, *, step):
         contents_calls.append(urls)
         if stop_at == "split" and len(contents_calls) == 1:
             raise exa_client.ContentsResponseTooLarge("Oversized response")
@@ -1301,8 +1301,8 @@ def test_search_closes_a_merged_application_after_its_employer_page_disappears(s
         "job_id": posting_id(applied),
     }
 
-    def read_after_closure(urls):
-        pages = read_open(urls)
+    def read_after_closure(urls, *, step):
+        pages = read_open(urls, step=step)
         if web_url in urls:
             pages[web_url] = None
         return pages
@@ -1323,7 +1323,7 @@ def test_search_closes_a_merged_application_after_its_employer_page_disappears(s
     assert not conn.execute("SELECT 1 FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'",
                             (recent["id"],)).fetchone()
 
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: dict.fromkeys(urls))
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: dict.fromkeys(urls))
     conn.execute("UPDATE runs SET created_at=now()-interval '8 days' WHERE id=%s", (first["id"],))
     final = start_search(client, conn)
     worker.process_run(final)
@@ -1380,14 +1380,14 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     monkeypatch.setattr(discovery_leads, "get_live_pages", employer_pages({url: page}))
     original = verify_discovery_leads(conn, url)
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: _raise(exa_client.ContentsError("Temporary fetch failure")))
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls, *, step: _raise(exa_client.ContentsError("Temporary fetch failure")))
     failed = verify_discovery_leads(conn, url)
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (failed,)).fetchone()["state"] == "board_unavailable"
     assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
 
     # A confirmed HTTP absence survives a failed model call for another page.
     other = "https://reopenfixture.com/jobs/other"
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {url: None, other: web_postings.LivePage(other, *page)})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls, *, step: {url: None, other: web_postings.LivePage(other, *page)})
     with monkeypatch.context() as patch:
         patch.setattr(discovery_leads, "verify_pages", lambda *_args, **_kwargs: _raise(RuntimeError("Model unavailable")))
         verify_discovery_leads(conn, url, other)
@@ -1407,8 +1407,8 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     canonical = "https://reopenfixture.com/jobs/123"
     fetch = employer_pages({canonical: updated})
 
-    def moved(urls):
-        pages = fetch(urls)
+    def moved(urls, *, step):
+        pages = fetch(urls, step=step)
         if url in urls:
             pages[url] = web_postings.LivePage(canonical, *updated)
         return pages
@@ -1420,7 +1420,7 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job_id,)).fetchone()["url"] == canonical
 
     closed = web_postings.LivePage(canonical, "This position is closed.", page[1])
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {url: closed} if url in urls else {})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {url: closed} if url in urls else {})
     verify_discovery_leads(conn, url)
     assert not conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board", (job_id,)).fetchone()
 
@@ -1439,7 +1439,7 @@ def test_weekly_recheck_retires_opening_after_redirect_to_closed_canonical_page(
 
     closed = web_postings.LivePage("https://closefixture.com/jobs/42", "This position is closed.", page[1])
     monkeypatch.setattr(exa, "search", lambda *args, **kwargs: [])
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {url: closed} if url in urls else {})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {url: closed} if url in urls else {})
     run = start_search(client, conn)
     worker.process_run(run)
     lead = conn.execute("SELECT query,state FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -1469,7 +1469,7 @@ def test_verified_redirect_preserves_tracked_opening_when_title_changes(search_s
         canonical: web_postings.LivePage(canonical, *updated),
         home: web_postings.LivePage(home, f"MoveFixture develops software.\n[Open job]({canonical})", "MoveFixture"),
     }
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls, *, step: {u: pages[u] for u in urls if u in pages})
     run = queue_discovery_leads(conn, url)
     discovery_leads.verify_web_leads(run)
     source_id = "web:" + digest(canonical)[:20]

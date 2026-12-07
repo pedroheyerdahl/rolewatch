@@ -10,6 +10,10 @@ from .boards.common import public_url, registrable_domain
 from .web_postings import employer_brand
 
 
+RESEARCH_RESULT_LIMIT = 8
+RESEARCH_TEXT_CHARS = 4500
+
+
 def linked_employer(text, board_url):
     for value in re.findall(r'https://[^\s()<>"\]]+', text):
         match = ats_lead(value.rstrip(".,;"))
@@ -21,14 +25,14 @@ def linked_employer(text, board_url):
 @lru_cache(maxsize=256)
 def _research(query, official_domain, board_url, company, _day):
     found = exa_client.post("search", {
-        "query": query, "type": "auto", "numResults": 8,
-        "contents": {"text": {"maxCharacters": 4500}, "highlights": True},
+        "query": query, "type": "auto", "numResults": RESEARCH_RESULT_LIMIT,
+        "contents": {"text": {"maxCharacters": RESEARCH_TEXT_CHARS}, "highlights": True},
         **({"includeDomains": [official_domain]} if official_domain else {}),
-    })
+    }, step="eligibility_research")
 
     sources = []
     brand = employer_brand(company)
-    for page in found["results"][:8]:
+    for page in found["results"][:RESEARCH_RESULT_LIMIT]:
         if not isinstance(page, dict) or not (url := public_url(page.get("url"))):
             continue
         text = page.get("text")
@@ -40,7 +44,7 @@ def _research(query, official_domain, board_url, company, _day):
         if site == official_domain or (not official_domain and board_url and same_brand):
             highlights = page.get("highlights")
             excerpts = [item for item in highlights if isinstance(item, str)][:3] if isinstance(highlights, list) else []
-            sources.append({"url": url, "text": "\n\n".join(excerpts)[:3000] + "\n\n" + text[:4500]})
+            sources.append({"url": url, "text": "\n\n".join(excerpts)[:3000] + "\n\n" + text[:RESEARCH_TEXT_CHARS]})
     return tuple(sources)
 
 

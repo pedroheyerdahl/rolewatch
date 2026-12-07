@@ -429,7 +429,7 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
                "certifications": [{"id": "cert", "name": "Cloud Architecture", "organization": "Example Institute"}]}
     posting = {**postings["data"], "description": "Own data engineering. Requires eight years of data engineering."}
 
-    def invoke(_schema, _prompt, data):
+    def invoke(_schema, _prompt, data, *, step):
         duty = next(fact for fact in data["profile_facts"] if fact["text"] == "Built Snowflake pipelines.")
         assert data["work_history"] == [
             {**{key: value for key, value in item.items() if key != "responsibilities"},
@@ -547,10 +547,10 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
             parsed["preference_conflicts"] = [finding]
             invoke = graph.invoke_screening
 
-            def model(schema, *args):
+            def model(schema, *args, step):
                 if schema is graph.PreferenceConflictConfirmation:
                     raise PaidUsageLimit("Daily limit", date.today())
-                return invoke(schema, *args)
+                return invoke(schema, *args, step=step)
 
             monkeypatch.setattr(graph, "invoke_screening", model)
             with pytest.raises(PaidUsageLimit):

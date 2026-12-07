@@ -816,7 +816,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     monkeypatch.setattr(jobgether, 'candidates', already_checked)
     monkeypatch.setattr(discovery, 'DISCOVERY_MAX_INSPECTIONS', 3)
     inspected = []
-    monkeypatch.setattr(discovery_leads, 'get_live_pages', lambda urls: inspected.extend(urls) or dict.fromkeys(urls))
+    monkeypatch.setattr(discovery_leads, 'get_live_pages', lambda urls, *, step: inspected.extend(urls) or dict.fromkeys(urls))
     with store.bind_workspace(alice):
         with store.db() as conn:
             saved = conn.execute("""SELECT step_id,position,name,payload FROM run_steps

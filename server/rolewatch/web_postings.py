@@ -11,6 +11,10 @@ from .config import OPENAI_MODEL, model_configured
 from .paid_usage import invoke_openai, structured_model
 
 
+READER_TURNS = 4
+PAGE_TEXT_CHARS = 12_000
+FOLLOW_FETCH_URL_LIMIT = 10
+
 _PAGE_PROMPT = """Investigate public job leads using only the supplied pages and their observed links.
 Use the Search Brief to choose relevant links. A careers index, homepage, or repost is a
 lead. Follow useful links to individual employer postings, supported ATS requisitions, employer homepages
@@ -209,7 +213,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
     def fetch_pages(targets):
         targets = [*targets, *referrals]
         homes = [f"https://{domain}/" for url in targets if (domain := registrable_domain(url))]
-        urls = [url for url in dict.fromkeys([*targets, *homes]) if url not in attempted][:10]
+        urls = [url for url in dict.fromkeys([*targets, *homes]) if url not in attempted][:FOLLOW_FETCH_URL_LIMIT]
         referrals.clear()
         attempted.update(urls)
         if urls and (read := fetch(urls)):
@@ -222,16 +226,16 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
         fetch_pages([*evidence, *observed])
     proposed_openings = set()
     reported_closures = {}
-    for turn in range(4):
+    for turn in range(READER_TURNS):
         if not observed:
-            if fetch and referrals and turn < 3 and fetch_pages([]):
+            if fetch and referrals and turn < READER_TURNS - 1 and fetch_pages([]):
                 continue
             break
         data = list(observed.values())
-        model_pages = [{**page, "text": page["text"][:12_000]} for page in data]
+        model_pages = [{**page, "text": page["text"][:PAGE_TEXT_CHARS]} for page in data]
         try:
             model = structured_model(OPENAI_MODEL, Openings, _PAGE_PROMPT)
-            findings = invoke_openai(model, _PAGE_PROMPT, {"brief": brief, "pages": model_pages})
+            findings = invoke_openai(model, _PAGE_PROMPT, {"brief": brief, "pages": model_pages}, step="page_reader")
         except Exception as exc:
             result.reader_error = exc
             break
@@ -268,7 +272,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
         result.boards.update(boards)
         attempted.update(boards)
         targets = [url for url in targets if url not in boards]
-        if turn == 3 or not fetch_pages(targets):
+        if turn == READER_TURNS - 1 or not fetch_pages(targets):
             break
     for url, quote in reported_closures.items():
         result.postings.pop(url, None)

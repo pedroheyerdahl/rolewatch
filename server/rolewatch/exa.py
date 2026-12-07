@@ -7,9 +7,10 @@ from .boards.common import public_url, registrable_domain
 RESULTS_PER_QUERY = 25
 
 
-def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
+def search(query: str, *, step, open_web=False, limit=None,
            residence=None, site=None, include_job_boards=False) -> list[dict]:
     """Search supported job boards, the open web, or an observed employer host."""
+    limit = RESULTS_PER_QUERY if limit is None else limit
     payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
     domain = None
@@ -24,17 +25,17 @@ def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
         payload["includeDomains"] = PUBLIC_JOB_DOMAINS
         if residence:
             payload["userLocation"] = residence
-    result = post("search", payload)
+    result = post("search", payload, step=step)
     return _posting_leads(result["results"][:limit], open_web=open_web, domain=domain,
                           include_job_boards=include_job_boards)
 
 
-def career_subpages(url, terms):
+def career_subpages(url, terms, *, step):
     """Find candidates from a verified careers index. Exact openings are fetched live later."""
     result = post("contents", {
         "urls": [url], "maxAgeHours": 6, "subpages": 5,
         "subpageTarget": [*(term[:100] for term in terms[:3]), "job openings"], "highlights": True,
-    }, ContentsError)
+    }, ContentsError, step=step)
     pages = (page for row in result["results"] if isinstance(row, dict)
              for page in (row.get("subpages") or []))
     return _posting_leads(pages, domain=registrable_domain(url), include_job_boards=True)
