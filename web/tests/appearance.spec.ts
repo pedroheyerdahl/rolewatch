@@ -135,22 +135,39 @@ test('switches workspace language and keeps it across pages and reloads', async 
   await page.goto('/inbox');
   const account = page.locator('.account-menu > summary');
   await account.click();
-  await page.getByLabel('Language', { exact: true }).selectOption('pt-BR');
+  const language = page.locator('.account-language > summary');
+  await expect(language).toHaveAccessibleName('Language English');
+  await language.press('Enter');
+  const portuguese = page.getByRole('button', { name: 'Português', exact: true });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(portuguese).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await expect(page.getByRole('complementary', { name: 'Beta público' })).toContainText(
     'O Rolewatch está em beta público.',
   );
   await expect(page.getByRole('link', { name: 'Configurações', exact: true })).toBeVisible();
-  await page.getByLabel('Idioma', { exact: true }).press('Escape');
+  await expect(language).toHaveAccessibleName('Idioma Português');
+  await expect(portuguese).toHaveAttribute('aria-current', 'true');
+  await portuguese.press('Escape');
+  await expect(language).toBeFocused();
+  await expect(portuguese).toBeHidden();
+  await language.press('Escape');
+  await expect(account).toBeFocused();
   await page.getByRole('link', { name: 'Configurações', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Perfil', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Perfil', exact: true })).toBeVisible();
 
   await account.click();
-  await page.getByLabel('Idioma', { exact: true }).selectOption('es');
+  const spanish = page.getByRole('button', { name: 'Español', exact: true });
+  await language.press('ArrowUp');
+  await expect(spanish).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
-  await page.getByLabel('Idioma', { exact: true }).press('Escape');
+  await language.press('Escape');
+  await language.press('Escape');
   await page.getByRole('link', { name: 'Candidaturas', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Candidaturas', exact: true })).toBeVisible();
   await page.goto('/contact');
@@ -161,4 +178,16 @@ test('switches workspace language and keeps it across pages and reloads', async 
   await expect(
     page.getByRole('textbox', { name: '¿Qué falló o qué podría funcionar mejor?' }),
   ).toBeFocused();
+});
+
+test('the mobile drawer can change the workspace language', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Menu' });
+  await drawer.locator('.account-language > summary').click();
+  const spanish = drawer.getByRole('button', { name: 'Español', exact: true });
+  await expect(spanish.locator('use')).toHaveAttribute('href', '/landing/language-flags.svg#es');
+  await spanish.click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 });

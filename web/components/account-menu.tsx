@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { appearanceKey, appearanceModes, type Appearance } from '../lib/browser-preferences';
-import { LanguagePicker, useT } from './locale-provider';
 import { workspaceMessages } from '../lib/workspace-messages';
+import { LanguageMenu, useT } from './locale-provider';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 
@@ -85,8 +85,8 @@ export function AccountMenu({
         <summary className="account-item">
           <WorkspaceIcon name="theme" />
           {t('Theme')}
-          <span className="account-theme-value">{t(themeLabel)}</span>
-          <span className="account-theme-chevron">
+          <span className="account-setting-value">{t(themeLabel)}</span>
+          <span className="account-setting-chevron">
             <WorkspaceIcon name="chevronDown" />
           </span>
         </summary>
@@ -111,7 +111,7 @@ export function AccountMenu({
         {t('Contact support')}
         <span className="sr-only">{t(' (opens in a new tab)')}</span>
       </a>
-      <LanguagePicker />
+      <LanguageMenu />
       <form className="account-sign-out" action={signOutAction}>
         <button
           type="submit"

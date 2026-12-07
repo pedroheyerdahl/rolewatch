@@ -9,8 +9,6 @@ type DemoCopy = {
 };
 
 type LandingCopy = {
-  languageName: string;
-  languageMenu: string;
   socialLocale: string;
   title: string;
   description: string;
@@ -47,8 +45,6 @@ type LandingCopy = {
 
 export const landingCopy: Record<LandingLocale, LandingCopy> = {
   en: {
-    languageName: 'English',
-    languageMenu: 'Language',
     socialLocale: 'en_US',
     title: 'Rolewatch | AI job search and matching',
     description:
@@ -140,8 +136,6 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     closing: 'Ready to find your next role?',
   },
   'pt-BR': {
-    languageName: 'Português',
-    languageMenu: 'Idioma',
     socialLocale: 'pt_BR',
     title: 'Rolewatch | Vagas no Brasil e remotas para empresas de fora',
     description:
@@ -239,8 +233,6 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     closing: 'Vamos encontrar sua próxima vaga?',
   },
   es: {
-    languageName: 'Español',
-    languageMenu: 'Idioma',
     socialLocale: 'es_ES',
     title: 'Rolewatch | Búsqueda de empleo con IA',
     description:

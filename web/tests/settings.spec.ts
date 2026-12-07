@@ -303,8 +303,9 @@ test('search preferences edit and reload authorization and location controls', a
   await expect(locations).toHaveText('Any headquarters');
 
   await page.locator('.account-menu > summary').click();
-  await page.getByLabel('Language', { exact: true }).selectOption('es');
-  await page.getByLabel('Idioma', { exact: true }).press('Escape');
+  await page.locator('.account-language > summary').click();
+  await page.getByRole('button', { name: 'Español', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
   await locations.click();
   await page.getByLabel('Buscar países o regiones').fill('América del Sur');
   await page.getByRole('checkbox', { name: 'América del Sur', exact: true }).check();

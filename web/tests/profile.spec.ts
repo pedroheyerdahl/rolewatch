@@ -439,6 +439,7 @@ test('translates an existing résumé validation error on language change', asyn
   const error = page.locator('#resume-preview-error');
   await expect(error).toHaveText('Choose one PDF, DOCX, or TXT file.');
   await page.locator('.account-menu > summary').click();
-  await page.getByLabel('Language', { exact: true }).selectOption('pt-BR');
+  await page.locator('.account-language > summary').click();
+  await page.getByRole('button', { name: 'Português', exact: true }).click();
   await expect(error).toHaveText('Escolha um arquivo PDF, DOCX ou TXT.');
 });
