@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, process_next
+from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import api, collector, discovery_leads, screening_runs, store, worker
 from rolewatch.boards import workday
@@ -56,7 +56,7 @@ def test_inbox_cancel_targets_active_work_or_leaves_the_choice_to_the_user(api_c
         conn.execute("UPDATE runs SET state='screening'")
         assert version_posting(conn, POSTING, profile, older)
         record_presence(conn, "cancel-target-fixture", [store.posting_id(POSTING)])
-        task, = screening_runs.claim_assessments(conn, uuid4())
+        task, = claim_test_assessments(conn)
         assert task["run_id"] == older
 
     summary = api_client.get("/api/runs/latest?include_onboarding=true").json()
@@ -78,7 +78,7 @@ def test_active_run_reads_include_pending_assessments_after_failed_collection(ap
 
     active, = api_client.get("/api/runs?active_only=true").json()
     assert (active["id"], active["phase"], active["pending_assessments"]) == (str(run_id), "error", 1)
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
     assert api_client.get("/api/runs?active_only=true").json() == []
     history = {item["id"]: item for item in api_client.get("/api/runs").json()}
@@ -100,7 +100,7 @@ def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api
 
     conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
     assert api_client.get("/api/runs/latest").json()["polling"]
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
     complete = api_client.get("/api/runs/latest").json()
     assert complete["inbox_revision"] != waiting["inbox_revision"]
@@ -137,10 +137,10 @@ def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, 
     assert (run["phase"], run["pending_assessments"]) == ("paused", 1)
     assert not api_client.get("/api/runs/latest").json()["watching"]
     expire_claims(conn)
-    assert not screening_runs.claim_assessments(conn, uuid4())
+    assert not claim_test_assessments(conn)
 
     assert api_client.put(f"{path}/screening", json={"paused": False}).status_code == 200
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     assert task["run_id"] == run_id
     assert api_client.put(f"{path}/screening", json={"paused": True}).status_code == 200
     assert api_client.post(f"{path}/cancel").status_code == 200
@@ -169,7 +169,7 @@ def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, c
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
     message = "You have no credits remaining. Add credits to continue using the API."
     error = RateLimitError(f"Error code: 429 - {message}", response=response, body={"message": message})
@@ -180,9 +180,9 @@ def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, c
     assert run["pending_assessments"] == 1
     assert api_client.get("/api/runs/latest?include_onboarding=true").json()["screening_billing_blocked"]
     expire_claims(conn)
-    assert screening_runs.claim_assessments(conn, uuid4()) == []
+    assert claim_test_assessments(conn) == []
     assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
-    resumed, = screening_runs.claim_assessments(conn, uuid4())
+    resumed, = claim_test_assessments(conn)
     assert resumed["version"] == task["version"] and resumed["attempt"] == task["attempt"]
     assert not api_client.get("/api/runs").json()[0]["screening_billing_blocked"]
 
@@ -245,9 +245,9 @@ def test_worker_recovery_preserves_applicable_budget_waits(workspace_database, p
         ).fetchall() == existing_retries
         job_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
         if used_today == screening_runs.DAILY_SCREENING_CALLS:
-            assert not screening_runs.claim_assessments(conn, uuid4())
+            assert not claim_test_assessments(conn)
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
-        resumed, = screening_runs.claim_assessments(conn, uuid4())
+        resumed, = claim_test_assessments(conn)
         assert resumed["job_id"] == job_id
 
 
@@ -309,7 +309,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
 
     assert api_client.post(f"/api/runs/{rescreen_id}/cancel").status_code == 200
     screening_runs.settle_run(conn, rescreen_id, collected=True)
-    assert not screening_runs.claim_assessments(conn, uuid4())
+    assert not claim_test_assessments(conn)
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, "strong", True)]
     assert latest["active_run_id"] == rescreen_id
@@ -471,7 +471,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(api_clien
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "cancel-fixture", [digest(POSTING["key"])[:24]])
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
     def invoke(*_args, **_kwargs):

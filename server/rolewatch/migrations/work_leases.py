@@ -14,8 +14,10 @@ def migrate(conn, _version):
             ADD COLUMN lease_expires_at timestamptz;
         ALTER TABLE rolewatch_control.workspaces ADD COLUMN last_worker_heartbeat_at timestamptz,
             ADD COLUMN last_assessment_claim_at timestamptz;
-        GRANT SELECT (last_assessment_claim_at), UPDATE (last_assessment_claim_at)
-            ON rolewatch_control.workspaces TO rolewatch_workspace;
+        ALTER TABLE runs RENAME COLUMN start_deadline TO scheduled_for;
+        UPDATE runs SET scheduled_for=scheduled_for-interval '1 minute' WHERE scheduled_for IS NOT NULL;
+        DROP INDEX runs_queued_start_deadline;
+        CREATE UNIQUE INDEX runs_scheduled_slot ON runs(workspace_id,scheduled_for) WHERE scheduled_for IS NOT NULL;
 
         UPDATE run_steps s SET state='error' FROM runs r
         WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id) AND r.state='running' AND s.state='running';

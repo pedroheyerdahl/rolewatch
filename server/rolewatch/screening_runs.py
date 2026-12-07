@@ -15,7 +15,6 @@ from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERRO
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
-RUN_CAN_START = "(r.collection_started_at IS NOT NULL OR r.start_deadline IS NULL OR r.start_deadline>clock_timestamp())"
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
 RECHECK = """EXISTS (SELECT FROM assessments prior
@@ -109,41 +108,27 @@ def answer_profile_question(conn, job_id, version, decision):
     return True
 
 
-def expire_scheduled_runs(conn):
-    return conn.execute("""
-        WITH missed AS (
-            SELECT workspace_id,id FROM runs
-            WHERE state='queued' AND collection_started_at IS NULL AND start_deadline<=statement_timestamp()
-            FOR UPDATE SKIP LOCKED
-        )
-        UPDATE runs r SET state='cancelled',finished_at=r.start_deadline,
-                          error='Scheduled time passed before collection started'
-        FROM missed m WHERE (r.workspace_id,r.id)=(m.workspace_id,m.id)
-        RETURNING r.workspace_id,r.id
-    """).fetchall()
-
-
 def claim_run(conn, worker_id):
     # The workspace lock serializes claims for different runs in the same workspace.
-    candidate = conn.execute(f"""
-        SELECT r.workspace_id,r.id FROM runs r
+    candidate = conn.execute("""
+        SELECT r.workspace_id,r.id,r.collection_started_at IS NULL AS first_claim FROM runs r
         JOIN rolewatch_control.workspaces w ON w.id=r.workspace_id
-        WHERE r.state='queued' AND w.blocked_at IS NULL AND {RUN_CAN_START}
+        WHERE r.state='queued' AND w.blocked_at IS NULL
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        ORDER BY (r.collection_started_at IS NULL AND r.start_deadline IS NOT NULL) DESC,
+        ORDER BY CASE WHEN r.collection_started_at IS NULL THEN r.scheduled_for END NULLS LAST,
                  r.kind='rescreen',r.created_at,r.workspace_id,r.id
         LIMIT 1 FOR NO KEY UPDATE OF w SKIP LOCKED FOR UPDATE OF r SKIP LOCKED
     """).fetchone()
     if candidate is None:
         return None
     # Take a fresh snapshot after locking the workspace, in case another claim just committed.
-    return conn.execute(f"""
+    return conn.execute("""
         UPDATE runs r SET state='running',collection_started_at=COALESCE(r.collection_started_at,now()),
             worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
-        WHERE (r.workspace_id,r.id)=(%s,%s) AND {RUN_CAN_START}
+        WHERE (r.workspace_id,r.id)=(%s,%s)
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        RETURNING r.*
-    """, (worker_id, LEASE_DURATION, candidate["workspace_id"], candidate["id"])).fetchone()
+        RETURNING r.*,%s::boolean AS first_claim
+    """, (worker_id, LEASE_DURATION, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
 
 
 def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):

@@ -32,19 +32,18 @@ def scheduled(api_client, poll):
     return poll
 
 
-def test_scheduled_refresh_starts_once_if_collection_frees_up_in_the_same_minute(conn, scheduled, slot):
+def test_later_slot_queues_once_while_previous_collection_is_busy(conn, scheduled, slot):
     evening = slot.replace(hour=19)
     assert scheduled(now=slot)
-    conn.execute("UPDATE runs SET state='running', collection_started_at=created_at")
-    assert not scheduled(now=evening)
+    first = screening_runs.claim_run(conn, uuid4())
+    assert first["kind"] == "search"
 
-    conn.execute("UPDATE runs SET state='screening'")
-    assert scheduled(now=evening + timedelta(seconds=30))
-    conn.execute("UPDATE runs SET state='complete',collection_started_at=created_at WHERE kind='live'")
-    assert not scheduled(now=evening + timedelta(seconds=59))
-    assert conn.execute("SELECT kind FROM runs ORDER BY created_at").fetchall() == [
-        {"kind": "search"}, {"kind": "live"},
-    ]
+    assert scheduled(now=evening)
+    assert not scheduled(now=evening + timedelta(seconds=30))
+    assert screening_runs.claim_run(conn, uuid4()) is None
+
+    screening_runs.settle_run(conn, first["id"], collected=True)
+    assert screening_runs.claim_run(conn, uuid4())["kind"] == "live"
 
 
 def test_scheduled_slot_expires_while_waiting_to_queue(conn, monkeypatch, scheduled, slot):
@@ -68,19 +67,20 @@ def test_a_due_search_takes_priority_between_preference_update_batches(conn, mon
     assert screening_runs.claim_run(conn, uuid4())["kind"] == "search"
 
 
-def test_expired_schedule_does_not_intercept_a_manual_search_after_restart(conn, api_client, scheduled, slot):
-    assert scheduled(now=slot)
-    expired = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 minute'
-                             RETURNING id""").fetchone()["id"]
-    assert screening_runs.expire_scheduled_runs(conn)[0]["id"] == expired
+def test_an_older_scheduled_search_stays_queued_and_runs_before_manual_work(conn, api_client, scheduled, slot):
     manual = api_client.post("/api/runs", json={"kind": "search"})
     assert manual.status_code == 202
-    assert str(screening_runs.claim_run(conn, uuid4())["id"]) == manual.json()["id"] != str(expired)
-
+    assert scheduled(now=slot)
+    delayed = conn.execute("""UPDATE runs SET scheduled_for=now()-interval '2 minutes'
+        WHERE scheduled_for IS NOT NULL RETURNING id""").fetchone()["id"]
     assert not scheduled(now=slot + timedelta(minutes=1))
-    old_run = next(run for run in api_client.get("/api/runs").json() if run["id"] == str(expired))
-    assert old_run["phase"] == "cancelled"
-    assert old_run["error"] == "Scheduled time passed before collection started"
+    search_history = next(run for run in api_client.get("/api/runs").json() if run["id"] == str(delayed))
+    assert search_history["phase"] == "queued"
+
+    search = screening_runs.claim_run(conn, uuid4())
+    assert search["id"] == delayed
+    screening_runs.settle_run(conn, delayed, collected=True)
+    assert str(screening_runs.claim_run(conn, uuid4())["id"]) == manual.json()["id"]
 
 
 @pytest.mark.parametrize(("state", "next_kind"), [
@@ -99,10 +99,8 @@ def test_cancelled_search_only_counts_as_the_days_search_after_collection(conn, 
     assert conn.execute("SELECT kind FROM runs WHERE state='queued'").fetchall() == [{"kind": next_kind}]
 
 
-def test_concurrent_ticks_report_a_missed_start_and_heartbeat_once(workspace_database, capsys, monkeypatch):
+def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys, monkeypatch):
     with store.db() as conn:
-        expired = store.enqueue_run(conn, "search", start_deadline=datetime.now(timezone.utc) - timedelta(minutes=1))
-        waiting = store.enqueue_run(conn, "live", start_deadline=datetime.now(timezone.utc) + timedelta(minutes=1))
         conn.execute("""INSERT INTO runs(id,kind,state,finished_at) VALUES
             (gen_random_uuid(),'search','complete','2026-11-19 10:00:00+00'),
             (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00'),
@@ -113,15 +111,10 @@ def test_concurrent_ticks_report_a_missed_start_and_heartbeat_once(workspace_dat
         for task in [workers.submit(worker.maintenance_tick) for _ in range(2)]:
             task.result(timeout=5)
     events = list(map(json.loads, capsys.readouterr().out.splitlines()))
-    (missed,) = [row for row in events if row["message"] == "scheduled_run_missed"]
     (heartbeat,) = [row for row in events if row["message"] == "worker_heartbeat"]
-    assert missed["run_id"] == str(expired)
-    assert missed["workspace_id"] == heartbeat["workspace_id"]
     assert heartbeat["last_successful_search_at"] == "2026-11-19T10:00:00+00:00"
     assert heartbeat["assessment_inputs_retired"] == 3
     retire.assert_called_once()
-    with store.db() as conn:
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (waiting,)).fetchone() == {"state": "queued"}
 
 
 def test_saved_schedule_waits_for_preferences_and_can_pause(api_client, poll, slot):

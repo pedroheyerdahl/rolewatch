@@ -30,7 +30,7 @@ from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, connection_pool, db, digest, enqueue_run,
+                    check_run_cancelled, connection_pool, db, digest,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
                     saved_criteria, screening_profile, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
@@ -258,7 +258,7 @@ def process_rescreen(run):
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
             if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
-                AND collection_started_at IS NULL AND start_deadline>clock_timestamp() LIMIT 1""").fetchone():
+                AND collection_started_at IS NULL AND scheduled_for IS NOT NULL LIMIT 1""").fetchone():
                 # On resume, reuse the versions already written by this rescreen.
                 screening_runs.requeue_claimed_run(conn, run)
                 return
@@ -392,25 +392,24 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
         rule = search_rule(conn, lock=True)
         if rule is None or workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
             return False
-        conn.execute("SELECT pg_advisory_xact_lock(111917)")
         queued_at = now if now is not None else datetime.now(timezone.utc)
         if due_slot(queued_at, rule) != slot:
             return False
         midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
-        due = conn.execute("""
-            SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-                AND state IN ('queued','running'))
-            AND NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-                AND COALESCE(collection_started_at, created_at) >= %s) AS due,
-                EXISTS (SELECT FROM runs WHERE kind='search'
-                    AND (state<>'cancelled' OR cancelled_after_collection)
-                    AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
-        """, (slot, midnight)).fetchone()
-        if not due["due"]:
+        searched_today = conn.execute("""
+            SELECT EXISTS (SELECT FROM runs WHERE kind='search'
+                AND (state<>'cancelled' OR cancelled_after_collection)
+                AND COALESCE(scheduled_for,collection_started_at,created_at) >= %s) AS searched_today
+        """, (midnight,)).fetchone()["searched_today"]
+        # Public discovery runs once a day. Later slots refresh the watched boards.
+        kind = "live" if searched_today else "search"
+        queued = conn.execute("""
+            INSERT INTO runs (id,kind,created_at,scheduled_for) VALUES (gen_random_uuid(),%s,%s,%s)
+            ON CONFLICT (workspace_id,scheduled_for) WHERE scheduled_for IS NOT NULL DO NOTHING RETURNING id
+        """, (kind, queued_at, slot)).fetchone()
+        if queued is None:
             return False
-        # Public discovery runs once a day. Later slots only refresh the watched boards.
-        kind = "live" if due["searched_today"] else "search"
-        run_id = enqueue_run(conn, kind, created_at=queued_at, start_deadline=slot + timedelta(minutes=1))
+        run_id = queued["id"]
         event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
               queue_age_ms=round((queued_at - slot).total_seconds() * 1000))
         return True
@@ -418,7 +417,6 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
 
 def maintenance_tick():
     with db(control=True) as conn:
-        expired = screening_runs.expire_scheduled_runs(conn)
         recovered = screening_runs.requeue_expired_runs(conn)
         interrupted = conn.execute("""
             SELECT DISTINCT workspace_id FROM assessments
@@ -430,8 +428,6 @@ def maintenance_tick():
             WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
         """).fetchall()
 
-    for run in expired:
-        event("scheduled_run_missed", level="warn", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))
     for run in recovered:
         event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
 
@@ -442,7 +438,7 @@ def maintenance_tick():
             rule = schedule["rule"]
             if rule and (slot := due_slot(now, rule)) is not None:
                 with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-                    queue_scheduled_run(slot)
+                    queue_scheduled_run(slot, now=now)
         except LockNotAvailable:
             continue
         except ZoneInfoNotFoundError:
@@ -478,6 +474,11 @@ def run_claimed(run):
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
         event("run_claimed", kind=run["kind"],
               queue_age_ms=max(0, round((datetime.now(timezone.utc) - run["created_at"]).total_seconds() * 1000)))
+        if run["first_claim"] and run["scheduled_for"] is not None:
+            waited = run["collection_started_at"] - run["scheduled_for"]
+            if waited >= timedelta(minutes=1):
+                event("scheduled_run_delayed", level="warn", kind=run["kind"],
+                      queue_age_ms=round(waited.total_seconds() * 1000))
         token = screening_call_guard.set(partial(screening_runs.reserve_screening_call, run_id=run["id"]))
         try:
             with db() as conn:

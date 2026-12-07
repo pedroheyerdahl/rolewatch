@@ -11,10 +11,10 @@ Full searches combine watched-board refreshes with agent-led discovery. Both
 paths feed the same verification and screening workflow.
 
 An explicit search request or a due schedule slot creates a run. The scheduler
-checks slots independently of collection and gives due work priority when
-capacity opens. A scheduled run must start collection during
-its configured local minute. The Search runs page shows when a queued run misses
-that deadline. Collection that already started can resume after interruption.
+checks slots independently of collection. A due slot creates one run, which
+stays queued until a collection slot opens for its workspace. Older scheduled
+starts have priority over other queued runs. Collection that already started
+can resume after interruption.
 
 ### Adaptive discovery
 
@@ -161,8 +161,9 @@ failed and settles the run. Writes verify the claim under a row lock so a
 replacement worker can resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
-per workspace, and screen up to four assessments concurrently. Collection
-claims give pending scheduled starts priority across all workspaces. Screening
+per workspace, and screen up to four assessments concurrently. The collection
+limit applies to active runs. The queue holds scheduled work when all slots
+are busy. Screening
 can start after its run leaves collection, including while a newer run is
 collecting in that workspace. A claim batch takes one eligible assessment per
 workspace before taking a second. Between batches, the longest-waiting

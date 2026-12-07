@@ -116,7 +116,7 @@ day. A job can use more than one call. To give the admin workspace a higher
 allowance, set the same `ROLEWATCH_ADMIN_SUBJECT` and
 `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT` on both the API and worker, for
 example `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT=10000`. The worker checks
-deferred screening against the new allowance at startup.
+deferred screening against the current allowance on every maintenance pass.
 
 Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
@@ -212,7 +212,8 @@ An interrupted source read can be repeated. Assessments with attempts remaining
 are requeued with their saved input and attempt count. The migration marks
 assessments whose final attempt was interrupted as failed. Paused runs,
 saved reviews, and application decisions retain their state. Pending scheduled
-runs whose start minute elapsed during downtime are cancelled by maintenance.
+runs stay queued until a collection slot opens, including after a restart.
+The worker records slots it observes during their configured minute.
 
 The previous API and worker reject schema version 10 at startup. To roll back
 after migration commits, restore the verified pre-upgrade backup before

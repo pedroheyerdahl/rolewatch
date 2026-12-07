@@ -216,6 +216,11 @@ def test_worker_claims_across_workspaces_on_reused_connections(disposable_databa
         with store.bind_workspace(bob), store.db() as conn:
             assert conn.info.backend_pid == backend
             assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
+            access = conn.execute("""
+                SELECT has_column_privilege('rolewatch_control.workspaces','last_assessment_claim_at','SELECT') AS can_read,
+                       has_column_privilege('rolewatch_control.workspaces','last_assessment_claim_at','UPDATE') AS can_write
+            """).fetchone()
+            assert access == {"can_read": False, "can_write": False}
             assert conn.execute("SELECT state FROM assessments").fetchone()["state"] == "running"
         assert task["workspace_id"] == bob and task["run_id"] == run_id
 
@@ -500,20 +505,30 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
         assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
 
 
-def test_worker_settles_in_flight_provider_usage_before_exit(disposable_database, token, monkeypatch):
+def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(disposable_database, token, monkeypatch):
+    from datetime import datetime, timedelta, timezone
     from threading import Event
+    from types import SimpleNamespace
 
     workspaces = (new_workspace("user_active"), new_workspace("user_also_active"))
     expected = set()
     for workspace_id in workspaces:
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
+    scheduler = new_workspace("user_scheduler")
+    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
+    with store.bind_workspace(scheduler), store.db() as conn:
+        conn.execute("UPDATE profile SET data=%s", (Jsonb({
+            "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]}, "search_schedule": rule,
+        }),))
     started = {workspace_id: Event() for workspace_id in workspaces}
     settled = set()
 
-    def fail_maintenance():
+    def fail_schedule(due, *, now):
+        assert due == now == slot
         assert all(ready.wait(5) for ready in started.values())
-        raise RuntimeError("Maintenance failed")
+        raise RuntimeError("Schedule database read failed")
 
     def collect(run):
         workspace_id = store.current_workspace_id()
@@ -533,8 +548,9 @@ def test_worker_settles_in_flight_provider_usage_before_exit(disposable_database
 
     with monkeypatch.context() as failure:
         failure.setattr(worker, "process_run", collect)
-        failure.setattr(worker, "maintenance_tick", fail_maintenance)
-        with pytest.raises(RuntimeError, match="Maintenance failed"):
+        failure.setattr(worker, "datetime", SimpleNamespace(now=lambda _: slot))
+        failure.setattr(worker, "queue_scheduled_run", fail_schedule)
+        with pytest.raises(RuntimeError, match="Schedule database read failed"):
             worker.main()
     assert settled == set(workspaces)
     with store.db(control=True) as conn:
@@ -546,38 +562,85 @@ def test_worker_settles_in_flight_provider_usage_before_exit(disposable_database
         assert {screening_runs.claim_run(conn, uuid4())["id"] for _ in workspaces} == expected
 
 
-def test_due_workspace_starts_while_two_workspaces_collect(disposable_database, monkeypatch):
+def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database, token, monkeypatch, capsys):
+    import json
     from datetime import datetime, timedelta, timezone
+    from threading import Event, Lock
+    from types import SimpleNamespace
     from unittest.mock import Mock
 
-    busy_a, busy_b, ordinary, scheduled = (new_workspace(f"user_{i}") for i in range(4))
-    owner = uuid4()
-    for workspace_id in (busy_a, busy_b):
-        with store.bind_workspace(workspace_id), store.db() as conn:
-            store.enqueue_run(conn, "live")
-        with store.db(control=True) as conn:
-            assert screening_runs.claim_run(conn, owner)["workspace_id"] == workspace_id
-    with store.bind_workspace(ordinary), store.db() as conn:
-        store.enqueue_run(conn, "live")
-    wait_near_boundary = datetime.now(timezone.utc).second
-    if wait_near_boundary >= 57:
-        sleep(60 - wait_near_boundary)
-    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-    with store.bind_workspace(scheduled), store.db() as conn:
-        store.save_profile(conn, {"facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]}})
-        conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
-                     (Jsonb({"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}),))
-    fake_time = Mock(side_effect=[slot - timedelta(seconds=1), slot, slot])
-    monkeypatch.setattr(worker, "datetime", Mock(now=fake_time))
-    worker.maintenance_tick()
-    with store.bind_workspace(scheduled), store.db() as conn:
-        assert not conn.execute("SELECT 1 FROM runs").fetchone()
+    workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
+    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE profile SET data=%s", (Jsonb({
+            "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]}, "search_schedule": rule,
+        }),))
+
+    clock = Mock(return_value=slot)
+    monkeypatch.setattr(worker, "datetime", SimpleNamespace(now=clock))
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        for task in [workers.submit(worker.maintenance_tick) for _ in range(2)]:
+            task.result(timeout=8)
+    clock.return_value = slot + timedelta(minutes=2)
     worker.maintenance_tick()
     with store.db(control=True) as conn:
-        run = screening_runs.claim_run(conn, owner)
-        assert run["workspace_id"] == scheduled
-        assert slot <= run["collection_started_at"] < run["start_deadline"]
-        assert conn.execute("SELECT count(*) AS n FROM runs WHERE state='running'").fetchone()["n"] == 3
+        assert conn.execute("SELECT DISTINCT state FROM runs").fetchall() == [{"state": "queued"}]
+
+    full, release, stop = Event(), Event(), Event()
+    active = set()
+    completed = set()
+    lock = Lock()
+
+    def collect(run):
+        with lock:
+            active.add(run["workspace_id"])
+            assert len(active) <= worker.CONCURRENT_RUNS
+            if len(active) == worker.CONCURRENT_RUNS:
+                full.set()
+        assert release.wait(10)
+        with store.db() as conn:
+            store.check_run_cancelled(conn, run["id"], lock=True)
+            screening_runs.save_run_step(conn, run["id"], "fixture", "Fixture board")
+            screening_runs.settle_run(conn, run["id"], collected=True)
+        with lock:
+            active.remove(run["workspace_id"])
+            completed.add(run["workspace_id"])
+
+    def tick(_):
+        if stop.wait(0.03):
+            raise StopIteration
+
+    monkeypatch.setattr(worker, "process_run", collect)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    with ThreadPoolExecutor(max_workers=1) as process:
+        running = process.submit(worker.main)
+        try:
+            assert full.wait(8)
+            with store.db(control=True) as conn:
+                queued = conn.execute("SELECT count(*) AS n FROM runs WHERE state='queued'").fetchone()["n"]
+                assert queued == len(workspaces) - worker.CONCURRENT_RUNS
+            release.set()
+            for _ in range(160):
+                with lock:
+                    if completed == workspaces:
+                        break
+                sleep(0.05)
+            else:
+                pytest.fail(f"Only {len(completed)} of {len(workspaces)} scheduled workspaces collected")
+        finally:
+            release.set()
+            stop.set()
+        with pytest.raises(StopIteration):
+            running.result(timeout=5)
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT state,count(*) AS n FROM runs GROUP BY state").fetchall() == [
+            {"state": "complete", "n": len(workspaces)},
+        ]
+    delayed = [row for row in map(json.loads, capsys.readouterr().out.splitlines())
+               if row["message"] == "scheduled_run_delayed"]
+    assert len(delayed) == len(workspaces)
+    assert {row["workspace_id"] for row in delayed} == set(map(str, workspaces))
 
 
 def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(disposable_database):
@@ -642,6 +705,9 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         assert store.migrate(provision_local=True) == 2
     with store.db() as conn:
         collecting = store.enqueue_run(conn, "live")
+        queued = store.enqueue_run(conn, "search")
+        scheduled_for = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 hour'
+            WHERE id=%s RETURNING start_deadline-interval '1 minute' AS slot""", (queued,)).fetchone()["slot"]
         screening = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='running',collection_started_at=now() WHERE id=%s", (collecting,))
         screening_runs.save_run_step(conn, collecting, "done", "Finished board", payload={"saved": True})
@@ -679,6 +745,9 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
             {"step_id": "interrupted", "state": "error", "payload": {}},
         ]
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (collecting,)).fetchone() == {"state": "queued"}
+        assert conn.execute("SELECT state,scheduled_for FROM runs WHERE id=%s", (queued,)).fetchone() == {
+            "state": "queued", "scheduled_for": scheduled_for,
+        }
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (screening,)).fetchone() == {"state": "screening"}
         assert conn.execute("SELECT state,attempts FROM assessments ORDER BY state").fetchall() == [
             {"state": "complete", "attempts": 1}, {"state": "error", "attempts": screening_runs.MAX_ATTEMPTS},

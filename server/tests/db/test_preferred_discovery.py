@@ -7,6 +7,7 @@ import pytest
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, exa, preferred, worker
 from rolewatch.store import enqueue_run
+from tests.search_fixtures import claim_test_assessments
 
 
 def test_one_failed_company_does_not_prevent_other_preferred_searches(search_stack, configure_preferred, monkeypatch, conn):
@@ -259,7 +260,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
     enqueue_run(conn, "live")
     worker.process_run(screening_runs.claim_run(conn, uuid4()))
 
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     assert task["input"]["posting"]["url"] == opening
     assert client.get("/api/companies").json()["watched"] == []
     graph = SimpleNamespace(invoke=lambda _, **_config: {"result": {"outcome": "plausible"}})
@@ -332,7 +333,7 @@ def test_company_watches_scan_boards_without_adding_preferred_web_queries(search
 
     assert board_urls == [watch.json()["url"]]
     assert company_queries == ["Alpha"]
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     assert task["run_id"] == run_id
     assert task["input"]["posting"]["url"] == opening
     assert "preferred_employers" not in task["input"]["profile"]["criteria"]

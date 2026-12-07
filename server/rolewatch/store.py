@@ -665,11 +665,10 @@ def reserve_preferred_discovery(conn, limit):
     """, (limit,)).fetchone() is not None
 
 
-def enqueue_run(conn, kind: str, *, created_at: datetime | None = None, start_deadline: datetime | None = None):
+def enqueue_run(conn, kind: str, *, created_at: datetime | None = None):
     run_id = uuid4()
-    conn.execute("""INSERT INTO runs(id,kind,created_at,start_deadline)
-                    VALUES (%s,%s,COALESCE(%s,now()),%s)""",
-                 (run_id, kind, created_at, start_deadline))
+    conn.execute("""INSERT INTO runs(id,kind,created_at) VALUES (%s,%s,COALESCE(%s,now()))""",
+                 (run_id, kind, created_at))
     return run_id
 
 

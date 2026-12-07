@@ -9,7 +9,7 @@ import pytest
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, process_next
+from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
@@ -40,7 +40,7 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     record_presence(conn, "retry-test", [posting_id(POSTING)])
     conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s", (attempt - 1, run_id))
     screening_runs.settle_run(conn, run_id, collected=True)
-    first, = screening_runs.claim_assessments(conn, uuid4())
+    first, = claim_test_assessments(conn)
 
     def fail(*_):
         if headers is None:
@@ -59,11 +59,11 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     if delay:
         other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
         assert version_posting(conn, other, profile, run_id)
-        other_task, = screening_runs.claim_assessments(conn, uuid4())
+        other_task, = claim_test_assessments(conn)
         assert other_task["job_id"] == posting_id(other)
-        assert not screening_runs.claim_assessments(conn, uuid4())
+        assert not claim_test_assessments(conn)
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (first["version"],))
-    retried, = screening_runs.claim_assessments(conn, uuid4())
+    retried, = claim_test_assessments(conn)
     assert retried["version"] == first["version"]
     assert retried["attempt"] == attempt + 1
     assert retried["retry_at"] is None
@@ -81,7 +81,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
 
     assert jobs_in("review") == []
     screening_runs.settle_run(conn, run_id, collected=True)
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     assert screening_runs.start_final_attempt(conn, task)
     screening_runs.record_assessment_failure(conn, task, TimeoutError("Provider diagnostic"))
     assert jobs_in("review") == []
@@ -96,7 +96,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
     revised_run = enqueue_run(conn, "search")
     assert version_posting(conn, revised, profile, revised_run)
     screening_runs.settle_run(conn, revised_run, collected=True)
-    retry, = screening_runs.claim_assessments(conn, uuid4())
+    retry, = claim_test_assessments(conn)
     metadata = api_client.get("/api/jobs/metadata?queue=review").json()
     assert metadata["totals"]["review"] == 0
     assert jobs_in("screened_out") == []
@@ -118,19 +118,19 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile):
     screening_runs.settle_run(conn, other_run, collected=True)
 
     for attempt in range(1, screening_runs.MAX_ATTEMPTS):
-        batch = screening_runs.claim_assessments(conn, uuid4())
+        batch = claim_test_assessments(conn)
         assert len(batch) == screening_runs.CONCURRENT_ASSESSMENTS
         assert all(task["attempts"] == attempt for task in batch)
         expire_claims(conn)
 
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     assert task["run_id"] == failed_run
     # The worker stopped after claiming the final attempt, before a thread started it.
     expire_claims(conn)
     waiting = conn.execute("SELECT state,attempts FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert waiting == {"state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1}
 
-    restarted, = screening_runs.claim_assessments(conn, uuid4())
+    restarted, = claim_test_assessments(conn)
     assert restarted["version"] == task["version"]
     assert screening_runs.start_final_attempt(conn, restarted)
     expire_claims(conn)
@@ -486,7 +486,7 @@ def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_cl
 
     question = "Have you led an engineering team?"
     review = {"outcome": "needs_review", "review_question": question}
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
                  (Jsonb(review), task["version"]))
     assert_screened_out()
@@ -498,7 +498,7 @@ def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_cl
     assert version_posting(conn, revised, profile, revised_run)
     screening_runs.settle_run(conn, revised_run, collected=True)
     assert_screened_out()
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
                  (Jsonb(review), task["version"]))
     response = api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": task["version"]})
@@ -540,9 +540,9 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
         ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
     screening_runs.settle_run(conn, repeat, collected=True)
-    new_task, = screening_runs.claim_assessments(conn, uuid4())
+    new_task, = claim_test_assessments(conn)
     assert new_task["job_id"] == new_id
-    recheck, = screening_runs.claim_assessments(conn, uuid4())
+    recheck, = claim_test_assessments(conn)
     assert recheck["job_id"] == old_id
 
 
@@ -676,7 +676,7 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     matcher = graph.build_graph()
     screening_runs.settle_run(conn, run, collected=True)
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     worker.assess(task, matcher)
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
@@ -684,7 +684,7 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
     }
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     worker.assess(task, matcher)
     saved = conn.execute(read, params).fetchone()
     assert saved["state"] == "complete"
@@ -806,12 +806,12 @@ def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn,
     evening = enqueue_run(conn, "live")
     assert screening_runs.claim_run(conn, uuid4())["id"] == evening
     if transition == "becomes_obsolete":
-        (task,) = screening_runs.claim_assessments(conn, uuid4())
+        (task,) = claim_test_assessments(conn)
     assert version_posting(conn, changed, profile, evening)
     if transition != "becomes_obsolete":
-        (task,) = screening_runs.claim_assessments(conn, uuid4())
+        (task,) = claim_test_assessments(conn)
     assert task["run_id"] == morning and not task["recheck"]
-    assert not screening_runs.claim_assessments(conn, uuid4())
+    assert not claim_test_assessments(conn)
     if transition == "becomes_current":
         assert not version_posting(conn, old, profile, evening)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
@@ -820,11 +820,11 @@ def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn,
     expected = "complete" if transition == "becomes_current" else "superseded"
     assert conn.execute("SELECT state FROM assessments WHERE version=%s", (task["version"],)).fetchone()["state"] == expected
     screening_runs.settle_run(conn, evening, collected=True)
-    (current,) = screening_runs.claim_assessments(conn, uuid4())
+    (current,) = claim_test_assessments(conn)
     assert current["run_id"] == evening and current["recheck"] == (expected == "complete")
     if expected == "superseded":
         assert version_posting(conn, old, profile, evening)
-        (reclaimed,) = screening_runs.claim_assessments(conn, uuid4())
+        (reclaimed,) = claim_test_assessments(conn)
         assert reclaimed["version"] == task["version"]
 
 

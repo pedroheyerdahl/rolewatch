@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import expire_claims, process_next
+from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import api, screening_runs, worker
 from rolewatch.criteria import SearchCriteria
@@ -277,7 +277,7 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
     worker.process_run(run)
     assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
 
-    task, = screening_runs.claim_assessments(conn, uuid4())
+    task, = claim_test_assessments(conn)
     assert task["job_id"] == job_id
     assert task["run_id"] == run_id
     assert task["version"] != original["version"]
@@ -424,7 +424,7 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, mo
         effective = current["input"]["profile"]["criteria"]
         expected = store.screening_profile({"criteria": settings})["criteria"]
         assert all(effective[key] == expected[key] for key in preference)
-        task = next(task for task in screening_runs.claim_assessments(conn, uuid4()) if task["version"] == current["version"])
+        task = next(task for task in claim_test_assessments(conn) if task["version"] == current["version"])
         assert task["recheck"] is (state == "complete")
 
 
