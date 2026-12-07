@@ -115,10 +115,10 @@ export default async function Landing({
                     language={language}
                     current={language === locale}
                   >
-                    {landingCopy[language].languageName}
                     <svg className="language-flag" aria-hidden="true" focusable="false">
                       <use href={`/landing/language-flags.svg#${language}`} />
                     </svg>
+                    {landingCopy[language].languageName}
                   </LanguageLink>
                 </li>
               ))}

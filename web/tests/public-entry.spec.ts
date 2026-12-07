@@ -315,6 +315,34 @@ test('the admin page is unavailable without hosted sign-in', async ({ request })
   expect((await request.get('/admin', { maxRedirects: 0 })).status()).toBe(404);
 });
 
+for (const width of [320, 1280]) {
+  test(`landing language icons sit to the left at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto('/');
+    const header = page.locator('.public-header');
+    const toggle = header.locator('summary[aria-label="Language"]');
+    const globe = await toggle.locator('svg').boundingBox();
+    const brand = await header.getByRole('link', { name: 'Rolewatch', exact: true }).boundingBox();
+    expect(globe!.x + globe!.width).toBeLessThan(brand!.x);
+
+    await toggle.click();
+    for (const name of ['English', 'Português', 'Español']) {
+      const link = header.getByRole('link', { name, exact: true });
+      await expect(link).toBeVisible();
+      const gap = await link.evaluate((option) => {
+        const flag = option.querySelector('.language-flag')!;
+        const label = Array.from(option.childNodes).find(
+          (node) => node.nodeType === Node.TEXT_NODE,
+        )!;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return range.getBoundingClientRect().left - flag.getBoundingClientRect().right;
+      });
+      expect(gap, name).toBeGreaterThan(0);
+    }
+  });
+}
+
 test('a localized landing starts the preference and ordinary home visits preserve it', async ({
   page,
 }) => {
