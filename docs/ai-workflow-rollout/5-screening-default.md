@@ -17,7 +17,16 @@ Decide with fresh evidence whether Jev early exclusion becomes the default scree
 
 - [Impact gate](../AI_WORKFLOWS.md#76-impact-gate) and [datasets and references](../AI_WORKFLOWS.md#74-datasets-and-references).
 - `results/3a.md` and `results/4a.md`.
+- [Batch 3 screening scorecards and sample recovery](results/batch-3-follow-up.md).
 - "Switch screening engines" in `docs/OPERATIONS.md`.
+
+## Before opening the sample
+
+After Batch 4 merges, pin the exact `main` commit and record both route settings in `results/5.md`. Finish any screening changes with paired scorecards before that pin, or schedule them after Batch 5. Run Luna and Jev against that same revision. If a result suggests a code or prompt change after the sample is opened, follow the fresh-sample rule under **Leave alone**.
+
+Use the rebuilt `data/evals/screening-sample/` in the primary checkout. Check that it is present before opening it. If running from a separate checkout at the pinned revision, copy the sample into that checkout’s ignored `data/evals/` and save the reports and cache back to the primary checkout before removing the worktree. Keep the sample and its saved inputs private. The original 3e verification datasets and hosted page-reader check are tracked in [3e](3e-verification.md) and are independent of this run.
+
+Use the existing OpenAI, AI Gateway, and Exa evaluation credentials with the local runner. Report any missing credential before opening the sample. GitHub Model regression cannot run this private evaluation.
 
 ## Run
 
@@ -75,8 +84,6 @@ Publish both cohort sizes, the quality and feature verdicts, the challenge resul
 
 **Before merge**
 
-- Give the agent the OpenAI, AI Gateway, and Exa evaluation keys. The sample is private, so these runs cannot go through Model regression.
-- Before the sample runs, record the gain the Jev route must deliver and its p95 ceilings.
 - Fill in every disagreement in `data/evals/5-review.csv`. The result stays inconclusive while one is unreviewed.
 - Decide: promote the Jev route, or keep Luna.
 
@@ -93,5 +100,6 @@ Publish both cohort sizes, the quality and feature verdicts, the challenge resul
 
 ## Stop and report if
 
+- The rebuilt private sample is missing. Recover it before spending the evaluation budget or opening a new sample.
 - The arms disagree on more than 40 cases. Report the pattern before asking for adjudication.
 - More than a tenth of the sample is `budget_exhausted` or failed. The run is inconclusive. A budget stop or provider outage also rules out promotion below this threshold. The completed pairs remain available for diagnosis.

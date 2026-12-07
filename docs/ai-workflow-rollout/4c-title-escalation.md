@@ -18,6 +18,7 @@ Test whether Jev can decide titles, with only the uncertain ones sent to Luna, a
 - `triage_titles` in `server/rolewatch/graph.py`, `board_title_filter` in `server/rolewatch/worker.py`, and the `title_triage` target from block 3c.
 - `title_choices` and `excluded_titles` in `server/rolewatch/jev.py`.
 - The title tables in [measurements.md](measurements.md). On four full boards, Jev alone cost 2.2 times as much as Luna and forwarded 364 more titles.
+- The saved 3c title-triage dataset in the primary checkout’s ignored `data/evals/title-triage/`. Use it for the development sweep and save new private artifacts in the primary checkout before removing the worktree.
 - [Experiment procedure](README.md#experiment-procedure) and the [impact gate](../AI_WORKFLOWS.md#76-impact-gate).
 
 ## Build
@@ -27,6 +28,8 @@ Test whether Jev can decide titles, with only the uncertain ones sent to Luna, a
 3. A Jev failure sends the whole batch to Luna.
 
 ## Measure
+
+Record the confirmed title-drop gain and p95 ceiling in the scorecard before the candidate run. Use the existing OpenAI and AI Gateway evaluation credentials. If either is unavailable, report which one is missing before attempting the paired run.
 
 On `data/evals/title-triage/` with a shared `--cache`, pair the Luna baseline against the candidate. Sweep the band over `(0.30, 0.80)`, `(0.20, 0.90)`, and `(0.50, 0.80)`, and `worker.TITLE_TRIAGE_BATCH` over 25, 50, and 100 in the Jev arm. Jev evaluates each question against the request's whole state, so report cost per title at each batch size. Report protected titles dropped, wasted titles forwarded, the share escalated, and all-in cost including downstream.
 
@@ -43,8 +46,6 @@ Apply the impact gate to the selected band on fresh pre-filter board inputs usin
 
 **Before merge**
 
-- Give the agent the evaluation keys this experiment needs: OpenAI and AI Gateway. Without them it cannot run the paired scorecard and stops.
-- Record the confirmed title-drop gain and p95 ceiling in the scorecard before the candidate run.
 - Decide from the scorecard: adopt, or keep the default.
 
 **After merge**

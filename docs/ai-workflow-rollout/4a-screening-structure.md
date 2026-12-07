@@ -18,6 +18,7 @@ Separate the screening policy from the model calls, give both engines the same c
 - `assess_posting` in `server/rolewatch/jev.py`, which passes `confirm=None` and has its own location confirmation.
 - `record_assessment_result` in `server/rolewatch/screening_runs.py` (lines 391 to 410), which saves three issue kinds.
 - [Posting screening](../AI_WORKFLOWS.md#55-posting-screening), [conventions](../AI_WORKFLOWS.md#4-conventions-every-step-follows), and findings 2, 3, and 5 in [review.md](review.md).
+- [Batch 3 screening scorecards](results/batch-3-follow-up.md). Use the development and challenge cases for 4a. Leave the private `screening-sample` sealed until Batch 5 pins both arms.
 
 ## Build
 
