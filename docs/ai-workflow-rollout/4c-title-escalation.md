@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `4c - ` |
-| Batch | 4, prompted with 4a, 4b, and 4d |
+| Batch | 4, prompted with 4a |
 | Starts after | Batch 3 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
 | Paid runs | Paired runs, capped at \$2 |

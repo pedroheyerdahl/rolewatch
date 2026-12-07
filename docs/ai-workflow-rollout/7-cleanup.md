@@ -37,7 +37,7 @@ Then:
 
 1. Delete `docs/ai-workflow-rollout/`. Move any measurement that a standing decision still cites into the relevant section of [AI workflows](../AI_WORKFLOWS.md) as one sentence with its sample size.
 2. Delete section 8 of AI workflows and the sentence in its opening paragraph that points to it.
-3. Read `docs/ARCHITECTURE.md` and `docs/OPERATIONS.md` against the code and correct every sentence about screening, title triage, discovery, and evaluation that is no longer true.
+3. Read `docs/ARCHITECTURE.md` and `docs/OPERATIONS.md` against the code and correct every sentence about screening, title triage, and evaluation that is no longer true. Leave discovery to [idx-5](../job-index-rollout/idx-5-cutover.md), which rewrites it.
 
 ## Leave alone
 

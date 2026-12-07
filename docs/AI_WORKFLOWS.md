@@ -1,6 +1,6 @@
 # Rolewatch AI workflows
 
-This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it.
+This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it. The [job index rollout](job-index-rollout/README.md) replaces per-user discovery and preferred-employer selection (sections 5.2 and 5.3) with one shared job index.
 
 ## 1. What the product has to deliver
 
@@ -262,7 +262,7 @@ Each tool is assigned the job it does better than hand-written code.
 |---|---|---|
 | Typed generative calls | LangChain chat models with Pydantic structured output | Keep. One invocation path that reserves budget, records usage, and names the step. |
 | Conditional workflow | LangGraph | Keep for screening, where the graph is the whole route. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
-| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Keep for early exclusion. Candidate for confirmations and lead ranking, each decided by its scorecard. |
+| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Keep for early exclusion. Candidate for confirmations and title triage, each decided by its scorecard. |
 | Jev client | `langchain-typesafe` `TypeSafeClassifier` | Candidate replacement for the hand-written request and response parsing. It must keep per-attempt usage and the 402 billing response visible to Rolewatch's accounting. [LangChain integration](https://docs.langchain.com/oss/python/integrations/providers/typesafe) |
 | Discovery and first-party retrieval | Exa Search and Contents | Keep. |
 | Typed answers about one employer or opening | Exa Decisions | Candidate for employer headquarters lookups, where one search already targets one subject. It does not fit broad discovery queries. [Exa Decisions](https://exa.ai/docs/search/decisions) |
@@ -391,6 +391,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Résumé, suggestion, and skill analysis targets | 5.7 to 5.9 | Not built | [3f](ai-workflow-rollout/3f-profile-workflows.md) |
 | Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
 | Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
-| Candidates in section 6 | 6 | Untested | [4b to 4d, 6a to 6d](ai-workflow-rollout/README.md#order) |
+| Candidates in section 6 | 6 | Untested | [4c, 6a to 6d](ai-workflow-rollout/README.md#order) |
 | Screening free of source-specific code, remnants removed | 3 | `posting_sources` in `graph.py` has two source-specific branches: an archived SmartRecruiters correction, and the remote-location rule that checks for an Ashby or Lever URL | [7](ai-workflow-rollout/7-cleanup.md) |
 | Impact gate thresholds | 7.6 | Proposed. Awaiting the owner's confirmation. | [Rollout](ai-workflow-rollout/README.md#decisions-and-prerequisites-for-the-owner) |

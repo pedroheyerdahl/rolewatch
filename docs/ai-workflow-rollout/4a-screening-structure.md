@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `4a - ` |
-| Batch | 4, prompted with 4b, 4c, and 4d |
+| Batch | 4, prompted with 4c |
 | Starts after | Batch 3 is merged |
 | Class | Neutral on the default route. The Jev route changes and is measured. |
 | Paid runs | Paired Jev-route run, capped at \$2 |
