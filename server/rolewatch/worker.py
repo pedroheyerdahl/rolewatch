@@ -26,7 +26,7 @@ from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import ScreeningAttempt, build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_first_matches_email, send_invite_request_email
-from .paid_usage import bind_provider_claim_check
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
@@ -51,18 +51,9 @@ SCREENING_GRAPH = build_graph()
 def board_title_filter(source, brief):
     if type(TITLE_TRIAGE_BATCH) is not int or TITLE_TRIAGE_BATCH < 0:
         raise ValueError("TITLE_TRIAGE_BATCH must be a nonnegative integer")
-    graph.validate_title_triage_settings()
-    context = [SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, brief]
-    context_key = digest([*context, graph.TITLE_TRIAGE_ENGINE, graph.TITLE_ESCALATION_BAND])
+    context_key = digest([SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
-    saved_context = saved.get("context")
-    # Caches written before engine selection only contain Luna decisions.
-    if saved_context == context_key or (saved_context and graph.TITLE_TRIAGE_ENGINE == "luna"
-                                        and saved_context == digest(context)):
-        cached = dict(saved["titles"])
-    else:
-        cached = {}
-    decisions = dict(cached)
+    decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
     failed_titles = set()
 
@@ -76,21 +67,20 @@ def board_title_filter(source, brief):
             source["title_triage_usage"] = usage
             for batch in batched(pending, TITLE_TRIAGE_BATCH or len(pending)):
                 try:
-                    result = triage_titles(batch, brief)
+                    excluded, batch_usage = triage_titles(batch, brief)
+                except PaidUsageLimit as error:
+                    source["triage_deferred"] = error.reason
+                    break
                 except (APIError, ValueError, TimeoutError) as error:
                     if isinstance(error, (APIError, TimeoutError)):
                         usage["model_calls"] += 1
                     reason = failure_reason(error)
                 else:
-                    for field, amount in result.usage.items():
-                        usage[field] = usage.get(field, 0) + amount
-                    if result.decisions is not None:
-                        decisions.update(result.decisions)
-                        if result.cacheable:
-                            cached.update(result.decisions)
-                        if result.deferred:
-                            source["triage_deferred"] = result.deferred
-                            break
+                    for field, amount in batch_usage.items():
+                        usage[field] += amount
+                    if excluded is not None:
+                        decisions.update({title: title in excluded for title in batch})
+                        source["title_triage"] = {"context": context_key, "titles": decisions}
                         continue
                     reason = "validation_error"
                 usage["failed_batches"] += 1
@@ -107,8 +97,8 @@ def board_title_filter(source, brief):
                         "brief": brief, "total": len(pending),
                         "decisions": {title: decisions[title] for title in sample},
                     }
-        if complete or cached:
-            active = {title: cached[title] for title in titles & cached.keys()} if complete else cached
+        if complete:
+            active = {title: decisions[title] for title in titles & decisions.keys()}
             source["title_triage"] = {"context": context_key, "titles": active} if active else None
         skipped = {title for title in titles if decisions.get(title)}
         if source.get("triage_deferred"):

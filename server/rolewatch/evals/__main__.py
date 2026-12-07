@@ -208,8 +208,7 @@ def run(args, target, baseline, evidence):
         refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
         refs -= ai_steps.FIXED_EVAL_REFS
         overrides = overrides_for(args, refs, stack, recorded)
-        providers = (target.providers() if hasattr(target, "providers") else
-                     {provider for case in cases for provider in case.get("providers", ())})
+        providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
             if "openai" in providers and not config.model_configured():
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")

@@ -6,7 +6,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import graph, jev, paid_usage, worker
+from rolewatch import jev, paid_usage, worker
 
 
 @pytest.mark.parametrize(("option_status", "employer_locations", "expected"), [
@@ -59,7 +59,7 @@ def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
     titles = [f"Title {index:03d}" for index in range(128)]
     excluded = set(titles[::2])
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: graph.TitleTriageResult({title: title in excluded for title in titles}, {}))
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: (excluded, {}))
     source = {"title_triage": None}
     brief = {"titles": ["Data Engineer"], "skills": [], "avoid": []}
 

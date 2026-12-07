@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 from uuid import UUID
 
-from ... import graph, worker
+from ... import worker
 from ...boards import ADAPTERS, validate_source
 from ...collector import PartialBoardRead, collect
 from ...store import digest
@@ -69,12 +69,7 @@ def cases(args):
     if args.workspace or args.current_brief:
         raise ValueError("Title triage needs frozen board titles and briefs.")
     for case in read(args.dataset or FIXTURE)["cases"]:
-        yield {**case, "steps": ("title_triage", "jev_title_choice")}
-
-
-def providers():
-    graph.validate_title_triage_settings()
-    return {"openai", "jev"} if graph.TITLE_TRIAGE_ENGINE == "jev" else {"openai"}
+        yield {**case, "steps": ("title_triage",), "providers": ("openai",)}
 
 
 def run(case):
@@ -99,13 +94,9 @@ def score(case, result):
         for row in listings)
     assessments = sum(not row["has_job_row"] and row["unseen_title_id"] is not None
                       and row["unseen_title_id"] not in dropped_ids for row in listings)
-    escalation = {}
-    if graph.TITLE_TRIAGE_ENGINE == "jev":
-        escalation = {key: usage.get(key, 0) for key in ("escalated_titles", "jev_fallback_titles")}
     return {
         "titles": len(board["unseen_titles"]), "forwarded": len(board["unseen_titles"]) - len(dropped_ids),
         "dropped_title_ids": sorted(dropped_ids), "failed_batches": usage.get("failed_batches", 0),
-        **escalation,
         "protected_drops": sorted(protected_drops), "wasted_forwards": sorted(wasted_forwards),
         "detail_reads": detail_reads, "assessments": assessments,
         "failed_checks": ["protected_drop"] if protected_drops else [],
@@ -118,7 +109,6 @@ def summary(rows):
     titles = sum(row["titles"] for row in complete)
     detail_reads = sum(row["detail_reads"] for row in complete)
     assessments = sum(row["assessments"] for row in complete)
-    escalated = sum(row.get("escalated_titles", 0) for row in complete)
     return {
         "primary_errors": sum(len(row["protected_drops"]) for row in complete),
         "primary_denominator": counts["protected"],
@@ -126,8 +116,6 @@ def summary(rows):
         "secondary_denominator": counts["wasted"],
         "labeled_titles": sum(counts.values()), "titles": titles,
         "failed_batches": sum(row["failed_batches"] for row in complete),
-        "escalated_titles": escalated, "escalated_share": escalated / titles if titles else None,
-        "jev_fallback_titles": sum(row.get("jev_fallback_titles", 0) for row in complete),
         "downstream": {
             "outcomes": {}, "forwarded": sum(row["forwarded"] for row in complete),
             "detail_reads": detail_reads, "assessments": assessments,

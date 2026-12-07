@@ -6,7 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from openai import RateLimitError
 
-from rolewatch import graph, jev, paid_usage, worker
+from rolewatch import graph, paid_usage, worker
 from rolewatch.collector import PartialBoardRead
 from rolewatch.evals import scorecard
 from rolewatch.evals.recordings import Recorder
@@ -17,83 +17,15 @@ from rolewatch.store import digest
 BRIEF = {"titles": ["Data Engineer"], "skills": [], "avoid": []}
 
 
-def test_jev_title_triage_escalates_only_the_band_and_isolates_cached_decisions(monkeypatch):
-    titles = ["Above", "Below", "High boundary", "Low boundary"]
-    luna_calls = []
-
-    def luna(_schema, _prompt, data, **_kwargs):
-        luna_calls.append(list(data["titles"].values()))
-        return {"parsed": {"excluded": [0]}}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
-
-    def jev_choices(batch, _brief, _key):
-        assert list(batch) == titles
-        return {title: ("ambiguous", {jev.TITLE_CONFLICT: probability})
-                for title, probability in zip(batch, (0.81, 0.29, 0.80, 0.30), strict=True)}
-
-    monkeypatch.setattr(graph, "invoke_screening", luna)
-    monkeypatch.setattr(jev, "title_choices", jev_choices)
-    legacy_context = digest([worker.SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, BRIEF])
-    source = {"title_triage": {"context": legacy_context, "titles": {title: title == "Above" for title in titles}}}
-    assert worker.board_title_filter(source, BRIEF)(titles) == {"Above"}
-    assert source["title_triage"]["context"] != legacy_context
-    monkeypatch.setattr(graph, "TITLE_TRIAGE_ENGINE", "jev")
-    assert worker.board_title_filter(source, BRIEF)(titles) == {"Above", "High boundary"}
-    assert source["title_triage_usage"]["escalated_titles"] == 2
-    assert worker.board_title_filter(source, BRIEF)(titles) == {"Above", "High boundary"}
-    monkeypatch.setattr(graph, "TITLE_ESCALATION_BAND", (0.20, 0.90))
-    assert worker.board_title_filter(source, BRIEF)(titles) == {"Above"}
-    assert luna_calls == [["High boundary", "Low boundary"], titles]
-
-
-def test_jev_fallback_applies_for_one_scan_even_if_a_later_batch_is_deferred(monkeypatch):
-    calls = []
-
-    def choose(batch, _brief, _key):
-        calls.append(batch)
-        if len(calls) == 1:
-            raise TimeoutError
-        return {title: ("ambiguous", {jev.TITLE_CONFLICT: 0.5 if title == "Wanted" else 0.1}) for title in batch}
-
-    def luna(_schema, _prompt, data, **_kwargs):
-        titles = list(data["titles"].values())
-        if titles == ["Wanted"] and len(calls) == 2:
-            raise paid_usage.PaidUsageLimit("Local allowance reached", None, reason="account_screening")
-        assert titles == ["Engineer", "Sales"] or titles == ["Wanted"]
-        return {"parsed": {"excluded": [1] if len(titles) == 2 else []}}, {}
-
-    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
-    monkeypatch.setattr(graph, "TITLE_TRIAGE_ENGINE", "jev")
-    monkeypatch.setattr(jev, "title_choices", choose)
-    monkeypatch.setattr(graph, "invoke_screening", luna)
-    titles = ("Engineer", "Sales", "Wanted")
-    source = {"title_triage": None}
-    assert worker.board_title_filter(source, BRIEF)(titles) == {"Sales", "Wanted"}
-    assert source["title_triage"] is None
-    assert source["title_triage_usage"]["jev_fallback_titles"] == 2
-    assert worker.board_title_filter({"title_triage": source["title_triage"]}, BRIEF)(titles) == set()
-    assert calls == [("Engineer", "Sales"), ("Wanted",)] * 2
-
-
-def test_title_triage_cli_rejects_an_invalid_escalation_band_before_running_cases(monkeypatch, capsys, tmp_path):
-    from rolewatch.evals import __main__ as runner
-
-    monkeypatch.setattr(runner, "run_cases", lambda *_args: pytest.fail("Evaluation should reject the band first"))
-    with pytest.raises(SystemExit) as error:
-        runner.main(["title_triage", "--cache", str(tmp_path), "--max-usd", "0", "--set", "graph.TITLE_TRIAGE_ENGINE=jev",
-                     "--set", "graph.TITLE_ESCALATION_BAND=[0.8,0.3]"])
-    assert error.value.code == 2
-    assert "TITLE_ESCALATION_BAND must satisfy 0 <= low <= high <= 1" in capsys.readouterr().err
-
-
 def test_title_triage_keeps_decisions_from_batches_around_a_failure(monkeypatch):
     monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2, raising=False)
     source = {"title_triage": None}
 
     def triage(batch, brief):
         if batch == ("C", "D"):
+            assert source["title_triage"]["titles"] == {"A": True, "B": False}
             raise TimeoutError
-        return graph.TitleTriageResult({batch[0]: True, batch[1]: False},
-                                       {"model_calls": 1, "input_tokens": 10, "output_tokens": 2})
+        return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
     monkeypatch.setattr(worker, "triage_titles", triage)
     select = worker.board_title_filter(source, BRIEF)
@@ -123,8 +55,7 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
         if batch == ("C", "D"):
             response = httpx.Response(429, request=httpx.Request("POST", "https://example.com"))
             raise RateLimitError("Out of credits", response=response, body={"code": "insufficient_quota"})
-        return graph.TitleTriageResult({batch[0]: True, batch[1]: False},
-                                       {"model_calls": 1, "input_tokens": 10, "output_tokens": 2})
+        return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
     monkeypatch.setattr(worker, "triage_titles", triage)
     source = {"title_triage": None}
@@ -137,29 +68,15 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
     assert source["title_triage"]["titles"] == {"A": True, "B": False}
 
 
-@pytest.mark.parametrize("engine", ["luna", "jev"])
-def test_title_triage_defers_unresolved_titles_without_counting_a_refused_call(monkeypatch, engine):
-    def luna(_schema, _prompt, data, **_kwargs):
-        assert list(data["titles"].values()) == (["Uncertain"] if engine == "jev" else list(titles))
+def test_title_triage_does_not_count_a_local_allowance_refusal_as_a_provider_call(monkeypatch):
+    def triage(_batch, _brief):
         raise paid_usage.PaidUsageLimit("Local allowance reached", None, reason="account_screening")
 
-    titles = ("Exclude", "Keep", "Uncertain")
-    monkeypatch.setattr(graph, "TITLE_TRIAGE_ENGINE", engine)
-    monkeypatch.setattr(jev, "title_choices", lambda *_: {
-        title: ("ambiguous", {jev.TITLE_CONFLICT: probability})
-        for title, probability in zip(titles, (0.9, 0.1, 0.5), strict=True)
-    })
-    monkeypatch.setattr(graph, "invoke_screening", luna)
+    monkeypatch.setattr(worker, "triage_titles", triage)
     source = {"title_triage": None}
-    skipped = worker.board_title_filter(source, BRIEF)(titles)
+    assert worker.board_title_filter(source, BRIEF)(["Data Engineer"]) == {"Data Engineer"}
     assert source["triage_deferred"] == "account_screening"
     assert source["title_triage_usage"]["model_calls"] == 0
-    if engine == "jev":
-        assert skipped == {"Exclude", "Uncertain"}
-        assert source["title_triage"]["titles"] == {"Exclude": True, "Keep": False}
-    else:
-        assert skipped == set(titles)
-        assert source["title_triage"] is None
 
 
 def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeypatch, tmp_path):
@@ -198,7 +115,7 @@ def test_drop_audit_includes_shared_drops_with_no_saved_job_row(monkeypatch):
                                     "brief": BRIEF, "unseen_titles": [{"id": 0, "title": "Data Engineer"}],
                                     "listings": [listing]},
             "expected": {"labels": {"0": "protected"}}}
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: graph.TitleTriageResult({"Data Engineer": True}, {}))
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: ({"Data Engineer"}, {}))
     drop = {"id": "board", "input_digest": digest(case["input"]), **title_triage.score(case, title_triage.run(case))}
     assert drop["protected_drops"] == [0]
 

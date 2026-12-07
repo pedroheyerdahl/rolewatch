@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from rolewatch import screening_runs
-from rolewatch import discovery_leads, exa, graph, preferred, store, worker
+from rolewatch import discovery_leads, exa, preferred, store, worker
 from rolewatch.evals.targets.verification_build import capture_preferred_pools
 from rolewatch.store import enqueue_run
 from tests.search_fixtures import claim_test_assessments
@@ -316,7 +316,7 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
 
     monkeypatch.setattr(worker, "collect", collect)
     monkeypatch.setattr(discovery_leads, "collect", collect)
-    monkeypatch.setattr(worker, "triage_titles", lambda titles, _: graph.TitleTriageResult(dict.fromkeys(titles, False), {}))
+    monkeypatch.setattr(worker, "triage_titles", lambda *args: (set(), {}))
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": opening, "title": "Data Engineer", "highlight": ""}])
     if not fresh:
         prior = enqueue_run(conn, "live")
