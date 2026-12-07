@@ -342,23 +342,11 @@ def process_run(run):
             screening_runs.settle_run(conn, run_id, collected=True)
 
 
-def process_assessment(task, graph, *, issues=None):
+def process_assessment(task, graph, *, attempt):
     state = {"input": task["input"]}
     if (saved := task.get("result")) and saved.get("screening_completion_pending"):
         state["early_card"] = saved
         state["screening_issues"] = saved.get("screening_issues", [])
-    checkpoint = task["input"].get("screening_confirmation_checkpoint")
-    retained = task["input"].get("jev_checkpoint")
-    # A rolled-back worker can advance Jev while leaving the older draft in place.
-    if retained and (not checkpoint or (
-        "early_card" not in state and retained["early_card"] != checkpoint["progress"].get("early_card")
-    )):
-        checkpoint = retained
-    attempt = ScreeningAttempt(
-        checkpoint=checkpoint,
-        save_screening_checkpoint=partial(screening_runs.save_screening_checkpoint, task),
-        issues=issues if issues is not None else [],
-    )
     output = graph.invoke(state, context=attempt)
     data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
@@ -378,7 +366,7 @@ def assess(task, graph):
     token = screening_call_guard.set(
         partial(screening_runs.reserve_screening_call, task),
     )
-    issues = []
+    attempt = ScreeningAttempt(partial(screening_runs.save_screening_checkpoint, task))
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
@@ -386,12 +374,14 @@ def assess(task, graph):
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
-            process_assessment(task, graph, issues=issues)
+            process_assessment(task, graph, attempt=attempt)
     except CancelledError:
         return
     except Exception as exc:
         with db() as conn:
-            screening_runs.record_assessment_failure(conn, task, exc, issues=issues)
+            screening_runs.record_assessment_failure(
+                conn, task, exc, issues=attempt.issues, draft=attempt.failed_confirmation,
+            )
     finally:
         screening_call_guard.reset(token)
 

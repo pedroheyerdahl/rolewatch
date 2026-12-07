@@ -11,7 +11,7 @@ from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
-from .resume import NO_EXPERIENCE_PREFIX, profile_facts
+from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
@@ -615,7 +615,7 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc, *, issues=()):
+def record_assessment_failure(conn, task, exc, *, issues=(), draft=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     if blocked:
@@ -632,15 +632,11 @@ def record_assessment_failure(conn, task, exc, *, issues=()):
     previous = None
     if not deferred and not retry and (refusal or reason == LIFETIME_BUDGET_ERROR or "screening_confirmation_unavailable" in categories):
         previous = task.get("result") or {}
-        if "screening_confirmation_unavailable" in categories:
-            saved = conn.execute("""SELECT input#>'{screening_confirmation_checkpoint,draft,card}' AS card
-                                    FROM assessments WHERE version=%s AND claim_id=%s""",
-                                 (task["version"], task["claim_id"])).fetchone()
-            if saved and saved["card"]:
-                previous = {**previous, **saved["card"]}
-                cited = {fact_id for item in previous["evidence"] for fact_id in item["fact_ids"]}
-                if cited:
-                    previous["profile_facts"] = [fact for fact in profile_facts(task["input"]["profile"]) if fact["id"] in cited]
+        if draft is not None:
+            previous = {**previous, **draft.card}
+            cited = {fact_id for item in draft.card["evidence"] for fact_id in item["fact_ids"]}
+            if cited:
+                previous["profile_facts"] = [fact for fact in draft.facts if fact["id"] in cited]
     question = previous.get("profile_question") if previous else None
     # Match the successful completion lock order before publishing the question.
     profile = profile_data(conn, lock=True) if question else None

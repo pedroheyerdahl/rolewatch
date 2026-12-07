@@ -211,7 +211,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
     queue(slow)
     started, release, next_started, stop = Event(), Event(), Event(), Event()
 
-    def assess(task, _, *, issues):
+    def assess(task, _, *, attempt):
         if task["workspace_id"] == slow:
             started.set()
             assert release.wait(8)
@@ -344,6 +344,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
     ("both_unavailable", ["early_exclusion", "screening_assessment"], None, "queued"),
     ("luna_interrupted", ["early_exclusion", "screening_assessment"], None, "queued"),
+    ("switch_confirmation", ["early_exclusion", "screening_assessment"], None, "queued"),
 ])
 def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
     monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
@@ -354,6 +355,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
 
     duty = "Own production agent workflows." if path != "exclusion" else "Manage staff payroll."
     restriction = "All hires must live in the United States."
+    canadian_permit = "Applicants must have a Canadian work permit."
     pay = "US base salary is USD 7500 to USD 8500 per month."
     qualification = "Operating production agent workflows is a mandatory qualification."
     experience = "operating production agent workflows"
@@ -369,9 +371,11 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             {"source": "applicantLocation", "value": {"country": "US", "label": "United States"}},
         ]}
     profile = DEMO_PROFILE
-    if path == "luna_confirmation_lifetime":
+    if path in ("luna_confirmation_lifetime", "switch_confirmation"):
         posting["description"] += "\n" + restriction
         profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "authorized": ["BR"]}}
+    if path == "switch_confirmation":
+        posting["description"] += "\n" + canadian_permit
     if path.startswith("qualification"):
         posting["description"] += "\n" + qualification
         profile = {**DEMO_PROFILE, "facts": [*DEMO_PROFILE["facts"], qualification_fact]}
@@ -430,11 +434,11 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         elif step == "screening_assessment":
             if path in ("daily_limit", "switch_after_limit") and seen.count(step) == 1:
                 raise limit
-            if path in ("lifetime_limit", "location_lifetime", "switch_after_limit"):
+            if path in ("lifetime_limit", "location_lifetime", "switch_after_limit", "text_pay_rollback"):
                 raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
             if path in ("luna_error", "both_unavailable") and seen.count(step) == 1:
                 raise OSError("Luna connection lost")
-            if path == "luna_interrupted" and seen.count(step) == 1:
+            if path in ("luna_interrupted", "switch_confirmation") and seen.count(step) == 1:
                 raise CancelledError
             parsed = {"outcome": "plausible", "reason": "The role matches the search brief.",
                       "evidence": [{"quote": duty, "fact_ids": ["agents"]}],
@@ -446,9 +450,20 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 parsed["requirement_conflicts"] = [
                     {"kind": "work_authorization", "country": "US", "quote": restriction},
                 ]
+            if path == "switch_confirmation":
+                parsed["requirement_conflicts"] = [
+                    {"kind": "work_authorization", "country": "CA", "quote": canadian_permit},
+                    {"kind": "work_authorization", "country": "US", "quote": restriction},
+                ]
         elif step == "requirement_confirmation":
-            assert path == "luna_confirmation_lifetime"
-            raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
+            if path == "switch_confirmation":
+                country = json.loads(request["payload"])["country"]
+                if country == "US" and seen.count(step) == 2:
+                    raise limit
+                parsed = {"confirmed": country == "US"}
+            else:
+                assert path == "luna_confirmation_lifetime"
+                raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
         elif step == "pay_confirmation":
             if path in ("text_pay_interrupted", "text_pay_rollback") and seen.count(step) == 1:
                 raise CancelledError
@@ -480,7 +495,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
 
     task = assess_next()
     with store.db() as conn:
-        if path in ("luna_interrupted", "text_pay_interrupted", "text_pay_rollback"):
+        if path in ("luna_interrupted", "text_pay_interrupted", "text_pay_rollback", "switch_confirmation"):
             conn.execute("UPDATE assessments SET lease_expires_at=now() WHERE version=%s AND state='running'",
                          (task["version"],))
             assert screening_runs.requeue_expired_assessments(conn) == 1
@@ -492,6 +507,19 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     if path == "jev_daily_limit":
         assert saved["result"] is None and saved["attempts"] == 0 and saved["retry_at"] == jev_limit.retry_at
         return
+    if path == "switch_confirmation":
+        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
+        assess_next()
+        assert seen == [*steps, "screening_assessment", "requirement_confirmation", "requirement_confirmation"]
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET retry_at=now()")
+        assess_next()
+        assert seen == [*steps, "screening_assessment", *(["requirement_confirmation"] * 3)]
+        with store.db() as conn:
+            completed = conn.execute("SELECT state,result FROM assessments").fetchone()
+        assert completed["state"] == "complete"
+        assert completed["result"]["screening_criterion"] == "work_authorization"
+        return
     if path in ("luna_error", "luna_interrupted", "both_unavailable", "text_pay_interrupted", "text_pay_rollback"):
         assert saved["result"] is None and saved["attempts"] == 1
         if path in ("luna_error", "both_unavailable"):
@@ -502,11 +530,11 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             assert saved["retry_at"] is None and saved["error"] is None
         if path == "text_pay_rollback":
             with store.db() as conn:
-                # The old worker retained the opening without seeing the draft.
-                conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{jev_checkpoint}', %s)
+                # The old worker retained the opening and published a provisional result.
+                card = graph.result("needs_review", "Jev retained the opening after rollback.")
+                conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{jev_checkpoint}', %s),result=%s
                              WHERE version=%s""",
-                             (Jsonb({"early_card": graph.result("needs_review", "Jev retained the opening.")}),
-                              task["version"]))
+                             (Jsonb({"early_card": card}), Jsonb({**card, "screening_completion_pending": True}), task["version"]))
         retry = assess_next()
         assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
         retry_steps = {
@@ -520,6 +548,10 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 assert issue == {"category": "early_exclusion_unavailable"}
             completed = conn.execute("SELECT state,result,attempts FROM assessments").fetchone()
         assert completed["state"] == "complete" and completed["attempts"] == 2
+        if path == "text_pay_rollback":
+            assert completed["result"]["reason"] == card["reason"]
+            assert completed["result"]["screening_issues"] == ["account_lifetime"]
+            return
         assert completed["result"]["outcome"] == "plausible"
         assert completed["result"]["screening_model"] == OPENAI_MODEL
         return

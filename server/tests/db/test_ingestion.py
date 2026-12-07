@@ -42,7 +42,7 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     screening_runs.settle_run(conn, run_id, collected=True)
     first, = claim_test_assessments(conn)
 
-    def fail(*_, issues):
+    def fail(*_, attempt):
         if headers is None:
             raise ValueError("Invalid model response")
         response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
@@ -679,8 +679,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-@pytest.mark.parametrize("failure", ["daily", "lifetime", "lifetime_with_location_conflict", "missing_answer"])
-def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn, profile, failure):
+@pytest.mark.parametrize("failure", ["daily", "lifetime", "lifetime_with_location_conflict", "missing_answer", "remote_after_switch"])
+def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile, failure):
     from rolewatch import graph, store
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 
@@ -689,7 +689,7 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     alternative = "Applicants must already hold a Canadian work permit."
     remote = "Hiring remotely from Brazil."
     posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}\n{remote}"}
-    if failure == "lifetime_with_location_conflict":
+    if failure in ("lifetime_with_location_conflict", "remote_after_switch"):
         posting["source_facts"] = {"applicant_locations": [
             {"source": "applicantLocation", "value": {"country": "US", "label": "United States"}},
         ]}
@@ -701,6 +701,11 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
+    if failure == "remote_after_switch":
+        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
+        old_draft = {"route": "jev", "draft": {"card": graph.result("needs_review", "Older Jev draft.")}}
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{screening_confirmation_checkpoint}', %s)
+                      WHERE run_id=%s""", (Jsonb(old_draft), run))
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
     if failure.startswith("lifetime"):
         limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
@@ -722,6 +727,11 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
                           ])
             if failure == "missing_answer":
                 parsed.update(outcome="needs_review", profile_question={"experience": experience, "quote": duty})
+            if failure == "remote_after_switch":
+                parsed["requirement_conflicts"] = []
+        elif step == "remote_option_confirmation":
+            checks.append(step)
+            parsed = None
         else:
             checks.append(payload["country"])
             if failure == "missing_answer":
@@ -745,6 +755,7 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
         # Another opening supplied the answer while this assessment was pending.
         answer = {"id": graph.experience_fact_id(experience), "text": f"Experience with {experience}."}
         store.save_profile(conn, {**profile, "facts": [fact, answer]})
+    if failure in ("missing_answer", "remote_after_switch"):
         for _ in range(screening_runs.MAX_ATTEMPTS - 1):
             conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
             retry, = claim_test_assessments(conn)
@@ -762,6 +773,9 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
             recheck = conn.execute("""SELECT a.state,a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
                                       WHERE j.id=%s AND a.version<>%s""", (posting_id(posting), task["version"])).fetchone()
             assert recheck["state"] == "queued" and answer in recheck["input"]["profile"]["facts"]
+        elif failure == "remote_after_switch":
+            assert checks == ["assess", "remote_option_confirmation"] * screening_runs.MAX_ATTEMPTS
+            assert result["screening_issues"] == ["screening_confirmation_unavailable"]
         else:
             expected_location = "unknown" if failure == "lifetime_with_location_conflict" else "eligible"
             assert (result["location_scope"], result["requirements_fit"]) == (expected_location, "unknown")

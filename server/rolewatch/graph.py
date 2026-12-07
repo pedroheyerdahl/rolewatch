@@ -227,9 +227,9 @@ class Exclusion:
 
 @dataclass
 class ScreeningAttempt:
-    checkpoint: dict | None
     save_screening_checkpoint: Callable[[dict], None]
     issues: list[str] = field(default_factory=list)
+    failed_confirmation: AssessmentDraft | None = None
 
 
 class State(TypedDict, total=False):
@@ -243,6 +243,7 @@ class State(TypedDict, total=False):
     decision: dict
     result: dict
     early_card: dict
+    retained_jev: str
     screening_route: Literal["luna", "jev"]
     screening_deferral: PaidUsageLimit
     screening_issues: list[str]
@@ -935,26 +936,31 @@ def confirm_conflict(proposal, posting, context, facts, usage, issues):
     return confirmation_answer(PreferenceConflictConfirmation, prompt, evidence, usage, step=step)
 
 
-def gate(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["early_exclusion", "assess", "confirm", "__end__"]]:
+def gate(state: State) -> Command[Literal["early_exclusion", "assess", "confirm", "__end__"]]:
     envelope = state["input"]
     route = state.get("screening_route") or screening_engine()
     update = {"screening_route": route}
     if exclusion := facts_gate(envelope["posting"], envelope["profile"]):
         return Command(update={**update, "result": exclusion}, goto=END)
-    checkpoint = runtime.context.checkpoint if runtime.context else None
-    if checkpoint and checkpoint.get("route") == route and "draft" in checkpoint:
+    retained = envelope.get("jev_checkpoint") if route == "jev" else None
+    if retained:
+        update["retained_jev"] = digest(retained)
+        if "early_card" not in state:
+            update.update(retained)
+    checkpoint = envelope.get("screening_confirmation_checkpoint")
+    # A worker rolled back to the old code may have replaced the retained card.
+    if checkpoint and checkpoint["route"] == route and checkpoint.get("retained_jev") == update.get("retained_jev"):
         saved = checkpoint["draft"]
         schema = ScreeningFindings if saved["from_jev"] else ModelAssessment
         facts = saved.get("facts") if saved["from_jev"] else profile_facts(envelope["profile"])
         draft = AssessmentDraft(**{**saved, "findings": schema.model_validate(saved["findings"]), "facts": facts})
         answers = {int(index): value for index, value in checkpoint["answers"].items()}
         progress = checkpoint["progress"]
+        usage = {key: progress[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in progress}
         issues = list(dict.fromkeys([*state.get("screening_issues", ()), *progress.get("screening_issues", ())]))
-        return Command(update={**update, **progress, "draft": draft, "screening_issues": issues,
+        return Command(update={**update, **usage, "draft": draft, "screening_issues": issues,
                                "confirmation_answers": answers}, goto="confirm")
-    if route == "jev" and "early_card" not in state:
-        if checkpoint and "early_card" in checkpoint:
-            return Command(update={**update, **checkpoint}, goto="assess")
+    if route == "jev" and not retained and "early_card" not in state:
         return Command(update=update, goto="early_exclusion")
     return Command(update=update, goto="assess")
 
@@ -1196,10 +1202,10 @@ def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Li
         saved_draft = {**vars(draft), "findings": draft.findings.model_dump()}
         if not early:
             del saved_draft["facts"]  # Rebuild from the frozen assessment input.
-        progress = {"early_card": state["early_card"]} if "early_card" in state else {}
         runtime.context.save_screening_checkpoint({
             "route": state["screening_route"], "draft": saved_draft, "answers": answers,
-            "progress": {**progress, **usage, "screening_issues": issues},
+            "retained_jev": state.get("retained_jev"),
+            "progress": {**usage, "screening_issues": issues},
         })
 
     try:
@@ -1226,6 +1232,8 @@ def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Li
         return Command(update=jev_fallback({**state, "screening_issues": issues}, error), goto="decide")
     except (APIError, ModelRefusalError, ValueError, LengthFinishReasonError):
         issues.append("screening_confirmation_unavailable")
+        if runtime.context is not None:
+            runtime.context.failed_confirmation = draft
         raise
     if early:
         card = {**updates["decision"], "screening_model": jev.MODEL}
@@ -1236,7 +1244,7 @@ def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Li
         if runtime.context is not None:
             runtime.context.save_screening_checkpoint(checkpoint)
         usage = {key: updates[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in updates}
-        return Command(update={**usage, **checkpoint, "confirmation_answers": {}}, goto="assess")
+        return Command(update={**usage, **checkpoint, "retained_jev": digest(checkpoint), "confirmation_answers": {}}, goto="assess")
     return Command(update=updates, goto="research")
 
 
