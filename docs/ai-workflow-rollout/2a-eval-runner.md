@@ -42,7 +42,7 @@ One command benchmarks any AI step and reports quality, cost, and latency: `pyth
      --out tests/fixtures/recordings/screening/report.json
    ```
 
-   Commit the recordings. They hold synthetic data only. Add a step to the server job in `.github/workflows/ci.yml` that loops over every directory under `tests/fixtures/recordings/`, reads the target and dataset from that directory's `report.json`, runs the target with `--replay` and `--baseline` against that report, and fails on any changed case or `needs_recording`. A later block adds a panel by committing a recording directory, with no edit to the workflow.
+   Commit the recordings. They hold synthetic data only. Add a step to the server job in `.github/workflows/ci.yml` that loops over every directory under `tests/fixtures/recordings/`, reads the target and dataset from that directory's `report.json`, runs the target with `--replay` and `--baseline` against that report, and fails on any changed case or `needs_recording`. The replay applies the `--set` overrides saved in that report's header, so a directory can hold a recording for an engine that is not the default. A later block adds a panel or an engine by committing a recording directory, with no edit to the workflow.
 
 ## Leave alone
 

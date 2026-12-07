@@ -38,7 +38,7 @@ No setting is optional. Each one has an owning stage, a defined effect, and a te
 | Work to avoid | Title triage, screening | Excludes when it is the primary work. Genuinely mixed roles stay visible. |
 | Mandatory duties the user declines, such as on-call | Screening | Checked independently of work fit. An explicit mandatory duty excludes an otherwise strong match. |
 | Skills the user marked as missing | Screening | An explicitly required missing skill excludes. A preferred skill, or a skill the résumé is silent on, becomes a question. |
-| Residence country | Screening per work option, eligibility research | Excludes only on an explicit hiring boundary or a structured applicant-location field. An office address, a careers-page label, travel, or time-zone overlap leaves eligibility unknown. A requirement to be located within a time-zone range is a boundary. |
+| Residence country | Screening per work option, eligibility research | Excludes only on an explicit hiring boundary or a structured applicant-location field. The locations an employer attaches to one posting that its board marks remote are such a boundary. An office address, a location on a posting that is not marked remote, an unplaced Remote label, travel, or time-zone overlap leaves eligibility unknown. A requirement to be located within a time-zone range is a boundary. |
 | Work authorization in other countries | Screening | A citizenship or right-to-work requirement is a valid restriction when the saved permissions do not cover it. Citizenship and work authorization are separate facts. |
 | Work arrangements | Screening per work option | Each arrangement is evaluated with its own hiring area and attendance terms. Exclude only when every allowed arrangement is ruled out. An empty selection allows all three. |
 | Employment type and local payroll | Screening | Exclude on explicit evidence, such as an internship or a payroll-only requirement with no contractor route. |
@@ -68,6 +68,8 @@ Screening receives the same posting fields from every source and never branches 
 ### 2.5 Replacing a model or provider
 
 A replacement is scoped to the one workflow that earned it. Every other workflow keeps its provider and its behavior, and a lower bill caused by searching fewer sources counts as lost coverage. Before a replacement ships, the benchmark must show quality, latency, and all-in cost for that exact workflow, run through the route production will run, with the full feature set intact. Each choice is a named, reversible setting owned by the workflow it changes.
+
+No engine assignment is final. Results for one model version do not settle the next, so every step must be able to move between Luna, Jev, or a later engine by changing that step's setting, with no refactoring of other steps, and be benchmarked before and after.
 
 ### 2.6 Benchmarking
 
@@ -124,7 +126,7 @@ Two decisions follow:
 
 Verification emits one shape for every source: title, employer, URL, description, advertised location, workplace mode, employment, published pay, and `source_facts`. The facts are structured records for workplace, worksites, applicant locations, employment, and pay, each tagged with the provider field it came from. An opening verified from an employer site can carry a description and no structured facts.
 
-Screening reads only this posting, the saved settings, and profile facts. A source-specific correction belongs in the adapter that maps the provider payload. [Board adapters](../server/rolewatch/boards/__init__.py)
+Screening reads only this posting, the saved settings, and profile facts. A source-specific correction belongs in the adapter that maps the provider payload. The same holds for a source-specific fact: the remote hiring locations of an Ashby or Lever posting are a structured fact the adapter emits, and screening applies one rule to that fact whatever board produced it. [Board adapters](../server/rolewatch/boards/__init__.py)
 
 ## 4. Conventions every step follows
 
@@ -138,10 +140,15 @@ These conventions make each step separately callable, attributable, and tunable.
 6. **The brief projection for each stage is declared once.** `criteria.py` defines which saved settings each stage's model receives, and a test asserts that every setting is consumed by its owning stage from section 2.2.
 7. **Criterion wording lives in one table.** Each rule has one text that both the generative prompt and the Jev question are built from.
 8. **Failures follow two classes.** A failed primary call or a failed confirmation of a mandatory requirement retries or defers the assessment, so an exclusion is never applied or dropped on a guess. A failed optional check, which covers pay confirmation, eligibility research, and the follow-up read, keeps the completed result. Every such failure is saved as a named issue and shown on the run.
+9. **Every step can change engine without touching another step.** A step's contract is its typed input and output. An engine is one function that fulfils that contract with a generative model, a Jev request, or code. Grounding and policy run after the engine on its typed output, so every engine gets the same checks.
+   - A step with more than one engine keeps them in a small mapping in its own module and names the default in one constant, such as `SELECTION_ENGINE`. Trying a new engine means adding one function and one entry, then running the step's target with `--set`. Callers and other steps do not change.
+   - A generative step changes model through its model constant, which holds a LangChain model string, plus a pricing row. A model from another provider also needs that provider's package, a ledger name, and a daily limit, added once in `paid_usage.py` when the first such model is tried.
+   - A step with one engine has no mapping until a second engine is tried.
+   - Changing a default keeps the previous engine selectable. Each selectable engine has a committed recording of the step's panel, so CI shows it still runs. The owner retires an engine explicitly.
 
 ## 5. Step contracts
 
-Each step has a contract, the structure that implements it, its benchmark target, and the parameters to tune first.
+Each step has a contract, the structure that implements it, its benchmark target, and the parameters to tune first. The engine named in each structure is today's default. Convention 9 keeps it replaceable.
 
 ### 5.1 Title triage
 
@@ -157,7 +164,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Contract.** The brief, completed queries with their yields, lead states, feedback examples, and remaining budgets go in. The next queries, leads to inspect, and offers to look up come out. Queries never contain profile details beyond the work sought, level, and hiring geography.
 
-**Structure.** A hand-written loop plans one step at a time and resumes from receipts saved in Postgres. A refusal or parse failure counts as an empty step, so one bad reply cannot fail the run.
+**Structure.** A hand-written loop plans one step at a time and resumes from run steps saved in Postgres. A refusal or parse failure counts as an empty step, so one bad reply cannot fail the run.
 
 **Benchmark.** Target `discovery_planner` replays a planner step on a frozen search state and scores valid actions, repeated queries, and how many inspected leads verified. Target `discovery_run` measures yield live: matched briefs at several query budgets with proportional inspection capacity, run close together against a shared cache. The measures are distinct verified openings, how many are eligible, and the incremental cost of each additional eligible opening. Recall across the open web has no denominator, so yield is reported against the pooled leads that all arms observed.
 
@@ -203,7 +210,7 @@ gate ──► early_exclusion ──► assess ──► confirm ──► rese
 - `research` fetches first-party evidence for unresolved eligibility and re-reads it.
 - `decide` is the pure policy. It takes findings and confirmations and returns the inbox outcome.
 
-The policy never calls a model. The route is a setting named for posting screening and stays out of the assessment version key, so switching it re-screens nothing. Each result records the route and models that produced it.
+The policy never calls a model. The route is a setting named for posting screening and stays out of the assessment version key, so switching it re-screens nothing. It is an environment setting, because it is the one switch hosted may need to change without a deploy. Each result records the route and models that produced it.
 
 **Benchmark.** Targets `screening_early_exclusion`, `screening_assessment`, `screening_confirm`, `screening_research`, and the composed `screening`.
 
@@ -215,7 +222,7 @@ The policy never calls a model. The route is a setting named for posting screeni
 | `screening_research` | Saved Exa results, plus a capped live sample | Resolution rate, wrong confident resolutions, added cost and latency |
 | `screening` | Fresh sample, both routes | Everything above plus Recommended and question parity, latency by path, all-in cost per 1,000 postings |
 
-Contrast pairs come from recorded failures: residence against work authorization, a careers-page label against a stated hiring boundary, quarterly travel against a weekly office day, a time-zone overlap against a requirement to be located in a range, a required skill against a preferred one, and a pay band for another market against one that applies.
+Contrast pairs come from recorded failures: residence against work authorization, an office address against a stated hiring boundary, a remote posting's location list against an unplaced Remote label, quarterly travel against a weekly office day, a time-zone overlap against a requirement to be located in a range, a required skill against a preferred one, and a pay band for another market against one that applies.
 
 **Parameters to tune first.** The early-exclusion evidence cutoff, which passages reach Jev, the conditions that trigger a confirmation or research, and the research query and read budget.
 
@@ -365,7 +372,7 @@ Small samples certify little. With zero failures in *n* independent cases, the 9
 | Every pull request | The step digest test, `--replay` of the committed recordings, and the existing worker, API, and browser tests | Required check. No paid keys on pull request code. |
 | A prompt, model, parameter, route, or policy changes | A budget-capped paired run of each affected target from trusted code | Scorecard summary in the pull request, judged by the impact gate |
 | Before a default changes | The fresh sample with `--cache`, adjudication of the disagreements, then a capped live sample | Promote the named step or keep the baseline, with a one-step rollback recorded |
-| After a default changes | A new sample from later traffic | The losing path and its switch are removed once the result holds |
+| After a default changes | A new sample from later traffic | The result is confirmed or the default is switched back. The previous engine stays selectable until the owner retires it. |
 
 The [model regression workflow](../.github/workflows/model-regression.yml) is the trusted runner. Evaluation keys are separate from production keys and have their own spending caps, so a benchmark cannot exhaust production credit.
 
@@ -376,6 +383,7 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Step names, observable provider calls, named parameters, step digests | 4 | Not built | [1](ai-workflow-rollout/1-provider-boundary.md) |
+| Each step can change engine through its own setting | 4 | Jev is reachable only through separate comparison commands, and generative steps accept OpenAI models only | [3a](ai-workflow-rollout/3a-screening-route.md) for screening, then each experiment for its step |
 | One evaluation runner with cost, latency, overrides, recording, and replay | 7 | `matcher_replay` covers the screening assessment only and reports no cost | [2a](ai-workflow-rollout/2a-eval-runner.md) |
 | Brief projection declared per stage, settings coverage test | 4 | Five inline projections | [2b](ai-workflow-rollout/2b-brief-projections.md) |
 | The graph is the whole screening route, and the route stays out of the version key | 5.5 | Open in PR #275 with the composition in the worker | [3a](ai-workflow-rollout/3a-screening-route.md) |
@@ -387,5 +395,5 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
 | Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
 | Candidates in section 6 | 6 | Untested | [4b to 4d, 6a to 6d](ai-workflow-rollout/README.md#order) |
-| Screening free of source-specific code, remnants removed | 3 | One archived SmartRecruiters correction remains in `graph.py` | [7](ai-workflow-rollout/7-cleanup.md) |
+| Screening free of source-specific code, remnants removed | 3 | `posting_sources` in `graph.py` has two source-specific branches: an archived SmartRecruiters correction, and the remote-location rule that checks for an Ashby or Lever URL | [7](ai-workflow-rollout/7-cleanup.md) |
 | Impact gate thresholds | 7.6 | Proposed. Awaiting the owner's confirmation. | [Rollout](ai-workflow-rollout/README.md#decisions-and-prerequisites-for-the-owner) |

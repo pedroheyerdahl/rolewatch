@@ -44,9 +44,9 @@ Batch 5 stands alone because it measures the screening route on a sample that ca
 
 1. **Each prompt is its own pull request against `main`.** The pull requests in a batch are siblings. None is based on another, so no stacked branches are needed.
 2. **Merge a batch in letter order.** After each merge, the next pull request rebases onto `main` before it merges.
-3. **A batch is finished when every pull request in it is merged or closed.** An experiment that the gate rejects is closed, and its result is recorded. It does not hold up the batch.
+3. **A batch is finished when every pull request in it is merged or closed.** An experiment that the gate rejects keeps the default and records its result. It does not hold up the batch.
 4. **Start the next number only after the batch is finished.**
-5. **Do not merge PR #275 as it stands.** It conflicts with `main`, re-screens visible inbox jobs on a route switch, and its benchmark does not run the route it ships. Prompt 3a rebases its branch and replaces its contents.
+5. **Do not merge PR #275 as it stands.** It conflicts with `main`, re-screens visible inbox jobs on a route switch, and its benchmark does not run the route it ships. Prompt 3a rebuilds its Jev route on `main`, and #275 is closed when 3a merges.
 6. **Hosted stays on the Luna route until batch 5 decides.** Prompts 3a and 4a ship the Jev route as an opt-in setting only.
 
 Rebases inside a batch are small, because prompts in a batch are scoped to different code. The places where two prompts in one batch touch the same file are:
@@ -62,7 +62,7 @@ Rebases inside a batch are small, because prompts in a batch are scoped to diffe
 ## What every prompt assumes
 
 1. Read [AGENTS.md](../../AGENTS.md) and [AI workflows](../AI_WORKFLOWS.md) first. The prompt wins where it is more specific.
-2. File and line references are to `main` at `9c497e9`. Find the function by name when lines have moved.
+2. File and line references are to `main` at `9c497e9`. Find the function by name when lines have moved. Three later changes moved a lot: #278 replaced the run's JSON receipts with `run_steps` rows, #280 added a remote-location rule to screening, and #281 replaced the worker's dispatcher with leased claims in `worker.py` and `screening_runs.py`.
 3. Deliver one pull request against `main` from a branch named for the prompt, such as `ai-1-provider-boundary`.
 4. The pull request description has a section named **Impact evidence** with what the prompt asks for. A reviewer decides from that section using the [impact gate](../AI_WORKFLOWS.md#76-impact-gate): quality first, cost second, speed last.
 5. In the same pull request, delete the prompt's row from section 8 of AI workflows, correct any sentence in [the architecture](../ARCHITECTURE.md) that the change makes false, and add the scorecard summary as `docs/ai-workflow-rollout/results/<id>.md`.
@@ -73,11 +73,11 @@ Rebases inside a batch are small, because prompts in a batch are scoped to diffe
 
 Prompts 4b to 4d and 6a to 6d are experiments. Each tests one candidate against the baseline of the step it would change and ends adopted or dropped.
 
-1. Implement the candidate behind one named switch in the step's module, listed in `ai_steps`, whose default keeps today's behavior. The candidate's own parameters are named constants too.
+1. Implement the candidate as a second engine for its step, following [convention 9](../AI_WORKFLOWS.md#4-conventions-every-step-follows): one function with the step's input and output, selected by one engine constant in the step's module, listed in `ai_steps`, whose default keeps today's behavior. The candidate's own parameters are named constants too. Callers and other steps do not change.
 2. Run the step's target twice on its development cases with a shared `--cache`: the baseline, then the candidate with `--set` on the switch and `--baseline` on the first report. Run that step's committed panel the same way.
-3. Apply the [impact gate](../AI_WORKFLOWS.md#76-impact-gate) and the prompt's own adoption rule.
-4. **Adopt:** flip the default, delete the path it replaces and that path's tests, re-record the committed panel, and put the scorecard in the pull request.
-5. **Drop:** close the pull request without merging its code. Open a pull request that adds only `results/<id>.md` with the scorecard summary and the reason.
+3. Apply the [impact gate](../AI_WORKFLOWS.md#76-impact-gate) and the prompt's own adoption rule. Adopting a candidate changes a default, so the gain it must deliver and its p95 ceiling are recorded before the candidate run. The prompt's adoption rule is the proposed gain.
+4. **Adopt:** flip the default and put the scorecard in the pull request. Keep the previous engine selectable with its tests. Commit a panel recording for each engine.
+5. **Drop:** keep the default. The candidate still merges as a selectable engine when it runs correctly and its panel recording replays in CI, so it can be retried with `--set` when a model changes. The pull request carries the scorecard and the reason in `results/<id>.md`. The owner can ask for the code to be left out, and then only the result file merges.
 
 ## Decisions and prerequisites for the owner
 
@@ -87,4 +87,5 @@ Prompts 4b to 4d and 6a to 6d are experiments. Each tests one candidate against 
 | Evaluation keys with spending caps | Batch 2 | One each for OpenAI, Vercel AI Gateway, and Exa, separate from production keys. |
 | Save the 24 reviewed production postings | Batch 3 | They sit in the temporary directory of the last production benchmark, which a restart clears. Copy `locked_cases.json` and `case-results.csv` to `data/evals/screening-reviewed-24/`. |
 | Restore a current hosted database locally | Batch 3 | Needed by 3b, 3d, and 3e. For 3c, supply pre-filter board snapshots and their saved briefs. The local database is a snapshot from December 1. [Backups and recovery](../OPERATIONS.md#backups-and-recovery) |
+| Decide on the Luna-side changes in PR #275 | After batch 3 | Prompt 3a leaves them on the branch at `1a32c73`: a location confirmation for researched restrictions, a reordered location policy, prompt edits, and a mixed-currency pay guard. #280 has since changed the same functions. The challenge baseline from 3b shows which of the failures they targeted still occur on `main`. Each one still needed returns as its own pull request with a paired scorecard. |
 | Target seniority as a hard filter | Outside this rollout | Today it ranks. Changing it is a product decision. |

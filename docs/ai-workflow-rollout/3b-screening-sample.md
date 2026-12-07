@@ -35,7 +35,8 @@ Produce the two datasets block 5 decides with: a fresh traffic sample with an em
 
    | Contrast | Must exclude | Must stay visible |
    |---|---|---|
-   | Residence | A stated hiring boundary that omits the residence country | A careers-page label or office address naming another country |
+   | Residence | A stated hiring boundary that omits the residence country | An office address, or a location on a posting that is not marked remote, naming another country |
+   | Remote posting locations | A posting its board marks remote, with a location list of named countries that omits the residence country | The same posting with an unplaced Remote label, with a description that states a broader hiring area, or with a hybrid alternative whose geography is unclear |
    | Authorization | A citizenship or right-to-work requirement the profile lacks | The same country named only as a worksite |
    | Attendance | A weekly office day when only remote is allowed | Quarterly or occasional travel |
    | Time zone | A requirement to be located inside a range that excludes the residence | A required overlap in working hours |
@@ -62,7 +63,7 @@ Produce the two datasets block 5 decides with: a fresh traffic sample with an em
 
 ## Impact evidence
 
-The sample statistics printed by the builder, and the challenge baseline scorecard. List every challenge case the Luna route fails today. Those are known baseline failures and are the reference for block 5.
+The sample statistics printed by the builder, and the challenge baseline scorecard. List every challenge case the Luna route fails today. Those are known baseline failures and are the reference for block 5. For each one, say whether a Luna-side change left on the PR #275 branch at `1a32c73` targets it. The owner decides from that list which of those changes to bring back.
 
 ## Stop and report if
 

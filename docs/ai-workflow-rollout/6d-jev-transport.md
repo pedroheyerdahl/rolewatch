@@ -30,7 +30,7 @@ A replay cannot test a transport, because replies are served before a request is
 
 ## Adopt when
 
-Answers are identical apart from the variance a repeat of the baseline shows, usage is recorded on every attempt, the 402 test passes, and `jev.py` gets shorter. On adoption, delete the hand-written path.
+Answers are identical apart from the variance a repeat of the baseline shows, usage is recorded on every attempt, the 402 test passes, and `jev.py` gets shorter. On adoption, delete the hand-written path. This swaps the client library behind one engine, so nothing is kept selectable.
 
 ## Leave alone
 

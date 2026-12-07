@@ -22,7 +22,7 @@ Test whether Jev can replace the Luna call that picks which search results for a
 
 1. Add `SELECTION_ENGINE = "luna"` in `preferred.py` and list it in `ai_steps`.
 2. When it is `jev`, send one Jev request with the brief and the results, one yes-or-no question per result asking whether it could be an opening at this employer doing the target work. Pass the results with the highest probability, up to the shortlist size, in place of the Luna selection.
-3. A Jev failure falls back to the Luna call and records the reason on the company receipt.
+3. A Jev failure falls back to the Luna call and records the reason on the company's run step.
 
 ## Measure
 

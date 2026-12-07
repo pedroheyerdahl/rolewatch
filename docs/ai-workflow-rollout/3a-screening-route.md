@@ -6,21 +6,27 @@
 | Starts after | Batch 2 is merged |
 | Class | Neutral on the default route. The Jev route is opt-in and measured. |
 | Paid runs | Paired panel run and the 24 reviewed postings, capped at \$2 |
+| Needs the owner | Merge, then close PR #275 |
 
 ## Goal
 
-The worker and the benchmark invoke one graph that contains the optional Jev early-exclusion node. The default route stays Luna alone. This replaces the contents of PR #275.
+The worker and the benchmark invoke one graph that contains the optional Jev early-exclusion node. The default route stays Luna alone and behaves exactly as it does on `main`. This replaces PR #275.
 
 ## Read first
 
-- PR #275, branch `screening-eval-iteration` at `1a32c73`: `process_assessment` in `worker.py` (lines 327 to 351), `screening_policy` in `store.py` (line 950), `screening_engine` in `config.py` (line 40), and `assess_posting` in `jev.py`.
+- PR #275, branch `screening-eval-iteration` at `1a32c73`: `process_assessment` in `worker.py` (lines 327 to 351), `screening_policy` in `store.py` (line 950), `screening_engine` in `config.py` (line 40), and `assess_posting` in `jev.py`. Read it with `git diff f7bda96 1a32c73`. It is a source to port from. It does not rebase: it conflicts with `main` in eleven files, among them `graph.py`, `jev.py`, `worker.py`, and `screening_runs.py`.
+- `assess` and `process_assessment` in `server/rolewatch/worker.py` on `main`. Since #281 an assessment is claimed with a lease, and every write and provider reservation checks the claim.
 - `build_graph` in `server/rolewatch/graph.py` on `main` (line 783).
 - `record_assessment_result` and `record_assessment_failure` in `server/rolewatch/screening_runs.py`.
 - [Posting screening](../AI_WORKFLOWS.md#55-posting-screening) and findings 1 and 7 in [review.md](review.md).
 
 ## Build
 
-1. **Rebase** `screening-eval-iteration` onto `main`. Expect conflicts in `api.py`, `screening_runs.py`, and `tests/db/test_runs_api.py` from #277, in every call that gained a `step` in block 1, and in `matcher_replay.py`, which block 2a deleted. Carry the branch's replay changes into `evals/targets/screening.py`.
+1. **Port the Jev route from the branch onto `main`.** Start a new branch from `main` and carry these parts, adapting each to the current code:
+   - `config.py`: the engine setting, `JEV_MODEL`, `jev_api_key`, `paid_providers`, and the per-provider daily limit check.
+   - `jev.py`: the provider ledger reservation and usage, and the changes to `assess_posting`, including its own location confirmation. Keep Jev's local payroll wording inside `jev.py`. The branch shares it with the Luna prompt, and block 4a builds that shared table.
+   - `telemetry.py`, `screening_runs.py`, `api.py`, and `web/`: the Jev billing category, pausing and resuming a run on Jev billing, the Jev allowance reasons, and their labels.
+   - `.env.example`, `compose.yaml`, `docs/OPERATIONS.md`, and the tests for the parts above.
 2. **Name the setting for its workflow.** The branch reads `ROLEWATCH_AI_ENGINE` with values `openai` and `jev`. Rename it to `ROLEWATCH_SCREENING_ENGINE` with values `luna` and `jev`, default `luna`, in `config.py`, `.env.example`, `compose.yaml`, and `docs/OPERATIONS.md`. It selects the posting screening route and nothing else.
 3. **Move the route into the graph.** Add an `early_exclusion` node between `gate` and `assess`. It runs when `screening_engine()` returns `jev`, calls `jev.assess_posting`, and ends the route on a grounded exclusion with `screening_model` set. Otherwise it continues to `assess`. `process_assessment` becomes one `graph.invoke` again. `facts_gate` runs once, in `gate`, so remove the call at the top of `jev.assess_posting`.
 4. **Take the engine out of the version key.** `screening_policy()` returns `POLICY`. Switching the route re-versions nothing. Each saved result keeps the route and model that produced it. Remove the tests and the paragraph in `docs/OPERATIONS.md` under "Switch screening engines" that describe re-screening after a switch.
@@ -35,6 +41,13 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
 
 - The default. Hosted keeps the variable unset.
 - `apply_screening_findings` and the confirmation calls. Block 4a restructures them.
+- The branch's changes to the Luna route. They alter Luna prompts and policy, so carrying them would change the default route, and #280 has since changed the same functions with a different rule. Leave all of these on the branch:
+  - `LocationConfirmation` and its prompt in `check_eligibility`.
+  - The reordering in `eligibility_result` and the line matching in `work_option_evidence`.
+  - The edits to `WORK_OPTIONS_RULES` and `ASSESSMENT_PROMPT`, including `LOCAL_PAYROLL_RULE`.
+  - The mixed-currency guard in `screening_facts.py`.
+  - The two new panel cases and the changed expectation in `screening_eval.json`.
+  - The `model_configured()` condition in `discovery.py`.
 - Jev's question wording and cutoffs.
 
 ## Done when
@@ -42,6 +55,7 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
 - `rg -n "jev\." server/rolewatch/worker.py` shows no call to `jev.assess_posting`.
 - The five route tests pass.
 - The CI replay of the committed panel recordings passes on the default route.
+- `git diff main -- server/rolewatch/screening_facts.py server/tests/fixtures/screening_eval.json` is empty, and no Luna prompt constant in `graph.py` differs from `main`.
 
 ## Impact evidence
 
@@ -57,9 +71,9 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
      --baseline ../data/evals/3a-luna.json --max-usd 1 --out ../data/evals/3a-jev.json
    ```
 
-   Repeat on `data/evals/screening-reviewed-24/` when it exists. Report false drops, missed conflicts, Recommended and profile-question parity, cost per posting, and latency by path. The result informs block 5 and does not block this merge, because the default is unchanged.
+   Repeat on `data/evals/screening-reviewed-24/` when it exists. The 24-posting result in PR #275 was measured with the branch's Luna-side changes, so a different result here is expected and is reported as found. Report false drops, missed conflicts, Recommended and profile-question parity, cost per posting, and latency by path. The result informs block 5 and does not block this merge, because the default is unchanged.
 
 ## Stop and report if
 
-- The assessment state machine cannot hold a saved visible result and a queued retry for the same version. Describe the states involved. Do not add a new state.
-- The rebase shows that `main` changed a behavior the branch depends on.
+- The assessment state machine cannot hold a saved visible result and a queued retry for the same version. Describe the states and the claim involved. Do not add a new state.
+- The Jev route cannot run on `main`'s eligibility functions without one of the changes left on the branch. Name the change and the case that needs it.

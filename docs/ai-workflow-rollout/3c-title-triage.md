@@ -25,7 +25,7 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
    - Separately audit a seeded random slice of the union of both arms' drops, including shared drops. Fetch the original descriptions using the frozen locators and review them against the brief. Report audited drops, confirmed opportunities each arm lost, and unavailable descriptions. An unavailable read stays unknown. This audit runs outside the production path and its spend is separate.
    - Report failed batches, calls, tokens, cost, latency and forwarded titles across the full boards. Estimate downstream cost from detail reads and assessments triggered, stating unit costs. Add a synthetic panel of about 60 titles across three briefs, including generic and adjacent titles, a customer success title against a data engineering brief, and an empty avoid list.
 
-3. **Usage.** `triage_titles` discards the usage that `invoke_screening` returns. Return it and include it in the board receipt.
+3. **Usage.** `triage_titles` discards the usage that `invoke_screening` returns. Return it and include it in the payload of the board's run step.
 4. **Batch cap.** Add `TITLE_TRIAGE_BATCH` in `worker.py`, where `board_title_filter` reads it, default `None` for one call per board, and list it in `ai_steps`. In `board_title_filter`, decide titles in batches of that size and record each batch's decisions as it completes. A failed batch passes its own titles through and leaves the other batches decided.
 5. **Sweep.** On the private board cases, pair `--set worker.TITLE_TRIAGE_BATCH=50`, `100`, and `200` against the uncapped baseline with a shared cache. Set the default to the value the gate selects, in this pull request. Keep `None` when no value passes.
 6. **Recording.** Record the synthetic panel at the chosen default, and commit it. The CI replay step picks it up.
@@ -40,7 +40,7 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
 
 - A unit test shows that one failed batch of three leaves two batches decided and passes only the failed batch's titles through.
 - A unit test shows the target makes three provider calls for a 120-title case at a batch size of 50.
-- The board receipt carries triage tokens. A fixture where both arms drop an opening before its detail fetch shows that title in the quality sample and eligible for the drop audit even with no job row.
+- The board's run step carries triage tokens. A fixture where both arms drop an opening before its detail fetch shows that title in the quality sample and eligible for the drop audit even with no job row.
 - The synthetic panel replays in CI.
 
 ## Impact evidence
