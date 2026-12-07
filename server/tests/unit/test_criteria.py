@@ -15,7 +15,7 @@ def test_saved_criteria_replace_the_defaults():
     assert criteria_from(PROFILE) == SearchCriteria().model_dump()
     desired = SearchCriteria(titles=[" Staff Data Engineer ", "staff data engineer", "AI Architect"],
                              skills=["MCP", "Agent evaluation"], avoid=[], target_levels=["mid", "senior", "mid"],
-                             salary_minimum=112500, salary_target=185000)
+                             salary_minimum=112500)
     data = {**PROFILE, "criteria": desired.model_dump()}
     assert criteria_from(data)["titles"] == ["Staff Data Engineer", "AI Architect"]
     assert criteria_from(data)["target_levels"] == ["mid", "senior"]
@@ -39,8 +39,6 @@ def test_search_target_lists_allow_25_items(field):
     assert criteria_from({"criteria": {field: items}})[field] == items
 
 
-@pytest.mark.parametrize("settings", [{"salary_minimum": 120000, "salary_target": 100000},
-                                      {"target_levels": ["invented"]}])
-def test_search_brief_rejects_invalid_target(settings):
+def test_search_brief_rejects_an_invalid_target_level():
     with pytest.raises(ValueError):
-        SearchCriteria(**settings)
+        SearchCriteria(target_levels=["invented"])

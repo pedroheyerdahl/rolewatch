@@ -5,7 +5,7 @@ Location and compensation preferences are applied to each posting.
 """
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from .countries import COUNTRIES
 
@@ -17,6 +17,8 @@ WORK_ARRANGEMENTS = get_args(WorkArrangement)
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
+# Preserve the shape of saved assessment versions and recorded model requests.
+LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 # The order of fields determines their order in the serialized model payload.
 STAGE_FIELDS = {
     "title_triage": ("titles", "skills", "avoid"),
@@ -34,7 +36,7 @@ STAGE_FIELDS = {
 }
 CODE_ONLY = {
     "preferred_employers": "preferred.search_companies",
-    "pay_period": "web/components/pay-range.tsx:PayRange",
+    "pay_period": "web/components/pay-preferences.tsx:PayPreferences",
 }
 TITLE_REVIEW_RULES = (
     "Use the target responsibilities and skills to recognize related work and alternate titles. "
@@ -87,7 +89,6 @@ class SearchCriteria(BaseModel):
     excluded_posting_languages: list[Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]] = Field(default_factory=list)
     exclude_local_payroll: bool = False
     salary_minimum: int | None = Field(default=None, gt=0, le=MAX_PAY_AMOUNT)
-    salary_target: int | None = Field(default=None, gt=0, le=MAX_PAY_AMOUNT)
     pay_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     pay_period: Literal["annual", "monthly"] = "annual"
 
@@ -130,13 +131,6 @@ class SearchCriteria(BaseModel):
             unique.setdefault(term.casefold(), term)
         return list(unique.values())
 
-    @model_validator(mode="after")
-    def consistent(self):
-        if (self.salary_target is not None and self.salary_minimum is not None
-                and self.salary_target < self.salary_minimum):
-            raise ValueError("Target salary must be at least the minimum.")
-        return self
-
 
 def employer_countries(locations):
     return {code for location in locations for code in COUNTRIES["regions"].get(location, (location,))}
@@ -152,6 +146,8 @@ def allowed_work_arrangements(criteria: dict) -> list[WorkArrangement]:
 
 def stage_brief(criteria: dict, stage: str) -> dict:
     """Project normalized criteria and any supplied profile settings in payload order."""
+    if stage == "screening":
+        criteria = criteria | LEGACY_SCREENING_DEFAULTS
     return {field: criteria[field] for field in STAGE_FIELDS[stage] if field in criteria}
 
 

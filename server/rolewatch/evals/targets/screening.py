@@ -64,9 +64,7 @@ def _restore_archived_pay(graph_input, *, saved_profile):
     if not posting.get("salary_cap") and (maximum := posting.get("salary_usd_max")) is not None:
         posting = {**posting, "salary_cap": {"currency": "USD", "annual_maximum": maximum}}
     criteria = profile.get("criteria", {})
-    if saved_profile and "pay_currency" not in criteria and (
-        criteria.get("salary_minimum") or criteria.get("salary_target")
-    ):
+    if saved_profile and "pay_currency" not in criteria and criteria.get("salary_minimum"):
         profile = {**profile, "criteria": {**criteria, "pay_currency": "USD"}}
     return {**graph_input, "posting": posting, "profile": profile}
 

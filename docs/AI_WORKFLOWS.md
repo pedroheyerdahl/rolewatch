@@ -47,7 +47,7 @@ No setting is optional. Each one has an owning stage, a defined effect, and a te
 | Blocked employers | Before screening | Exclude. |
 | Posting languages to exclude | Structured facts gate | Exclude without a model call. |
 | Salary minimum, currency, and period | Facts gate, screening | Exclude when a published cap that applies to this candidate is below the minimum on a verified currency and period basis. An ambiguous range is shown and stays unverified. |
-| Salary target and seniority | Discovery, ranking | Order results. Making seniority a hard filter is a separate product decision. |
+| Target seniority | Ranking | Order results. Making seniority a hard filter is a separate product decision. |
 | Profile facts | Screening, profile questions, skill analysis | Ground every claim about experience in user-confirmed facts. |
 | Decisions and skip reasons | Discovery feedback, benchmark cases | Guide later searches. An employer rejection says nothing about whether surfacing the job was right. |
 
@@ -61,7 +61,7 @@ A failed read, an exhausted budget, or a provider outage is never evidence again
 
 ### 2.4 One decision structure for every engine
 
-Adapters and models produce evidence-backed facts. One shared policy applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. Ranking uses preferences such as seniority and target pay without letting a strong fit erase a confirmed conflict.
+Adapters and models produce evidence-backed facts. One shared policy applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. Ranking uses supported fit evidence and target seniority without letting a strong fit erase a confirmed conflict.
 
 Screening receives the same posting fields from every source and never branches on where a posting came from. Any engine that takes part in screening extracts the same kinds of evidence and hands them to that policy. A second engine must not grow its own rules. The screening route also has to deliver everything the inbox depends on: Recommended, profile questions with reassessment after an answer, and first-party research for unresolved eligibility.
 

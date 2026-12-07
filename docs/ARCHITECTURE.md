@@ -105,7 +105,7 @@ conflicts with a remote-only search unless the employer advertises a fully
 remote option. The screening workflow verifies exceptions cited from the job
 description. If the remote option's hiring area is unclear, the opening stays
 in All jobs for review. Target seniority ranks the inbox, preferred employers
-guide discovery, and the pay period controls how the candidate's thresholds are
+guide discovery, and the pay period controls how the candidate's minimum is
 displayed.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
