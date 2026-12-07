@@ -290,7 +290,7 @@ python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
     [--max-usd 2] [--repeat 3] [--out report.json] [--markdown summary.md]
 ```
 
-`--set` overrides a named parameter for the candidate arm and is recorded in the report next to the revision. `--baseline` pairs the run with an earlier report on identical input digests and lists every changed case.
+`--set` overrides a named parameter for the candidate arm and is recorded in the report next to the revision. A parameter is named by the module that reads it. `--max-usd` is a hard cap: each live call reserves its worst-case cost before it is sent, and a call that would exceed the cap is refused. `--baseline` pairs the run with an earlier report on identical input digests and lists every changed case.
 
 ### 7.3 Three ways to run
 

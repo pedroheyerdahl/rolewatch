@@ -20,7 +20,7 @@ Give every paid call a step name, make provider calls observable and replayable 
 
 ## Build
 
-1. **Observer.** Add a `ContextVar` named `provider_observer` in `paid_usage.py`, default `None`. Each of the three provider functions wraps its real request in a function and, when an observer is set, hands the observer the provider, the step, the request, and that function. The observer either calls it or returns a saved reply. With no observer set, the code path is what it is today.
+1. **Observer.** Add a `ContextVar` named `provider_observer` in `paid_usage.py`, default `None`. Each of the three provider functions wraps its real request in a function and, when an observer is set, hands the observer the provider, the step, the request, the worst-case dollar cost it already computes for its reservation, and that function. The observer either calls it or returns a saved reply. With no observer set, the code path is what it is today.
    - The request is what determines the reply: system prompt, payload, schema name, and model for OpenAI. Endpoint and payload for Exa. Model, state, and questions for Jev.
    - A reply must survive a round trip through JSON with its parsed output, refusal or parse failure, input and output tokens, dollars, and latency.
    - `invoke_openai` attaches its usage callback only when a workspace is bound (line 174). Attach it whenever an observer is set, so a benchmark without a workspace still sees tokens and cost.
@@ -51,10 +51,11 @@ Give every paid call a step name, make provider calls observable and replayable 
 3. **Telemetry.** Add `step` to the `openai_input_usage` event (`paid_usage.py:205`), to `stage("model_call")` (`graph.py:409`), and to `stage("exa_request")` in `exa_client.py`. Leave the `provider_usage` table alone.
 4. **Per-step model constants.** `graph.py` and `discovery.py` hold several steps each. Give each step there its own constant that equals `OPENAI_MODEL`: `TITLE_TRIAGE_MODEL`, `ASSESSMENT_MODEL`, `CONFIRMATION_MODEL`, and `ELIGIBILITY_MODEL` in `graph.py`, and `PLANNER_MODEL` and `SUGGESTION_MODEL` in `discovery.py`. Single-step modules keep reading `OPENAI_MODEL`.
 5. **Named parameters.** Replace these literals with module constants of the same value: the reader turn count at `web_postings.py:225`, the page character window at `web_postings.py:231`, the URLs per follow fetch at `web_postings.py:212`, the leads per batch at `discovery_leads.py:399`, the inspections per preferred company at `preferred.py:131`, the leads shown to the planner at `discovery.py:447`, and the research result count and text length at `employer.py:24-25`.
-6. **Step table and digests.** Add `server/rolewatch/ai_steps.py` with one entry per step: its prompt constants, output schema, model constant, and parameter constants. `digests()` returns a SHA-256 per step over those values. `python -m rolewatch.ai_steps --write` writes `server/tests/fixtures/ai_step_digests.json`.
+6. **Step table and digests.** Add `server/rolewatch/ai_steps.py` with one entry per step: its prompt constants, output schema, model constant, and parameter constants. Name each constant by the module whose functions read it. `discovery.py` imports `DISCOVERY_MAX_SEARCHES` from `config`, so the entry is `discovery.DISCOVERY_MAX_SEARCHES`. An override set on `config` would never reach the loop. `digests()` returns a SHA-256 per step over those values. `python -m rolewatch.ai_steps --write` writes `server/tests/fixtures/ai_step_digests.json`.
 7. **Tests** in `server/tests/unit/test_ai_steps.py`:
    - The committed digests equal `digests()`. The failure message says the step changed, that the pull request needs a paired scorecard for it, and how to regenerate the file.
    - Every `step="..."` literal under `server/rolewatch` is a key in the step table. Find the literals with `ast`.
+   - No module under `server/rolewatch` imports a listed constant by name from its listed module. That import would hold a second binding an override cannot reach.
    - With a stub in place of the network, an observer that records one OpenAI, one Exa, and one Jev call can replay each and return an equal result.
 
 ## Leave alone

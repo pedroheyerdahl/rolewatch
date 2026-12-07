@@ -21,13 +21,13 @@ Test whether Jev can decide titles, with only the uncertain ones sent to Luna, a
 
 ## Build
 
-1. Add `TITLE_TRIAGE_ENGINE = "luna"` in `graph.py`, with `TITLE_ESCALATION_BAND = (0.30, 0.80)` and `JEV_TITLE_BATCH = 50`, and list all three in `ai_steps`.
+1. Add `TITLE_TRIAGE_ENGINE = "luna"` and `TITLE_ESCALATION_BAND = (0.30, 0.80)` in `graph.py`, where `triage_titles` reads them, and list both in `ai_steps`. The batch size stays `worker.TITLE_TRIAGE_BATCH` from block 3c.
 2. When the engine is `jev`, Jev scores each title. A conflict probability above the band excludes the title, below the band keeps it, and inside the band sends it to the existing Luna call.
 3. A Jev failure sends the whole batch to Luna.
 
 ## Measure
 
-On `data/evals/title-triage/` with a shared `--cache`, pair the Luna baseline against the candidate. Sweep the band over `(0.30, 0.80)`, `(0.20, 0.90)`, and `(0.50, 0.80)`, and the Jev batch size over 25, 50, and 100. Jev evaluates each question against the request's whole state, so report cost per title at each batch size. Report protected titles dropped, wasted titles forwarded, the share escalated, and all-in cost including downstream.
+On `data/evals/title-triage/` with a shared `--cache`, pair the Luna baseline against the candidate. Sweep the band over `(0.30, 0.80)`, `(0.20, 0.90)`, and `(0.50, 0.80)`, and `worker.TITLE_TRIAGE_BATCH` over 25, 50, and 100 in the Jev arm. Jev evaluates each question against the request's whole state, so report cost per title at each batch size. Report protected titles dropped, wasted titles forwarded, the share escalated, and all-in cost including downstream.
 
 ## Adopt when
 

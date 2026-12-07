@@ -19,7 +19,7 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
 
 ## Build
 
-1. **Target `title_triage`.** One case is one board: its unseen titles and the triage brief. `run` calls `triage_titles`. Each title has a reference taken from full-posting outcomes:
+1. **Target `title_triage`.** One case is one board: its unseen titles and the triage brief. `run` calls `board_title_filter` with an in-memory source and applies the returned filter to the titles. That function owns batching and failure handling and does no database work, so the target exercises what the worker runs. Each title has a reference taken from full-posting outcomes:
    - `protected`: the posting was applied to, restored, or screened with primary work on target.
    - `wasted`: the posting was excluded for different primary work.
    - `unknown`: everything else.
@@ -27,8 +27,8 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
    The primary error is a protected title dropped. The secondary error is a wasted title forwarded. The scorecard also reports unknown titles forwarded, failed batches, calls, tokens, cost, latency, and downstream cost as forwarded titles times `--downstream-usd`, which defaults to the latest measured screening cost per posting.
 2. **Builders.** `--build DIR` writes board cases from the workspace database into `data/evals/title-triage/`, using titles that have a posting. Add a committed synthetic panel, `server/tests/fixtures/title_triage_eval.json`, with about 60 titles across three briefs. Include a brief with an empty avoid list, a customer success title against a data engineering brief, generic titles such as "Engineer II", and adjacent specialties that must pass.
 3. **Usage.** `triage_titles` discards the usage that `invoke_screening` returns. Return it and include it in the board receipt.
-4. **Batch cap.** Add `TITLE_TRIAGE_BATCH` in `graph.py`, default `None` for one call per board, and list it in `ai_steps`. In `board_title_filter`, decide titles in batches of that size and save each batch's decisions before the next. A failed batch passes its own titles through and leaves the other batches decided.
-5. **Sweep.** On the private board cases, pair `--set graph.TITLE_TRIAGE_BATCH=50`, `100`, and `200` against the uncapped baseline with a shared cache. Set the default to the value the gate selects, in this pull request. Keep `None` when no value passes.
+4. **Batch cap.** Add `TITLE_TRIAGE_BATCH` in `worker.py`, where `board_title_filter` reads it, default `None` for one call per board, and list it in `ai_steps`. In `board_title_filter`, decide titles in batches of that size and record each batch's decisions as it completes. A failed batch passes its own titles through and leaves the other batches decided.
+5. **Sweep.** On the private board cases, pair `--set worker.TITLE_TRIAGE_BATCH=50`, `100`, and `200` against the uncapped baseline with a shared cache. Set the default to the value the gate selects, in this pull request. Keep `None` when no value passes.
 6. **Recording.** Record the synthetic panel at the chosen default, and commit it. The CI replay step picks it up.
 
 ## Leave alone
@@ -40,6 +40,7 @@ Give title triage a benchmark target and a baseline, record its usage, and cap h
 ## Done when
 
 - A unit test shows that one failed batch of three leaves two batches decided and passes only the failed batch's titles through.
+- A unit test shows the target makes three provider calls for a 120-title case at a batch size of 50.
 - The board receipt carries triage tokens.
 - The synthetic panel replays in CI.
 
