@@ -1,0 +1,65 @@
+# 3a. Screening route
+
+| | |
+|---|---|
+| Batch | 3, prompted with 3b to 3f |
+| Starts after | Batch 2 is merged |
+| Class | Neutral on the default route. The Jev route is opt-in and measured. |
+| Paid runs | Paired panel run and the 24 reviewed postings, capped at \$2 |
+
+## Goal
+
+The worker and the benchmark invoke one graph that contains the optional Jev early-exclusion node. The default route stays Luna alone. This replaces the contents of PR #275.
+
+## Read first
+
+- PR #275, branch `screening-eval-iteration` at `1a32c73`: `process_assessment` in `worker.py` (lines 327 to 351), `screening_policy` in `store.py` (line 950), `screening_engine` in `config.py` (line 40), and `assess_posting` in `jev.py`.
+- `build_graph` in `server/rolewatch/graph.py` on `main` (line 783).
+- `record_assessment_result` and `record_assessment_failure` in `server/rolewatch/screening_runs.py`.
+- [Posting screening](../AI_WORKFLOWS.md#55-posting-screening) and findings 1 and 7 in [review.md](review.md).
+
+## Build
+
+1. **Rebase** `screening-eval-iteration` onto `main`. Expect conflicts in `api.py`, `screening_runs.py`, and `tests/db/test_runs_api.py` from #277, in every call that gained a `step` in block 1, and in `matcher_replay.py`, which block 2a deleted. Carry the branch's replay changes into `evals/targets/screening.py`.
+2. **Name the setting for its workflow.** The branch reads `ROLEWATCH_AI_ENGINE` with values `openai` and `jev`. Rename it to `ROLEWATCH_SCREENING_ENGINE` with values `luna` and `jev`, default `luna`, in `config.py`, `.env.example`, `compose.yaml`, and `docs/OPERATIONS.md`. It selects the posting screening route and nothing else.
+3. **Move the route into the graph.** Add an `early_exclusion` node between `gate` and `assess`. It runs when `screening_engine()` returns `jev`, calls `jev.assess_posting`, and ends the route on a grounded exclusion with `screening_model` set. Otherwise it continues to `assess`. `process_assessment` becomes one `graph.invoke` again. `facts_gate` runs once, in `gate`, so remove the call at the top of `jev.assess_posting`.
+4. **Take the engine out of the version key.** `screening_policy()` returns `POLICY`. Switching the route re-versions nothing. Each saved result keeps the route and model that produced it. Remove the tests and the paragraph in `docs/OPERATIONS.md` under "Switch screening engines" that describe re-screening after a switch.
+5. **Narrow the fallback.** Delete the handler that catches `APIError`, `OSError`, `HTTPException`, and `ValueError` around the Luna stage.
+   - A Jev provider error or malformed reply adds the issue `early_exclusion_unavailable` and continues to `assess`.
+   - After Jev retains a posting, a Luna provider error propagates to `record_assessment_failure`, as it does on the Luna route.
+   - After Jev retains a posting, a daily `PaidUsageLimit` saves the Jev card as the visible result with its issue and requeues the assessment for `retry_at`, so Luna completes it when the allowance resets. A lifetime limit saves the card with its issue and does not requeue.
+6. **One screening target.** `evals/targets/screening.py` invokes the graph. The route comes from `ROLEWATCH_SCREENING_ENGINE`, and the report header records it. Delete `targets/screening_jev.py`. In `model-regression.yml`, the `engine` input takes `luna` or `jev` and sets that variable. The Jev route needs both the OpenAI key and the AI Gateway key.
+7. **Route tests.** In `server/tests/db/test_worker_replay.py`, with replies supplied through the observer, assert the ordered list of provider steps and the saved result for five cases: a structured-fact exclusion (no provider call), a Jev exclusion (`early_exclusion` only), a Jev pass completed by Luna, a pass that reaches research, and a daily limit hit after a Jev pass.
+
+## Leave alone
+
+- The default. Hosted keeps the variable unset.
+- `apply_screening_findings` and the confirmation calls. Block 4a restructures them.
+- Jev's question wording and cutoffs.
+
+## Done when
+
+- `rg -n "jev\." server/rolewatch/worker.py` shows no call to `jev.assess_posting`.
+- The five route tests pass.
+- The CI replay of the committed panel recordings passes on the default route.
+
+## Impact evidence
+
+1. **Default route.** The CI replay reports zero changed cases, and the step digests for Luna steps are unchanged.
+2. **Jev route.** A paired scorecard on the synthetic panel with a shared cache:
+
+   ```sh
+   cd server
+   python -m rolewatch.evals screening --dataset tests/fixtures/screening_eval.json \
+     --cache ../data/evals/cache/screening --max-usd 1 --out ../data/evals/3a-luna.json
+   ROLEWATCH_SCREENING_ENGINE=jev python -m rolewatch.evals screening \
+     --dataset tests/fixtures/screening_eval.json --cache ../data/evals/cache/screening \
+     --baseline ../data/evals/3a-luna.json --max-usd 1 --out ../data/evals/3a-jev.json
+   ```
+
+   Repeat on `data/evals/screening-reviewed-24/` when it exists. Report false drops, missed conflicts, Recommended and profile-question parity, cost per posting, and latency by path. The result informs block 5 and does not block this merge, because the default is unchanged.
+
+## Stop and report if
+
+- The assessment state machine cannot hold a saved visible result and a queued retry for the same version. Describe the states involved. Do not add a new state.
+- The rebase shows that `main` changed a behavior the branch depends on.

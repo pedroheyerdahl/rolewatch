@@ -8,6 +8,10 @@ See [the architecture](docs/ARCHITECTURE.md) for service boundaries. For hosted
 deploys, migrations, backfills, or restores, read
 [the operations guide](docs/OPERATIONS.md).
 
+Before changing a model call, prompt, provider, or benchmark, read
+[AI workflows](docs/AI_WORKFLOWS.md) for the step’s contract and the evidence
+a change needs before it merges.
+
 Read [Product context](PRODUCT.md) for who Rolewatch serves and how it helps
 them. For changes to the web interface, read [Frontend design](DESIGN.md).
 

@@ -2,7 +2,8 @@
 
 Rolewatch uses an AI agent to find openings beyond the boards it already watches.
 A separate LangGraph workflow assesses verified openings against the candidate’s
-experience and search preferences.
+experience and search preferences. [AI workflows](AI_WORKFLOWS.md) holds each
+model step’s contract, its tooling, and the benchmark a change to it must pass.
 
 ## Collection and assessment
 
@@ -22,7 +23,8 @@ Brief, which describes the work the candidate wants. Each step sees earlier
 queries, their results, and each lead’s status. The model chooses the next
 queries across hiring boards and the open web, or narrows a search to an employer
 site it has already found. It can also select leads to inspect and request
-employer postings for Jobgether offers. The worker runs independent Exa searches
+employer postings for Jobgether offers. Jobgether republishes other employers’
+jobs, so its offers are leads and the employer’s own posting is the opening. The worker runs independent Exa searches
 in parallel within a per-run budget. Full searches also check Hacker News Jobs.
 [Discovery limits](../server/rolewatch/config.py)
 
@@ -46,7 +48,9 @@ previously verified ATS board origin.
 
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
-considers these fields alongside the posting description.
+considers these fields alongside the posting description. Every source produces
+the same posting fields, and screening does not branch on where a posting came
+from. [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
 Postings from different sources can resolve to the same opening through the ATS
 requisition or exact application URL. The inbox groups ads with equivalent

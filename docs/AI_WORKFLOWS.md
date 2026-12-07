@@ -1,0 +1,386 @@
+# Rolewatch AI workflows
+
+This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it.
+
+## 1. What the product has to deliver
+
+Rolewatch serves people looking for work beyond their local market. It should surface openings they would otherwise miss, verify each one at its source, and explain whether they can realistically take the job, so that deciding to apply does not require reading every description from scratch. [Product vision](../PRODUCT.md)
+
+Four separate questions sit behind that outcome, and each belongs to a different stage:
+
+| Question | Stage that answers it | Evidence available |
+|---|---|---|
+| Is this title worth reading? | Title triage on watched boards | Title, board metadata, Search Brief |
+| Is this an active opening from this employer? | Verification | ATS record or first-party page |
+| Should this verified opening stay visible? | Full-posting screening | Full description, source facts, every saved setting |
+| Is it worth recommending, and what remains to confirm? | Assessment and inbox | The same evidence plus profile facts and first-party research |
+
+Whether the person ultimately applies is a fifth outcome that no stage decides. Treating one answer as a proxy for another has been the most expensive source of confusion so far. A title can deserve a full read and the person can still skip the job after reading it, and both decisions are correct.
+
+## 2. Requirements
+
+Every decision in sections 3 to 7 follows from these requirements.
+
+### 2.1 The search starts from the work the person wants
+
+The user supplies the work they want to own through target responsibilities, skills, example titles, and preferred companies, and adds a short list of things to avoid. The system must work with a sparse or empty avoid list. A customer success role is off-target for a data engineering brief even when the user never mentioned customer success.
+
+Each stage applies that same intent to the evidence it has. Titles are examples that widen search vocabulary. Responsibilities and skills describe the work. Preferred companies direct part of the discovery budget. Explicit avoids narrow the result. At title triage the question is whether the role could plausibly involve the target work, and ambiguous titles move forward. With the full posting, the question becomes what the person would build or own, judged once against both the wanted and the avoided work. A platform that the team supports is context. It does not establish the work the role owns.
+
+### 2.2 Every saved setting applies at the stage that owns it
+
+No setting is optional. Each one has an owning stage, a defined effect, and a test that proves the effect. A setting the user leaves empty adds no restriction. The same setting means the same thing in every engine that evaluates it.
+
+| Setting | Owning stage | Required effect |
+|---|---|---|
+| Target titles | Discovery, title triage | Expand search vocabulary. Never a filter by exact match. |
+| Target responsibilities and skills | Discovery, preferred-employer search, title triage, screening | Define the target work. Screening excludes only when the posting's primary work is clearly different. |
+| Work to avoid | Title triage, screening | Excludes when it is the primary work. Genuinely mixed roles stay visible. |
+| Mandatory duties the user declines, such as on-call | Screening | Checked independently of work fit. An explicit mandatory duty excludes an otherwise strong match. |
+| Skills the user marked as missing | Screening | An explicitly required missing skill excludes. A preferred skill, or a skill the résumé is silent on, becomes a question. |
+| Residence country | Screening per work option, eligibility research | Excludes only on an explicit hiring boundary or a structured applicant-location field. An office address, a careers-page label, travel, or time-zone overlap leaves eligibility unknown. A requirement to be located within a time-zone range is a boundary. |
+| Work authorization in other countries | Screening | A citizenship or right-to-work requirement is a valid restriction when the saved permissions do not cover it. Citizenship and work authorization are separate facts. |
+| Work arrangements | Screening per work option | Each arrangement is evaluated with its own hiring area and attendance terms. Exclude only when every allowed arrangement is ruled out. An empty selection allows all three. |
+| Employment type and local payroll | Screening | Exclude on explicit evidence, such as an internship or a payroll-only requirement with no contractor route. |
+| Employer headquarters regions | Screening, employer research | Applies to the employer's location. A worksite does not establish headquarters. |
+| Preferred employers | Discovery | Direct part of the search budget. Broad discovery continues. |
+| Blocked employers | Before screening | Exclude. |
+| Posting languages to exclude | Structured facts gate | Exclude without a model call. |
+| Salary minimum, currency, and period | Facts gate, screening | Exclude when a published cap that applies to this candidate is below the minimum on a verified currency and period basis. An ambiguous range is shown and stays unverified. |
+| Salary target and seniority | Discovery, ranking | Order results. Making seniority a hard filter is a separate product decision. |
+| Profile facts | Screening, profile questions, skill analysis | Ground every claim about experience in user-confirmed facts. |
+| Decisions and skip reasons | Discovery feedback, benchmark cases | Guide later searches. An employer rejection says nothing about whether surfacing the job was right. |
+
+### 2.3 Evidence decides exclusions
+
+A verified opening is screened out only when the posting or a first-party source establishes a conflict with a saved setting. When the deciding fact is unclear, the opening stays visible with the question listed under Things to confirm. Each exclusion records the criterion, the exact passage, and the profile fact or setting it contradicts. Evidence of a good fit can never justify an exclusion.
+
+Hiring terms are evaluated as complete work options. Remote eligibility, office attendance, time-zone rules, authorization, employment terms, and pay stay attached to the option they describe, so that a Latin America label is never paired with a hybrid-only schedule and a U.S. pay band is never credited to a Brazil-based contractor.
+
+A failed read, an exhausted budget, or a provider outage is never evidence against a job. Completed work is saved, the remaining question is shown, and deferred checks resume when capacity returns.
+
+### 2.4 One decision structure for every engine
+
+Adapters and models produce evidence-backed facts. One shared policy applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. Ranking uses preferences such as seniority and target pay without letting a strong fit erase a confirmed conflict.
+
+Screening receives the same posting fields from every source and never branches on where a posting came from. Any engine that takes part in screening extracts the same kinds of evidence and hands them to that policy. A second engine must not grow its own rules. The screening route also has to deliver everything the inbox depends on: Recommended, profile questions with reassessment after an answer, and first-party research for unresolved eligibility.
+
+### 2.5 Replacing a model or provider
+
+A replacement is scoped to the one workflow that earned it. Every other workflow keeps its provider and its behavior, and a lower bill caused by searching fewer sources counts as lost coverage. Before a replacement ships, the benchmark must show quality, latency, and all-in cost for that exact workflow, run through the route production will run, with the full feature set intact. Each choice is a named, reversible setting owned by the workflow it changes.
+
+### 2.6 Benchmarking
+
+Each AI step can be benchmarked separately, so that changing a batch size, a prompt, a cutoff, or a model for one step produces a before-and-after scorecard for that step without rerunning the others. A change to routing also requires a composed benchmark of the whole route.
+
+Speed, cost, and accuracy appear on the same scorecard, together with the downstream work a step creates. A filter that is cheap per call and forwards hundreds more titles is expensive. A candidate cannot win by timing out on hard cases, skipping a source, or answering unknown.
+
+Quality decides first, cost second, and speed last. A marginal quality loss is acceptable for a large cost saving. A cost saving that causes a real quality loss is rejected. The impact of a change is known before it merges. [Impact gate](#76-impact-gate)
+
+Labels come from real history. The saved applications, skips with reasons, restores, and screened-out openings identify cases worth labeling, and each label states which stage question it answers. The process has to fit a one-person development loop: deterministic checks on every pull request, paid comparisons on demand from trusted code with a hard budget, and manual effort limited to reviewing consequential disagreements.
+
+### 2.7 Code structure
+
+Each behavior has one owner. A change is designed as if it were being written for the first time, with superseded paths, settings, and tests removed in the same change. Layers and options exist only for a current requirement. Tests stay proportionate to the change and verify behavior through the normal entry point, including with existing data. [Repository rules](../AGENTS.md)
+
+### 2.8 Tooling
+
+Maintained frameworks replace hand-written plumbing wherever they fit: LangChain for typed model calls, LangGraph for conditional workflows, Jev for narrow decisions over supplied evidence, and Exa for search and first-party retrieval. Each provider is used the way its documentation recommends, and a framework is adopted only when it removes code or adds a capability the benchmark needs. [Tooling](#6-tooling)
+
+### 2.9 Operations and privacy
+
+Every paid call reserves budget before it runs and records usage afterward, per workspace and per provider. Budget exhaustion is visible in Search runs and never hides a verified opening. Capacity is sized so that title triage and new openings are not starved by a backlog, and discovery uses the search budget that the measured yield justifies.
+
+Résumé text, prompts, and private decisions stay in the workspace. Reports, logs, CI artifacts, and third-party traces carry decision fields and public posting quotes only. Paid evaluation keys run on trusted code with their own spending caps.
+
+## 3. Pipeline and boundaries
+
+Source-specific code ends at verification. Everything after it receives the same posting and never asks where it came from.
+
+```text
+lead generation ──► verification ──► standard posting ──► screening ──► inbox
+ (per source)        (per source)     (one shape)          (source-agnostic)
+```
+
+| Stage | Job | Varies by source |
+|---|---|---|
+| Lead generation | Produce URLs that might be openings: watched ATS boards, Exa searches chosen by the planner, preferred-employer searches, Hacker News Jobs, and Jobgether offers | Yes |
+| Verification | Confirm the exact active opening and its publisher, then map it to the standard posting. ATS adapters handle boards, and the page reader handles employer sites. | Yes |
+| Screening | Decide whether the opening stays visible and how well it fits | No |
+| Inbox | Rank, explain, and collect decisions | No |
+
+### 3.1 Publishers and aggregators
+
+An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. It can only point to one.
+
+Jobgether is the only aggregator Rolewatch queries, which is why it is named in the planner while Greenhouse or Lever are not. A Jobgether offer enters as a lead with a title and a company. One Exa lookup finds the employer's own posting, and that posting goes through the same verification as any other lead. The planner has a Jobgether action and a lookup budget for that extra hop. Hacker News items link to the employer's page directly and need no lookup. A requisition on Jobgether's own Lever board is rejected for the same reason.
+
+Two decisions follow:
+
+- **No aggregator abstraction yet.** With one aggregator, a generic interface would be a layer without a second caller. When a second aggregator is added, the planner's Jobgether action becomes an offer lookup with a source field.
+- **Jobgether has no benchmark target.** Choosing which offers to look up is scored with the planner. Matching an offer to the employer's posting is scored with verification.
+
+### 3.2 The standard posting
+
+Verification emits one shape for every source: title, employer, URL, description, advertised location, workplace mode, employment, published pay, and `source_facts`. The facts are structured records for workplace, worksites, applicant locations, employment, and pay, each tagged with the provider field it came from. An opening verified from an employer site can carry a description and no structured facts.
+
+Screening reads only this posting, the saved settings, and profile facts. A source-specific correction belongs in the adapter that maps the provider payload. [Board adapters](../server/rolewatch/boards/__init__.py)
+
+## 4. Conventions every step follows
+
+These conventions make each step separately callable, attributable, and tunable.
+
+1. **A step is a function with a typed input and a typed output.** It takes a plain payload, returns a Pydantic result plus any issues, and does no database work. The worker or API endpoint that calls it owns loading, saving, and recovery.
+2. **Every paid call carries a step name.** The three provider functions, `invoke_openai`, `exa_client.post`, and `jev.evaluate`, take a required `step`. The name goes on the usage event with tokens and dollars. The cost ledger stays keyed by workspace, day, and provider, since budgets are enforced per provider.
+3. **Provider calls can be observed, recorded, and replayed at those three functions.** A benchmark sets an observer that captures each request digest, reply, usage, cost, and latency, or answers from a saved reply. Production sets none.
+4. **Each step names its model and parameters as module constants.** Batch sizes, cutoffs, context windows, and budgets have names, and a step that shares a module with another step has its own model constant. The benchmark overrides them by name.
+5. **A step table lists every step with its prompt, schema, model, and parameters.** A committed digest per step fails the build when any of them changes, which is the signal that the change needs a scorecard. [Impact gate](#76-impact-gate)
+6. **The brief projection for each stage is declared once.** `criteria.py` defines which saved settings each stage's model receives, and a test asserts that every setting is consumed by its owning stage from section 2.2.
+7. **Criterion wording lives in one table.** Each rule has one text that both the generative prompt and the Jev question are built from.
+8. **Failures follow two classes.** A failed primary call or a failed confirmation of a mandatory requirement retries or defers the assessment, so an exclusion is never applied or dropped on a guess. A failed optional check, which covers pay confirmation, eligibility research, and the follow-up read, keeps the completed result. Every such failure is saved as a named issue and shown on the run.
+
+## 5. Step contracts
+
+Each step has a contract, the structure that implements it, its benchmark target, and the parameters to tune first.
+
+### 5.1 Title triage
+
+**Contract.** Unseen titles from one board and the triage projection of the brief go in. The IDs of titles that clearly name different work come out. Generic and adjacent titles pass. Decisions affect only new openings. A failure passes titles through and is recorded.
+
+**Structure.** Luna decides, in batches with explicit title IDs. A named batch cap limits what one malformed reply can lose, each completed batch is saved before the next starts, and token usage is recorded.
+
+**Benchmark.** Target `title_triage`. Full-posting outcomes are the reference, so no manual labels are needed for the baseline. A protected title is one whose posting the user applied to, restored, or that screened as on-target work. A wasted forward is a title whose posting was excluded for different primary work. The primary error is a protected title dropped. Every extra forwarded title is charged the detail fetch and screening it causes. On a four-board replay, 364 extra forwards would cost roughly \$0.84 downstream against a \$0.009 difference in triage cost.
+
+**Parameters to tune first.** Batch size, the brief projection, prompt examples, and cache key contents.
+
+### 5.2 Adaptive discovery
+
+**Contract.** The brief, completed queries with their yields, lead states, feedback examples, and remaining budgets go in. The next queries, leads to inspect, and offers to look up come out. Queries never contain profile details beyond the work sought, level, and hiring geography.
+
+**Structure.** A hand-written loop plans one step at a time and resumes from receipts saved in Postgres. A refusal or parse failure counts as an empty step, so one bad reply cannot fail the run.
+
+**Benchmark.** Target `discovery_planner` replays a planner step on a frozen search state and scores valid actions, repeated queries, and how many inspected leads verified. Target `discovery_run` measures yield live: matched briefs at several query budgets with proportional inspection capacity, run close together against a shared cache. The measures are distinct verified openings, how many are eligible, and the incremental cost of each additional eligible opening. Recall across the open web has no denominator, so yield is reported against the pooled leads that all arms observed.
+
+**Parameters to tune first.** Searches per run and per step, inspections per run, results per query, leads shown to the planner, the feedback query limit, and the stopping rule.
+
+### 5.3 Preferred employers and other lead sources
+
+**Contract.** For a preferred employer, the target responsibilities and the employer's identity produce a short list of leads for the page reader, and uncertain leads are included. Hacker News and Jobgether are fetched in code and produce leads in the same shape.
+
+**Structure.** An Exa search per employer, then one Luna call that selects which results to verify.
+
+**Benchmark.** Target `preferred_selection`, on saved search results with namesake companies, wrong requisitions, and closed pages. The measures are verified openings per employer and requests per verified opening.
+
+**Parameters to tune first.** Companies per run, shortlist size, inspections per company, and search depth.
+
+### 5.4 Verification and the page reader
+
+**Contract.** A lead, its fetched pages, and their links go in. A verified active opening, an evidenced closure, a link to follow, or nothing comes out. An opening needs the title in the page headline, the employer and one duty present literally, and a publisher chain. A search highlight alone never creates an opening.
+
+**Structure.** Luna proposes and code grounds every field. The reader treats provider and validation errors as an unavailable page and lets code defects raise.
+
+**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, turns used, and cost per verified opening.
+
+**Parameters to tune first.** Reader turns, characters of each page shown to the model, leads per batch, and follow depth.
+
+### 5.5 Posting screening
+
+**Contract.** A standard posting, the saved settings, and profile facts go in. A decision comes out with separate verdicts for work, requirements, location, and pay, the deciding criterion, grounded evidence, the uncertainties to confirm, at most one profile question, and the issues that prevented any check.
+
+**Structure.** One LangGraph graph is the whole route. The worker and the benchmark invoke the same object.
+
+```text
+gate ──► early_exclusion ──► assess ──► confirm ──► research ──► decide
+ │        (when enabled) │              (only if a conflict   (only if eligibility
+ │                       └─ conflict ─►  needs confirming)     is still unknown)
+ └─ decisive structured fact ─► END
+```
+
+- `gate` applies structured facts and explicit rules without a model.
+- `early_exclusion` asks Jev narrow questions over selected passages and returns the same findings type the assessment returns. A grounded conflict skips `assess`, and the route ends there once `confirm` upholds it. Anything else continues to `assess`, and so does a Jev outage.
+- `assess` is one Luna call that returns findings, the fit narrative, and the profile question.
+- `confirm` checks each proposed exclusion against its cited passage, for both engines.
+- `research` fetches first-party evidence for unresolved eligibility and re-reads it.
+- `decide` is the pure policy. It takes findings and confirmations and returns the inbox outcome.
+
+The policy never calls a model. The route is a setting named for posting screening and stays out of the assessment version key, so switching it re-screens nothing. Each result records the route and models that produced it.
+
+**Benchmark.** Targets `screening_early_exclusion`, `screening_assessment`, `screening_confirm`, `screening_research`, and the composed `screening`.
+
+| Target | Dataset | Quality measures |
+|---|---|---|
+| `screening_early_exclusion` | Postings with accepted passages | Exclusion precision, verified false drops, share of true conflicts caught, abstentions, continuation rate |
+| `screening_assessment` | The same postings with per-dimension labels | False drops and missed conflicts by criterion, citation correctness, Recommended eligibility, question warranted or not |
+| `screening_confirm` | Contrast pairs: a passage that establishes the conflict next to one that only resembles it | Unsupported exclusions stopped, real restrictions lost, calls triggered |
+| `screening_research` | Saved Exa results, plus a capped live sample | Resolution rate, wrong confident resolutions, added cost and latency |
+| `screening` | Fresh sample, both routes | Everything above plus Recommended and question parity, latency by path, all-in cost per 1,000 postings |
+
+Contrast pairs come from recorded failures: residence against work authorization, a careers-page label against a stated hiring boundary, quarterly travel against a weekly office day, a time-zone overlap against a requirement to be located in a range, a required skill against a preferred one, and a pay band for another market against one that applies.
+
+**Parameters to tune first.** The early-exclusion evidence cutoff, which passages reach Jev, the conditions that trigger a confirmation or research, and the research query and read budget.
+
+### 5.6 Inbox and profile questions
+
+These are product contracts over the screening result, checked through the worker and the API with replayed provider replies. The checks cover which openings qualify for Recommended, whether evidence renders, whether a question was warranted, whether a saved answer rechecks the openings waiting on it, whether a human decision survives reassessment, and what the user sees after a failed or deferred check.
+
+### 5.7 Résumé import
+
+**Contract.** Résumé text goes in. Proposed roles, responsibilities, skills, education, certifications, and languages come out, each present literally in the document, for the user to confirm. Nothing enters the profile without confirmation.
+
+**Benchmark.** Target `resume_extraction`, on annotated synthetic résumés in varied layouts. Grounding already blocks invented text, so the measures are field recall, duties attributed to the wrong role, the share of model output rejected by grounding, and latency.
+
+**Parameters to tune first.** Model, reasoning effort, and input segmentation for long documents.
+
+### 5.8 Search suggestions
+
+**Contract.** The saved profile and an optional direction in the user's words go in. Editable titles and responsibility statements come out. A suggestion enters the brief only when accepted.
+
+**Benchmark.** Target `search_suggestions`, on paired synthetic profiles with different directions. The output has no exact reference, so Jev judges whether each suggestion follows the direction and whether the profile supports it. Code scores copies of past titles, duplicates, and latency.
+
+**Parameters to tune first.** Prompt examples and which profile sections are sent.
+
+### 5.9 Application skill analysis
+
+**Contract.** Postings the user applied to and confirmed profile facts go in. Quoted skill requirements come out, each classified as documented, partial, or missing against cited facts, with a suggestion. Application status is untouched.
+
+**Benchmark.** Target `skill_analysis`, on synthetic postings with known skill mentions and fact IDs. The measures are skills found, required against preferred handling, fit classification, unsupported claims, and whether a batch returns every posting.
+
+**Parameters to tune first.** Batch size, model, and reasoning effort.
+
+## 6. Tooling
+
+Each tool is assigned the job it does better than hand-written code.
+
+| Need | Tool | Decision |
+|---|---|---|
+| Typed generative calls | LangChain chat models with Pydantic structured output | Keep. One invocation path that reserves budget, records usage, and names the step. |
+| Conditional workflow | LangGraph | Keep for screening, where the graph is the whole route. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
+| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Keep for early exclusion. Candidate for confirmations and lead ranking, each decided by its scorecard. |
+| Jev client | `langchain-typesafe` `TypeSafeClassifier` | Candidate replacement for the hand-written request and response parsing. It must keep per-attempt usage and the 402 billing response visible to Rolewatch's accounting. [LangChain integration](https://docs.langchain.com/oss/python/integrations/providers/typesafe) |
+| Discovery and first-party retrieval | Exa Search and Contents | Keep. |
+| Typed answers about one employer or opening | Exa Decisions | Candidate for employer headquarters lookups, where one search already targets one subject. It does not fit broad discovery queries. [Exa Decisions](https://exa.ai/docs/search/decisions) |
+| Benchmark execution, recording, and replay | `rolewatch.evals` | Build. The case loop and the recorder are small and sit at functions that already exist. An HTTP cassette library would add a dependency and a request-matching problem across two HTTP clients. |
+| Experiment comparison in a hosted UI | LangSmith | Adopt for synthetic panels once uploading them is approved. Traces contain model inputs, so private sets never upload. [Observability](OBSERVABILITY.md) |
+| Step contracts | Pydantic models at every provider boundary | Keep. |
+
+Jev's own guidance matches the failures recorded so far closely enough to serve as design rules. [How to build with TypeSafe](https://docs.typesafe.ai/concepts/how-to-build-with-system-one) · [Model limitations](https://docs.typesafe.ai/model-jaggedness)
+
+- **Ask atomic questions and combine them in code.** One question per property, with explicit options that include unclear.
+- **Send only the state a question needs.** Accuracy falls as unrelated state grows, so passage selection is a parameter of its own.
+- **Keep arithmetic and comparisons in code.** Jev is unreliable at numbers, dates, and time zones. It selects the stated range, and code decides whether the residence falls inside it.
+- **Read literally.** A careers-page label, travel, and citizenship each need their own criterion text.
+- **Set thresholds by the cost of the action.** Excluding a job needs a higher probability than forwarding a title.
+- **Check option order.** Choice answers can lean toward the first option, so the benchmark reverses the order on a sample.
+
+Three additions are left out on purpose. A general agent framework for discovery would replace a loop that already plans, executes, and resumes. A separate benchmark service would add a second place for semantics to drift. Automated prompt optimization needs a locked holdout per step before it can be trusted.
+
+## 7. Benchmark process
+
+The loop is one target, one change, one scorecard. Changing a title batch size runs only title triage and shows which titles newly pass or drop, what the extra forwards cost downstream, and how latency and spend moved. Changing a screening route also runs the composed target.
+
+### 7.1 What a target is
+
+A target has four parts: the function production calls for that step, a dataset of frozen inputs with a reference for that step's question, a scorer, and the step's named parameters. Each target is one module under `server/rolewatch/evals/targets/`, loaded by name, so adding a target edits no shared file.
+
+### 7.2 One runner
+
+```sh
+python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
+    [--set module.CONSTANT=value ...] [--record DIR | --replay DIR | --cache DIR] \
+    [--max-usd 2] [--repeat 3] [--out report.json] [--markdown summary.md]
+```
+
+`--set` overrides a named parameter for the candidate arm and is recorded in the report next to the revision. `--baseline` pairs the run with an earlier report on identical input digests and lists every changed case.
+
+### 7.3 Three ways to run
+
+| Mode | What runs | What it proves | Cost |
+|---|---|---|---|
+| `--replay` | Saved provider replies through the real validators, policy, and route. A request with no saved reply fails the case. | A refactor changed nothing. A cutoff sweep over saved Jev probabilities. | Free |
+| `--cache` | Saved replies where the request is identical, live calls where it is new | A paired comparison in which shared requests get identical replies, so only the change under test can move a result | New calls only |
+| Live | The production route with live tools and retries | The complete user outcome on a capped fresh sample | Full |
+
+Replies are saved by step and request digest, and the request is never stored. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
+
+### 7.4 Datasets and references
+
+Public panels are synthetic cases in versioned JSON under `server/tests/fixtures/`, one file per target, safe for CI. Private sets are built on demand from the workspace database into `data/evals/` and never leave the machine.
+
+Every case records the stage input, the brief and profile revision at decision time, the source snapshot, a group key for the employer and requisition family, and the split. Replaying historical inputs answers whether the code would have done better then. Replaying the current brief answers whether the job fits now. These are different datasets.
+
+References are specific to a stage:
+
+| Stage | Reference | Never substituted by |
+|---|---|---|
+| Title triage | Full-posting outcomes for the same title | Whether the user applied |
+| Verification | The exact active requisition and publisher | A keyword hit or a search highlight |
+| Screening | Visible or excluded, the deciding criterion, and the accepted passages. Per work option for eligibility. | Agreement between two engines |
+| Recommendation and questions | Whether the evidence supports the rank, and whether a question was warranted | An application |
+
+User decisions are weak labels that locate cases. An application suggests the opening should have been visible, a skip with a reason points at a criterion, and a restore marks a false drop.
+
+Manual review is limited to what can change a decision. A paired run over an unbiased sample emits every disagreement between baseline and candidate plus a random tenth of the agreements, since failures that both arms share never appear as disagreements. Only those cases are adjudicated. Adjudicated cases join the development set.
+
+Splits are made by group, so reposts, duplicate ads, and near-identical employer templates stay together. Cases that have been tuned against are regression cases. Rare, costly failures live in a challenge set that is reported separately.
+
+### 7.5 Scorecard
+
+| Block | Fields |
+|---|---|
+| Header | Target, revision, dataset and version, split, mode, route, model per step, parameter overrides, step digests, pricing date, budget |
+| Coverage | Attempted, completed, comparable, total. Statuses for missing baseline, changed input, exhausted cap, outage, invalid reply, and missing recording. |
+| Quality | Primary and secondary error counts with denominators. Changed case IDs with the reason. Unsupported exclusions, citation correctness, unknowns preserved. |
+| Cost | Dollars per provider and per step, per item, and per 1,000 items, including failed attempts and follow-ups. Billed and estimated amounts are marked. |
+| Downstream | Items forwarded to the next stage, the cost those items incur there, and the final outcomes |
+| Latency | p50 and p95 per item and per step, split by path |
+
+Three cost denominators answer three decisions. For a prefilter, cost per incoming posting is the gate's cost plus the forwarded fraction times the average completion cost of the forwarded items. For title triage, the extra detail fetches and assessments are charged to the triage experiment. For discovery, the measure is incremental cost per additional verified, eligible opening.
+
+### 7.6 Impact gate
+
+No change to an AI step merges without its measured impact in the pull request. Changes fall into two classes.
+
+| Class | What it is | Required evidence |
+|---|---|---|
+| Neutral | A refactor, tooling, or documentation. No step digest changes. | Step digests unchanged, and `--replay` of the committed recordings reports zero changed cases. |
+| Behavior-changing | Any change to a prompt, schema, model, named parameter, route, or policy | A paired scorecard against `main` for every affected target, on the same cases with a shared cache. A default change also needs the fresh sample for that step. |
+
+A behavior-changing candidate is judged in this order:
+
+1. **Quality decides first.** The primary error is the one that hides something the user should have seen: a protected title dropped, an original posting missed, a verified opening wrongly excluded, or fewer eligible openings found. The secondary error is noise passed forward. A candidate is rejected when any challenge case newly fails, when primary errors rise by more than one per 100 cases, or when secondary errors rise by more than three per 100. The allowance is never less than one case.
+2. **Cost decides among candidates that pass.** With quality equal or better, the candidate merges when all-in cost per item rises by no more than 10%. A larger rise needs a stated quality gain and the owner's approval. With quality worse but inside the tolerance, the candidate merges only when all-in cost falls by at least 30%.
+3. **Speed breaks ties.** p50 and p95 are always reported. Latency blocks a change only when a run would exceed an existing time limit.
+
+Small samples certify little. With zero failures in *n* independent cases, the 95% upper bound on the failure rate is about 3 divided by *n*: sixty clean cases allow 5%, and one hundred fifty allow 2%. Cases from one employer are correlated, so the count that matters is the number of groups. Changed and borderline decisions are repeated to separate model variance from a real change. A paid run that fails on budget or outage is inconclusive and never counts as a pass.
+
+### 7.7 Place in the development cycle
+
+| When | What runs | Result |
+|---|---|---|
+| Every pull request | The step digest test, `--replay` of the committed recordings, and the existing worker, API, and browser tests | Required check. No paid keys on pull request code. |
+| A prompt, model, parameter, route, or policy changes | A budget-capped paired run of each affected target from trusted code | Scorecard summary in the pull request, judged by the impact gate |
+| Before a default changes | The fresh sample with `--cache`, adjudication of the disagreements, then a capped live sample | Promote the named step or keep the baseline, with a one-step rollback recorded |
+| After a default changes | A new sample from later traffic | The losing path and its switch are removed once the result holds |
+
+The [model regression workflow](../.github/workflows/model-regression.yml) is the trusted runner. Evaluation keys are separate from production keys and have their own spending caps, so a benchmark cannot exhaust production credit.
+
+## 8. Status
+
+This table lists the decisions above that `main` does not implement yet. A row is deleted by the pull request that implements it, and the section is deleted with the last row. [Rollout](ai-workflow-rollout/README.md)
+
+| Decision | Section | State on `main` | Work item |
+|---|---|---|---|
+| Step names, observable provider calls, named parameters, step digests | 4 | Not built | [1](ai-workflow-rollout/1-provider-boundary.md) |
+| One evaluation runner with cost, latency, overrides, recording, and replay | 7 | `matcher_replay` covers the screening assessment only and reports no cost | [2a](ai-workflow-rollout/2a-eval-runner.md) |
+| Brief projection declared per stage, settings coverage test | 4 | Five inline projections | [2b](ai-workflow-rollout/2b-brief-projections.md) |
+| The graph is the whole screening route, and the route stays out of the version key | 5.5 | Open in PR #275 with the composition in the worker | [3a](ai-workflow-rollout/3a-screening-route.md) |
+| Fresh screening sample and challenge set | 7.4 | Not built | [3b](ai-workflow-rollout/3b-screening-sample.md) |
+| Title triage target, batch cap, usage recorded | 5.1 | One uncapped call per board, usage discarded | [3c](ai-workflow-rollout/3c-title-triage.md) |
+| Planner targets, empty step on a bad reply | 5.2 | A refusal can fail the run | [3d](ai-workflow-rollout/3d-discovery.md) |
+| Page reader and preferred-employer targets, specific error handling | 5.3, 5.4 | The reader catches every exception | [3e](ai-workflow-rollout/3e-verification.md) |
+| Résumé, suggestion, and skill analysis targets | 5.7 to 5.9 | Not built | [3f](ai-workflow-rollout/3f-profile-workflows.md) |
+| Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
+| Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
+| Candidates in section 6 | 6 | Untested | [4b to 4d, 6a to 6d](ai-workflow-rollout/README.md#order) |
+| Screening free of source-specific code, remnants removed | 3 | One archived SmartRecruiters correction remains in `graph.py` | [7](ai-workflow-rollout/7-cleanup.md) |
+| Impact gate thresholds | 7.6 | Proposed. Awaiting the owner's confirmation. | [Rollout](ai-workflow-rollout/README.md#decisions-and-prerequisites-for-the-owner) |

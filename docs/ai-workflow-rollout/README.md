@@ -1,0 +1,90 @@
+# AI workflow rollout
+
+This folder is temporary. It holds one prompt per block of work that brings `main` to the decisions in [AI workflows](../AI_WORKFLOWS.md). Block 7 deletes the folder.
+
+Each prompt is self-contained and is handed to one agent as written. [review.md](review.md) is the code review the blocks answer, and [measurements.md](measurements.md) is the evidence collected before the rollout.
+
+## How the numbering works
+
+**A number is a batch.** Every prompt with the same number is handed out at the same time, from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
+
+```text
+1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a to d) ─► 5 ─► 6 (a to d) ─► 7
+```
+
+No prompt depends on another prompt in its own batch. Every prompt depends only on earlier batches.
+
+## Order
+
+| Batch | Prompt | What it delivers | Class | Paid cap | Needs the owner |
+|---|---|---|---|---|---|
+| **1** | [1. Provider boundary](1-provider-boundary.md) | Step names, record and replay hook, named parameters, step digests | Neutral | \$0 | Merge |
+| **2** | [2a. Evaluation runner](2a-eval-runner.md) | `python -m rolewatch.evals`, scorecards, CI replay | Neutral | \$1 | Evaluation keys |
+| | [2b. Brief projections](2b-brief-projections.md) | One declaration of what each stage receives | Neutral | \$0 | Merge |
+| **3** | [3a. Screening route](3a-screening-route.md) | Replaces PR #275. The graph is the whole route. | Neutral on the default route | \$2 | Merge |
+| | [3b. Screening sample](3b-screening-sample.md) | Fresh sample and challenge set | Data only | \$1 | Fresh database restore |
+| | [3c. Title triage](3c-title-triage.md) | Target, baseline, batch cap | Behavior-changing | \$2 | Gate decision |
+| | [3d. Discovery](3d-discovery.md) | Targets, baseline, budget sweep | Behavior-changing | \$6 | Gate decision |
+| | [3e. Verification](3e-verification.md) | Page reader and preferred-employer targets | Failure path only | \$2 | Confirm about 40 lead labels |
+| | [3f. Profile workflows](3f-profile-workflows.md) | Résumé, suggestion, and skill analysis targets | Data only | \$1 | Merge |
+| **4** | [4a. Screening structure](4a-screening-structure.md) | Policy without model calls, shared confirmation, one rules table | Neutral on the default route | \$2 | Merge |
+| | [4b. Preferred lead ranking](4b-preferred-lead-ranking.md) | Experiment: Jev picks leads | Behavior-changing | \$2 | Gate decision |
+| | [4c. Title escalation](4c-title-escalation.md) | Experiment: Jev decides titles, Luna takes the uncertain ones | Behavior-changing | \$2 | Gate decision |
+| | [4d. Discovery lead scoring](4d-discovery-lead-scoring.md) | Experiment: Jev orders leads for the planner | Behavior-changing | \$2 | Gate decision |
+| **5** | [5. Screening default](5-screening-default.md) | Decides whether Jev early exclusion becomes the default | Behavior-changing | \$8 | Adjudicate, decide |
+| **6** | [6a. Jev confirmations](6a-jev-confirmations.md) | Experiment | Behavior-changing | \$2 | Gate decision |
+| | [6b. Time zone in code](6b-time-zone-in-code.md) | Experiment | Behavior-changing | \$2 | Gate decision |
+| | [6c. Exa Decisions](6c-exa-decisions.md) | Experiment | Behavior-changing | \$2 | Gate decision |
+| | [6d. Jev transport](6d-jev-transport.md) | Experiment: `langchain-typesafe` | Behavior-changing | \$2 | Gate decision |
+| **7** | [7. Cleanup](7-cleanup.md) | Remnants removed, this folder deleted | Neutral | \$0 | Merge |
+
+Batch 5 stands alone because it measures the screening route on a sample that can be used once. No other change to screening may land while it runs. The screening experiments wait in batch 6 for that reason.
+
+## Merging a batch
+
+1. **Each prompt is its own pull request against `main`.** The pull requests in a batch are siblings. None is based on another, so no stacked branches are needed.
+2. **Merge a batch in letter order.** After each merge, the next pull request rebases onto `main` before it merges.
+3. **A batch is finished when every pull request in it is merged or closed.** An experiment that the gate rejects is closed, and its result is recorded. It does not hold up the batch.
+4. **Start the next number only after the batch is finished.**
+5. **Do not merge PR #275 as it stands.** It conflicts with `main`, re-screens visible inbox jobs on a route switch, and its benchmark does not run the route it ships. Prompt 3a rebases its branch and replaces its contents.
+6. **Hosted stays on the Luna route until batch 5 decides.** Prompts 3a and 4a ship the Jev route as an opt-in setting only.
+
+Rebases inside a batch are small, because prompts in a batch are scoped to different code. The places where two prompts in one batch touch the same file are:
+
+| Batch | File | Who touches what |
+|---|---|---|
+| 3 | `server/rolewatch/graph.py` | 3a owns the screening functions. 3c touches only `triage_titles`. |
+| 3 | `server/rolewatch/evals/targets/screening.py` | 3a owns the route. 3b adds the dataset builder. |
+| 4 | `server/rolewatch/graph.py` | 4a owns the screening functions. 4c touches only `triage_titles`. |
+| 6 | `server/rolewatch/graph.py` and the screening panel recordings | 6a owns the `confirm` node, 6b the eligibility schema and policy. Each one that is adopted reruns its paired scorecard after rebasing and re-records the panel. The shared cache makes the rerun cheap. |
+| All | Section 8 of `docs/AI_WORKFLOWS.md` | Every prompt deletes its own row. Two deletions of neighboring rows conflict. Keep both deletions. |
+
+## What every prompt assumes
+
+1. Read [AGENTS.md](../../AGENTS.md) and [AI workflows](../AI_WORKFLOWS.md) first. The prompt wins where it is more specific.
+2. File and line references are to `main` at `9c497e9`. Find the function by name when lines have moved.
+3. Deliver one pull request against `main` from a branch named for the prompt, such as `ai-1-provider-boundary`.
+4. The pull request description has a section named **Impact evidence** with what the prompt asks for. A reviewer decides from that section using the [impact gate](../AI_WORKFLOWS.md#76-impact-gate): quality first, cost second, speed last.
+5. In the same pull request, delete the prompt's row from section 8 of AI workflows, correct any sentence in [the architecture](../ARCHITECTURE.md) that the change makes false, and add the scorecard summary as `docs/ai-workflow-rollout/results/<id>.md`.
+6. Paid runs use evaluation keys, always pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`, which Git ignores. Nothing is uploaded to a third party.
+7. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
+
+## Experiment procedure
+
+Prompts 4b to 4d and 6a to 6d are experiments. Each tests one candidate against the baseline of the step it would change and ends adopted or dropped.
+
+1. Implement the candidate behind one named switch in the step's module, listed in `ai_steps`, whose default keeps today's behavior. The candidate's own parameters are named constants too.
+2. Run the step's target twice on its development cases with a shared `--cache`: the baseline, then the candidate with `--set` on the switch and `--baseline` on the first report. Run that step's committed panel the same way.
+3. Apply the [impact gate](../AI_WORKFLOWS.md#76-impact-gate) and the prompt's own adoption rule.
+4. **Adopt:** flip the default, delete the path it replaces and that path's tests, re-record the committed panel, and put the scorecard in the pull request.
+5. **Drop:** close the pull request without merging its code. Open a pull request that adds only `results/<id>.md` with the scorecard summary and the reason.
+
+## Decisions and prerequisites for the owner
+
+| Item | Needed before | Detail |
+|---|---|---|
+| Confirm the gate thresholds | Batch 3 | Proposed in [the impact gate](../AI_WORKFLOWS.md#76-impact-gate): reject above one extra primary error per 100 cases or three extra secondary errors per 100, accept a marginal loss only for a cost drop of 30% or more, and allow a cost rise of up to 10% when quality holds. |
+| Evaluation keys with spending caps | Batch 2 | One each for OpenAI, Vercel AI Gateway, and Exa, separate from production keys. |
+| Save the 24 reviewed production postings | Batch 3 | They sit in the temporary directory of the last production benchmark, which a restart clears. Copy `locked_cases.json` and `case-results.csv` to `data/evals/screening-reviewed-24/`. |
+| Restore a current hosted database locally | Batch 3 | Needed by 3b, 3c, 3d, and 3e. The local database is a snapshot from December 1. [Backups and recovery](../OPERATIONS.md#backups-and-recovery) |
+| Target seniority as a hard filter | Outside this rollout | Today it ranks. Changing it is a product decision. |
