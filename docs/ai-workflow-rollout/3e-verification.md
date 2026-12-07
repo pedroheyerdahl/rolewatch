@@ -5,7 +5,7 @@
 | Batch | 3, prompted with 3a to 3d and 3f |
 | Starts after | Batch 2 is merged |
 | Class | Failure path only |
-| Paid runs | Page fetches and baselines, capped at \$2 |
+| Paid runs | Page fetches, verification of every preferred-employer result, and baselines, capped at \$4 |
 | Needs the owner | A current hosted database restored locally, and confirmation of about 40 lead labels |
 
 ## Goal
@@ -24,7 +24,10 @@ Give the page reader and preferred-employer selection benchmark targets and base
 1. **Target `page_reader`.** One case is a lead, the pages fetched for it, and their links. `run` calls `verify_pages` with a fetch function that serves the saved pages. The reference is the exact opening (title, employer, publisher), a closure, or nothing. The primary errors are a missed original and a wrong closure. The secondary error is a false verified opening. The scorecard also reports turns used and cost per verified opening.
 2. **Page reader dataset.** `--build DIR` selects about 40 leads from `discovery_leads` into `data/evals/page-reader/`: employer sites, ATS pages, listing indexes, reposts, closed roles, and at least eight leads marked `needs_offer_match`. It fetches each through `get_live_pages` with `--cache` and writes a review file with the production outcome as the proposed reference. The owner confirms or corrects each row, and only confirmed rows are scored.
 3. **Synthetic page panel.** Add `server/tests/fixtures/page_reader_eval.json` with about 12 synthetic pages covering the same kinds, record it, and commit the recording.
-4. **Target `preferred_selection`.** One case is a company, the brief, and saved search results. `run` calls the selection model. The reference is which results the page reader verified. The primary error is a verifiable opening left out of the shortlist. Build cases by running `search_companies` for the owner's preferred employers with `--cache` and an observer that saves the selection payloads to `data/evals/preferred-selection/`.
+4. **Target `preferred_selection`.** One case is a company, the brief, and saved search results. `run` calls the selection model. Build cases by running `search_companies` for the owner's preferred employers with `--cache` and an observer that saves the selection payloads to `data/evals/preferred-selection/`.
+   - Production verifies only the results Luna selected, so its outcomes cannot label the rest. The builder fetches every result in each saved pool and runs it through `verify_pages`, in batches, with `--cache`.
+   - Each result's reference is `verified`, `not an opening`, or `unknown` when the page could not be read. An unknown result is never counted for or against a shortlist.
+   - The primary error is a verified opening left out of the shortlist. The secondary error is a result passed on that is not an opening.
 5. **Specific errors.** `verify_pages` catches `Exception` around the model call (lines 235 to 237). Catch `APIError`, `PaidUsageLimit`, `ModelRefusalError`, `ValueError`, `TimeoutError`, and `OSError`, and let anything else raise. Add a unit test for each side.
 
 ## Leave alone

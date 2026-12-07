@@ -21,7 +21,7 @@ Give every paid call a step name, make provider calls observable and replayable 
 ## Build
 
 1. **Observer.** Add a `ContextVar` named `provider_observer` in `paid_usage.py`, default `None`. Each of the three provider functions wraps its real request in a function and, when an observer is set, hands the observer the provider, the step, the request, the worst-case dollar cost it already computes for its reservation, and that function. The observer either calls it or returns a saved reply. With no observer set, the code path is what it is today.
-   - The request is what determines the reply: system prompt, payload, schema name, and model for OpenAI. Endpoint and payload for Exa. Model, state, and questions for Jev.
+   - The request is everything that determines the reply. For OpenAI that is the system prompt, the payload, the serialized JSON schema, the model, and the reasoning effort. A schema edited without a rename, or a changed reasoning effort, must produce a different request. For Exa it is the endpoint and payload. For Jev it is the model, state, and questions.
    - A reply must survive a round trip through JSON with its parsed output, refusal or parse failure, input and output tokens, dollars, and latency.
    - `invoke_openai` attaches its usage callback only when a workspace is bound (line 174). Attach it whenever an observer is set, so a benchmark without a workspace still sees tokens and cost.
 2. **Step names.** Add a required keyword `step` to `invoke_openai`, `invoke_screening`, `exa_client.post`, `exa.search`, `exa.career_subpages`, `exa_client.get_live_pages`, and `jev.evaluate`. Pass these names:

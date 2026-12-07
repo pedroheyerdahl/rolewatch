@@ -25,7 +25,7 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | | [3b. Screening sample](3b-screening-sample.md) | Fresh sample and challenge set | Data only | \$1 | Fresh database restore |
 | | [3c. Title triage](3c-title-triage.md) | Target, baseline, batch cap | Behavior-changing | \$2 | Gate decision |
 | | [3d. Discovery](3d-discovery.md) | Targets, baseline, budget sweep | Behavior-changing | \$6 | Gate decision |
-| | [3e. Verification](3e-verification.md) | Page reader and preferred-employer targets | Failure path only | \$2 | Confirm about 40 lead labels |
+| | [3e. Verification](3e-verification.md) | Page reader and preferred-employer targets | Failure path only | \$4 | Confirm about 40 lead labels |
 | | [3f. Profile workflows](3f-profile-workflows.md) | Résumé, suggestion, and skill analysis targets | Data only | \$1 | Merge |
 | **4** | [4a. Screening structure](4a-screening-structure.md) | Policy without model calls, shared confirmation, one rules table | Neutral on the default route | \$2 | Merge |
 | | [4b. Preferred lead ranking](4b-preferred-lead-ranking.md) | Experiment: Jev picks leads | Behavior-changing | \$2 | Gate decision |

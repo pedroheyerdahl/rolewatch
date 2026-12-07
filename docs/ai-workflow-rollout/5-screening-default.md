@@ -38,7 +38,10 @@ All commands run from `server/`. Both arms share one cache, so a posting Jev ret
    ```
 
 3. **Review file.** Write `data/evals/5-review.csv` with every case whose visibility differs between the arms and a seeded random tenth of the cases where they agree. Each row has the posting URL, both results with their cited passages, and empty columns for the owner's verdict: visible or excluded, the deciding criterion, and the passage.
-4. **Adjudication.** The owner fills in the review file. Rerun the scoring with those verdicts as the reference. Unreviewed rows are excluded from the error counts and reported as unreviewed.
+4. **Adjudication.** The owner fills in the review file. Rerun the scoring with those verdicts.
+   - Errors the candidate introduces or fixes can only be among the disagreements, since a case where both arms agree is the same under either route. Count them there, and take their rate over every comparable case in the sample. The reviewed rows are enriched with disagreements and are never the denominator.
+   - The reviewed agreements estimate the errors both arms share. Multiply their count by ten for the absolute rate, and report it separately from the paired change.
+   - Every disagreement must have a verdict. An unreviewed disagreement makes the result inconclusive.
 5. **Challenge set.** Run both arms on `tests/fixtures/screening_challenge.json`. The Jev arm may fail only cases the Luna arm already fails.
 6. **Live sample.** Run both arms live, with research, on 50 postings from the sample that are still open. Report Recommended and profile-question parity and latency by path.
 7. **Volume check.** From the database, report the share of first assessments in the last 30 days that ended excluded. That share is the traffic an early exit can save.
@@ -47,7 +50,7 @@ All commands run from `server/`. Both arms share one cache, so a posting Jev ret
 
 Apply the gate to the adjudicated sample:
 
-- **Promote** when no challenge case newly fails, new verified false drops are at most one per 100 cases, new missed conflicts are at most three per 100, and all-in cost per posting does not rise by more than 10%. A result that is worse inside those tolerances also needs a cost drop of at least 30%.
+- **Promote** when no challenge case newly fails, false drops rise by at most one per 100 comparable cases, missed conflicts rise by at most three per 100, and all-in cost per posting does not rise by more than 10%. A rise is the errors the candidate introduces minus the ones it fixes. A result that is worse inside those tolerances also needs a cost drop of at least 30%.
 - **Keep Luna** otherwise.
 
 ## Ship
@@ -63,7 +66,7 @@ Apply the gate to the adjudicated sample:
 
 ## Impact evidence
 
-The paired scorecard on the adjudicated sample, the challenge result, the live sample, the excluded share of recent traffic, and the number of adjudicated and unreviewed rows.
+The paired scorecard with the full sample as its denominator, the shared-error estimate from the reviewed agreements, the challenge result, the live sample, the excluded share of recent traffic, and the number of adjudicated rows.
 
 ## Stop and report if
 

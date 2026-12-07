@@ -26,7 +26,7 @@ Test whether Jev can replace the Luna call that picks which search results for a
 
 ## Measure
 
-Run `preferred_selection` on `data/evals/preferred-selection/` twice with a shared `--cache`: the baseline, then `--set preferred.SELECTION_ENGINE=jev` with `--baseline`. Report verifiable openings left out, results passed on that did not verify, cost per company, and latency.
+Run `preferred_selection` on `data/evals/preferred-selection/` twice with a shared `--cache`: the baseline, then `--set preferred.SELECTION_ENGINE=jev` with `--baseline`. Report verified openings left out, results passed on that are not openings, results passed on whose reference is unknown, cost per company, and latency. Block 3e verified every result in each pool, so a result only Jev selects still has a reference.
 
 ## Adopt when
 

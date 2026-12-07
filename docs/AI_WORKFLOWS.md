@@ -300,7 +300,9 @@ python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
 | `--cache` | Saved replies where the request is identical, live calls where it is new | A paired comparison in which shared requests get identical replies, so only the change under test can move a result | New calls only |
 | Live | The production route with live tools and retries | The complete user outcome on a capped fresh sample | Full |
 
-Replies are saved by step and request digest, and the request is never stored. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
+Replies are saved by step and request digest, and the request is never stored. The digest covers everything that determines the reply, including the full output schema and the model options.
+
+A scorecard's cost and latency count every call at the cost and latency saved with its reply, including calls served from a recording. An arm that runs second on a shared cache therefore does not look cheaper. What a run actually spent is reported separately. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
 
 ### 7.4 Datasets and references
 
@@ -319,7 +321,7 @@ References are specific to a stage:
 
 User decisions are weak labels that locate cases. An application suggests the opening should have been visible, a skip with a reason points at a criterion, and a restore marks a false drop.
 
-Manual review is limited to what can change a decision. A paired run over an unbiased sample emits every disagreement between baseline and candidate plus a random tenth of the agreements, since failures that both arms share never appear as disagreements. Only those cases are adjudicated. Adjudicated cases join the development set.
+Manual review is limited to what can change a decision. A paired run over an unbiased sample emits every disagreement between baseline and candidate plus a random tenth of the agreements, since failures that both arms share never appear as disagreements. Only those cases are adjudicated. Errors a candidate introduces or fixes are counted among the disagreements, and their rate is taken over the whole sample. The reviewed agreements estimate the errors both arms share, weighted by the sampling rate. Adjudicated cases join the development set.
 
 Splits are made by group, so reposts, duplicate ads, and near-identical employer templates stay together. Cases that have been tuned against are regression cases. Rare, costly failures live in a challenge set that is reported separately.
 
@@ -330,7 +332,7 @@ Splits are made by group, so reposts, duplicate ads, and near-identical employer
 | Header | Target, revision, dataset and version, split, mode, route, model per step, parameter overrides, step digests, pricing date, budget |
 | Coverage | Attempted, completed, comparable, total. Statuses for missing baseline, changed input, exhausted cap, outage, invalid reply, and missing recording. |
 | Quality | Primary and secondary error counts with denominators. Changed case IDs with the reason. Unsupported exclusions, citation correctness, unknowns preserved. |
-| Cost | Dollars per provider and per step, per item, and per 1,000 items, including failed attempts and follow-ups. Billed and estimated amounts are marked. |
+| Cost | Dollars per provider and per step, per item, and per 1,000 items, including failed attempts, follow-ups, and calls served from a recording. Billed and estimated amounts are marked. Evaluation spend is a separate line. |
 | Downstream | Items forwarded to the next stage, the cost those items incur there, and the final outcomes |
 | Latency | p50 and p95 per item and per step, split by path |
 
