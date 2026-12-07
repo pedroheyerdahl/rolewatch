@@ -1,5 +1,6 @@
 """Build private verification datasets from a local hosted snapshot."""
 import argparse
+import fcntl
 import json
 from collections import Counter, defaultdict
 from contextlib import nullcontext
@@ -8,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import batched
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -75,35 +77,38 @@ def build_dataset(target, args, build):
         raise ValueError("--build requires a local restored database.")
     if not config.model_configured() or not config.exa_configured():
         raise ValueError("Configure the capped OpenAI and Exa evaluation keys.")
-    if not all(path.resolve().is_relative_to(PRIVATE_EVAL_DIR) for path in (args.build, args.cache)):
+    destination, cache = args.build.resolve(), args.cache.resolve()
+    if not all(path.is_relative_to(PRIVATE_EVAL_DIR) for path in (destination, cache)):
         raise ValueError("Store private datasets and caches under data/evals/.")
-    output = args.build / "cases.json"
-    review_file = args.build / "review.json"
-    args.build.mkdir(mode=0o700, parents=True, exist_ok=True)
-    reservation = args.build / ".building"
-    try:
-        reservation.touch(mode=0o600, exist_ok=False)
-    except FileExistsError as exc:
-        raise ValueError("The dataset is already being built. Use a new path to build concurrently.") from exc
-    try:
-        if output.exists() or review_file.exists():
-            raise ValueError("The dataset already exists. Use a new path to preserve its references.")
+    if destination == PRIVATE_EVAL_DIR or cache.is_relative_to(destination):
+        raise ValueError("Build into a subdirectory and put the replay cache outside the dataset destination.")
+    PRIVATE_EVAL_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Both builders can write the shared replay cache. Closing the handle releases the lock on interruption.
+    with (PRIVATE_EVAL_DIR / ".3e-build.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("A private verification dataset is already being built.") from exc
+        if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+            raise ValueError("The destination already exists and is not empty. Use a new dataset path.")
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         workspace = store.replay_workspace_id(args.workspace)
-        recorder = Recorder("cache", args.cache, max_usd=args.max_usd, max_calls=args.max_calls)
+        recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls)
         token = provider_observer.set(partial(recorder.observe, CaseCalls(target)))
         try:
             data, summary = build(workspace)
-            Recorder.save(args.cache / "recording.json", {"shared_replies": True, "providers": ["openai", "exa"]})
-            if review := data.pop("review", None):
-                Recorder.save(review_file, review, indent=2)
-                summary["review"] = str(review_file)
-            Recorder.save(output, data)
-            return summary | {"dataset": str(output)}
+            Recorder.save(cache / "recording.json", {"shared_replies": True, "providers": ["openai", "exa"]})
+            with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
+                staged = Path(directory)
+                if review := data.pop("review", None):
+                    Recorder.save(staged / "review.json", review, indent=2)
+                    summary["review"] = str(args.build / "review.json")
+                Recorder.save(staged / "cases.json", data)
+                staged.rename(destination)
+            return summary | {"dataset": str(args.build / "cases.json")}
         finally:
             provider_observer.reset(token)
             print(f"Build spend: ${recorder.spent:.4f} measured plus up to ${recorder.unreported:.4f} unreported.")
-    finally:
-        reservation.unlink()
 
 
 def fetch_batch(urls):

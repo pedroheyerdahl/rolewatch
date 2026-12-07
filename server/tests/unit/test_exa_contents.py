@@ -1,5 +1,5 @@
 import json
-from http.client import IncompleteRead
+from http.client import IncompleteRead, LineTooLong
 from urllib.error import URLError
 
 import pytest
@@ -30,7 +30,7 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch, exa_transp
     assert page.links == (('Apply now', 'https://employer.com/form'), ('Careers [open roles]', 'https://employer.com/jobs'))
 
 
-@pytest.mark.parametrize("error", [URLError("unavailable"), IncompleteRead(b"partial")])
+@pytest.mark.parametrize("error", [URLError("unavailable"), IncompleteRead(b"partial"), LineTooLong("header line")])
 def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch, exa_transport, error):
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     url = 'https://example.com/job'

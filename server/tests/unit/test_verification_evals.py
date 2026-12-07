@@ -25,19 +25,25 @@ def test_reader_scores_only_confirmed_references(tmp_path):
     assert row["panel"]["unconfirmed_references"] == 1
 
 
-def test_dataset_destination_is_reserved_before_capturing_pages(tmp_path, monkeypatch):
+@pytest.fixture
+def private_build_args(tmp_path, monkeypatch):
     monkeypatch.setattr(verification_build, "PRIVATE_EVAL_DIR", tmp_path)
     monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/fixture")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     monkeypatch.setattr(verification_build.store, "replay_workspace_id", lambda workspace: workspace)
-    args = Namespace(build=tmp_path / "dataset", cache=tmp_path / "cache",
+    return Namespace(build=tmp_path / "dataset", cache=tmp_path / "cache",
                      max_usd=Decimal(0), max_calls=None, workspace=None)
+
+
+def test_private_builds_cannot_capture_into_the_shared_cache_concurrently(private_build_args):
+    args = private_build_args
+    other = Namespace(**(vars(args) | {"build": args.build.with_name("other")}))
     build_dataset = verification_build.build_dataset
 
     def capture(_workspace):
         with pytest.raises(ValueError, match="already being built"):
-            build_dataset("page_reader", args, lambda _: pytest.fail("Concurrent capture started"))
+            build_dataset("preferred_selection", other, lambda _: pytest.fail("Concurrent capture started"))
         return {"cases": [], "review": [{"id": "fixture"}]}, {}
 
     result = build_dataset("page_reader", args, capture)
@@ -46,6 +52,29 @@ def test_dataset_destination_is_reserved_before_capturing_pages(tmp_path, monkey
     assert set(result) == {"dataset", "review"}
     with pytest.raises(ValueError, match="already exists"):
         build_dataset("page_reader", args, lambda _: pytest.fail("Existing dataset recaptured"))
+
+
+def test_failed_dataset_publish_leaves_destination_available_for_retry(private_build_args, monkeypatch):
+    args = private_build_args
+    build_dataset = verification_build.build_dataset
+    save = Recorder.save
+
+    def capture(_workspace):
+        return {"cases": [], "review": [{"id": "fixture"}]}, {}
+
+    def interrupt(path, *values, **options):
+        if path.name == "cases.json":
+            assert path.with_name("review.json").is_file()
+            raise OSError("failed to write cases")
+        return save(path, *values, **options)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(Recorder, "save", interrupt)
+        with pytest.raises(OSError, match="failed to write cases"):
+            build_dataset("page_reader", args, capture)
+    assert not (args.build / "review.json").exists()
+    build_dataset("page_reader", args, capture)
+    assert (args.build / "cases.json").is_file()
 
 
 @pytest.mark.parametrize("is_closed", [False, True], ids=["wrong-closure", "expected-closure"])

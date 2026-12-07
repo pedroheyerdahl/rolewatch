@@ -1,1 +1,1 @@
-{"parsed": {"openings": [], "closures": [], "follow": [{"page": 1, "link": 0}]}, "input_tokens": 933, "output_tokens": 126, "dollars": 0.0001563, "latency_ms": 1975.4664171487093, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}
+{"parsed": {"openings": [], "closures": [], "follow": [{"page": 1, "link": 0}]}, "input_tokens": 933, "output_tokens": 103, "dollars": 0.0001448, "latency_ms": 1522.4483339115977, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}

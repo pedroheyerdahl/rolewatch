@@ -484,7 +484,7 @@
       "stratum": "ats",
       "input": {
         "lead": {
-          "url": "https://boards.greenhouse.io/atlas/jobs/123",
+          "url": "https://example.org/careers/data-team",
           "needs_offer_match": false
         },
         "brief": {
@@ -500,6 +500,17 @@
           "residence": "BR"
         },
         "pages": {
+          "https://example.org/careers/data-team": {
+            "url": "https://example.org/careers/data-team",
+            "text": "Open positions on the Atlas Labs Data team.",
+            "title": "Data Team Careers | Atlas Labs",
+            "links": [
+              [
+                "Data Engineer",
+                "https://boards.greenhouse.io/atlas/jobs/123"
+              ]
+            ]
+          },
           "https://boards.greenhouse.io/atlas/jobs/123": {
             "url": "https://boards.greenhouse.io/atlas/jobs/123",
             "text": "Atlas Labs\nBuild data pipelines for air quality measurements.",
@@ -513,7 +524,7 @@
             "links": [
               [
                 "Careers",
-                "https://example.org/careers"
+                "https://example.org/careers/data-team"
               ]
             ]
           }
