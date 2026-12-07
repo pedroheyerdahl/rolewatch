@@ -126,4 +126,6 @@ def test_partial_discovery_keeps_a_raw_capture_without_verification_labels(tmp_p
 
     assert result["run_state"] == "partial"
     (capture_path,) = tmp_path.rglob("*.json")
-    assert "expected" not in json.loads(capture_path.read_text())
+    saved = json.loads(capture_path.read_text())
+    assert saved["run_complete"] is False
+    assert "expected" not in saved

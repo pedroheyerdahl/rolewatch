@@ -87,6 +87,21 @@ def test_only_completed_runs_supply_verification_labels_for_captured_cases(tmp_p
     assert "verification_unavailable" not in cases["saved-capture"]["expected"]
 
 
+def test_versioned_panel_does_not_make_an_incomplete_capture_verified(tmp_path):
+    data = json.loads(PANEL.read_text())
+    capture = {**data["cases"][0], "id": "partial-capture", "run_complete": False,
+               "expected": {"verified_leads": [1]}}
+    data["cases"].append(capture)
+    panel = tmp_path / "mixed.json"
+    panel.write_text(json.dumps(data))
+
+    cases = {case["id"]: case for case in discovery_planner.cases(SimpleNamespace(dataset=panel))}
+
+    expected = cases["partial-capture"]["expected"]
+    assert expected["verification_unavailable"] is True
+    assert "verified_leads" not in expected
+
+
 def test_planner_projection_cache_misses_and_keyless_replay(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     calls = []

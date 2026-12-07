@@ -21,7 +21,8 @@ def cases(args):
         panel = {"version": data["version"], "digest": digest(data)} if data.get("version") else None
         for saved in data.get("cases", [data]):
             expected = {"valid_actions": True, **saved.get("expected", {})}
-            if panel is None and not (saved.get("run_complete") is True and "verified_leads" in expected):
+            captured = panel is None or "run_complete" in saved
+            if captured and not (saved.get("run_complete") is True and "verified_leads" in expected):
                 expected.pop("verified_leads", None)
                 expected["verification_unavailable"] = True
             yield {**saved, "panel": panel, "expected": expected,

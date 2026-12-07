@@ -78,7 +78,7 @@ def capture_planner(case, stopped):
         if step == "discovery_planner":
             case_id = f"{group}-{len(captures):02}"
             payload = json.loads(request["payload"])
-            saved = {"id": case_id, "group": case["group"], "split": "development",
+            saved = {"id": case_id, "group": case["group"], "split": "development", "run_complete": False,
                      "input": {"criteria": case["input"]["criteria"], "payload": payload}}
             path = CAPTURE_ROOT / group / f"{case_id}.json"
             Recorder.save(path, saved)
