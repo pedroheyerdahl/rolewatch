@@ -42,15 +42,16 @@ def test_recommended_uses_assessment_verdicts_before_paginating(api_client, rank
     metadata = api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()
     assert metadata["total"] == 7
     assert [job["id"] for page in (first, second, third, final) for job in page["jobs"]] == [
-        "above-target", "above-minimum", "pay-unknown", "location-unknown", "requirements-gap", "role-unknown", "legacy-plausible",
+        "above-minimum", "above-target", "pay-unknown", "location-unknown", "requirements-gap", "role-unknown", "legacy-plausible",
     ]
-    assert first["jobs"][1]["fit"] == {
+    assert first["jobs"][0]["fit"] == {
         "role": "target", "requirements": "met", "location": "eligible", "pay": "at_or_above_minimum",
     }
     assert final["jobs"][-1]["fit"] == {
         "role": "unclear", "requirements": "unknown", "location": "unknown", "pay": "unknown",
     }
-    assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][1]["fit"]
+    assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][0]["fit"]
+    assert api_client.get("/api/jobs/above-target").json()["fit"]["pay"] == first["jobs"][1]["fit"]["pay"] == "preferred_currency"
 
 
 def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, ranked_jobs):
@@ -73,7 +74,7 @@ def test_recommended_uses_current_target_level_for_saved_assessments(api_client,
     conn.execute("UPDATE assessments SET result=result || %s WHERE job_id='above-target'",
                  (Jsonb({"role_level": level}),))
     conn.execute("""UPDATE assessments SET result=result || %s WHERE job_id='above-minimum'""",
-                 (Jsonb({"pay_fit": "at_or_above_target", "role_level": {
+                 (Jsonb({"role_level": {
                      "level": "mid", "quote": "Own assigned features.",
                  }}),))
     params = {"queue": "review", "q": "Assessment ranking fixture", "limit": 2}

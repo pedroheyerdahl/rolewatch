@@ -47,7 +47,7 @@ No setting is optional. Each one has an owning stage, a defined effect, and a te
 | Blocked employers | Before screening | Exclude. |
 | Posting languages to exclude | Structured facts gate | Exclude without a model call. |
 | Salary minimum, currency, and period | Facts gate, screening | Exclude when a published cap that applies to this candidate is below the minimum on a verified currency and period basis. An ambiguous range is shown and stays unverified. |
-| Salary target and seniority | Discovery, ranking | Order results. Making seniority a hard filter is a separate product decision. |
+| Target seniority | Ranking | Order results. Making seniority a hard filter is a separate product decision. |
 | Profile facts | Screening, profile questions, skill analysis | Ground every claim about experience in user-confirmed facts. |
 | Decisions and skip reasons | Discovery feedback, benchmark cases | Guide later searches. An employer rejection says nothing about whether surfacing the job was right. |
 
@@ -61,7 +61,7 @@ A failed read, an exhausted budget, or a provider outage is never evidence again
 
 ### 2.4 One decision structure for every engine
 
-Adapters and models produce evidence-backed facts. One shared policy applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. Ranking uses preferences such as seniority and target pay without letting a strong fit erase a confirmed conflict.
+Adapters and models produce evidence-backed facts. One shared policy applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. Ranking uses supported fit evidence and target seniority without letting a strong fit erase a confirmed conflict.
 
 Screening receives the same posting fields from every source and never branches on where a posting came from. Any engine that takes part in screening extracts the same kinds of evidence and hands them to that policy. A second engine must not grow its own rules. The screening route also has to deliver everything the inbox depends on: Recommended, profile questions with reassessment after an answer, and first-party research for unresolved eligibility.
 
@@ -387,7 +387,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Résumé, suggestion, and skill analysis targets | 5.7 to 5.9 | Not built | [3f](ai-workflow-rollout/3f-profile-workflows.md) |
 | Policy separate from model calls, shared confirmation node, one rules table, every issue saved | 4, 5.5 | Confirmations run inside the policy for Luna only, rules are written twice, three issue kinds are saved | [4a](ai-workflow-rollout/4a-screening-structure.md) |
 | Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
 | Candidates in section 6 | 6 | Untested | [4c, 6a to 6d](ai-workflow-rollout/README.md#order) |

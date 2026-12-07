@@ -231,6 +231,20 @@ def test_fixture_comparison_flags_a_new_challenge_false_drop_even_when_a_conflic
     assert {item["version"] for item in report["comparison"]["changed_cases"]} == {"conflict", "keep"}
 
 
+def test_challenge_gate_rejects_an_additional_failure_of_an_existing_kind():
+    baseline = {"challenge": {"split": "challenge", "failed_checks": {"incorrect_fit": 1}}}
+    candidate = {"challenge": {"split": "challenge", "failed_checks": {"incorrect_fit": 2}}}
+    header = {"target": "skill_analysis", "thresholds": scorecard.SCREENING_THRESHOLDS}
+    before = {"header": header, "cost": {"usd_per_item": 1}, "latency": {"item": {"p95_ms": 100}}}
+
+    def summarize(rows):
+        return {"primary_errors": 0, "secondary_errors": sum(row["failed_checks"]["incorrect_fit"] for row in rows)}
+
+    after = {**before, "cost": {"usd_per_item": 0.65}, "quality": summarize(candidate.values()),
+             "comparison": {"summary": {"comparable": 1, "unavailable": 0}, "changed_cases": ["challenge"]}}
+    assert scorecard.impact_gate(before, after, baseline, candidate, None, summarize)["verdict"] == "reject"
+
+
 @pytest.mark.parametrize("supported", [False, True], ids=["unrelated-duty", "hiring-restriction"])
 def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, supported):
     panel = json.loads((Path(__file__).parents[1] / "fixtures/screening_eval.json").read_text())
@@ -415,15 +429,21 @@ def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypa
     assert not list(outside.iterdir())
 
 
-def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys):
+@pytest.mark.parametrize(("target", "dataset", "override", "allowed", "excluded"), [
+    ("screening", "screening_eval.json", "config.UNKNOWN", "graph.ASSESSMENT_MODEL", "jev.MODEL"),
+    ("skill_analysis", "skill_analysis_eval.json", "application_stats.BATCH_SIZE",
+     "application_stats.OPENAI_MODEL", "jev.MODEL"),
+])
+def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys, target, dataset,
+                                                              override, allowed, excluded):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
+    panel = Path(__file__).parents[1] / "fixtures" / dataset
     with pytest.raises(SystemExit, match="2"):
-        cli.main(["screening", "--dataset", str(panel), "--set", "config.UNKNOWN=true"])
-    message = capsys.readouterr().err
-    assert "Unknown override 'config.UNKNOWN'" in message
-    assert "graph.ASSESSMENT_MODEL" in message
-    assert "jev.MODEL" not in message
+        cli.main([target, "--dataset", str(panel), "--set", f"{override}=2"])
+    error, parameters = capsys.readouterr().err.split("Valid constants: ", 1)
+    assert f"Unknown override {override!r}" in error
+    assert allowed in parameters
+    assert override not in parameters and excluded not in parameters
 
 
 @pytest.mark.parametrize("capture_mode", ["record", "cache"])

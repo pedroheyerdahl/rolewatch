@@ -13,12 +13,7 @@ export type JobFit = {
   role: 'target' | 'other' | 'unclear';
   requirements: 'met' | 'gaps' | 'unknown' | 'conflict';
   location: 'eligible' | 'excluded' | 'unknown';
-  pay:
-    | 'at_or_above_minimum'
-    | 'at_or_above_target'
-    | 'preferred_currency'
-    | 'below_minimum'
-    | 'unknown';
+  pay: 'at_or_above_minimum' | 'preferred_currency' | 'below_minimum' | 'unknown';
 };
 export type JobRow = {
   previous_assessment: boolean;
@@ -164,7 +159,6 @@ export type SearchPreferencesData = {
   target_levels: RoleLevel[];
   preferred_employers: string[];
   salary_minimum: number | null;
-  salary_target: number | null;
   pay_currency: string | null;
   work_arrangements: ('remote' | 'hybrid' | 'onsite')[];
   residence: string | null;

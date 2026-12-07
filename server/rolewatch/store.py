@@ -22,13 +22,13 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
-from .criteria import criteria_from, search_setup_error
+from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from .migrations import consolidate, product_feedback, run_steps, work_leases
 from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-remote-only-work-arrangement"
+POLICY = "2026-12-structured-applicant-countries"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
@@ -739,7 +739,7 @@ def screening_content(posting: dict) -> dict:
 
 
 def screening_profile(profile: dict) -> dict:
-    criteria = criteria_from(profile)
+    criteria = criteria_from(profile) | LEGACY_SCREENING_DEFAULTS
     # Keep code-only screening settings in the snapshot and assessment version.
     for field in ("pay_period", "preferred_employers", "target_levels"):
         del criteria[field]
@@ -863,13 +863,15 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
-        previous = conn.execute("""SELECT version,input,state,result FROM assessments
-                                WHERE version IN (%s,%s) AND (input->>'policy'=%s OR review IS NOT NULL)
-                                AND state IN ('queued','running','complete','review')
-                                ORDER BY (version=%s) DESC LIMIT 1""",
-                                (current["current_version"], current["previous_assessment_version"],
-                                 POLICY, current["current_version"])).fetchone()
-        if previous:
+        known_versions = (current["current_version"], current["previous_assessment_version"])
+        saved_assessments = conn.execute("""SELECT version,input,state,result FROM assessments
+                                WHERE job_id=%s AND (input->>'policy'=%s OR review IS NOT NULL)
+                                AND (version IN (%s,%s) AND state IN ('queued','running','complete','review')
+                                     OR state='complete' AND input#>>'{profile,criteria,salary_target}' IS NOT NULL
+                                         AND input->'posting'=%s)
+                                ORDER BY (version=%s) DESC,(version=%s) DESC,(review IS NOT NULL) DESC,version""",
+                                (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
+        for index, previous in enumerate(saved_assessments):
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             previous_policy = previous["input"].get("policy")
             same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
@@ -877,16 +879,29 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             conflict = previous_result.get("preference_conflict")
             if previous["state"] in ("queued", "running"):
                 conflict = previous["input"].get("preference_conflict")
-            if (conflict and same_context and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
+            if (index == 0 and previous["version"] in known_versions and conflict and same_context
+                    and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
                     and old_posting.get("description") == material.get("description")):
                 envelope["preference_conflict"] = conflict
+            old_criteria = old_profile.get("criteria")
+            retired_target = old_criteria is not None and old_criteria.get("salary_target") is not None
+            if old_criteria is not None:
+                # The original snapshot still determines the version above.
+                old_criteria = old_criteria | LEGACY_SCREENING_DEFAULTS
+                old_profile = old_profile | {"criteria": old_criteria}
+            if previous["version"] != current["current_version"]:
+                # A returning posting can still have a completed assessment under its old hash.
+                if (retired_target and same_context and previous_policy == POLICY and previous["state"] == "complete"
+                        and old_posting == material and old_profile == profile):
+                    version = previous["version"]
+                    break
+                continue
             reusable = old_profile == profile or (
-                previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
+                previous_policy == POLICY and old_criteria == profile["criteria"]
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
-            if (previous["version"] == current["current_version"] and same_context and reusable
-                    and screening_content(old_posting) == screening_content(material)):
+            if same_context and reusable and screening_content(old_posting) == screening_content(material):
                 conn.execute("""UPDATE jobs SET url=%s,posting=%s,review_fingerprint=%s
                                 WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
                              (posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))

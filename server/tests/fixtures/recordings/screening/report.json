@@ -10,7 +10,7 @@
     ],
     "mode": "record",
     "route": "screening",
-    "policy": "2026-12-remote-posting-locations",
+    "policy": "2026-12-structured-applicant-countries",
     "models": {
       "pay_confirmation": [
         "openai:gpt-6-luna"
@@ -925,21 +925,18 @@
       "label": "skip",
       "original_queue": null,
       "original_result": null,
-      "current": "strong",
+      "current": "excluded",
       "result": {
-        "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, directly matching the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting limits remote hiring to the United States, so the opening is not eligible from Brazil.",
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
         "evidence": [
           {
-            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-            "fact_ids": [
-              "data"
-            ]
+            "quote": "United States",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/structured-applicant-country"
           }
         ],
-        "uncertainties": [
-          "Eligibility from your country of residence is unconfirmed."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
@@ -948,7 +945,12 @@
           "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
         },
         "pay_fit": "unknown",
-        "location_scope": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "United States",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/structured-applicant-country"
+        },
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -962,10 +964,7 @@
         }
       },
       "status": "ok",
-      "failed_checks": {
-        "outcome": "visible",
-        "location_scope": "unknown"
-      },
+      "failed_checks": {},
       "input_digest": "39d15491f481d4df6a09fe325d872be25732c6f33d542b6d16291fc657ed4aa5",
       "expected": {
         "outcome": "excluded",
@@ -2682,15 +2681,10 @@
     "false_drops": [],
     "missed_conflicts": [
       "hybrid-only-with-office-days",
-      "structured-applicant-country",
       "tiered-usd-pay"
     ],
     "failures": {
       "hybrid-only-with-office-days": {
-        "outcome": "visible",
-        "location_scope": "unknown"
-      },
-      "structured-applicant-country": {
         "outcome": "visible",
         "location_scope": "unknown"
       },
@@ -2700,7 +2694,7 @@
       }
     },
     "primary_errors": 0,
-    "secondary_errors": 3,
+    "secondary_errors": 2,
     "primary_denominator": 35,
     "secondary_denominator": 35,
     "cases_missing_expected_evidence": 0,

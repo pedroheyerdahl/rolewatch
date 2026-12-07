@@ -22,7 +22,7 @@ def profile():
             "preferred_employers": ["Acme"], "residence": "BR", "authorized": ["CA"],
             "employer_locations": ["CA", "EUROPE"], "employment_types": ["contract"],
             "work_arrangements": ["remote"], "excluded_posting_languages": ["de"],
-            "exclude_local_payroll": True, "salary_minimum": 100_000, "salary_target": 140_000,
+            "exclude_local_payroll": True, "salary_minimum": 100_000,
             "pay_currency": "USD", "pay_period": "monthly",
         },
     }

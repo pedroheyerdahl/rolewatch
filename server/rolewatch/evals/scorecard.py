@@ -140,7 +140,7 @@ def exceeds_quality_allowance(before, after, case_count):
 
 def impact_verdict(before, after, thresholds, *, case_count, new_challenge_failure=False, promotion=None):
     """Evaluate complete, comparable arms. Promotion measures come from the block 5 cohorts."""
-    if case_count < 1:
+    if case_count < 1 or any(arm.get("primary_errors") is None for arm in (before, after)):
         return "inconclusive"
     cost_before, cost_after = before.get("cost"), after.get("cost")
     p95_before, p95_after = before.get("p95"), after.get("p95")
@@ -231,6 +231,14 @@ def review_digest(header, rows, workspace):
     })
 
 
+def failed_check_counts(row):
+    checks = row.get("failed_checks") or ()
+    if isinstance(checks, dict):
+        # Screening stores evidence or outcome values. Profile checks store error counts.
+        return Counter({name: value if type(value) is int else 1 for name, value in checks.items()})
+    return Counter(checks)
+
+
 def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, review_workspace=None):
     comparison = report["comparison"]
     summary = comparison["summary"]
@@ -261,8 +269,8 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     retained_pairs = [(before, after) for before, after in pairs if all(
         row.get("current") in VISIBLE_OUTCOMES for row in (before, after)
     )]
-    challenge_failure = any(after.get("split") == "challenge" and after.get("failed_checks")
-                            and not before.get("failed_checks") for before, after in pairs)
+    challenge_failure = any(after.get("split") == "challenge" and failed_check_counts(after) - failed_check_counts(before)
+                            for before, after in pairs)
     thresholds = header["thresholds"]
 
     def measures(arm, retained, quality):
@@ -385,7 +393,10 @@ def markdown(report):
         quality_line = (f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed "
                         f"across {quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}")
     else:
-        quality_line = (f"Primary errors {quality['primary_errors']}/{quality.get('primary_denominator', coverage['comparable'])} · "
+        primary = quality["primary_errors"]
+        primary_score = (f"{primary}/{quality.get('primary_denominator', coverage['comparable'])}"
+                         if primary is not None else "unavailable")
+        quality_line = (f"Primary errors {primary_score} · "
                         f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}")
 
     lines = [

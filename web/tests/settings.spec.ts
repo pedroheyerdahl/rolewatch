@@ -1,47 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
 import { emptyMetadata } from './responses.mjs';
 
-test('drags both pay handles on one bar with whole-dollar labels', async ({ page }) => {
-  await page.route('**/api/criteria', async (route) => {
-    const response = await route.fetch();
-    return route.fulfill({
-      json: {
-        ...(await response.json()),
-        pay_period: 'annual',
-        pay_currency: 'USD',
-        salary_minimum: 100000,
-        salary_target: 200000,
-      },
-    });
-  });
-  await page.goto('/settings/search-preferences');
-  const minimum = page.getByRole('slider', { name: 'Adjust minimum pay' });
-  const maximum = page.getByRole('slider', { name: 'Adjust maximum pay' });
-  await minimum.scrollIntoViewIfNeeded();
-  const bar = (await minimum.boundingBox())!;
-  expect(await maximum.boundingBox()).toEqual(bar);
-  await expect(page.getByText('$0', { exact: true })).toBeVisible();
-  await expect(page.getByText('$400,000', { exact: true })).toBeVisible();
-
-  const y = bar.y + bar.height / 2;
-  const middle = bar.x + bar.width / 2;
-  const drag = async (from: number, to: number) => {
-    await page.mouse.move(from, y);
-    await page.mouse.down();
-    await page.mouse.move(to, y, { steps: 5 });
-    await page.mouse.up();
-  };
-  await drag(bar.x + bar.width / 4, middle + bar.width / 4);
-  await expect(minimum).toHaveValue('200000');
-  await expect(maximum).toHaveValue('200000');
-  await expect(maximum).toHaveAttribute('aria-valuemin', '200000');
-
-  await drag(middle + 4, bar.x + bar.width - 1);
-  await expect(minimum).toHaveValue('200000');
-  await expect(maximum).toHaveValue('400000');
-  await expect(minimum).toHaveAttribute('aria-valuemax', '400000');
-});
-
 test('saves and reloads pay, work arrangements, seniority levels, and required duties', async ({
   page,
 }) => {
@@ -74,7 +33,6 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
         pay_period: 'annual',
         pay_currency: null,
         salary_minimum: null,
-        salary_target: null,
         work_arrangements: [],
         target_levels: undefined,
         avoid_required_duties: undefined,
@@ -92,18 +50,16 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   const requiredDuty = page.getByRole('textbox', { name: 'Add Required duties to rule out' });
   await requiredDuty.fill('on-call');
   await requiredDuty.press('Enter');
-  const minimumSlider = page.getByRole('slider', { name: 'Adjust minimum pay' });
-  const maximumSlider = page.getByRole('slider', { name: 'Adjust maximum pay' });
+  const minimum = page.getByLabel('Minimum pay', { exact: true });
   const save = page.getByRole('button', { name: 'Save search preferences' });
-  await expect(minimumSlider).toHaveValue('0');
+  await expect(minimum).toHaveValue('');
   await save.press('Enter');
   await saveStarted.promise;
   try {
     await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
     await expect(page.getByLabel('Pay currency')).toBeDisabled();
     await expect(page.getByLabel('Pay period')).toBeDisabled();
-    await expect(minimumSlider).toBeDisabled();
-    await expect(maximumSlider).toBeDisabled();
+    await expect(minimum).toBeDisabled();
   } finally {
     releaseSave.resolve();
   }
@@ -119,9 +75,8 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   expect(saved?.avoid_required_duties).toEqual(['on-call']);
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
-  expect(saved?.salary_target).toBeNull();
 
-  saved = { ...saved, salary_minimum: 108000, salary_target: 185000 };
+  saved = { ...saved, salary_minimum: 120000 };
   await page.reload();
   await expect(senior).toBeChecked();
   await expect(staff).toBeChecked();
@@ -131,48 +86,42 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Hybrid', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'On-site', exact: true })).not.toBeChecked();
+  await minimum.fill('108.005');
+  await save.click();
+  await expect(minimum).toBeFocused();
+  await expect(minimum).toHaveAttribute('aria-invalid', 'true');
+  expect(saved?.salary_minimum).toBe(120000);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.evaluate(() => navigator.clipboard.writeText('$108,005'));
+  await minimum.selectText();
+  await minimum.press('ControlOrMeta+v');
+  await expect(minimum).toHaveValue('$108,005');
+  await page.getByLabel('Pay currency').selectOption('USD');
+  await expect(minimum).not.toHaveAttribute('aria-invalid');
   await page.getByLabel('Pay currency').selectOption('VND');
   await page.getByLabel('Pay period').selectOption('monthly');
-  await expect(minimumSlider).toHaveAttribute('aria-valuetext', '₫9,000');
-  await expect(page.getByText('About ₫15,417', { exact: true })).toBeVisible();
-  await minimumSlider.press('ArrowRight');
-  await expect(minimumSlider).toHaveAttribute('aria-valuetext', '₫9,001');
+  await expect(minimum).toHaveValue('9000');
+  await save.click();
+  await expect.poll(() => saved?.pay_period).toBe('monthly');
+  expect(saved?.salary_minimum).toBe(108005);
+
+  await minimum.clear();
+  await minimum.pressSequentially('15,000,000');
   await page.getByRole('checkbox', { name: 'On-site', exact: true }).check();
   await senior.uncheck();
   await staff.uncheck();
   await save.click();
-  await expect.poll(() => saved?.pay_currency).toBe('VND');
-  expect(saved?.salary_minimum).toBe(108012);
-  expect(saved?.salary_target).toBe(185000);
-  expect(saved?.pay_period).toBe('monthly');
+  await expect.poll(() => saved?.salary_minimum).toBe(180000000);
+  expect(saved?.pay_currency).toBe('VND');
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
   expect(saved?.target_levels).toEqual([]);
   await page.reload();
-  await expect(maximumSlider).toHaveValue('15417');
-  await expect(minimumSlider).toHaveValue('9001');
-  await maximumSlider.press('End');
-  await expect(maximumSlider).toHaveValue('33333');
-  await maximumSlider.press('Home');
-  await save.click();
-  await expect.poll(() => saved?.salary_target).toBe(108012);
-  expect(saved?.salary_minimum).toBe(108012);
-
-  saved = { ...saved, pay_period: 'annual', salary_minimum: 180000000, salary_target: 200000000 };
-  await page.reload();
-  await expect(page.getByText('180,000,000', { exact: false })).toBeVisible();
-  await expect(page.getByText('200,000,000', { exact: false })).toBeVisible();
-  await expect(page.getByRole('slider')).toHaveCount(0);
-  await page.getByRole('checkbox', { name: 'Remote', exact: true }).uncheck();
-  await save.click();
-  await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  expect(saved?.salary_minimum).toBe(180000000);
-  expect(saved?.salary_target).toBe(200000000);
-  await page.getByRole('button', { name: 'Reset pay range' }).click();
-  await expect(minimumSlider).toHaveValue('0');
-  await expect(maximumSlider).toHaveValue('100000');
+  await expect(minimum).toHaveValue('15000000');
+  await page.getByLabel('Pay period').selectOption('annual');
+  await expect(minimum).toHaveValue('180000000');
+  await minimum.clear();
   await save.click();
   await expect.poll(() => saved?.salary_minimum).toBeNull();
-  expect(saved?.salary_target).toBeNull();
 });
 
 test('preferred employer drafts preserve additions and removals from other saves', async ({
@@ -518,7 +467,7 @@ test('search preferences retry their own data and keep feedback and drafts local
   await expect(save).toBeVisible({ timeout: 5000 });
   expect(loads).toBe(failedLoads + 1);
   await page.getByLabel('Country of residence').selectOption('PT');
-  await page.getByRole('slider', { name: 'Adjust minimum pay' }).press('ArrowRight');
+  await page.getByLabel('Minimum pay', { exact: true }).fill('100000');
   await save.click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await tabs.getByRole('link', { name: 'Profile' }).click();

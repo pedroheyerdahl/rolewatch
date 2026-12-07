@@ -14,7 +14,7 @@ For hosted WorkOS setup and pilot invites, see [the operations guide](OPERATIONS
 
 ## Search and review jobs
 
-Rolewatch searches for jobs you can do from your country of residence. Select remote, hybrid, on-site, or any combination in Search preferences. Leave the choices empty to search across arrangements. Select any target levels to guide discovery and break ties in Recommended. Openings at other or unclear levels can still appear. Pay preferences are optional. Rolewatch compares published base pay in your selected currency with your minimum and uses your target to rank matches. Verified openings with unclear eligibility or incomparable pay can still appear in the inbox.
+Rolewatch searches for jobs you can do from your country of residence. Select remote, hybrid, on-site, or any combination in Search preferences. Leave the choices empty to search across arrangements. Select any target levels to guide discovery and break ties in Recommended. Openings at other or unclear levels can still appear. Pay preferences are optional. Rolewatch compares published base pay in your selected currency with your minimum. Verified openings with unclear eligibility or incomparable pay can still appear in the inbox.
 
 1. Start with **Find your first roles** in the Job inbox or open **Settings → Profile**. With `OPENAI_API_KEY` set, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence and target responsibilities before your first search. Add preferred employers if you want some queries focused on them. Use the company controls on the same page to watch boards or block employers.
@@ -81,8 +81,9 @@ recording.
 Review false drops, missed confirmed conflicts, and expected evidence. Every
 exclusion evidence group needs a match, with any one of its alternatives
 accepted. Incomplete comparisons exit with status 2. Production cost and
-latency include recorded calls at their saved values. The report lists live
-spend separately. JSON `null` indicates an unavailable measurement. A fixture
+latency include recorded production calls at their saved values. The report
+lists evaluation spend separately and shows judge calls in the per-step
+measurements. JSON `null` indicates an unavailable measurement. A fixture
 scorecard gives a component verdict. Screening promotion also needs the
 [traffic and adjudication evidence](ai-workflow-rollout/5-screening-default.md)
 supplied as JSON through `--promotion-evidence`. Include the predeclared
@@ -118,6 +119,17 @@ CI reads the target and relative dataset path from each committed report and
 replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
 `--replay` can restore provider settings when run without a baseline.
+
+Use these `dataset` values for the profile panels.
+
+| Target | Dataset |
+| --- | --- |
+| `resume_extraction` | `tests/fixtures/resume_eval.json` |
+| `search_suggestions` | `tests/fixtures/suggestions_eval.json` |
+| `skill_analysis` | `tests/fixtures/skill_analysis_eval.json` |
+
+The skill analysis panel uses fixed batches of four postings. The runner
+rejects `--set application_stats.BATCH_SIZE=...` for this panel.
 
 ## Regenerate the README diagram
 
