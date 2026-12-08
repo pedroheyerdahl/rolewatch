@@ -81,9 +81,10 @@ on the main model.
 
 ## Pull Requests
 
-- Before you open a pull request or mark one ready, run
+- Before you open a pull request for review or mark a draft ready, run
   `python3 .claude/hooks/review_cycle.py next` and do what it prints. Run it
-  again after each step until it says the cycle is complete. Claude Code and
+  again after each step until it says the cycle is complete. Drafts can open
+  without it. Claude Code and
   Codex CLI run this gate automatically through repository hooks, and CI
   fails a pull request whose body lacks the line it asks for.
 

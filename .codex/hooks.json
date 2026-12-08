@@ -2,7 +2,18 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|mcp__.*(pull_request|ready).*",
+        "matcher": "Bash|mcp__.*pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.claude/hooks/review_cycle.py\" hook"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|mcp__.*pull_request",
         "hooks": [
           {
             "type": "command",

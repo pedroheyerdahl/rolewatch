@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Hold every pull request until the review cycle has run on its branch.
 
-Agents see one step each time they try to open or ready a pull request, and
-only reach the next step by trying again. Progress is kept per branch in the
-repository's git directory.
+Agents see one step each time they try to open a pull request for review or
+mark a draft ready, and only reach the next step by trying again. Drafts open
+freely. Progress is kept per branch in the repository's git directory and
+cleared once the call succeeds, so a reused branch name starts over.
 
-  review_cycle.py hook    PreToolUse hook for Claude Code and Codex (JSON on stdin)
+  review_cycle.py hook    Pre/PostToolUse hook for Claude Code and Codex (JSON on stdin)
   review_cycle.py next    the same gate for agents without hooks
   review_cycle.py check   CI: exit 1 unless the PR body on stdin has the marker
 """
@@ -37,20 +38,20 @@ STEPS = [
 ]
 
 PR_CREATE = re.compile(r"repos/[^/\s'\"]+/[^/\s'\"]+/pulls(?=$|[\s'\"])")
-PR_READY = re.compile(
-    r"/pulls/\d+/ccr/ready_for_review|markPullRequestReadyForReview"
-    r"|/pulls/\d+\b.*\bdraft=false"
-)
+PR_READY = re.compile(r"/pulls/\d+/ccr/ready_for_review|markPullRequestReadyForReview")
+DRAFT = re.compile(r"--draft\b|\bdraft=true\b")
 
 
 def pr_action(tool_name, tool_input):
-    """Return "create", "ready" or None for a tool call."""
+    """Return "create", "ready" or None (drafts and other calls) for a tool call."""
     if tool_name == "Bash":
         command = tool_input.get("command", "")
         if isinstance(command, list):
             command = " ".join(command)
-        if m := re.search(r"\bgh\s+pr\s+(create|ready)\b", command):
-            return m.group(1)
+        if re.search(r"\bgh\s+pr\s+ready\b", command) and "--undo" not in command:
+            return "ready"
+        if re.search(r"\bgh\s+pr\s+create\b", command):
+            return None if DRAFT.search(command) else "create"
         if not re.search(r"\bgh\s+api\b", command):
             return None
         if PR_READY.search(command):
@@ -60,12 +61,10 @@ def pr_action(tool_name, tool_input):
         if PR_CREATE.search(command) and (
             method.group(1).upper() == "POST" if method else writes
         ):
-            return "create"
+            return None if DRAFT.search(command) else "create"
         return None
     if tool_name.endswith("create_pull_request"):
-        return "create"
-    if re.search(r"ready_for_review|mark_.*ready", tool_name):
-        return "ready"
+        return None if tool_input.get("draft") is True else "create"
     if tool_name.endswith("update_pull_request") and tool_input.get("draft") is False:
         return "ready"
     return None
@@ -78,14 +77,17 @@ def git(cwd, *args):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def advance(cwd):
-    """Hand out the branch's next step, or None once all steps were handed out."""
+def branch_state(cwd):
+    """Return (state file, progress by branch, current branch)."""
     common_dir = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-    if not common_dir or not branch:
-        return None
-    state_file = Path(common_dir) / "review-cycle.json"
+    state_file = Path(common_dir or cwd) / "review-cycle.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    return state_file, state, branch
+
+
+def advance(state_file, state, branch):
+    """Hand out the branch's next step, or None once all steps were handed out."""
     done = state.get(branch, 0)
     if done >= len(STEPS):
         return None
@@ -97,7 +99,10 @@ def advance(cwd):
         f"{STEPS[done]}\n\nWhen it is done, try again."
     )
     if done + 1 == len(STEPS):
-        message += f" Put the line `{MARKER}` in the pull request body."
+        message += (
+            f" Put the line `{MARKER}` in the pull request body, editing the"
+            " body first if the pull request already exists as a draft."
+        )
     return message
 
 
@@ -119,6 +124,7 @@ def body_mentions_marker(command, cwd):
 
 
 def hook():
+    """Gate the call before it runs; clear the branch's progress once it worked."""
     event = json.load(sys.stdin)
     tool_name = event.get("tool_name", "")
     tool_input = event.get("tool_input") or {}
@@ -126,7 +132,16 @@ def hook():
     action = pr_action(tool_name, tool_input)
     if action is None:
         return 0
-    if message := advance(cwd):
+    state_file, state, branch = branch_state(cwd)
+    if branch is None:
+        return 0
+    if event.get("hook_event_name") == "PostToolUse":
+        response = json.dumps(event.get("tool_response"))
+        if re.search(r"/pull/\d+|ready for review", response) and branch in state:
+            del state[branch]
+            state_file.write_text(json.dumps(state, indent=2) + "\n")
+        return 0
+    if message := advance(state_file, state, branch):
         print(message, file=sys.stderr)
         return 2
     if action == "create":
@@ -147,7 +162,7 @@ def main():
     if command == "hook":
         return hook()
     if command == "next":
-        print(advance(".") or f"Review cycle complete. Put the line `{MARKER}` "
+        print(advance(*branch_state(".")) or f"Review cycle complete. Put the line `{MARKER}` "
               "in the pull request body.")
         return 0
     if command == "check":
