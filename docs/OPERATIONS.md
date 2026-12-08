@@ -340,6 +340,11 @@ reported usage. Each successful batch is committed. When the cap is reached or
 OpenAI returns an error, the crawl still completes and records its coverage
 scorecard. The next crawl retries any open postings still missing embeddings.
 
+After the first crawl with embedding enabled, check the worker log for
+`index_embedding_failed` and the `embedded` count in `index_crawl_completed`.
+If rate limits repeatedly stop embedding early, add a bounded retry through
+the spend ledger so it can reserve each attempt.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds
