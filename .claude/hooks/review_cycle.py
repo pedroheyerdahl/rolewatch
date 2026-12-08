@@ -9,7 +9,14 @@ calls then pass until the code changes. CI enforces the result: it fails a pull
 request unless its body has the line and the named tree belongs to one of the
 pull request's commits.
 
+The hooks are registered in .claude/settings.json, which Claude Code only reads
+when a session starts inside a trusted checkout. Cloud sessions start outside
+the repository and new worktrees start untrusted, so `install` also registers
+them for the user. Both copies run the same command, which Claude Code runs
+once, and it does nothing outside a checkout that has this script.
+
   review_cycle.py hook               PreToolUse/Stop hook for Claude Code and Codex
+  review_cycle.py install            register the hooks in ~/.claude/settings.json
   review_cycle.py next               the prompts, one per call, for agents without hooks
   review_cycle.py check BASE HEAD    CI: verify the PR body on stdin
 """
@@ -48,24 +55,6 @@ PROMPTS = json.loads(
         "aW50cm9kdWNlLCBhbmQgZml4IGFueSB5b3UgZmluZCB3aXRoaW4gc2NvcGUuIl0="
     )
 )
-FINISH = (
-    f"Review done. Now open the pull request, or mark it ready, with the line "
-    f"`{MARKER}` on its own line in its body (edit the body first if it "
-    f"already exists)."
-)
-DETACHED = (
-    "Switch to the pull request's branch first (git switch <branch>): the "
-    "review cycle is tracked per branch."
-)
-
-PR_CREATE = re.compile(r"repos/[^/\s'\"]+/[^/\s'\"]+/pulls(?=$|[\s'\"])")
-PR_READY = re.compile(r"/pulls/\d+/ccr/ready_for_review|markPullRequestReadyForReview")
-FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
-
-
-def has_marker(text):
-    """True if the completion line stands on a line of its own."""
-    return any(line.strip() == MARKER for line in str(text).splitlines())
 
 
 def finish(tree):
@@ -173,6 +162,23 @@ def hook():
     return 0
 
 
+def install():
+    """Add this repository's Claude Code hooks to the user's settings, once."""
+    project = json.loads(
+        Path(__file__).resolve().parent.parent.joinpath("settings.json").read_text()
+    )
+    user_file = Path.home() / ".claude" / "settings.json"
+    settings = json.loads(user_file.read_text()) if user_file.exists() else {}
+    hooks = settings.setdefault("hooks", {})
+    for event, groups in project["hooks"].items():
+        hooks[event] = hooks.get(event, []) + [
+            g for g in groups if g not in hooks.get(event, [])
+        ]
+    user_file.parent.mkdir(parents=True, exist_ok=True)
+    user_file.write_text(json.dumps(settings, indent=2) + "\n")
+    return 0
+
+
 def check(base, head):
     """CI: the body's line must name the tree of one of the pull request's commits."""
     match = MARKER_LINE.search(sys.stdin.read())
@@ -181,9 +187,10 @@ def check(base, head):
         return 0
     problem = "names code that is not in this pull request" if match else "is missing"
     print(
-        f"The `{MARKER} <tree>` line {problem}. Run `python3 .claude/hooks/"
-        "review_cycle.py next`, do what it prints and reply, and repeat until it"
-        " gives the line."
+        f"The `{MARKER} <tree>` line {problem}. Open or ready the pull request"
+        " from a Claude Code or Codex session in this repository: its hooks hand"
+        " out the review prompts. If they don't, run `python3 .claude/hooks/"
+        "review_cycle.py install` and start a new session."
     )
     return 1
 
@@ -202,6 +209,8 @@ def main():
             or finish(state[branch]["reviewed"])
         )
         return 0
+    if command == "install":
+        return install()
     if command == "check" and len(sys.argv) == 4:
         return check(sys.argv[2], sys.argv[3])
     print(__doc__, file=sys.stderr)

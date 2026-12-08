@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.claude/hooks/review_cycle.py\" hook"
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.claude/hooks/review_cycle.py\"; [ ! -f \"$f\" ] || exec python3 \"$f\" hook"
           }
         ]
       }
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.claude/hooks/review_cycle.py\" hook"
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.claude/hooks/review_cycle.py\"; [ ! -f \"$f\" ] || exec python3 \"$f\" hook"
           }
         ]
       }
