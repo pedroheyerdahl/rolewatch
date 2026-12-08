@@ -218,14 +218,25 @@ textarea {
   margin-inline: auto;
   padding-inline: clamp(20px, 5vw, 64px);
 }
-.public-header {
+.public-header,
+.header-brand {
   display: flex;
   align-items: center;
+}
+.public-header {
   min-height: 72px;
   border-bottom: 1px solid var(--line);
 }
 .public-header .brand {
   margin: 0;
+}
+.header-brand {
+  gap: clamp(5px, 1.6vw, 15px);
+}
+@media (max-width: 360px) {
+  .header-brand {
+    gap: 3px;
+  }
 }
 .public-shell .button-link {
   min-height: 44px;
@@ -518,19 +529,33 @@ textarea {
   height: 16px;
 }
 
-.language-picker {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.6rem;
-  font-size: 0.875rem;
+.language-switch {
+  position: relative;
+  font-size: var(--text-meta);
 }
-
-.language-picker select {
-  max-width: 100%;
-  min-height: 2.75rem;
-  font: inherit;
-  color: inherit;
+.language-switch > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+  border-radius: 50%;
+  color: var(--ink);
+}
+.language-switch > summary .workspace-icon {
+  width: 18px;
+  height: 18px;
+}
+.language-switch[open] > summary,
+.language-switch > summary:hover {
+  background: transparent;
+  color: var(--accent);
+}
+.language-switch .popup-panel {
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 0;
+  min-width: max-content;
 }
 
 .language-options {

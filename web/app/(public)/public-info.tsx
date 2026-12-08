@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { landingPaths, withInviteSource } from '../../lib/public-site';
-import { LanguagePicker } from '../../components/locale-provider';
+import { LanguageMenu } from '../../components/locale-provider';
 import { translator, type Locale } from '../../lib/locale';
 import { getLocale } from '../../lib/server-locale';
 import { publicMessages } from './public-messages';
@@ -23,12 +23,12 @@ export async function PublicInfo({
       <a className="skip-link" href="#public-content">
         {t('Skip to content')}
       </a>
-      <header className="public-header">
+      <header className="public-header header-brand">
+        {!guideLocale && <LanguageMenu />}
         <Link className="brand" href={withInviteSource(landingPaths[locale], source)}>
           <span className="brand-mark" aria-hidden="true" />
           Rolewatch
         </Link>
-        {!guideLocale && <LanguagePicker />}
       </header>
       <main id="public-content" tabIndex={-1}>
         {children}

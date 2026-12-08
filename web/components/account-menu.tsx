@@ -111,7 +111,7 @@ export function AccountMenu({
         {t('Contact support')}
         <span className="sr-only">{t(' (opens in a new tab)')}</span>
       </a>
-      <LanguageMenu />
+      <LanguageMenu account />
       <form className="account-sign-out" action={signOutAction}>
         <button
           type="submit"
