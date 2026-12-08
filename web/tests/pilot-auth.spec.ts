@@ -754,17 +754,12 @@ test.describe('open signup', () => {
         `signup-completed /inbox?${campaign} from ${path}`,
       ]);
   });
-});
-
-test.describe('analytics opt-out', () => {
-  test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
 
   test('?analytics=off sets the flag before Umami loads and ?analytics=on clears it', async ({
     page,
     context,
   }) => {
-    await captureUmami(context, () => {});
-    // Replace the aborted tracker with one that records the flag when it executes.
+    // Stub the tracker so it records the flag at the moment it executes.
     await context.route('https://cloud.umami.is/script.js', (route) =>
       route.fulfill({
         contentType: 'text/javascript',
