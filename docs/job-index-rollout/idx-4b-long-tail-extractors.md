@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4b - ` |
-| Batch | idx-4, prompted with idx-4a and idx-4c. |
-| Starts after | idx-3 is merged |
+| Batch | idx-4. Runs beside idx-3a, idx-4a, and idx-4c. |
+| Starts after | idx-1 is merged (it is). It does not wait for idx-4a. |
 | Class | Behavior-changing for the index |
 | Paid runs | Extractor generation on a fixed site set, capped at \$10 |
 | Needs the owner | Merge |
@@ -16,7 +16,7 @@ Read careers sites that have no supported ATS and no `JobPosting` markup. The cu
 ## Read first
 
 - `verify_pages` in `server/rolewatch/web_postings.py`. Its grounding rules (title in the headline, employer and one duty present literally) are the acceptance check for extracted postings.
-- `index_store.py`, idx-1's closure rules, and idx-4a's record of sources with no adapter.
+- `index_store.py`, idx-1's closure rules, the misses idx-2b writes under `data/evals/index-misses/`, and idx-4a's record of sources with no adapter if idx-4a has merged.
 
 ## Build
 
@@ -24,7 +24,9 @@ Read careers sites that have no supported ATS and no `JobPosting` markup. The cu
 2. **Step `extractor_writer`.** A typed input (the site's listing page and one detail page, trimmed to named lengths) and a typed output (the spec). Listed in `ai_steps`.
 3. **Fixtures and drift.** When a spec is accepted, save the extracted openings from that read as the site's fixture. On each crawl, a read whose count falls past `MAX_CLOSURE_SHARE`, or whose postings fail the grounding check, marks the spec drifted, closes nothing, and queues regeneration. A regenerated spec must reproduce the still-live openings from the fixture before it replaces the old one.
 4. **Rendering.** Pages that need JavaScript render through a headless browser with a per-host cap. The browser is a dependency of the worker image only.
-5. **Eval target `extractor_writer`.** A committed panel of about 15 saved synthetic sites and a private set of real sites from idx-4a's queue. Primary error: a live opening missed. Secondary error: a non-opening extracted.
+5. **Eval target `extractor_writer`.** A committed panel of about 15 saved synthetic sites and a private set of real sites: employer careers sites behind idx-2b's misses that no adapter and no `JobPosting` markup reads, plus idx-4a's queue once it exists. Primary error: a live opening missed. Secondary error: a non-opening extracted.
+
+6. **Hand-off with idx-4a.** idx-4a records a source with no adapter, and this prompt reads it. Whichever of the two merges second connects that record to the extractor queue, so neither waits for the other.
 
 ## Leave alone
 
