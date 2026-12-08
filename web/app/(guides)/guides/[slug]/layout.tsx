@@ -1,5 +1,4 @@
 import { findGuideEdition } from '../../../../lib/guides';
-import { readLocale } from '../../../../lib/locale';
 import { guidesPath } from '../../../../lib/public-site';
 import { SiteDocument, siteMetadata } from '../../../site-document';
 
@@ -11,5 +10,5 @@ export default async function Layout({
   params,
 }: Readonly<{ children: React.ReactNode; params: Promise<{ slug: string }> }>) {
   const guide = findGuideEdition(`${guidesPath}/${(await params).slug}`)?.guide;
-  return <SiteDocument lang={readLocale(guide?.language)}>{children}</SiteDocument>;
+  return <SiteDocument lang={guide?.language}>{children}</SiteDocument>;
 }

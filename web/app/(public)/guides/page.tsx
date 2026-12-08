@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { readGuideTopics } from '../../../lib/guides';
-import { guidesPath, inviteSource, withInviteSource } from '../../../lib/public-site';
+import { campaignPath, campaignQuery, guidesPath } from '../../../lib/public-site';
 import { getLocale } from '../../../lib/server-locale';
 import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
@@ -20,24 +20,20 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function GuidesIndex({
-  searchParams,
-}: {
-  searchParams: Promise<{ utm_source?: string | string[] }>;
-}) {
+export default async function GuidesIndex({ searchParams }: PageProps<'/guides'>) {
   const locale = await getLocale();
-  const source = inviteSource((await searchParams).utm_source);
+  const campaign = campaignQuery(await searchParams);
   const editions = readGuideTopics().flatMap((topic) =>
     topic.editions.filter((edition) => edition.language === locale),
   );
 
   return (
-    <PublicInfo source={source}>
+    <PublicInfo campaign={campaign}>
       <h1>{translator(locale, publicMessages)('Guides')}</h1>
       {editions.map((edition) => (
         <section key={edition.slug} aria-labelledby={edition.slug}>
           <h2 id={edition.slug} lang={edition.language}>
-            <Link href={withInviteSource(edition.path, source)} hrefLang={edition.language}>
+            <Link href={campaignPath(edition.path, campaign)} hrefLang={edition.language}>
               {edition.title}
             </Link>
           </h2>

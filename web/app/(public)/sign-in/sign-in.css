@@ -11,7 +11,7 @@ body:has(> .sign-in-shell) {
   width: 100%;
 }
 .sign-in {
-  width: min(100%, 440px);
+  width: min(calc(100% - 40px), 440px);
   margin: auto;
   padding-block: clamp(16px, 4dvh, 32px);
   text-align: center;
@@ -153,16 +153,12 @@ body:has(> .sign-in-shell) {
 }
 
 @media (min-width: 860px) and (min-height: 440px) {
-  .public-shell.sign-in-shell {
+  .sign-in-shell {
     grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
-    max-width: none;
-    padding: 0;
   }
 
   .sign-in-shell .public-header {
-    border: 0;
-    min-height: 88px;
-    padding-inline: clamp(32px, 4vw, 64px);
+    grid-column: 1 / -1;
   }
 
   .sign-in-shell .sign-in {
@@ -187,19 +183,14 @@ body:has(> .sign-in-shell) {
     --preview-mint: #a9f0c9;
     --preview-line: #7cd3a633;
     --preview-inset: clamp(24px, 4vw, 56px);
-    --radar-size: min(56vw, 78dvh);
 
     display: grid;
-    place-items: end start;
+    grid-template-rows: minmax(0, 1fr) auto;
     grid-column: 2;
-    grid-row: 1 / -1;
+    grid-row: 2;
     position: relative;
     isolation: isolate;
     overflow: hidden;
-    padding: var(--preview-inset);
-    padding-inline-start: clamp(24px, 3vw, 40px);
-    /* Reserve space above the headline for the lowest job label. */
-    padding-block-start: calc(var(--radar-size) * 0.86 + 32px);
     background: radial-gradient(ellipse at 70% 28%, #1d523c, #102e25 62%, #0b231d);
     color: #f0fcf5;
   }
@@ -215,7 +206,10 @@ body:has(> .sign-in-shell) {
 
   .sign-in-preview-content {
     z-index: 1;
-    width: min(100%, 640px);
+    grid-row: 2;
+    max-width: 640px;
+    margin-inline: clamp(24px, 3vw, 40px) var(--preview-inset);
+    padding-block: 12px var(--preview-inset);
   }
 
   .sign-in-preview h2 {
@@ -236,6 +230,12 @@ body:has(> .sign-in-shell) {
     font-size: clamp(14px, 1.16vw, 17px);
   }
 
+  .sign-in-radar-space {
+    grid-row: 1;
+    position: relative;
+    container-type: size;
+  }
+
   .sign-in-radar {
     --orbit-duration: 12s;
     --sweep-duration: calc(var(--orbit-duration) * 0.6);
@@ -243,9 +243,8 @@ body:has(> .sign-in-shell) {
     position: absolute;
     top: 0;
     right: 0;
-    width: min(100%, var(--radar-size));
+    width: min(100cqw, 100cqh);
     aspect-ratio: 1;
-    content-visibility: auto;
   }
 
   .sign-in-radar-face {

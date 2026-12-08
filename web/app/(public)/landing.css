@@ -19,33 +19,6 @@
     outline: 3px solid var(--focus);
     outline-offset: 3px;
   }
-  :is(.page-width, .public-footer) {
-    width: min(1250px, calc(100% - clamp(32px, 9vw, 145px)));
-    margin-inline: auto;
-  }
-  .public-header {
-    justify-content: space-between;
-    gap: 10px;
-    border-bottom: 0;
-  }
-  .auth-links {
-    display: flex;
-    align-items: center;
-    gap: clamp(5px, 1.6vw, 15px);
-  }
-  .auth-links a {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-    padding-inline: 6px;
-    color: var(--ink);
-    text-decoration: none;
-    white-space: nowrap;
-  }
-  .auth-links a:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
   .hero {
     position: relative;
     isolation: isolate;
@@ -225,25 +198,6 @@
     margin-bottom: clamp(36px, 6vw, 88px);
   }
   @media (max-width: 600px) {
-    .public-header {
-      min-height: 61px;
-      gap: 8px;
-    }
-    .public-header .brand {
-      gap: 7px;
-      font-size: 20px;
-    }
-    .public-header .brand-mark {
-      width: 28px;
-      height: 28px;
-      font-size: 22px;
-    }
-    .auth-links {
-      font-size: var(--text-meta);
-    }
-    .auth-links a {
-      padding-inline: 4px;
-    }
     .hero-copy {
       text-align: left;
     }
@@ -253,22 +207,6 @@
 
     .demo-media {
       aspect-ratio: 390/660;
-    }
-  }
-  @media (max-width: 360px) {
-    .public-header .brand {
-      gap: 5px;
-      font-size: 18px;
-    }
-    .public-header .brand-mark {
-      width: 24px;
-      height: 24px;
-    }
-    .auth-links {
-      gap: 3px;
-    }
-    .auth-links a {
-      padding-inline: 2px;
     }
   }
   .demo + .demo,

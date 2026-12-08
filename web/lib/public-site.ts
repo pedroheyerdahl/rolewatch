@@ -25,6 +25,14 @@ export function campaignQuery(
   return campaign;
 }
 
+export function campaignPath(path: string, campaign: URLSearchParams) {
+  if (!campaign.size) return path;
+  const url = URL.parse(path, siteOrigin);
+  if (url?.origin !== siteOrigin || url.protocol !== 'https:') return path;
+  for (const [key, value] of campaign) url.searchParams.set(key, value);
+  return url.pathname.startsWith('//') ? url.href : `${url.pathname}${url.search}${url.hash}`;
+}
+
 export function encodeJsonLd(value: unknown) {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
@@ -35,9 +43,5 @@ export function inviteSource(value: string | string[] | undefined) {
 
 export function withInviteSource(path: string, value: string | string[] | undefined) {
   const source = inviteSource(value);
-  if (!source) return path;
-  const url = URL.parse(path, siteOrigin);
-  if (url?.origin !== siteOrigin) return path;
-  url.searchParams.set('utm_source', source);
-  return url.pathname.startsWith('//') ? url.href : `${url.pathname}${url.search}${url.hash}`;
+  return source ? campaignPath(path, new URLSearchParams({ utm_source: source })) : path;
 }
