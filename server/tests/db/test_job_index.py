@@ -224,7 +224,7 @@ def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_p
 
 def test_dedup_migration_records_each_source_posting_with_its_current_version(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 20])
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 21])
         store.migrate()
     with store.db(control=True) as conn:
         for url in (BOARD, OTHER_BOARD):
