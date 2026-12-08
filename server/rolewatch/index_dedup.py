@@ -86,9 +86,10 @@ def title_similarity(first, second):
 
 
 def may_repeat(first, second):
-    """The checks that need only titles and boards: similar titles, and no board listing both at once."""
-    return (title_similarity(first["title"], second["title"]) >= DEDUP_TITLE_FLOOR
-            and not set(first.get("sources") or ()) & set(second.get("sources") or ()))
+    """The checks that need only titles and boards: no board listing both at once, then similar titles. A feed or
+    large board lists many same-titled openings, so the set check goes first and spares their title comparisons."""
+    return (not set(first.get("sources") or ()) & set(second.get("sources") or ())
+            and title_similarity(first["title"], second["title"]) >= DEDUP_TITLE_FLOOR)
 
 
 def candidate(first, second):
