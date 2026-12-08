@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-2d - ` |
-| Batch | idx-2, prompted with idx-2a to idx-2c. Wave B, alongside AI workflow rollout 5. |
+| Batch | idx-2, prompted with idx-2a to idx-2c. |
 | Starts after | idx-1 is merged |
 | Class | Neutral for users. New sources feed only the index. |
 | Paid runs | None |

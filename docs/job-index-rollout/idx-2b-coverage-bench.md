@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-2b - ` |
-| Batch | idx-2, prompted with idx-2a, idx-2c, and idx-2d. Wave B, alongside AI workflow rollout 5. |
+| Batch | idx-2, prompted with idx-2a, idx-2c, and idx-2d. |
 | Starts after | idx-1 is merged |
 | Class | Tooling |
 | Paid runs | Audit panel queries and page resolution, capped at \$25 |

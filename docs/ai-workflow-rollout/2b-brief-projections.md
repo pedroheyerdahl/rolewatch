@@ -16,7 +16,7 @@ Declare once which saved settings each stage's model receives, and prove with a 
 
 - `server/rolewatch/criteria.py`: `WORK_BRIEF_FIELDS` and `SearchCriteria`.
 - The five projections: `worker.py:150` (title triage), `preferred.py:61`, `discovery.py:422-425` (planner), `discovery_leads.py:385-387` (page reader), and `screening_context` at `graph.py:508-520`.
-- [The settings table](../AI_WORKFLOWS.md#22-every-saved-setting-applies-at-the-stage-that-owns-it).
+- [The settings table](../AI_WORKFLOWS.md#22-every-saved-setting-is-checked-against-a-posting-fact).
 
 ## Build
 

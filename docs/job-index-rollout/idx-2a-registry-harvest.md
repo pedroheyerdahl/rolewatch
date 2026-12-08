@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-2a - ` |
-| Batch | idx-2, prompted with idx-2b to idx-2d. Wave B, alongside AI workflow rollout 5. |
+| Batch | idx-2, prompted with idx-2b to idx-2d. |
 | Starts after | idx-1 is merged |
 | Class | Neutral for users. It adds sources to the registry. |
 | Paid runs | None. The Common Crawl index is free to query. |

@@ -27,29 +27,33 @@ The user supplies the work they want to own through target responsibilities, ski
 
 Each stage applies that same intent to the evidence it has. Titles are examples that widen search vocabulary. Responsibilities and skills describe the work. Preferred companies direct part of the discovery budget. Explicit avoids narrow the result. At title triage the question is whether the role could plausibly involve the target work, and ambiguous titles move forward. With the full posting, the question becomes what the person would build or own, judged once against both the wanted and the avoided work. A platform that the team supports is context. It does not establish the work the role owns.
 
-### 2.2 Every saved setting applies at the stage that owns it
+### 2.2 Every saved setting is checked against a posting fact
 
-No setting is optional. Each one has an owning stage, a defined effect, and a test that proves the effect. A setting the user leaves empty adds no restriction. The same setting means the same thing in every engine that evaluates it.
+No setting is optional. Each hard setting is compared with one named fact on the posting, by one rule in code, at the earliest stage that can supply the fact. A setting the user leaves empty adds no restriction. A test fails when a saved setting has no fact and rule in this table. [Posting facts](#32-posting-facts) · [The funnel](#33-the-funnel)
 
-| Setting | Owning stage | Required effect |
-|---|---|---|
-| Target titles | Discovery, title triage | Expand search vocabulary. Never a filter by exact match. |
-| Target responsibilities and skills | Discovery, preferred-employer search, title triage, screening | Define the target work. Screening excludes only when the posting's primary work is clearly different. |
-| Work to avoid | Title triage, screening | Excludes when it is the primary work. Genuinely mixed roles stay visible. |
-| Mandatory duties the user declines, such as on-call | Screening | Checked independently of work fit. An explicit mandatory duty excludes an otherwise strong match. |
-| Skills the user marked as missing | Screening | An explicitly required missing skill excludes. A preferred skill, or a skill the résumé is silent on, becomes a question. |
-| Residence country | Screening per work option, eligibility research | When the description does not explicitly cover the candidate's country, a complete applicant-country list that omits it excludes that work option. The list can come from a structured field or an advertised label that explicitly pairs remote work with countries. For a remote-only search, explicitly scoped remote options can be evaluated independently of separately identified offices. A single advertised worksite country can establish remote scope when the exact description independently confirms a fully remote offer. An unrelated research result supplies no corroboration. Mixed or unscoped labels, including a location separated from a workplace tag by a dash, trigger a check. Required work-status questions from the exact opening's application can establish or corroborate a country restriction after a separate confirmation checks the complete form and posting. A single yes/no authorization question, an office address, travel, or time-zone overlap alone leaves eligibility unknown. An explicit hiring boundary, including a requirement to reside within a time-zone range, can establish a conflict. |
-| Work authorization in other countries | Screening | A citizenship or right-to-work requirement is a valid restriction when the saved permissions do not cover it. Citizenship and work authorization are separate facts. |
-| Work arrangements | Screening per work option | Each arrangement is evaluated with its own hiring area and attendance terms. Exclude only when every allowed arrangement is ruled out. An empty selection allows all three. |
-| Employment type and local payroll | Screening | Exclude on explicit evidence, such as an internship or a payroll-only requirement with no contractor route. |
-| Employer headquarters regions | Screening, employer research | Applies to the employer's location. A worksite does not establish headquarters. |
-| Preferred employers | Discovery | Direct part of the search budget. Broad discovery continues. |
-| Blocked employers | Before screening | Exclude. |
-| Posting languages to exclude | Structured facts gate | Exclude without a model call. |
-| Salary minimum, currency, and period | Facts gate, screening | Exclude when a published cap that applies to this candidate is below the minimum on a verified currency and period basis. An ambiguous range is shown and stays unverified. |
-| Target seniority | Ranking | Order results. Making seniority a hard filter is a separate product decision. |
-| Profile facts | Screening, profile questions, skill analysis | Ground every claim about experience in user-confirmed facts. |
-| Decisions and skip reasons | Discovery feedback, benchmark cases | Guide later searches. An employer rejection says nothing about whether surfacing the job was right. |
+| Setting | Posting fact | Rule | Earliest source of the fact |
+|---|---|---|---|
+| Blocked employers | `employer` | Exclude. | Board |
+| Posting languages to exclude | `language` | Exclude when the posting is in a listed language. | Board |
+| Employment type | `employment_types` | Exclude when the types are stated and none is allowed. | Board, description |
+| Salary minimum, currency, and period | `pay` | Exclude when a cap that applies to the candidate's market is below the minimum on the same currency and period. An ambiguous range is shown and stays unverified. | Board, description |
+| Work arrangements | `work_options[].mode` | Keep only the options whose mode is allowed. Exclude when the modes are stated and none remains. A posting that names worksites and never offers remote work has no remote option. An empty selection allows all three. | Board, application, description |
+| Residence country | `work_options[].hiring_area`, `work_options[].located_utc_range`, `application_requirements` of kind `residency` | For each remaining option, the option is ruled out when its hiring area is stated and omits the residence country, or when it requires being located in a time-zone range the country falls outside. Exclude when every remaining option is ruled out. An office address, travel, or a working-hours overlap is not a hiring area. | Board, application, description, research |
+| Work authorization in other countries | `application_requirements` of kind `work_authorization`, `citizenship`, or `sponsorship_declined` | A posting or application that asks about authorization, a visa, sponsorship, or citizenship for a country hires in that country. That country becomes the hiring area of every work option whose hiring area no source states, including a remote option, and the residence rule then applies to it, with the saved permissions counted as allowed countries. The requirement excludes only through those hiring areas. Citizenship and work authorization stay separate facts. | Application, description |
+| Local payroll | `local_payroll_only` | Exclude when the role requires local payroll with no contractor route and the setting is on. | Description |
+| Employer headquarters regions | `employer_hq_country` | Exclude when the country is stated and outside the selected regions. A worksite does not establish headquarters. | Research |
+| Mandatory duties the user declines, such as on-call | `mandatory_duties` | The fit step matches each stated duty against the declined list. A mandatory match excludes an otherwise strong match. | Description |
+| Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill excludes. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
+| Target responsibilities, skills, and work to avoid | `primary_work` | The fit step judges whether the work the role owns is the target work. Exclude only when it is clearly different or is avoided work. Mixed roles stay visible. | Description |
+| Languages the user speaks, from the profile | `required_languages` | Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
+| Target seniority | `role_level` | Ranking only. Making it a hard filter is a separate product decision. | Description |
+| Salary target | `pay` | Ranking only. | Board, description |
+| Target titles | Title | Title triage and search vocabulary. Never a filter by exact match. | Board |
+| Preferred employers | `employer` | Direct part of the search budget. Broad discovery continues. | Board |
+| Profile facts | None | Ground every claim about experience in user-confirmed facts, in the fit step, profile questions, and skill analysis. | Profile |
+| Decisions and skip reasons | None | Guide later searches and locate benchmark cases. An employer rejection says nothing about whether surfacing the job was right. | History |
+
+When two sources state different hiring areas for the same option, the option is ruled out only if every stated claim rules it out. Otherwise the opening stays visible with the disagreement shown. A hiring area implied by an authorization question yields to one the posting states outright. A remote option with no stated hiring area and no such question stays visible, with the reason shown. An `onsite_attendance` requirement means the posting has no remote option. A `relocation` requirement is shown under Things to confirm and never excludes on its own.
 
 ### 2.3 Evidence decides exclusions
 
@@ -57,11 +61,13 @@ A verified opening is screened out only when the posting or a first-party source
 
 Hiring terms are evaluated as complete work options. Remote eligibility, office attendance, time-zone rules, authorization, employment terms, and pay stay attached to the option they describe, so that a Latin America label is never paired with a hybrid-only schedule and a U.S. pay band is never credited to a Brazil-based contractor.
 
+An unknown always says why. A fact is stated, unstated by the employer, or unread, and an unread fact names its cause: no reader exists for that board, the read failed, or a budget deferred it. The inbox shows that reason, and the benchmark counts each kind separately.
+
 A failed read, an exhausted budget, or a provider outage is never evidence against a job. Completed work is saved, the remaining question is shown, and deferred checks resume when capacity returns.
 
 ### 2.4 One decision structure for every engine
 
-Adapters and models produce evidence-backed facts. One shared policy applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. Ranking uses supported fit evidence and target seniority without letting a strong fit erase a confirmed conflict.
+Adapters and models produce evidence-backed facts about the posting. One shared policy in code applies the saved settings to those facts, chooses the exclusion reason, and decides what reaches the inbox. A step that reads facts from a posting never receives the user's settings or profile and never returns a verdict such as eligible or excluded. The same facts and the same settings therefore always give the same decision, and a fact is read once for every user. Ranking uses supported fit evidence and target seniority without letting a strong fit erase a confirmed conflict.
 
 Screening receives the same posting fields from every source and never branches on where a posting came from. Any engine that takes part in screening extracts the same kinds of evidence and hands them to that policy. A second engine must not grow its own rules. The screening route also has to deliver everything the inbox depends on: Recommended, profile questions with reassessment after an answer, and first-party research for unresolved eligibility.
 
@@ -97,18 +103,18 @@ Résumé text, prompts, and private decisions stay in the workspace. Reports, lo
 
 ## 3. Pipeline and boundaries
 
-Source-specific code ends at verification. Everything after it receives the same posting and never asks where it came from.
+Source-specific code ends at verification. Everything after it works on the same posting and its facts and never asks where they came from.
 
 ```text
-lead generation ──► verification ──► standard posting ──► screening ──► inbox
- (per source)        (per source)     (one shape)          (source-agnostic)
+lead generation ──► verification ──► posting + facts ──► funnel ──► inbox
+ (per source)        (per source)     (one shape)         (source-agnostic)
 ```
 
 | Stage | Job | Varies by source |
 |---|---|---|
-| Lead generation | Produce URLs that might be openings: watched ATS boards, Exa searches chosen by the planner, preferred-employer searches, Hacker News Jobs, and Jobgether offers | Yes |
-| Verification | Confirm the exact active opening and its publisher, then map it to the standard posting. ATS adapters handle boards, and the page reader handles employer sites. | Yes |
-| Screening | Decide whether the opening stays visible and how well it fits | No |
+| Lead generation | Produce URLs that might be openings: the job index, watched ATS boards, Exa searches chosen by the planner, preferred-employer searches, Hacker News Jobs, and Jobgether offers | Yes |
+| Verification | Confirm the exact active opening and its publisher, then map it to the standard posting and its board facts. ATS adapters handle boards, and the page reader handles employer sites. | Yes |
+| Funnel | Fill in the facts a setting needs, cheapest first, and decide after each stage whether the opening stays | No |
 | Inbox | Rank, explain, and collect decisions | No |
 
 ### 3.1 Publishers and aggregators
@@ -122,11 +128,56 @@ Two decisions follow:
 - **No aggregator abstraction yet.** With one aggregator, a generic interface would be a layer without a second caller. When a second aggregator is added, the planner's Jobgether action becomes an offer lookup with a source field.
 - **Jobgether has no benchmark target.** Choosing which offers to look up is scored with the planner. Matching an offer to the employer's posting is scored with verification.
 
-### 3.2 The standard posting
+### 3.2 Posting facts
 
-Verification emits one shape for every source: title, employer, URL, description, advertised location, workplace mode, employment, published pay, and `source_facts`. The facts are structured records for workplace, worksites, applicant locations, employment, and pay, each tagged with the provider field it came from. An opening verified from an employer site can carry a description and no structured facts.
+Every posting carries one typed record, `PostingFacts`, with one field for each fact that a saved setting is checked against. The record describes the posting only. It holds nothing about a user, so it is stored once per posting version and reused by every workspace and every recheck.
 
-Screening reads only this posting, the saved settings, and profile facts. A source-specific correction belongs in the adapter that maps the provider payload. The same holds for a source-specific fact: the remote hiring locations of an Ashby or Lever posting are a structured fact the adapter emits, and screening applies one rule to that fact whatever board produced it. [Board adapters](../server/rolewatch/boards/__init__.py)
+| Field | Holds |
+|---|---|
+| `employer` | The hiring company's name |
+| `language` | The language the posting is written in |
+| `employment_types` | Full-time, part-time, contract, temporary, internship, volunteer, or other |
+| `pay` | Each published range: minimum, maximum, currency, period, and the market it applies to |
+| `work_options` | Each way the role can be worked: `mode` (remote, hybrid, or onsite), `hiring_area` (countries, or anywhere), `worksites`, `attendance` terms, and `located_utc_range` when the role requires living inside a time-zone range |
+| `application_requirements` | Each requirement the posting or its application states: `kind` (`work_authorization`, `citizenship`, `sponsorship_declined`, `residency`, `relocation`, or `onsite_attendance`) and `country` |
+| `local_payroll_only` | Whether the role requires local payroll with no contractor route |
+| `employer_hq_country` | The employer's headquarters country |
+| `required_languages` | Each language the posting requires, with the level when stated |
+| `role_level` | Entry, mid, senior, or staff and principal |
+| `mandatory_duties` | Duties stated as required, as quoted statements |
+| `required_skills`, `preferred_skills` | Skills stated as required or as preferred, as quoted statements |
+| `primary_work` | The work the role owns, as quoted statements |
+
+Each field is a fact with a state and its claims:
+
+- **State.** `stated`, `unstated` when every source that could state it was read and none does, or `unread` with a cause: `no_reader`, `read_failed`, `deferred`, or `not_run`.
+- **Claims.** Each claim has a value, a source kind (`board_field`, `application_form`, `description`, or `research`), a reference to the exact field, question, or page, and the quoted text. Claims from different sources are all kept, so the policy sees a disagreement and decides it by rule.
+
+A board adapter resolves conflicts inside its own payload, such as a generic remote flag next to an employer field that says hybrid, and emits one board claim. A source-specific correction belongs in that adapter.
+
+### 3.3 The funnel
+
+Screening is a funnel of fact stages ordered from cheapest and most certain to most open-ended. After each stage, one function in code, `check`, compares the facts read so far with the saved settings. It returns an exclusion with its criterion and evidence, or the list of facts a setting still needs. The next stage runs only for openings that are still in and only when it can supply a needed fact. An exclusion is final when it is made: a stated board field, such as an employer-entered applicant-country list, decides without waiting for prose that might contradict it. Block 5b measures how often a later source contradicts an earlier exclusion, and a material rate moves that fact later in the order.
+
+```text
+board facts ─► check ─► application facts ─► check ─► description facts ─► check ─► research facts ─► check ─► fit ─► publish
+                 │                             │                             │                          │
+                 └─────────────────────────────┴──── excluded ───────────────┴──────────────────────────┴──► publish
+```
+
+| Stage | Supplies | How | Cost |
+|---|---|---|---|
+| 1. Board facts | Whatever the board publishes as fields: employer, language, employment, pay, modes, worksites, applicant countries | Adapter code | Free |
+| 2. Application facts | Requirements the application form asks about: authorization, visa, citizenship, residency, relocation, attendance | A form reader per board, then one narrow classification of the questions | A free read and one small model call |
+| 3. Description facts | Everything the prose states: work options and their hiring areas, employment and payroll terms, pay, level, duties, skills, and the work the role owns | One extraction step over the description, with every quote checked in code | One model call per posting version, shared by all users |
+| 4. Research facts | Facts the posting leaves unstated and a setting needs, such as headquarters or a remote option's hiring area | First-party retrieval | Paid, and rare |
+| 5. Fit | Whether the work is the target work, declined duties, missing skills, the fit narrative, and at most one profile question | A model step that receives the facts, the brief, and the profile | The largest call, on the fewest openings |
+
+Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user, and it receives facts in place of the raw description wherever the benchmark shows that holds quality.
+
+In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. Block 5b measures them again on current data.
+
+Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, matching filters on board facts before a workspace screens anything. Application and description facts are read the first time any workspace screens a posting version, and saved for every other workspace.
 
 ## 4. Conventions every step follows
 
@@ -137,14 +188,16 @@ These conventions make each step separately callable, attributable, and tunable.
 3. **Provider calls can be observed, recorded, and replayed at those three functions.** A benchmark sets an observer that captures each request digest, reply, usage, cost, and latency, or answers from a saved reply. Production sets none.
 4. **Each step names its model and parameters as module constants.** Batch sizes, cutoffs, context windows, and budgets have names, and a step that shares a module with another step has its own model constant. The benchmark overrides them by name.
 5. **A step table lists every step with its prompt, schema, model, and parameters.** A committed digest per step fails the build when any of them changes, which is the signal that the change needs a scorecard. [Impact gate](#76-impact-gate)
-6. **The brief projection for each stage is declared once.** `criteria.py` defines which saved settings each stage's model receives, and a test asserts that every setting is consumed by its owning stage from section 2.2.
+6. **Settings map to facts in one place.** `criteria.py` declares which posting fact and rule each saved setting is checked against, and which settings each model step receives. A test asserts that every setting appears in the table in section 2.2 and that no fact step receives a setting.
 7. **Criterion wording lives in one table.** Each rule has one text that both the generative prompt and the Jev question are built from.
-8. **Failures follow two classes.** A failed primary call or a failed confirmation of a mandatory requirement retries or defers the assessment, so an exclusion is never applied or dropped on a guess. A failed optional check, which covers pay confirmation, eligibility research, and the follow-up read, keeps the completed result. Every such failure is saved as a named issue and shown on the run.
+8. **Failures follow two classes.** A failed model call in a fact stage other than research, or in `fit`, or a failed confirmation of a fit exclusion, retries or defers the assessment with the existing attempt limit, so an exclusion is never applied or dropped on a guess and an outage never publishes unscreened openings. A fact is marked `unread` with `read_failed` only after that limit, or when a free read such as an application form fails. A failed optional check, which covers research and its follow-up read, keeps the completed result. Every such failure is saved as a named issue and shown on the run.
 9. **Every step can change engine without touching another step.** A step's contract is its typed input and output. An engine is one function that fulfils that contract with a generative model, a Jev request, or code. Grounding and policy run after the engine on its typed output, so every engine gets the same checks.
    - A step with more than one engine keeps them in a small mapping in its own module and names the default in one constant, such as `SELECTION_ENGINE`. Trying a new engine means adding one function and one entry, then running the step's target with `--set`. Callers and other steps do not change.
    - A generative step changes model through its model constant, which holds a LangChain model string, plus a pricing row. A model from another provider also needs that provider's package, a ledger name, and a daily limit, added once in `paid_usage.py` when the first such model is tried.
    - A step with one engine has no mapping until a second engine is tried.
    - Changing a default keeps the previous engine selectable. Each selectable engine has a committed recording of the step's panel, so CI shows it still runs. The owner retires an engine explicitly.
+10. **Fact steps are about the posting and are stored with it.** A step that reads facts takes the posting alone and returns claims with quotes. Its result is saved under the posting version and the step digest, so a recheck after a settings change makes no model call, and two users never pay for the same read.
+11. **The same input gives the same decision.** Decisions are made by `check` in code. A benchmark runs each case three times, and a case whose decision differs between runs fails.
 
 ## 5. Step contracts
 
@@ -192,41 +245,29 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.5 Posting screening
 
-**Contract.** A standard posting, the saved settings, and profile facts go in. A decision comes out with separate verdicts for work, requirements, location, and pay, the deciding criterion, grounded evidence, the uncertainties to confirm, at most one profile question, and the issues that prevented any check.
+**Contract.** A standard posting, the saved settings, and profile facts go in. A decision comes out with the outcome, the deciding criterion, the claims that support it, each unknown with its reason, the fit narrative, at most one profile question, and the issues that prevented any check.
 
-**Structure.** One LangGraph graph is the whole route. The worker and the benchmark invoke the same object.
+**Structure.** One LangGraph graph is the funnel in [section 3.3](#33-the-funnel). The worker and the benchmark invoke the same object. Each fact stage is a node that adds claims to `PostingFacts`. After each one, the `check` node routes to publish on an exclusion, to the next stage that can supply a needed fact, or to `fit`.
 
-```text
-Luna       gate ──► assess ──► confirm ──► research ──► decide
-Jev        gate ──► early_exclusion ──► confirm
-                                      ├─ upheld ──► decide
-                                      └─ keep reviewing ──► assess
-Either     gate ── decisive structured fact ──► END
-```
+- `check` is the only place a hard setting is applied. It is pure code and calls no model.
+- A fact stage's result is saved with the posting version, so it runs once.
+- `fit` handles what needs judgment about the user: target work, declined duties, missing skills, the narrative, and the question. A proposed exclusion from `fit` is confirmed against its quoted statement before it applies.
+- Each stage is one step with its own engine constant, so a stage can move between Luna, Jev, or code without touching another.
 
-- `gate` applies structured facts and explicit rules without a model.
-- `early_exclusion` asks Jev narrow questions over selected passages and returns the same findings type the assessment returns. A grounded conflict skips `assess`, and the route ends there once `confirm` upholds it. Anything else continues to `assess`, and so does a Jev outage.
-- `assess` is one Luna call that returns findings, the fit narrative, and the profile question.
-- `confirm` checks each proposed exclusion against its cited passage for both engines. It also checks whether a passage establishes a fully remote option when the posting otherwise indicates office attendance.
-- `research` fetches first-party evidence for unresolved eligibility, re-reads it, and uses the same remote-option confirmation for any new claim that requires it.
-- The pure `decide` function applies the confirmed findings. The graph's final `decide` node publishes the resulting card after any eligibility research.
-
-The policy never calls a model. The route is a setting named for posting screening and stays out of the assessment version key, so switching it re-screens nothing. It is an environment setting, because it is the one switch hosted may need to change without a deploy. Each result records the route and models that produced it.
-
-**Benchmark.** Targets `screening_early_exclusion`, `screening_assessment`, `screening_confirm`, `screening_research`, and the composed `screening`.
+**Benchmark.** One target per fact stage, one for `check`, one for `fit`, and the composed `screening`.
 
 | Target | Dataset | Quality measures |
 |---|---|---|
-| `screening_early_exclusion` | Postings with accepted passages | Exclusion precision, verified false drops, share of true conflicts caught, abstentions, continuation rate |
-| `screening_assessment` | The same postings with per-dimension labels | False drops and missed conflicts by criterion, citation correctness, Recommended eligibility, question warranted or not |
-| `screening_confirm` | Contrast pairs: a passage that establishes the conflict next to one that only resembles it | Unsupported exclusions stopped, real restrictions lost, calls triggered |
-| `screening_research` | Saved Exa results, plus a capped live sample | Resolution rate, wrong confident resolutions, added cost and latency |
-| `screening` | Fresh sample, both routes | Everything above plus Recommended and question parity, latency by path, all-in cost per 1,000 postings |
+| `posting_facts_board` | Saved board payloads with expected facts | Facts missed and facts wrong, per field and per board kind |
+| `application_facts` | Saved forms with expected requirements | Requirements missed, requirements invented, forms unread by cause |
+| `description_facts` | Postings with expected facts and accepted quotes | Per fact: missed, wrong, ungrounded quotes dropped, and agreement across three runs |
+| `eligibility_check` | Hand-written facts and settings with the expected decision | Every rule in section 2.2 with a case that excludes and a twin that stays |
+| `screening_fit` | Facts, briefs, and profiles with fit labels | False drops and missed conflicts by criterion, question warranted or not |
+| `screening` | Panel, challenge set, incident set, and a fresh sample | False drops, missed conflicts, share of visible openings with an unknown and why, share excluded without a model call, cost and latency by stage |
 
-Contrast pairs come from recorded failures: residence against work authorization, an office address against a stated hiring boundary, a remote posting's location list against an unplaced Remote label, quarterly travel against a weekly office day, a time-zone overlap against a requirement to be located in a range, a required skill against a preferred one, and a pay band for another market against one that applies.
-The remote-country label pair compares `United States, Remote` with `Remote US | Brazil (Remote)` for a candidate in Brazil. The challenge set also keeps the `Remote US` label fixed while adding an explicit remote option in Brazil to the description. A separate pair compares the `United States - Remote` label alone with the same label and an explicit hiring restriction in the description.
+The incident set holds a synthetic rewrite of every posting that reached an inbox wrongly, each with a twin that must stay visible.
 
-**Parameters to tune first.** The early-exclusion evidence cutoff, which passages reach Jev, the conditions that trigger a confirmation or research, and the research query and read budget.
+**Parameters to tune first.** The order of stages 2 and 3, whether extraction is one request or one per fact group, the engine for each fact stage, and whether `fit` reads facts or the description.
 
 ### 5.6 Inbox and profile questions
 
@@ -263,8 +304,9 @@ Each tool is assigned the job it does better than hand-written code.
 | Need | Tool | Decision |
 |---|---|---|
 | Typed generative calls | LangChain chat models with Pydantic structured output | Keep. One invocation path that reserves budget, records usage, and names the step. |
-| Conditional workflow | LangGraph | Keep for screening, where the graph is the whole route. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
-| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Keep for early exclusion. Candidate for confirmations and title triage, each decided by its scorecard. |
+| Conditional workflow | LangGraph | Keep for screening, where the graph is the funnel: fact nodes, one `check` node, and routing on what `check` still needs. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
+| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Candidate engine for the closed questions in the application and description fact stages, each decided by its scorecard. Rejected for title triage. |
+| Facts from structured sources | Board adapters, schema.org `JobPosting` markup, and application form readers | Keep and extend. A fact a source publishes as a field is never read by a model. |
 | Jev client | `langchain-typesafe` `TypeSafeClassifier` | Candidate replacement for the hand-written request and response parsing. It must keep per-attempt usage and the 402 billing response visible to Rolewatch's accounting. [LangChain integration](https://docs.langchain.com/oss/python/integrations/providers/typesafe) |
 | Discovery and first-party retrieval | Exa Search and Contents | Keep. |
 | Typed answers about one employer or opening | Exa Decisions | Candidate for employer headquarters lookups, where one search already targets one subject. It does not fit broad discovery queries. [Exa Decisions](https://exa.ai/docs/search/decisions) |
@@ -329,7 +371,8 @@ References are specific to a stage:
 |---|---|---|
 | Title triage | Whether the title and saved brief warrant a read, including ambiguous titles | A later posting verdict or application decision |
 | Verification | The exact active requisition and publisher | A keyword hit or a search highlight |
-| Screening | Visible or excluded, the deciding criterion, and the accepted passages. Per work option for eligibility. | Agreement between two engines |
+| Fact stages | The facts the posting states, with accepted quotes | A screening outcome |
+| Screening | Visible or excluded, the deciding criterion, and the accepted claims | Agreement between two engines |
 | Recommendation and questions | Whether the evidence supports the rank, and whether a question was warranted | An application |
 
 User decisions are weak labels that locate cases. An application suggests the opening should have been visible, a skip with a reason points at a criterion, and a restore marks a false drop.
@@ -371,7 +414,7 @@ A behavior-changing candidate is judged in this order:
 
 A fix for a failure seen in production starts with the case. Add a synthetic rewrite of the failing posting to the step's challenge set, with a twin that must stay visible, and show the scorecard failing on it before the fix and passing after. A fix whose scorecard shows no changed case has not been measured.
 
-Small samples certify little. With zero failures in *n* independent cases, the 95% upper bound on the failure rate is about 3 divided by *n*: sixty clean cases allow 5%, and one hundred fifty allow 2%. Cases from one employer are correlated, so the count that matters is the number of groups. Changed and borderline decisions are repeated to separate model variance from a real change. A paid run that fails on budget or outage is inconclusive and never counts as a pass.
+Small samples certify little. With zero failures in *n* independent cases, the 95% upper bound on the failure rate is about 3 divided by *n*: sixty clean cases allow 5%, and one hundred fifty allow 2%. Cases from one employer are correlated, so the count that matters is the number of groups. Changed and borderline decisions are repeated to separate model variance from a real change. A paid run that fails on budget or outage is inconclusive and never counts as a pass. A case whose decision differs across three runs of the same input fails, whatever its majority answer. The three runs never share a cache, so each gets independent replies.
 
 ### 7.7 Place in the development cycle
 
@@ -390,7 +433,13 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Early-exclusion default | 5.5 | Undecided. Luna alone is the default. | [5](ai-workflow-rollout/5-screening-default.md) |
-| Candidates in section 6 | 6 | Untested | [6a to 6d](ai-workflow-rollout/README.md#order) |
-| Screening free of source-specific code, remnants removed | 3 | `posting_sources` in `graph.py` has two source-specific branches: an archived SmartRecruiters correction, and the remote-location rule that checks for an Ashby or Lever URL | [7](ai-workflow-rollout/7-cleanup.md) |
+| A typed facts record on every posting, and one `check` function that applies the settings | 2.2, 2.4, 3.2 | No record exists. Postings carry an untyped `source_facts` blob, and location rules are spread across 16 functions in `graph.py`. | [5a](ai-workflow-rollout/5a-facts-contract.md) |
+| An incident set and fact-level references | 5.5, 7.4 | Fixes merged without cases. No fixture holds an application form. | [5b](ai-workflow-rollout/5b-cases-and-funnel-data.md) |
+| Board adapters emit facts | 3.2, 3.3 | Adapters drop custom fields, emit no applicant countries, and screening re-parses labels | [6a](ai-workflow-rollout/6a-board-facts.md) |
+| Application requirements are facts, read for every surviving posting | 3.3 | The form is read last, for three boards, flattened to text, and discarded | [6b](ai-workflow-rollout/6b-application-facts.md) |
+| Description facts come from one user-independent extraction step | 2.4, 3.3 | The model receives the residence country and returns eligibility verdicts | [6c](ai-workflow-rollout/6c-description-facts.md) |
+| Screening is the funnel, and unknowns carry reasons | 2.3, 3.3, 5.5 | One large assessment call runs before the simple checks. Up to five model calls can decide location. | [7](ai-workflow-rollout/7-funnel.md) |
+| `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
+| Engine chosen per fact stage | 4 | One route setting for all of screening | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
+| Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
+| Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |

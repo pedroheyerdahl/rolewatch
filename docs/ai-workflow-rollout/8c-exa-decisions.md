@@ -1,34 +1,34 @@
-# 6c. Exa Decisions for employer headquarters
+# 8c. Exa Decisions for employer headquarters
 
 | | |
 |---|---|
-| Pull request title | Starts with `6c - ` |
-| Batch | 6, prompted with 6a, 6b, and 6d |
-| Starts after | Batch 5 is merged |
+| Pull request title | Starts with `8c - ` |
+| Batch | 8, prompted with 8a, 8b, and 8d |
+| Starts after | Batch 7 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
 | Paid runs | Paired runs, capped at \$2 |
 | Needs the owner | The gate decision |
 
 ## Goal
 
-Test whether Exa Decisions can return the employer's headquarters country as a typed answer inside the research search, in place of the follow-up read for that question.
+Test whether Exa Decisions can fill the `employer_hq_country` fact as a typed answer inside the research search, in place of the follow-up read for that fact.
 
 ## Read first
 
-- `research` and `_research` in `server/rolewatch/employer.py` and the `research` node in `server/rolewatch/graph.py`.
+- `research` and `_research` in `server/rolewatch/employer.py` and the `research_facts` node in `server/rolewatch/graph.py`.
 - [Exa Decisions](https://exa.ai/docs/search/decisions) for the request and response fields and current pricing.
-- The `screening_research` target.
+- The composed `screening` target, run live on cases where `check` needs `employer_hq_country`.
 - [Experiment procedure](README.md#experiment-procedure) and the [impact gate](../AI_WORKFLOWS.md#76-impact-gate).
 
 ## Build
 
 1. Add `HEADQUARTERS_SOURCE = "followup"` in `employer.py` and list it in `ai_steps`.
-2. When it is `decisions`, add one decision to the employer research search asking for the headquarters country, with an explicit unknown option. Accept an answer only when it cites a source that passes the existing same-brand or official-domain filter. Skip the follow-up read when headquarters was the only open question.
+2. When it is `decisions`, add one decision to the employer research search asking for the headquarters country, with an explicit unknown option. Accept an answer only when it cites a source that passes the existing same-brand or official-domain filter. Emit the answer as a claim with source `research`, the cited URL as its `ref`, and the cited text as its quote. Skip the follow-up read when headquarters was the only fact needed.
 3. Price the request in `exa_client.post` from the documented rate.
 
 ## Measure
 
-Run `screening_research` live on the development cases with unknown headquarters, paired. Report resolution rate, wrong confident resolutions against the owner's check of each changed case, cost per resolved question, and latency.
+Run it live on the development cases whose headquarters fact is unstated, paired. Report resolution rate, wrong confident resolutions against the owner's check of each changed case, cost per resolved question, and latency.
 
 ## Adopt when
 
@@ -36,7 +36,7 @@ The resolution rate holds or rises with no wrong confident resolution, and cost 
 
 ## Leave alone
 
-- Work-location research and its follow-up read.
+- Research for a work option's hiring area and its follow-up read.
 - The source filter.
 
 ## Owner actions
