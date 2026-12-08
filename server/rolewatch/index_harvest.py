@@ -130,14 +130,15 @@ def _validate(board):
 
 def harvest(crawl):
     """Find boards in one crawl, validate the unknown ones with one read each, and return counts per kind."""
-    boards, workday_urls = {}, []
+    boards, host_urls = {}, {}
     for url in captured_urls(crawl, harvest_domains()):
-        workday_urls.append(url)  # tenant_sites keeps only Workday hosts, once each, including landing pages.
+        # One URL per host is enough for tenant_sites, which keeps only Workday hosts, including landing pages.
+        host_urls.setdefault(urlsplit(url).hostname, url)
         if (board := candidate_board(url)) and board["kind"] != "workday":
             boards.setdefault(board["url"], board)
     # A Workday tenant's robots.txt lists every career site, including ones the crawl did not capture.
     listed = set()
-    for host, sites in workday.tenant_sites(workday_urls):
+    for host, sites in workday.tenant_sites(host_urls.values()):
         check_worker_stopping()
         with db(control=True) as conn:
             index_store.renew_harvest(conn, crawl)  # Paced tenant reads can outlast the stale threshold.

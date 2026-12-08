@@ -305,6 +305,6 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     monkeypatch.setattr(workday, "tenant_sites", tenant_sites)
     # A landing page alone names the tenant too.
     assert index_harvest.harvest("CC-MAIN-2026-47") == {"workday": {"candidates": 2, "validated": 2, "new": 2}}
-    assert probed == captured and boards.reads == []
+    assert probed == captured[:1] and boards.reads == []  # One URL per host.
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
