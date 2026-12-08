@@ -14,7 +14,7 @@ from ... import index_store, job_search_apis, store
 from ...boards import ats_lead
 from ...config import INDEX_WORKSPACE_ID, provider_call_limit
 from ...countries import COUNTRIES, country_code
-from ...paid_usage import provider_observer
+from ...paid_usage import PaidUsageLimit, provider_observer
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
 from ..scorecard import completed
 
@@ -306,6 +306,10 @@ def audit_references():
             except job_search_apis.JobSearchError as error:
                 cells.append({"country": country, "family": family, "references": 0, "error": str(error)})
                 continue
+            except PaidUsageLimit as error:
+                # Keep what the paid searches found. The stored scorecard is marked incomplete.
+                cells.append({"country": country, "family": family, "references": 0, "error": str(error)})
+                return list(references.values()), cells, False
             added = 0
             for job in (serp.get("jobs_results") or [])[:AUDIT_RESULTS_PER_QUERY]:
                 url = _audit_url([option.get("link") for option in job.get("apply_options") or []])
@@ -316,7 +320,7 @@ def audit_references():
                                             country=country, family=family)
                 added += 1
             cells.append({"country": country, "family": family, "references": added})
-    return list(references.values()), cells
+    return list(references.values()), cells, True
 
 
 def build(sample):
@@ -328,11 +332,11 @@ def build(sample):
         return licensed_references(), {}
     if not job_search_apis.serpapi_configured():
         raise ValueError("Set SERPAPI_API_KEY.")
-    references, cells = audit_references()
+    references, cells, complete = audit_references()
     per_country = defaultdict(int)
     for cell in cells:
         per_country[cell["country"]] += cell["references"]
-    return references, {"cells": cells, "references_by_country": dict(sorted(per_country.items()))}
+    return references, {"complete": complete, "cells": cells, "references_by_country": dict(sorted(per_country.items()))}
 
 
 def write_sample(sample, destination, cache, *, max_usd, max_calls=None):

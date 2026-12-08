@@ -114,3 +114,17 @@ def test_index_workspace_audit_spend_is_outside_the_per_user_lifetime_budget(dis
         call = paid_usage.reserve_call("serpapi", paid_usage.LIFETIME_PROVIDER_BUDGET + 1)
         paid_usage.record_usage(call, estimated_dollars=paid_usage.LIFETIME_PROVIDER_BUDGET + 1)
         paid_usage.reserve_call("serpapi", paid_usage.LIFETIME_PROVIDER_BUDGET)
+
+
+def test_a_daily_limit_saves_the_audit_as_incomplete(disposable_database, monkeypatch):
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT", "1")
+    monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB", "US"))
+    monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("software engineer",))
+    monkeypatch.setattr(job_search_apis, "read_response", lambda request, **_: json.dumps({"jobs_results": [
+        {"title": "Engineer", "company_name": "Acme", "apply_options": [{"link": f"{JOBS}/1"}]}]}))
+    index_coverage.after_crawl(None)
+    with store.db(control=True) as conn:
+        card, = conn.execute("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchall()
+    assert card["scorecard"]["complete"] is False
+    assert card["scorecard"]["references_by_country"] == {"GB": 1, "US": 0}
