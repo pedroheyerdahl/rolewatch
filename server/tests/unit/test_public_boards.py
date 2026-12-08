@@ -154,8 +154,9 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
     assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
-        "reason": "rate_limited", "run_id": "test-run", "workspace_id": "test-workspace",
-    }] * 2
+        "reason": "rate_limited", "host": calls[index][0], "run_id": "test-run",
+        "workspace_id": "test-workspace",
+    } for index in (0, 5)]
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
