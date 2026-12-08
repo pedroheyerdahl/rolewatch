@@ -216,6 +216,7 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
     ("open", True, False), ("closed", True, False), ("unavailable", True, False),
     ("closed", False, False), ("unavailable", False, False), ("closed", False, True),
     ("mixed_workday", True, False),
+    ("unlinked_workday", True, True),
 ])
 def test_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,
                                                           outcome, previously_seen, watched):
@@ -229,6 +230,11 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
         postings = [{**POSTING, "url": url, "key": posting_key("workday", board["url"], req)}
                     for url, req in zip(urls, ("jr1", "jr2"), strict=True)]
         states = ["not_listed", "board_unavailable"]
+    elif outcome == "unlinked_workday":
+        url = "https://unlinked.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR1"
+        board, _ = ats_lead(url)
+        postings = [{**POSTING, "url": url, "key": posting_key("workday", board["url"], "jr1")}]
+        states = ["known"]
     else:
         postings = [POSTING if previously_seen else {**POSTING, "key": "tracker:legacy", "tracker_import": True}]
         board, _ = ats_lead(POSTING["url"])
@@ -247,7 +253,12 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
     expire_claims(conn)
 
-    def fetch_workday(url):
+    def fetch_workday(url, payload=None):
+        if outcome == "unlinked_workday":
+            if payload is not None:  # The listing still has the requisition, without a link to it.
+                return {"total": 1, "jobPostings": [{"bulletFields": ["JR1"]}]}
+            return {"jobPostingInfo": {"jobReqId": "JR1", "title": POSTING["title"], "canApply": True,
+                                       "location": "Remote", "jobDescription": "<p>Build agents.</p>"}}
         if url.endswith("JR1"):
             raise HTTPError(url, 404, "Posting unavailable", None, None)
         raise TimeoutError("Posting timed out")
@@ -256,7 +267,7 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
 
     def collect(source, **options):
         checks.append(source["url"])
-        if outcome == "mixed_workday":
+        if outcome.endswith("_workday"):
             return collector.collect(source, **options)
         if outcome == "unavailable":
             raise OSError("Temporary failure")
