@@ -15,7 +15,10 @@ def _text(node, path):
 
 
 def _read_board(source):
-    root = ElementTree.fromstring(source_http.fetch(source["url"], "application/xml"))
+    try:
+        root = ElementTree.fromstring(source_http.fetch(source["url"], "application/xml"))
+    except ElementTree.ParseError as exc:
+        raise ValueError("Invalid Personio feed") from exc
     if root.tag != "workzag-jobs":
         raise ValueError("Invalid Personio feed")
     host = urlsplit(source["url"]).hostname

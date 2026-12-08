@@ -11,7 +11,7 @@ import pytest
 
 from rolewatch import collector, source_http, telemetry
 from rolewatch.boards import (application, ats_lead, canonical_ats_url, posting_employment, posting_key,
-                              validate_source, workday)
+                              structured_source_facts, validate_source, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
 
@@ -334,6 +334,23 @@ def test_saved_ats_feed_maps_location_workplace_pay_and_employment(
     assert bool(facts.get("pay")) == (salary != "Not disclosed")
     # None of these feeds names a hiring area apart from the worksite, so remote worksites stay worksites.
     assert "applicant_locations" not in facts
+
+
+def test_personio_malformed_feed_is_a_board_read_failure(monkeypatch):
+    monkeypatch.setattr(source_http, "fetch", lambda *_args, **_kwargs: b"<workzag-jobs><position>")
+    with pytest.raises(ValueError, match="Invalid Personio feed"):
+        collector.collect({"kind": "personio", "url": "https://acme.jobs.personio.de/xml", "name": "Acme"})
+
+
+def test_bamboohr_remote_flag_outranks_location_type():
+    facts = structured_source_facts("bamboohr", {"isRemote": True, "locationType": "0",
+                                                 "atsLocation": {"country": "Canada"}})
+    assert facts["workplace"] == [{"source": "isRemote", "value": "remote"}]
+
+
+def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
+    facts = structured_source_facts("rippling", {"locations": [], "workLocations": ["United States"]})
+    assert facts["worksites"] == [{"source": "workLocations[0]", "value": {"label": "United States"}}]
 
 
 def test_incomplete_listing_is_an_error():

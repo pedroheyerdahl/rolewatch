@@ -212,13 +212,19 @@ def structured_source_facts(kind, raw):
     elif kind == "bamboohr":
         path, city, region, country = bamboohr.location(raw)
         place("worksites", path, country=country, region=region, city=city)
-        mode("locationType", bamboohr.WORKPLACES.get(str(raw.get("locationType"))))
+        if raw.get("isRemote") is True:
+            mode("isRemote", "remote")
+        else:
+            mode("locationType", bamboohr.WORKPLACES.get(str(raw.get("locationType"))))
         add("pay", "compensation", raw.get("compensation"))
     elif kind == "rippling":
         for index, location in enumerate(raw.get("locations") or []):
             place("worksites", f"locations[{index}]", location.get("name"), location.get("country"),
                   location.get("state"), location.get("city"))
             mode(f"locations[{index}].workplaceType", location.get("workplaceType"))
+        if not raw.get("locations"):
+            for index, label in enumerate(raw.get("workLocations") or []):
+                place("worksites", f"workLocations[{index}]", label)
         add("pay", "payRangeDetails", rippling.pay_ranges(raw))
     elif isinstance(job := raw.get("jobPosting"), dict):
         for group, field in (("worksites", "jobLocation"), ("applicant_locations", "applicantLocationRequirements")):
