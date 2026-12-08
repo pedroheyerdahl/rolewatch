@@ -125,7 +125,11 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   const submittedMessage = detail
     .getByRole('status')
     .filter({ hasText: 'Application marked submitted' });
-  await question.getByRole('button', { name: 'Yes' }).press('Enter');
+  await expect(question.getByRole('heading', { name: 'Did you apply?' })).toBeFocused();
+  const yes = question.getByRole('button', { name: 'Yes, I applied', exact: true });
+  await page.keyboard.press('Tab');
+  await expect(yes).toBeFocused();
+  await page.keyboard.press('Enter');
   try {
     await expect(card).toHaveCount(0);
     await expect(submittedMessage).toBeFocused();
@@ -142,7 +146,7 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
     page.getByRole('status').filter({ hasText: 'Application status restored' }),
   ).toBeVisible();
   submissionEvent = null;
-  await question.getByRole('button', { name: 'Yes' }).click();
+  await question.getByRole('button', { name: 'Yes, I applied', exact: true }).click();
   await expect(page.getByText('Application marked submitted')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Applications' }).click();

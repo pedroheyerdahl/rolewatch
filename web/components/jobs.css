@@ -27,7 +27,6 @@
 }
 .jobs-filters,
 .application-actions,
-.application-confirmation,
 .application-confirmation-actions,
 .profile-answer-actions,
 .company-actions {
@@ -650,26 +649,50 @@
   align-items: center;
   font-size: var(--text-control);
 }
-.job-detail
-  .application-actions:has(
-    + .company-actions,
-    + .application-confirmation + .company-actions,
-    + .application-confirmation .application-click-status:not(:empty)
-  ) {
+.job-detail .application-actions:has(+ .company-actions) {
   margin-bottom: 4px;
 }
-.application-confirmation:has(.application-click-status:not(:empty)) {
-  margin-bottom: 12px;
+.job-detail .application-actions[data-confirming] {
+  margin-top: 4px;
+  column-gap: 16px;
 }
 .application-confirmation {
-  column-gap: 12px;
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: var(--radius-inset);
+  background: var(--hover-surface);
+}
+.application-confirmation header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+.application-confirmation h3 {
+  margin: 0;
 }
 .application-click-status {
   color: var(--muted);
   font-size: var(--text-meta);
 }
-.application-confirmation > .error {
-  flex-basis: 100%;
+.application-text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.application-text-action:is(a, :enabled):hover {
+  color: var(--ink);
 }
 .company-actions {
   margin-inline-start: -8px;
@@ -916,6 +939,7 @@ blockquote {
     margin-inline-start: auto;
   }
   .job-detail .application-actions > :is(button, .button-link),
+  .job-detail .application-text-action,
   .job-detail .application-confirmation-actions > button,
   .job-detail .dialog-actions > button,
   .job-detail .job-status-field select {
@@ -941,7 +965,6 @@ blockquote {
   .job-detail .application-actions > .button-link {
     width: 100%;
   }
-  .job-detail .application-actions[data-inbox-review] > .button-link,
   .workspace[data-application-view] .application-actions > .button-link {
     width: auto;
   }

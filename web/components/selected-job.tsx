@@ -2,7 +2,7 @@ import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { apiQuery, send } from '../lib/api-client';
 import { JobDate, JobFacts, jobLocationLabel, StatusBadge } from './job-card';
 import { restoreReasons, skipReasons } from '../lib/screening-reasons';
@@ -283,6 +283,8 @@ function JobPanel({
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const postingLink = useRef<HTMLAnchorElement>(null);
+  const applicationQuestion = useRef<HTMLHeadingElement>(null);
+  const applicationQuestionId = useId();
   const queryClient = useQueryClient();
   const postingClick = useMutation({
     mutationFn: async (action: 'open' | 'dismiss') => {
@@ -317,6 +319,15 @@ function JobPanel({
   const canConfirmApplication = inInbox && inReview;
   const clickedPosting = canConfirmApplication && Boolean(job.posting_clicked_at);
   const askIfApplied = clickedPosting && !job.application_prompt_dismissed;
+  useEffect(() => {
+    if (
+      askIfApplied &&
+      document.activeElement === postingLink.current &&
+      postingLink.current?.matches(':focus-visible')
+    ) {
+      applicationQuestion.current?.focus({ preventScroll: true });
+    }
+  }, [askIfApplied]);
   function recordPostingClick() {
     if (canConfirmApplication && !clickedPosting && !postingClick.isPending) {
       postingClick.mutate('open');
@@ -507,9 +518,43 @@ function JobPanel({
           />
         </details>
       )}
+      {askIfApplied && (
+        <section
+          className="application-confirmation"
+          role="group"
+          aria-labelledby={applicationQuestionId}
+        >
+          <header>
+            <h3 id={applicationQuestionId} ref={applicationQuestion} tabIndex={-1}>
+              {t('Did you apply?')}
+            </h3>
+            <span className="application-click-status">{t('Clicked Apply')}</span>
+          </header>
+          <div className="application-confirmation-actions">
+            <button
+              disabled={busy || postingClick.isPending}
+              aria-busy={pendingAction === 'application' || undefined}
+              onClick={() => onApplication(job, SUBMITTED)}
+            >
+              {t('Yes, I applied')}
+            </button>
+            <button
+              className="quiet"
+              disabled={postingClick.isPending}
+              aria-busy={postingClick.isPending || undefined}
+              onClick={(event) => {
+                if (event.currentTarget.matches(':focus-visible')) postingLink.current?.focus();
+                postingClick.mutate('dismiss');
+              }}
+            >
+              {t('No, I didn’t')}
+            </button>
+          </div>
+        </section>
+      )}
       <div
         className="application-actions"
-        data-inbox-review={canConfirmApplication || undefined}
+        data-confirming={askIfApplied || undefined}
         aria-label={t('Application actions')}
       >
         {applicationView && statusPicker}
@@ -549,7 +594,13 @@ function JobPanel({
         {job.posting_url && (
           <a
             ref={postingLink}
-            className={canRestore || applicationView ? 'button-link quiet' : 'button-link'}
+            className={
+              askIfApplied
+                ? 'application-text-action'
+                : canRestore || applicationView
+                  ? 'button-link quiet'
+                  : 'button-link'
+            }
             href={job.posting_url}
             target="_blank"
             rel="noreferrer"
@@ -564,14 +615,6 @@ function JobPanel({
         )}
         {inReview && (
           <>
-            <button
-              className="quiet"
-              disabled={busy}
-              aria-busy={pendingAction === 'skip' || undefined}
-              onClick={() => prompt('skip')}
-            >
-              {t('Skip')}
-            </button>
             {!askIfApplied && (
               <button
                 className="quiet"
@@ -582,6 +625,14 @@ function JobPanel({
                 {t('Mark applied')}
               </button>
             )}
+            <button
+              className={askIfApplied ? 'application-text-action' : 'quiet'}
+              disabled={busy}
+              aria-busy={pendingAction === 'skip' || undefined}
+              onClick={() => prompt('skip')}
+            >
+              {t('Skip')}
+            </button>
           </>
         )}
         {!inInbox && closingOutcome && (
@@ -597,45 +648,13 @@ function JobPanel({
             <div className="popup-panel">{companyActions}</div>
           </Popup>
         )}
+        {clickedPosting && !askIfApplied && (
+          <span className="application-click-status">{t('Clicked Apply')}</span>
+        )}
       </div>
-      {canConfirmApplication && (
-        <div className="application-confirmation">
-          <span className="application-click-status" aria-live="polite">
-            {clickedPosting && t('Clicked Apply')}
-          </span>
-          {askIfApplied && (
-            <div
-              className="application-confirmation-actions"
-              role="group"
-              aria-label={t('Did you apply?')}
-            >
-              <strong>{t('Did you apply?')}</strong>
-              <button
-                className="quiet"
-                disabled={busy || postingClick.isPending}
-                aria-busy={pendingAction === 'application' || undefined}
-                onClick={() => onApplication(job, SUBMITTED)}
-              >
-                {t('Yes')}
-              </button>
-              <button
-                className="quiet"
-                disabled={postingClick.isPending}
-                aria-busy={postingClick.isPending || undefined}
-                onClick={(event) => {
-                  if (event.currentTarget.matches(':focus-visible')) postingLink.current?.focus();
-                  postingClick.mutate('dismiss');
-                }}
-              >
-                {t('No')}
-              </button>
-            </div>
-          )}
-          {postingClick.error && (
-            <div className="error" role="alert">
-              <ApiErrorText message={postingClick.error.message} />
-            </div>
-          )}
+      {postingClick.error && canConfirmApplication && (
+        <div className="error" role="alert">
+          <ApiErrorText message={postingClick.error.message} />
         </div>
       )}
       {!applicationView && !inInbox && !inReview && statusPicker}
