@@ -99,7 +99,7 @@ def array_items(response):
 
 def _snapshot():
     started = datetime.now(timezone.utc)
-    request = source_http.build_request(SNAPSHOT, "application/json", user_agent=source_http.CRAWLER_USER_AGENT)
+    request = source_http.build_request(SNAPSHOT, "application/json")
     batch = []
     with source_http.open_response(request, SNAPSHOT_TIMEOUT) as response:
         for row in array_items(response):
@@ -123,7 +123,7 @@ def read_changes(source, since):
     while start < now:
         end = min(start + WINDOW, now)
         query = urlencode({"updated-after": _local(start), "updated-before": _local(end)})
-        rows = source_http.fetch_json(f"{source['url']}?{query}", timeout=60, user_agent=source_http.CRAWLER_USER_AGENT)
+        rows = source_http.fetch_json(f"{source['url']}?{query}", timeout=60)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid JobStream window")
         removed = [str(row.get("id")) for row in rows if row.get("removed") is True]

@@ -93,28 +93,30 @@ export function SignInRadar({ initialLayoutSeed }: { initialLayoutSeed: number }
         </h2>
         <p>{t('Discover openings beyond your usual job boards.')}</p>
       </div>
-      <div className="sign-in-radar">
-        <div className="sign-in-radar-face" aria-hidden="true">
-          <span className="sign-in-radar-sweep" onAnimationIteration={chooseNextLayout} />
+      <div className="sign-in-radar-space">
+        <div className="sign-in-radar">
+          <div className="sign-in-radar-face" aria-hidden="true">
+            <span className="sign-in-radar-sweep" onAnimationIteration={chooseNextLayout} />
+          </div>
+          <ul role="list" aria-label={t('Sample job openings')} className="sign-in-radar-openings">
+            {radarOpenings.map(({ role, company, positions }) => {
+              const [bearing, distance, labelSide] = positions[layout];
+              return (
+                <li
+                  key={role}
+                  data-label-side={labelSide}
+                  style={{ '--bearing': bearing, '--distance': `${distance}%` } as CSSProperties}
+                >
+                  <span className="sign-in-radar-blip" aria-hidden="true" />
+                  <div className="sign-in-radar-tag">
+                    <strong>{t(role)}</strong>
+                    <span>{company}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
-        <ul role="list" aria-label={t('Sample job openings')} className="sign-in-radar-openings">
-          {radarOpenings.map(({ role, company, positions }) => {
-            const [bearing, distance, labelSide] = positions[layout];
-            return (
-              <li
-                key={role}
-                data-label-side={labelSide}
-                style={{ '--bearing': bearing, '--distance': `${distance}%` } as CSSProperties}
-              >
-                <span className="sign-in-radar-blip" aria-hidden="true" />
-                <div className="sign-in-radar-tag">
-                  <strong>{t(role)}</strong>
-                  <span>{company}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
       </div>
     </aside>
   );

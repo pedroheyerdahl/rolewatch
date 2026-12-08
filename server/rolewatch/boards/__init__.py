@@ -3,8 +3,8 @@ import re
 from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, oracle, personio, pinpoint, recruitee,
-               rippling, smartrecruiters, successfactors, taleo, workday)
+from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, jsonld, oracle, personio, pinpoint,
+               recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
@@ -26,6 +26,7 @@ ADAPTERS = {
     "successfactors": successfactors.ADAPTER,
     "jobtech": jobtech.ADAPTER,
     "forem": forem.ADAPTER,
+    "jsonld": jsonld.ADAPTER,
 }
 # Public employment-service feeds by kind: the endpoint the index registers and the service that publishes it.
 FEEDS = {kind: adapter.feed for kind, adapter in ADAPTERS.items() if adapter.feed}
@@ -141,8 +142,9 @@ def _board_index(url):
         if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{SITE_SLUG}", path):
             return "smartrecruiters", validate_source(
                 "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
-        # A feed carries many employers' openings, so no workspace watches one.
-        for kind in (kind for kind in ADAPTERS if kind not in FEEDS):
+        # A feed carries many employers' openings, and a JobPosting site is any host that only the index registers
+        # from a validated sitemap, so no workspace watches either.
+        for kind in (kind for kind in ADAPTERS if kind not in FEEDS and kind != "jsonld"):
             try:
                 return kind, validate_source(kind, url)
             except ValueError:

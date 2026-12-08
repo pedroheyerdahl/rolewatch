@@ -54,7 +54,7 @@ The `index_dedup` scorecard on the labeled set, the share of new openings merged
 
 **At deploy**
 
-- None. The rollback is raising `DEDUP_SAME` above 1, which stops automatic merges.
+- None. The rollback is setting `DEDUP_MERGES` to False, which stops similarity and model merges and leaves new openings unchecked until it is True again. `index_store.unmerge_opening` reverses merges already made.
 
 ## Stop and report if
 

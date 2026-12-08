@@ -1,0 +1,993 @@
+{
+ "version": "index-dedup-synthetic-v1",
+ "cases": [
+  {
+   "id": "cross-board-identical",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Senior Backend Engineer",
+     "company": "Northwind Health",
+     "location": "Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Senior Backend Engineer",
+     "company": "Northwind Health",
+     "location": "Berlin, Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      12
+     ]
+    }
+   }
+  },
+  {
+   "id": "cross-board-formatting",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Senior Backend Engineer",
+     "company": "Northwind Health",
+     "location": "Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Senior  Backend Engineer",
+     "company": "NORTHWIND HEALTH",
+     "location": "Berlin",
+     "description": "About Northwind Health\n\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\n\nWhat you will do\n\n• Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n\n• Own services from design through on-call, with a focus on reliability\n\n• Work with product managers and designers to scope new features\n\n• Improve our observability and incident response\n\nWhat you bring\n\n• Five or more years building backend services in production\n\n• Strong experience with relational databases and data modelling\n\n• Comfort with cloud infrastructure, ideally AWS and Kubernetes\n\n• Clear written communication in English\n\nWhat we offer\n\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\n\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      13
+     ]
+    }
+   }
+  },
+  {
+   "id": "repost-new-id",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "repost",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Frontend Engineer",
+     "company": "Northwind Health",
+     "location": "Amsterdam, Netherlands",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Frontend Engineer",
+     "company": "Northwind Health",
+     "location": "Amsterdam, Netherlands",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": []
+    }
+   }
+  },
+  {
+   "id": "repost-small-edit",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "repost",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Frontend Engineer",
+     "company": "Northwind Health",
+     "location": "Amsterdam, Netherlands",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 32 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.\nApplications close on 31 January.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Frontend Engineer",
+     "company": "Northwind Health",
+     "location": "Amsterdam, Netherlands",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": []
+    }
+   }
+  },
+  {
+   "id": "feed-snippet",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "feed",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Data Engineer",
+     "company": "Larkspur Logistics",
+     "location": "London, United Kingdom",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such ...",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Data Engineer",
+     "company": "Larkspur Logistics",
+     "location": "London, United Kingdom",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      22
+     ]
+    }
+   }
+  },
+  {
+   "id": "feed-title-variant",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "feed",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Sr. Data Engineer",
+     "company": "Larkspur Logistics",
+     "location": "London",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Five or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Senior Data Engineer",
+     "company": "Larkspur Logistics",
+     "location": "London, England, United Kingdom",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Five or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      22
+     ]
+    }
+   }
+  },
+  {
+   "id": "gender-suffix-title",
+   "group": "bergfeld energie",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Legal Operations Specialist (m/w/d)",
+     "company": "Bergfeld Energie",
+     "location": "Munich, Germany",
+     "description": "About Bergfeld Energie\nBergfeld Energie builds grid monitoring for regional utilities. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Run intake and triage for contract requests from sales and procurement\n- Maintain our clause library and contract templates\n- Report on contract cycle times to the general counsel\n- Train colleagues on our contract tools\nWhat you bring\n- Two or more years in legal operations or as a paralegal\n- Experience with contract lifecycle software\n- Strong organisation and attention to detail\n- Fluent English and German\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      31
+     ]
+    },
+    "second": {
+     "title": "Legal Operations Specialist",
+     "company": "Bergfeld Energie",
+     "location": "Munich, Bavaria, Germany",
+     "description": "About Bergfeld Energie\nBergfeld Energie builds grid monitoring for regional utilities. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Run intake and triage for contract requests from sales and procurement\n- Maintain our clause library and contract templates\n- Report on contract cycle times to the general counsel\n- Train colleagues on our contract tools\nWhat you bring\n- Two or more years in legal operations or as a paralegal\n- Experience with contract lifecycle software\n- Strong organisation and attention to detail\n- Fluent English and German\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      32
+     ]
+    }
+   }
+  },
+  {
+   "id": "remote-suffix-title",
+   "group": "tidewater bank",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Senior Backend Engineer - Remote",
+     "company": "Tidewater Bank",
+     "location": "Remote",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      41
+     ]
+    },
+    "second": {
+     "title": "Senior Backend Engineer",
+     "company": "Tidewater Bank",
+     "location": "Remote",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      42
+     ]
+    }
+   }
+  },
+  {
+   "id": "multi-location-listing",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Account Executive",
+     "company": "Larkspur Logistics",
+     "location": "London, UK | Manchester, UK",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own a territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Account Executive",
+     "company": "Larkspur Logistics",
+     "location": "Manchester, United Kingdom",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own a territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      23
+     ]
+    }
+   }
+  },
+  {
+   "id": "reordered-sections",
+   "group": "oriel games",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Senior Frontend Engineer",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      51
+     ]
+    },
+    "second": {
+     "title": "Senior Frontend Engineer",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "What you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.\nAbout Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\n",
+     "sources": [
+      52
+     ]
+    }
+   }
+  },
+  {
+   "id": "employer-case",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Registered Nurse - ICU",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Provide direct care to critically ill adult patients in a 24-bed intensive care unit\n- Monitor ventilated patients and titrate vasoactive infusions under protocol\n- Coordinate with intensivists, respiratory therapists, and families\n- Take part in rapid response and code teams\nWhat you bring\n- Active registered nurse licence\n- Two years of critical care experience\n- BLS and ACLS certification\n- Ability to work twelve-hour shifts including weekends\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Registered Nurse - ICU",
+     "company": "halcyon care",
+     "location": "Leicester",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Provide direct care to critically ill adult patients in a 24-bed intensive care unit\n- Monitor ventilated patients and titrate vasoactive infusions under protocol\n- Coordinate with intensivists, respiratory therapists, and families\n- Take part in rapid response and code teams\nWhat you bring\n- Active registered nurse licence\n- Two years of critical care experience\n- BLS and ACLS certification\n- Ability to work twelve-hour shifts including weekends\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      62
+     ]
+    }
+   }
+  },
+  {
+   "id": "feed-snippet-short",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "feed",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Nottingham, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Nottingham to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n-",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Nottingham, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Nottingham to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience, and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      63
+     ]
+    }
+   }
+  },
+  {
+   "id": "repost-closed-feed",
+   "group": "paloma retail",
+   "split": "regression",
+   "kind": "repost",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Warehouse Associate - Night Shift",
+     "company": "Paloma Retail",
+     "location": "Leeds, UK",
+     "description": "About Paloma Retail\nPaloma Retail builds a chain of 120 outdoor equipment stores. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Pick, pack, and ship customer orders on the night shift\n- Receive and put away inbound stock using handheld scanners\n- Keep aisles and packing stations safe and tidy\n- Load outbound trailers to schedule\nWhat you bring\n- Previous warehouse experience is helpful but not required\n- Ability to lift up to 23 kg\n- Availability for the night shift, 22:00 to 06:30, Monday to Friday\n- Forklift licence is a plus\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      71
+     ]
+    },
+    "second": {
+     "title": "Warehouse Associate - Night Shift",
+     "company": "Paloma Retail",
+     "location": "Leeds, UK",
+     "description": "About Paloma Retail\nPaloma Retail builds a chain of 120 outdoor equipment stores. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Pick, pack, and ship customer orders on the night shift\n- Receive and put away inbound stock using handheld scanners\n- Keep aisles and packing stations safe and tidy\n- Load outbound trailers to schedule\nWhat you bring\n- Previous warehouse experience is helpful but not required\n- Ability to lift up to 23 kg\n- Availability for the night shift, 22:00 to 06:30, Monday to Friday\n- Forklift licence is a plus\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": []
+    }
+   }
+  },
+  {
+   "id": "intro-rewritten",
+   "group": "quillon",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Legal Operations Specialist",
+     "company": "Quillon",
+     "location": "Vienna, Austria",
+     "description": "Join Quillon! We make document automation that law firms love.\nWhat you will do\n- Run intake and triage for contract requests from sales and procurement\n- Maintain our clause library and contract templates\n- Report on contract cycle times to the general counsel\n- Train colleagues on our contract tools\nWhat you bring\n- Two or more years in legal operations or as a paralegal\n- Experience with contract lifecycle software\n- Strong organisation and attention to detail\n- Fluent English and German\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      81
+     ]
+    },
+    "second": {
+     "title": "Legal Operations Specialist",
+     "company": "Quillon",
+     "location": "Vienna, Austria",
+     "description": "About Quillon\nQuillon builds document automation for law firms. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Run intake and triage for contract requests from sales and procurement\n- Maintain our clause library and contract templates\n- Report on contract cycle times to the general counsel\n- Train colleagues on our contract tools\nWhat you bring\n- Two or more years in legal operations or as a paralegal\n- Experience with contract lifecycle software\n- Strong organisation and attention to detail\n- Fluent English and German\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      82
+     ]
+    }
+   }
+  },
+  {
+   "id": "feed-snippet-title-variant",
+   "group": "oriel games",
+   "split": "regression",
+   "kind": "feed",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Backend Engineer (Go)",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learni",
+     "sources": [
+      51
+     ]
+    },
+    "second": {
+     "title": "Backend Engineer - Go",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      53
+     ]
+    }
+   }
+  },
+  {
+   "id": "location-format",
+   "group": "tidewater bank",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Data Engineer",
+     "company": "Tidewater Bank",
+     "location": "New York, NY",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      41
+     ]
+    },
+    "second": {
+     "title": "Data Engineer",
+     "company": "Tidewater Bank",
+     "location": "New York, New York, United States",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      43
+     ]
+    }
+   }
+  },
+  {
+   "id": "trailing-boilerplate",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "cross_board",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Account Executive",
+     "company": "Larkspur Logistics",
+     "location": "Berlin, Germany",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own a territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Account Executive",
+     "company": "Larkspur Logistics",
+     "location": "Berlin, Germany",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own a territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.\n\nLarkspur Logistics is an equal opportunity employer. Please send your CV in English. Recruitment agencies: we do not accept unsolicited CVs.",
+     "sources": [
+      24
+     ]
+    }
+   }
+  },
+  {
+   "id": "care-repost",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "repost",
+   "expected": "same",
+   "input": {
+    "first": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Derby, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Derby to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience, and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Derby, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Derby to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": []
+    }
+   }
+  },
+  {
+   "id": "seniority",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Senior Backend Engineer",
+     "company": "Northwind Health",
+     "location": "Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Staff Backend Engineer",
+     "company": "Northwind Health",
+     "location": "Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Set technical direction across three teams and own services, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Eight or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      12
+     ]
+    }
+   }
+  },
+  {
+   "id": "team",
+   "group": "tidewater bank",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Software Engineer, Payments",
+     "company": "Tidewater Bank",
+     "location": "London, UK",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build card payment APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      41
+     ]
+    },
+    "second": {
+     "title": "Software Engineer, Identity",
+     "company": "Tidewater Bank",
+     "location": "London, UK",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build login and identity verification APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      42
+     ]
+    }
+   }
+  },
+  {
+   "id": "city",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Data Engineer",
+     "company": "Larkspur Logistics",
+     "location": "London, UK",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Data Engineer",
+     "company": "Larkspur Logistics",
+     "location": "Edinburgh, UK",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      22
+     ]
+    }
+   }
+  },
+  {
+   "id": "same-board-both-listed",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "headcount",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Leicester to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience, and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Leicester to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience, and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61,
+      62
+     ]
+    }
+   }
+  },
+  {
+   "id": "unit",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Registered Nurse - ICU",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Provide direct care to critically ill adult patients in a 24-bed intensive care unit\n- Monitor ventilated patients and titrate vasoactive infusions under protocol\n- Coordinate with intensivists, respiratory therapists, and families\n- Take part in rapid response and code teams\nWhat you bring\n- Active registered nurse licence\n- Two years of critical care experience\n- BLS and ACLS certification\n- Ability to work twelve-hour shifts including weekends\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Registered Nurse - Emergency",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Triage and treat patients arriving at a busy level two emergency department\n- Start IV lines, administer medications, and assist with procedures\n- Coordinate with emergency physicians, paramedics, and social workers\n- Take part in trauma activations and patient handovers\nWhat you bring\n- Active registered nurse licence\n- One year of emergency or acute care experience\n- BLS, ACLS, and PALS certification\n- Ability to work twelve-hour shifts including weekends\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      62
+     ]
+    }
+   }
+  },
+  {
+   "id": "shift",
+   "group": "paloma retail",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Warehouse Associate - Night Shift",
+     "company": "Paloma Retail",
+     "location": "Leeds, UK",
+     "description": "About Paloma Retail\nPaloma Retail builds a chain of 120 outdoor equipment stores. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Pick, pack, and ship customer orders on the night shift\n- Receive and put away inbound stock using handheld scanners\n- Keep aisles and packing stations safe and tidy\n- Load outbound trailers to schedule\nWhat you bring\n- Previous warehouse experience is helpful but not required\n- Ability to lift up to 23 kg\n- Availability for the night shift, 22:00 to 06:30, Monday to Friday\n- Forklift licence is a plus\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      71
+     ]
+    },
+    "second": {
+     "title": "Warehouse Associate - Day Shift",
+     "company": "Paloma Retail",
+     "location": "Leeds, UK",
+     "description": "About Paloma Retail\nPaloma Retail builds a chain of 120 outdoor equipment stores. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Pick, pack, and ship customer orders on the day shift\n- Receive and put away inbound stock using handheld scanners\n- Keep aisles and packing stations safe and tidy\n- Load outbound trailers to schedule\nWhat you bring\n- Previous warehouse experience is helpful but not required\n- Ability to lift up to 23 kg\n- Availability for the day shift, 06:00 to 14:30, Monday to Friday\n- Forklift licence is a plus\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      72
+     ]
+    }
+   }
+  },
+  {
+   "id": "level",
+   "group": "tidewater bank",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Data Engineer",
+     "company": "Tidewater Bank",
+     "location": "New York, NY",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build and maintain batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Three or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      41
+     ]
+    },
+    "second": {
+     "title": "Data Engineer II",
+     "company": "Tidewater Bank",
+     "location": "New York, NY",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Lead the design of batch and streaming pipelines in Python, Spark, and Kafka\n- Model data in our warehouse for analysts and product teams\n- Own data quality checks and pipeline alerting\n- Partner with analytics on new metrics and dashboards\nWhat you bring\n- Five or more years in data engineering\n- Strong SQL and Python\n- Experience with orchestration tools such as Airflow or Dagster\n- Familiarity with cloud data warehouses\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      42
+     ]
+    }
+   }
+  },
+  {
+   "id": "intern-cohort",
+   "group": "oriel games",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Software Engineering Intern 2027",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Currently studying computer science, graduating in 2028\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      51
+     ]
+    },
+    "second": {
+     "title": "Software Engineering Intern 2026",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Currently studying computer science, graduating in 2027\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": []
+    }
+   }
+  },
+  {
+   "id": "contract-type",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Frontend Engineer (Contract)",
+     "company": "Northwind Health",
+     "location": "Amsterdam, Netherlands",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nSix-month contract at a day rate, with possible extension. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Frontend Engineer",
+     "company": "Northwind Health",
+     "location": "Amsterdam, Netherlands",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      12
+     ]
+    }
+   }
+  },
+  {
+   "id": "specialty",
+   "group": "oriel games",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Senior Frontend Engineer",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Build accessible interfaces in React and TypeScript used by thousands of clinicians\n- Own our design system components and their documentation\n- Work with designers to prototype and test new workflows\n- Improve page performance and front-end test coverage\nWhat you bring\n- Four or more years building web applications in React\n- A keen eye for accessibility and interaction detail\n- Experience with component libraries and visual regression testing\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      51
+     ]
+    },
+    "second": {
+     "title": "Senior Backend Engineer",
+     "company": "Oriel Games",
+     "location": "Helsinki, Finland",
+     "description": "About Oriel Games\nOriel Games builds multiplayer mobile games. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Design and build APIs in Go and PostgreSQL that serve millions of requests a day\n- Own services from design through on-call, with a focus on reliability\n- Work with product managers and designers to scope new features\n- Improve our observability and incident response\nWhat you bring\n- Five or more years building backend services in production\n- Strong experience with relational databases and data modelling\n- Comfort with cloud infrastructure, ideally AWS and Kubernetes\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      52
+     ]
+    }
+   }
+  },
+  {
+   "id": "manager-vs-ic",
+   "group": "northwind health",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Engineering Manager, Platform",
+     "company": "Northwind Health",
+     "location": "Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Lead a team of six platform engineers\n- Hire and coach engineers\n- Plan the platform roadmap with product\n- Run our on-call rotation\nWhat you bring\n- Two years managing engineers\n- A backend engineering background\n- Experience with Kubernetes platforms\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      11
+     ]
+    },
+    "second": {
+     "title": "Engineering Manager",
+     "company": "Northwind Health",
+     "location": "Berlin, Germany",
+     "description": "About Northwind Health\nNorthwind Health builds scheduling software for clinics. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Lead a team of five product engineers in our scheduling area\n- Hire and coach engineers\n- Plan the scheduling roadmap with product\n- Support delivery and quality\nWhat you bring\n- Two years managing engineers\n- A full-stack engineering background\n- Experience with B2B SaaS products\n- Clear written communication in English\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      12
+     ]
+    }
+   }
+  },
+  {
+   "id": "care-area",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Derby, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Derby to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience, and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Home Care Assistant",
+     "company": "Halcyon Care",
+     "location": "Derby, UK | Nottingham, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Visit clients in their homes across Nottingham to support daily living\n- Help with personal care, meals, and medication prompts\n- Record each visit accurately in our care app\n- Report changes in a client's wellbeing to the care coordinator\nWhat you bring\n- Kindness, patience, and reliability\n- A full driving licence and access to a car\n- Care certificate or willingness to complete it with us\n- Enhanced DBS check, which we pay for\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      62
+     ]
+    }
+   }
+  },
+  {
+   "id": "region-suffix",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Account Executive, DACH",
+     "company": "Larkspur Logistics",
+     "location": "Berlin, Germany",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own the German, Austrian, and Swiss territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.\nFluent German is required.",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Account Executive, Nordics",
+     "company": "Larkspur Logistics",
+     "location": "Berlin, Germany",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own the Nordic territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.\nA Nordic language is required.",
+     "sources": [
+      22
+     ]
+    }
+   }
+  },
+  {
+   "id": "generic-short",
+   "group": "quillon",
+   "split": "regression",
+   "kind": "sparse",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Software Engineer",
+     "company": "Quillon",
+     "location": "Vienna, Austria",
+     "description": "Join our engineering team in Vienna. Apply now.",
+     "sources": [
+      81
+     ]
+    },
+    "second": {
+     "title": "Software Engineer",
+     "company": "Quillon",
+     "location": "Vienna, Austria",
+     "description": "We are hiring a software engineer for our search team. You will build relevance ranking for legal documents in Python and Elasticsearch, working with our data science group.",
+     "sources": [
+      82
+     ]
+    }
+   }
+  },
+  {
+   "id": "same-title-different-product",
+   "group": "tidewater bank",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Product Manager",
+     "company": "Tidewater Bank",
+     "location": "London, UK",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own the mobile app onboarding journey\n- Run experiments to raise activation\n- Work with design and engineering on weekly releases\n- Talk to customers every week\nWhat you bring\n- Three years in product management\n- Experience with consumer mobile apps\n- Strong analytical skills\n- Clear written communication\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      41
+     ]
+    },
+    "second": {
+     "title": "Product Manager",
+     "company": "Tidewater Bank",
+     "location": "London, UK",
+     "description": "About Tidewater Bank\nTidewater Bank builds digital banking for small businesses. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own lending products for small businesses\n- Work with credit risk on underwriting rules\n- Partner with compliance on regulatory changes\n- Talk to customers every week\nWhat you bring\n- Three years in product management\n- Experience with lending or credit products\n- Strong analytical skills\n- Clear written communication\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      42
+     ]
+    }
+   }
+  },
+  {
+   "id": "legal-languages",
+   "group": "bergfeld energie",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Legal Operations Specialist",
+     "company": "Bergfeld Energie",
+     "location": "Munich, Germany",
+     "description": "About Bergfeld Energie\nBergfeld Energie builds grid monitoring for regional utilities. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Run intake and triage for contract requests from sales and procurement\n- Maintain our clause library and contract templates\n- Report on contract cycle times to the general counsel\n- Train colleagues on our contract tools\nWhat you bring\n- Two or more years in legal operations or as a paralegal\n- Experience with contract lifecycle software\n- Strong organisation and attention to detail\n- Fluent English and German\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      31
+     ]
+    },
+    "second": {
+     "title": "Legal Operations Specialist",
+     "company": "Bergfeld Energie",
+     "location": "Munich, Germany",
+     "description": "About Bergfeld Energie\nBergfeld Energie builds grid monitoring for regional utilities. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Run intake and triage for contract requests from our French entity\n- Maintain our clause library and contract templates\n- Report on contract cycle times to the general counsel\n- Train colleagues on our contract tools\nWhat you bring\n- Two or more years in legal operations or as a paralegal\n- Experience with contract lifecycle software\n- Strong organisation and attention to detail\n- Fluent English and French\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      31
+     ]
+    }
+   }
+  },
+  {
+   "id": "account-manager",
+   "group": "larkspur logistics",
+   "split": "regression",
+   "kind": "title_floor",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Account Executive",
+     "company": "Larkspur Logistics",
+     "location": "London, UK",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own a territory of mid-sized carriers and run the full sales cycle\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      21
+     ]
+    },
+    "second": {
+     "title": "Account Manager",
+     "company": "Larkspur Logistics",
+     "location": "London, UK",
+     "description": "About Larkspur Logistics\nLarkspur Logistics builds routing software for freight carriers. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Own a territory of mid-sized carriers and renew and grow existing accounts\n- Prospect, run discovery calls, and deliver product demonstrations\n- Negotiate annual contracts with operations and finance leaders\n- Keep the CRM accurate and forecast your pipeline weekly\nWhat you bring\n- Three or more years of SaaS closing experience\n- A track record of meeting quota\n- Experience selling to logistics or transport companies\n- Willingness to travel up to 30 percent\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      22
+     ]
+    }
+   }
+  },
+  {
+   "id": "nurse-bank",
+   "group": "halcyon care",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Registered Nurse - ICU",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Provide direct care to critically ill adult patients in a 24-bed intensive care unit\n- Monitor ventilated patients and titrate vasoactive infusions under protocol\n- Coordinate with intensivists, respiratory therapists, and families\n- Take part in rapid response and code teams\nWhat you bring\n- Active registered nurse licence\n- Two years of critical care experience\n- BLS and ACLS certification\n- Ability to work twelve-hour shifts including weekends\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      61
+     ]
+    },
+    "second": {
+     "title": "Registered Nurse - ICU (Bank)",
+     "company": "Halcyon Care",
+     "location": "Leicester, UK",
+     "description": "About Halcyon Care\nHalcyon Care builds home care services across the Midlands. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Provide direct care to critically ill adult patients in a 24-bed intensive care unit\n- Monitor ventilated patients and titrate vasoactive infusions under protocol\n- Coordinate with intensivists, respiratory therapists, and families\n- Take part in rapid response and code teams\nWhat you bring\n- Active registered nurse licence\n- Two years of critical care experience\n- BLS and ACLS certification\n- Flexible bank shifts booked through our staffing app, paid weekly\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      62
+     ]
+    }
+   }
+  },
+  {
+   "id": "night-repost-vs-day",
+   "group": "paloma retail",
+   "split": "regression",
+   "kind": "template",
+   "expected": "different",
+   "input": {
+    "first": {
+     "title": "Warehouse Associate",
+     "company": "Paloma Retail",
+     "location": "Leeds, UK",
+     "description": "About Paloma Retail\nPaloma Retail builds a chain of 120 outdoor equipment stores. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Pick, pack, and ship customer orders on the day shift\n- Receive and put away inbound stock using handheld scanners\n- Keep aisles and packing stations safe and tidy\n- Load outbound trailers to schedule\nWhat you bring\n- Previous warehouse experience is helpful but not required\n- Ability to lift up to 23 kg\n- Availability for the day shift, 06:00 to 14:30, Monday to Friday\n- Forklift licence is a plus\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": [
+      71
+     ]
+    },
+    "second": {
+     "title": "Warehouse Associate",
+     "company": "Paloma Retail",
+     "location": "Leeds, UK",
+     "description": "About Paloma Retail\nPaloma Retail builds a chain of 120 outdoor equipment stores. We are a team of about 400 people across Europe and North America, and our customers include hospitals, logistics firms, and public agencies. We work in small teams that own their product areas end to end and ship every week.\nWhat you will do\n- Pick, pack, and ship customer orders on the night shift\n- Receive and put away inbound stock using handheld scanners\n- Keep aisles and packing stations safe and tidy\n- Load outbound trailers to schedule\nWhat you bring\n- Previous warehouse experience is helpful but not required\n- Ability to lift up to 23 kg\n- Availability for the night shift, 22:00 to 06:30, Monday to Friday\n- Forklift licence is a plus\nWhat we offer\nCompetitive salary and equity. 30 days of paid holiday. A learning budget of 1,500 per year. Flexible hours and a home office allowance. Parental leave above the statutory minimum. Regular team offsites.\nWe welcome applications from people of every background and review every application we receive.",
+     "sources": []
+    }
+   }
+  }
+ ]
+}

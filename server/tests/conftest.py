@@ -2,6 +2,8 @@ import json
 import os
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError
 from uuid import uuid4
 
 import psycopg
@@ -10,10 +12,32 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import api, index_harvest, index_store, paid_usage, store
+from rolewatch import api, index_harvest, index_store, paid_usage, source_http, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
 
 pytest_plugins = ("tests.search_fixtures",)
+JSONLD_SITES = json.loads((Path(__file__).parent / "fixtures" / "jsonld_sites.json").read_text())
+
+
+@pytest.fixture
+def jsonld_site(monkeypatch):
+    """Serve the saved JobPosting sites. An integer is an HTTP error status, a pair a redirect to a location, and an
+    exception a failed request."""
+    site = SimpleNamespace(pages={**JSONLD_SITES["careers"], **JSONLD_SITES["aggregator"]}, reads=[])
+
+    def fetch(url, _accept, **_options):
+        site.reads.append(url)
+        body = site.pages[url]
+        if isinstance(body, Exception):
+            raise body
+        if isinstance(body, int):
+            raise HTTPError(url, body, "Error", {}, None)
+        if isinstance(body, (list, tuple)):
+            raise HTTPError(url, body[0], "Redirect", {"Location": body[1]}, None)
+        return body.encode()
+
+    monkeypatch.setattr(source_http, "fetch", fetch)
+    return site
 
 
 @pytest.fixture(autouse=True)

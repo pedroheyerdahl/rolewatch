@@ -21,7 +21,7 @@ EXPORT_TIMEOUT = 300
 
 
 def _read_board(source):
-    rows = source_http.fetch_json(source["url"], timeout=EXPORT_TIMEOUT, user_agent=source_http.CRAWLER_USER_AGENT)
+    rows = source_http.fetch_json(source["url"], timeout=EXPORT_TIMEOUT)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Invalid Le Forem export")
     today = datetime.now(timezone.utc).date().isoformat()

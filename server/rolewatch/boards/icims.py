@@ -1,11 +1,9 @@
 """iCIMS career portals: paged search listings and JobPosting data on each job page."""
-import json
 import re
-from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 
 from .. import source_http
-from .career import JobBoardHTML, schema_posting
+from .career import JobBoardHTML, page_job_postings, schema_posting
 from .common import Adapter, TENANT, exact_routes
 
 _DOMAIN = "icims.com"
@@ -44,21 +42,9 @@ def _targets(source, exact, *, exact_only):
 
 def _detail(source, req):
     url = f"{source['url']}/{req}/job?in_iframe=1"
-    try:
-        page = _page(url)
-    except HTTPError as exc:
-        if exc.code in (404, 410):
-            exc.close()
-            return None
-        raise
-    jobs = []
-    for script in page.scripts:
-        try:
-            data = json.loads(script)
-        except ValueError:
-            continue
-        if isinstance(data, dict) and data.get("@type") == "JobPosting":
-            jobs.append(data)
+    jobs = page_job_postings(url)
+    if jobs is None:
+        return None
     if len(jobs) != 1 or not jobs[0].get("title") or not jobs[0].get("description"):
         raise ValueError("Invalid iCIMS posting details")
     job = jobs[0]

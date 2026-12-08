@@ -78,7 +78,7 @@ def lookup(conn, ref):
         candidates = conn.execute("""
             SELECT o.id,o.state,o.first_seen,v.posting->>'location' AS location FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) ORDER BY o.id
+            WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) AND o.state<>'merged' ORDER BY o.id
         """, (ref["employer"], ref["title"])).fetchall()
         match = next((row for row in candidates if _location_agrees(ref["location"], row["location"])), None)
         matched_by = "employer_title"
@@ -177,11 +177,11 @@ def index_metrics(conn):
     rows = conn.execute("""
         SELECT DISTINCT ON (o.id) s.kind, extract(epoch FROM o.first_seen - o.published_at) / 3600 AS hours
         FROM rolewatch_index.openings o
-        JOIN rolewatch_index.opening_sources os ON os.opening_id=o.id
-        JOIN rolewatch_index.sources s ON s.id=os.source_id
+        JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
+        JOIN rolewatch_index.sources s ON s.id=p.source_id
         WHERE o.published_at IS NOT NULL AND o.published_at >= s.created_at
           AND o.first_seen > now() - make_interval(days => %s)
-        ORDER BY o.id, os.source_id
+        ORDER BY o.id, p.source_id
     """, (FRESHNESS_DAYS,)).fetchall()
     hours = defaultdict(list)
     for row in rows:

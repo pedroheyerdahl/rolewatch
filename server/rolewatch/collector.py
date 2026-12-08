@@ -1,7 +1,7 @@
 """Collect and normalize postings from supported public boards."""
-from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
-from itertools import batched
+from itertools import islice
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlunsplit
@@ -53,23 +53,26 @@ def _throttled(source, cause):
     return source["kind"] in ENTERPRISE_KINDS and isinstance(cause, HTTPError) and cause.code in (429, 503)
 
 
-def collect_boards(checks, collect_board, *, check_cancelled=None):
-    """Finish other board checks before giving throttled enterprise boards a second pass."""
-    deferred = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for batch in batched(checks, 4):
-            if check_cancelled:
+def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4):
+    """Read boards in order with up to concurrency in flight, then give throttled enterprise boards a second pass."""
+    deferred, pending, fetching = [], iter(checks), {}
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        while True:
+            starting = list(islice(pending, concurrency - len(fetching)))
+            if starting and check_cancelled:
                 check_cancelled()
-            fetching = {}
-            for source, options in batch:
+            for source, options in starting:
                 if check_cancelled and source["kind"] == "workday":
                     call_context = workday.request_context(check_cancelled)
                 else:
                     call_context = copy_context()
                 future = pool.submit(call_context.run, collect_board, source, **options)
                 fetching[future] = source, options, monotonic()
-            for future in as_completed(fetching):
-                source, options, started = fetching[future]
+            if not fetching:
+                break
+            # A slow board holds only its own slot, so the next board starts as soon as any read ends.
+            for future in wait(fetching, return_when=FIRST_COMPLETED).done:
+                source, options, started = fetching.pop(future)
                 postings, failure = _board_result(future)
                 cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
                 if _throttled(source, cause):
@@ -97,11 +100,13 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
-            known_postings=None, refresh=None) -> list[dict]:
+            known_postings=None, refresh=None, without_posting=(), outcomes=None) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 
     With known_postings (posting key to posting), a detail board reuses those postings instead of reading
-    their details again, except the ones refresh(key) selects."""
+    their details again, and skips the pages listed in without_posting, except the ones refresh(key) selects.
+    outcomes, when given, collects the keys of known postings whose page now holds none ("gone") and of other pages
+    that hold none ("without_posting")."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
     adapter = ADAPTERS[kind]
@@ -118,15 +123,24 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                    if kind == "workday" and not exact_urls and skip_titles else {})
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
-        reused = {}
-        if known_postings:
-            unread = []
+        reused, keys = {}, {}
+        if known_postings or adapter.new_detail_limit is not None:
+            known_postings = known_postings or {}
+            unread, new = [], 0
             for target in targets:
-                key = posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
-                if key in known_postings and not refresh(key):
-                    reused[key] = known_postings[key]
-                else:
-                    unread.append(target)
+                key = keys[target] = posting_key(kind, source["url"],
+                                                 str(adapter.target_requisition(source, target)).lower())
+                if key in known_postings or key in without_posting:
+                    if not refresh(key):
+                        if key in known_postings:
+                            reused[key] = known_postings[key]
+                        continue
+                elif adapter.new_detail_limit is not None:
+                    # The rest are new to the index, so leaving them for the next crawl closes nothing.
+                    if new == adapter.new_detail_limit:
+                        continue
+                    new += 1
+                unread.append(target)
             targets = unread
         rows, error = [], None
         missing_schema = {}
@@ -141,6 +155,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             rows.append(row)
                         elif kind == "workday":
                             closed_targets.add(target)
+                        if row is None and outcomes is not None and target in keys:
+                            gone = keys[target] in known_postings
+                            outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
@@ -205,9 +222,7 @@ def _normalize_board_rows(source, rows):
     # A feed's name is its publisher, never the employer of an ad that names none.
     fallback = "Not disclosed" if ADAPTERS[source["kind"]].feed else source["name"]
     for row in rows:
-        employer = row.get("company")
-        company = employer.get("name") if isinstance(employer, dict) else None
-        posting = _normalize({**source, "company": company or fallback}, row)
+        posting = _normalize({**source, "company": career.employer_name(row.get("company")) or fallback}, row)
         postings[posting["key"]] = posting
     return list(postings.values())
 

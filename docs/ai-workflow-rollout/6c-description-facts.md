@@ -36,7 +36,7 @@ Read every fact a description states in prose with one step that receives the po
    | `primary_work` | The statements that describe what the role builds or owns |
 
 3. **Request shape.** `EXTRACTION_GROUPING` names how groups are sent: `single` for one request with all groups, or `per_group`. Default `single`. List the step, its model constant, its engine constant, and this parameter in `ai_steps`.
-4. **Grounding in code.** Drop a claim whose quote is not in the description, and count it. Normalize countries and currencies in code. A group the model leaves empty is `unstated`. A failed call raises, so the caller can retry it as [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows) requires.
+4. **Grounding in code.** Drop a claim whose quote is not in the description, and count it. Normalize countries and currencies in code. Keep a pay claim's maximum and period only when `quoted_pay_terms` in `screening_facts.py` finds them in its quote. Otherwise leave the period unset, so `check` shows the range as unverified. A group the model leaves empty is `unstated`. A failed call raises, so the caller can retry it as [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows) requires.
 5. **Target `description_facts`.** Cases are the incident set and the private fact sample. On the private sample, score only the fields with confirmed references from 5b: modes, the remote option's hiring area, and authorization country. Score per fact: missed, wrong, quotes dropped, and agreement across three runs. Report tokens and cost per posting. Run both groupings and report them side by side. Record the panel at the default and commit it.
 
 ## Leave alone

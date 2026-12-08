@@ -109,13 +109,20 @@ export function SignupAttribution({
   websiteId,
   campaign,
   guideVisit,
+  explicitEntry,
 }: {
   websiteId: string;
   campaign: string;
   guideVisit?: GuideVisit;
+  explicitEntry: boolean;
 }) {
   useEffect(() => {
     try {
+      // Generic signup links can carry the same campaign after a guide or auth detour.
+      if (!explicitEntry) {
+        const previous = new URLSearchParams(sessionStorage.getItem(signupCampaignKey) ?? '');
+        if (campaignQuery(previous).toString() === campaign) return;
+      }
       const entry = new URLSearchParams(campaign);
       if (guideVisit) entry.set(signupEntryParam, guideVisit.entry);
       sessionStorage.setItem(signupCampaignKey, entry.toString());
@@ -123,7 +130,7 @@ export function SignupAttribution({
       // The signup form is independent of analytics storage.
     }
     if (guideVisit) void trackGuide(websiteId, campaign, guideVisit, true);
-  }, [campaign, guideVisit, websiteId]);
+  }, [campaign, explicitEntry, guideVisit, websiteId]);
   return null;
 }
 

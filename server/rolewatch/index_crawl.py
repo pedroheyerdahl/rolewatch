@@ -9,13 +9,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from zlib import crc32
 
-from . import index_store, source_http
+from . import index_dedup, index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
 from .store import db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
+# Sources read at once. Most sources are on hosts of their own, and host_slot keeps each host at its own cap.
+CRAWL_CONCURRENCY = 32
 CRAWL_HOST_CONCURRENCY = 2
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
@@ -23,6 +25,8 @@ CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
 # Each crawl reads the details of new requisitions, and rereads each known one once per this many crawls.
 KNOWN_DETAIL_REFRESH_CRAWLS = 10
 
+# Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
+_known_reads = BoundedSemaphore(4)
 _host_slots = defaultdict(lambda: BoundedSemaphore(CRAWL_HOST_CONCURRENCY))
 _host_ready_at = defaultdict(float)
 _hosts = Lock()
@@ -55,24 +59,28 @@ def refresh_due(key, slot):
     return crc32(key.encode()) % KNOWN_DETAIL_REFRESH_CRAWLS == turn % KNOWN_DETAIL_REFRESH_CRAWLS
 
 
-def read_source(source, *, crawl_slot=None, detail_reads=None):
+def read_source(source, *, crawl_slot=None, outcomes=None):
     """Read one board completely, through the crawl's per-host request slots.
 
-    In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share."""
+    In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share, and
+    outcomes collects the pages it found without a posting and the detail reads it made."""
     source_http.request_slot.set(host_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
-    with db(control=True) as conn:
-        known = index_store.known_postings(conn, source["id"])
-    refresh = lambda key: refresh_due(key, crawl_slot)
+    with _known_reads, db(control=True) as conn:
+        known = index_store.known_postings(conn, source)
+        without_posting = index_store.pages_without_posting(conn, source["id"])
+    expired = ADAPTERS[source["kind"]].expired
+    refresh = lambda key: refresh_due(key, crawl_slot) or (key in known and expired(known[key]["raw"]))
+    outcomes = {} if outcomes is None else outcomes
 
     def count_reads(postings):
-        if detail_reads is not None:
-            detail_reads.append(sum(known.get(posting["key"]) is not posting for posting in postings))
+        outcomes["detail_reads"] = sum(known.get(posting["key"]) is not posting for posting in postings)
 
     try:
-        postings = collect(source, known_postings=known, refresh=refresh)
+        postings = collect(source, known_postings=known, refresh=refresh, without_posting=without_posting,
+                           outcomes=outcomes)
     except PartialBoardRead as failure:
         count_reads(failure.postings)
         raise
@@ -84,7 +92,7 @@ def read_changes(run, source):
     """Read a change feed from where its last read ended, saving each batch as it arrives, and record its step."""
     slot_token = source_http.request_slot.set(host_slot)
     started, error = monotonic(), None
-    totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, leads=0, new_sources=0)
+    totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, feed_leads=0, new_sources=0)
     read = {}
     try:
         for postings, removed, through in collect_changes(source, source["last_complete_read"]):
@@ -114,19 +122,24 @@ def run_crawl(run):
         index_store.register_feeds(conn)
         sources = index_store.crawl_sources(conn, run["id"])
     feeds = [source for source in sources if ADAPTERS[source["kind"]].read_changes]
-    detail_reads = []
-    checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads})
+    outcomes = {source["id"]: {} for source in sources}
+    checks = [(source, {"crawl_slot": run["slot"], "outcomes": outcomes[source["id"]]})
               for source in sources if source not in feeds]
     totals = defaultdict(int)
-    for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
+    for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled,
+                                                                     concurrency=CRAWL_CONCURRENCY):
         error = None
         if failure is not None:
             error = _error_detail(failure)
             if not isinstance(failure, PartialBoardRead):
                 postings = ()
+        pages = outcomes.pop(source["id"])
+        # Details read for postings this crawl saved, which is every detail request but the failed ones.
+        totals["detail_reads"] += pages.get("detail_reads", 0)
         try:
             step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
-                                                  duration_ms=duration_ms)
+                                                  duration_ms=duration_ms, gone=pages.get("gone", ()),
+                                                  without_posting=pages.get("without_posting", ()))
         except CancelledError:
             raise
         except Exception as exc:
@@ -140,9 +153,7 @@ def run_crawl(run):
     for source in feeds:
         check_cancelled()
         _add_step(totals, read_changes(run, source))
-    # Details read for postings this crawl saved, which is every detail request but the failed ones.
-    totals["detail_reads"] = sum(detail_reads)
-    return dict(totals)
+    return dict(totals) | index_dedup.dedup_new_openings(check_cancelled)
 
 
 def _error_detail(exc):
@@ -152,7 +163,7 @@ def _error_detail(exc):
 def _add_step(totals, step):
     totals["sources"] += 1
     totals["failed_sources"] += step["state"] != "complete"
-    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "leads", "new_sources"):
+    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources"):
         totals[field] += step[field]
 
 

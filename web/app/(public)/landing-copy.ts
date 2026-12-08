@@ -230,7 +230,7 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
       decisions: ['Vale se candidatar?', 'Escolha vagas e acompanhe candidaturas'],
       feedback: 'Suas decisões ajudam a orientar as próximas buscas',
     },
-    closing: 'Vamos encontrar sua próxima vaga?',
+    closing: 'Encontre sua próxima vaga',
   },
   es: {
     socialLocale: 'es_ES',

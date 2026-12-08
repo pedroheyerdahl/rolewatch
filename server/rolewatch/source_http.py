@@ -8,10 +8,11 @@ from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from zlib import crc32
 
 MAX_RESPONSE_BYTES = 60_000_000
-# Index-wide reads that belong to no workspace (the harvest and public employment-service feeds) identify the crawler.
-CRAWLER_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
+# Names the crawler and a contact page. Sites match the "rolewatch" token in robots.txt.
+USER_AGENT = "rolewatch (+https://rolewatch.app)"
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 
@@ -27,33 +28,50 @@ class _NoRedirect(HTTPRedirectHandler):
 
 # Every outbound request targets an allowlisted host and must not be redirected off it.
 OPENER = build_opener(_NoRedirect())
-# Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress. A fixed-IP proxy reaches them.
+# Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress, and Workday throttles any one IP
+# that reads many tenants. Fixed-IP proxies reach them, and each host keeps one proxy.
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
                    "oraclecloud.com")
-_PROXY_URL = os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").strip()
-PROXY_OPENER = build_opener(_NoRedirect(), ProxyHandler({"https": _PROXY_URL})) if _PROXY_URL else None
+
+
+def proxy_url(line):
+    """A proxy URL from either a URL or the ip:port:username:password line Webshare's list download gives."""
+    if "@" in line:
+        return line
+    host, port, user, password = line.split(":", 3)
+    return f"http://{user}:{password}@{host}:{port}"
+
+
+PROXY_OPENERS = tuple(build_opener(_NoRedirect(), ProxyHandler({"https": proxy_url(line)}))
+                      for line in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
+
+
+def egress_lane(url):
+    """The index of the proxy a host's requests leave through, or None when they leave directly."""
+    host = urlsplit(url).hostname or ""
+    if PROXY_OPENERS and any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS):
+        return crc32(host.encode()) % len(PROXY_OPENERS)
+    return None
 
 
 def opener(url):
-    host = urlsplit(url).hostname or ""
-    if PROXY_OPENER and any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS):
-        return PROXY_OPENER
-    return OPENER
+    lane = egress_lane(url)
+    return OPENER if lane is None else PROXY_OPENERS[lane]
 
 
-def build_request(url, accept, payload=None, *, user_agent="rolewatch"):
-    headers = {"Accept": accept, "User-Agent": user_agent}
+def build_request(url, accept, payload=None):
+    headers = {"Accept": accept, "User-Agent": USER_AGENT}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
 
 
-def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES, user_agent="rolewatch"):
-    return read_response(build_request(url, accept, user_agent=user_agent), timeout, max_bytes=max_bytes)
+def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
+    return read_response(build_request(url, accept), timeout, max_bytes=max_bytes)
 
 
-def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES, user_agent="rolewatch"):
-    return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes, user_agent=user_agent))
+def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
+    return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes))
 
 
 @contextmanager
