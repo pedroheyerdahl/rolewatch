@@ -21,7 +21,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'me
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
            'queued_runs', 'queued_assessments', 'last_successful_search_at',
            'assessment_inputs_retired', 'sources', 'failed_sources', 'new_openings', 'new_versions', 'closed',
-           'held_for_review', 'detail_reads', 'host', 'lane',
+           'held_for_review', 'detail_reads', 'dedup_checked', 'dedup_merged', 'dedup_model_calls', 'host', 'lane',
            'source_length_count', 'source_not_found_count', 'rewrite_length_count', 'skill_length_count',
            'skill_not_found_count', 'cause', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
