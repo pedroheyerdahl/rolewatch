@@ -25,7 +25,7 @@ from .config import OPENAI_MODEL
 from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from,
                        stage_brief)
-from .eligibility import PERIODS_PER_YEAR, Check, Settings, allowed_modes, check
+from .eligibility import PERIODS_PER_YEAR, Check, Settings, allowed_modes, applying_pay, check
 from .paid_usage import PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
@@ -623,10 +623,7 @@ def pay_fit(facts: PostingFacts, rules: Settings, excluded):
         return "below_minimum"
     if not rules.pay_currency:
         return "unknown"
-    caps = [claim.value.maximum * PERIODS_PER_YEAR[claim.value.period] for claim in facts.pay.claims
-            if claim.value.currency == rules.pay_currency and claim.value.maximum
-            and claim.value.period in PERIODS_PER_YEAR
-            and (claim.value.market is None or rules.residence in claim.value.market)]
+    caps = [cap for _, cap in applying_pay(facts, rules)[1]]
     if not caps:
         return "unknown"
     if not rules.salary_minimum:

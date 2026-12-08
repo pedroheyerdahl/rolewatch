@@ -110,6 +110,17 @@ def employment_types(facts, settings):
                        lambda kind: kind not in allowed, alternatives=True)
 
 
+def applying_pay(facts, settings):
+    """The ranges that apply to the candidate, and the yearly cap of each one in the saved currency."""
+    # A range with no stated market is the posting's own range and applies to every candidate.
+    applying = [claim for claim in facts.pay.claims
+                if claim.value.market is None or settings.residence in claim.value.market]
+    caps = [(claim, claim.value.maximum * PERIODS_PER_YEAR[claim.value.period]) for claim in applying
+            if claim.value.currency == settings.pay_currency and claim.value.maximum
+            and claim.value.period in PERIODS_PER_YEAR]
+    return applying, caps
+
+
 def salary_minimum(facts, settings):
     if not (settings.salary_minimum and settings.pay_currency):
         return CLEAR
@@ -117,12 +128,7 @@ def salary_minimum(facts, settings):
     pay = facts.pay
     if not pay.claims:
         return [], [gap("salary_minimum", "pay", pay)]
-    # A range with no stated market is the posting's own range and applies to every candidate.
-    applying = [claim for claim in pay.claims
-                if claim.value.market is None or settings.residence in claim.value.market]
-    caps = [(claim, claim.value.maximum * PERIODS_PER_YEAR[claim.value.period]) for claim in applying
-            if claim.value.currency == settings.pay_currency and claim.value.maximum
-            and claim.value.period in PERIODS_PER_YEAR]
+    applying, caps = applying_pay(facts, settings)
     below = [claim for claim, cap in caps if quoted_pay_below_minimum(cap, floor, claim.quote)]
     if applying and len(below) == len(applying):
         return below, []
