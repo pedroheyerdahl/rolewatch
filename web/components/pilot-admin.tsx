@@ -604,7 +604,10 @@ export function PilotAdmin() {
                 <tbody role="rowgroup">
                   {rows.map((row) => (
                     <Fragment key={row.id}>
-                      <tr role="row">
+                      <tr
+                        role="row"
+                        className={row.blocked_at ? 'pilot-admin-blocked-row' : undefined}
+                      >
                         <th scope="row" role="rowheader">
                           <button
                             className="pilot-admin-account"
@@ -615,10 +618,8 @@ export function PilotAdmin() {
                           >
                             {row.email ?? row.auth_subject}
                           </button>
-                          {row.blocked_at ? (
-                            <small className="pilot-admin-blocked">{t('Blocked')}</small>
-                          ) : (
-                            <small>{t('Active')}</small>
+                          {row.blocked_at && (
+                            <span className="pilot-admin-blocked">{t('Blocked')}</span>
                           )}
                           {row.invite_source && (
                             <small>{t('Source: {source}', { source: row.invite_source })}</small>

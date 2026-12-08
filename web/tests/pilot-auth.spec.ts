@@ -837,6 +837,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     ]) {
       await expect(account.locator(`td[data-label="${label}"]`)).toHaveText(count);
     }
+    await expect(account.getByText('Active', { exact: true })).toHaveCount(0);
     await account.getByRole('button', { name: 'pilot@example.test' }).click();
     const note = usage.locator('dd').filter({ hasText: 'https://support.example.test/case/' });
     const overflow = await note.evaluate((element) => {

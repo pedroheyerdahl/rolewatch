@@ -191,8 +191,14 @@
   font-size: var(--text-meta);
   font-weight: 400;
 }
-.pilot-admin th .pilot-admin-blocked {
-  color: var(--error-ink);
+.pilot-admin-blocked-row {
+  background: var(--sidebar);
+  color: var(--muted);
+}
+.pilot-admin-blocked {
+  margin-inline-start: 8px;
+  font-size: var(--text-meta);
+  font-weight: 400;
 }
 .pilot-admin-account {
   display: inline;
@@ -205,6 +211,9 @@
 }
 .pilot-admin-account:hover {
   text-decoration: underline;
+}
+.pilot-admin-blocked-row .pilot-admin-account {
+  color: inherit;
 }
 .pilot-admin-detail {
   background: var(--sidebar);
