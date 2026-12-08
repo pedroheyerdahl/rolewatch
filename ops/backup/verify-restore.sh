@@ -30,7 +30,7 @@ docker_local() {
     docker --host "$docker_endpoint" "$@"
 }
 
-container=$(docker_local run -d --rm --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-bookworm)
+container=$(docker_local run -d --rm --network none -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:0.8.2-pg16)
 trap 'docker_local stop "$container" >/dev/null || exit 1' EXIT
 trap 'exit 1' HUP INT TERM
 

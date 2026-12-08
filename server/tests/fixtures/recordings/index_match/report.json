@@ -1,0 +1,3815 @@
+{
+  "header": {
+    "target": "index_match",
+    "revision": "75ee2c5cdf17734b4773b27dfb4446e2bb0225f8",
+    "dataset": "tests/fixtures/index_match_eval.json",
+    "dataset_version": "index-match-synthetic-v1",
+    "dataset_digest": "b82a264d39bd8a74dd29b12781c2695f475be385df2015d1e57bf745b5edceed",
+    "split": [
+      "synthetic"
+    ],
+    "mode": "record",
+    "route": "index_match",
+    "policy": null,
+    "models": {
+      "index_embedding": [
+        "text-embedding-3-small"
+      ],
+      "index_match": [
+        "text-embedding-3-small"
+      ]
+    },
+    "overrides": {},
+    "step_digests": {
+      "index_embedding": "f6c926d6fa29bff2e4e8277a9e5165f42c554e52f821082def1159ce1e1679dc",
+      "index_match": "14f16c81227c7d410f80441e0d92aaa06937598cd15a20cef2077d69610f910d"
+    },
+    "providers": [
+      "embedding",
+      "openai"
+    ],
+    "pricing_date": "2026-12-06",
+    "budget": {
+      "max_usd": 0.01,
+      "max_calls": null
+    },
+    "repeat": 1,
+    "shared_replies": false,
+    "thresholds": {
+      "primary_gain_per_100": 1,
+      "cost_gain_fraction": 0.1,
+      "p95_gain_fraction": 0.1,
+      "overall_p95_ratio": 1.1,
+      "retained_p95_ratio": 1.1
+    },
+    "assembly": "frozen_brief"
+  },
+  "panel": {
+    "version": "index-match-synthetic-v1",
+    "digest": "b82a264d39bd8a74dd29b12781c2695f475be385df2015d1e57bf745b5edceed"
+  },
+  "items": [
+    {
+      "engines": {
+        "dense": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 4,
+            "11": 3
+          }
+        },
+        "dense_per_title": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 3,
+            "11": 4
+          }
+        },
+        "fused": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 8,
+            "11": 3
+          }
+        }
+      },
+      "query_latency_ms": {
+        "dense": [
+          1.584,
+          0.718,
+          0.97,
+          0.661,
+          0.608
+        ],
+        "dense_per_title": [
+          1.206,
+          1.07,
+          1.233,
+          0.981,
+          0.938
+        ],
+        "fused": [
+          2.72,
+          1.702,
+          5.136,
+          1.501,
+          1.629
+        ]
+      },
+      "pool_in": 20,
+      "after_check": null,
+      "after_cut": null,
+      "after_screening": null,
+      "failed_checks": [],
+      "status": "ok",
+      "input_digest": "711f18b4836ea90f2e52f3d69153d3fe95eff2b697cb70c46235c2c13a4907f7",
+      "expected": {
+        "positives": [
+          1,
+          2,
+          10,
+          11
+        ],
+        "negatives": [
+          7,
+          8,
+          9,
+          13,
+          20
+        ],
+        "applied": [
+          1,
+          2
+        ]
+      },
+      "group": "data-platform",
+      "split": "synthetic",
+      "id": "data-platform-current",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 4.4e-07,
+          "latency_ms": 689.2926665022969,
+          "input_tokens": 22,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 7.4e-07,
+          "latency_ms": 415.59462528675795,
+          "input_tokens": 37,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_embedding",
+          "model": "text-embedding-3-small",
+          "dollars": 6.22e-06,
+          "latency_ms": 625.0870833173394,
+          "input_tokens": 311,
+          "output_tokens": 0
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 370,
+        "output_tokens": 0
+      },
+      "path": "index_match → index_match → index_embedding",
+      "cost_usd": 7.4e-06,
+      "latency_ms": 1729.9743751063943,
+      "elapsed_ms": 1776.262
+    },
+    {
+      "engines": {
+        "dense_1000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 4,
+            "11": 3
+          }
+        },
+        "dense_per_title_1000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 3,
+            "11": 4
+          }
+        },
+        "fused_1000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 8,
+            "11": 3
+          }
+        }
+      },
+      "query_latency_ms": {
+        "dense_1000_chars": [
+          1.361,
+          0.68,
+          1.064,
+          0.674,
+          0.604
+        ],
+        "dense_per_title_1000_chars": [
+          0.986,
+          1.001,
+          0.966,
+          0.922,
+          0.884
+        ],
+        "fused_1000_chars": [
+          2.198,
+          1.863,
+          1.445,
+          1.413,
+          1.356
+        ]
+      },
+      "pool_in": 20,
+      "after_check": null,
+      "after_cut": null,
+      "after_screening": null,
+      "failed_checks": [],
+      "status": "ok",
+      "input_digest": "2a2581e46fd093a11a4f5655667e8d709ab9802f3c71b8cbedb35aa987fd19a1",
+      "expected": {
+        "positives": [
+          1,
+          2,
+          10,
+          11
+        ],
+        "negatives": [
+          7,
+          8,
+          9,
+          13,
+          20
+        ],
+        "applied": [
+          1,
+          2
+        ]
+      },
+      "group": "data-platform",
+      "split": "synthetic",
+      "id": "data-platform-half",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 4.4e-07,
+          "latency_ms": 689.7353753447533,
+          "input_tokens": 22,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 7.4e-07,
+          "latency_ms": 389.8352915421128,
+          "input_tokens": 37,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_embedding",
+          "model": "text-embedding-3-small",
+          "dollars": 6.22e-06,
+          "latency_ms": 668.5887919738889,
+          "input_tokens": 311,
+          "output_tokens": 0
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 370,
+        "output_tokens": 0
+      },
+      "path": "index_match → index_match → index_embedding",
+      "cost_usd": 7.4e-06,
+      "latency_ms": 1748.159458860755,
+      "elapsed_ms": 1786.858
+    },
+    {
+      "engines": {
+        "dense_4000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 4,
+            "11": 3
+          }
+        },
+        "dense_per_title_4000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 3,
+            "11": 4
+          }
+        },
+        "fused_4000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "1": 1,
+            "2": 2,
+            "10": 8,
+            "11": 3
+          }
+        }
+      },
+      "query_latency_ms": {
+        "dense_4000_chars": [
+          1.587,
+          0.938,
+          0.661,
+          0.699,
+          0.711
+        ],
+        "dense_per_title_4000_chars": [
+          1.171,
+          1.028,
+          1.005,
+          1.133,
+          1.04
+        ],
+        "fused_4000_chars": [
+          2.854,
+          1.623,
+          1.457,
+          1.504,
+          1.632
+        ]
+      },
+      "pool_in": 20,
+      "after_check": null,
+      "after_cut": null,
+      "after_screening": null,
+      "failed_checks": [],
+      "status": "ok",
+      "input_digest": "0654357a27ce4d6447f8ac273fd9f8bc90064abaa48e1842ba0f6a66915c76e4",
+      "expected": {
+        "positives": [
+          1,
+          2,
+          10,
+          11
+        ],
+        "negatives": [
+          7,
+          8,
+          9,
+          13,
+          20
+        ],
+        "applied": [
+          1,
+          2
+        ]
+      },
+      "group": "data-platform",
+      "split": "synthetic",
+      "id": "data-platform-double",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 4.4e-07,
+          "latency_ms": 511.85754127800465,
+          "input_tokens": 22,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 7.4e-07,
+          "latency_ms": 552.7409994974732,
+          "input_tokens": 37,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_embedding",
+          "model": "text-embedding-3-small",
+          "dollars": 6.22e-06,
+          "latency_ms": 831.9002082571387,
+          "input_tokens": 311,
+          "output_tokens": 0
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 370,
+        "output_tokens": 0
+      },
+      "path": "index_match → index_match → index_embedding",
+      "cost_usd": 7.4e-06,
+      "latency_ms": 1896.4987490326166,
+      "elapsed_ms": 1943.705
+    },
+    {
+      "engines": {
+        "dense": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 5
+          }
+        },
+        "dense_per_title": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 5
+          }
+        },
+        "fused": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 4
+          }
+        }
+      },
+      "query_latency_ms": {
+        "dense": [
+          1.886,
+          1.003,
+          0.839,
+          0.789,
+          0.799
+        ],
+        "dense_per_title": [
+          1.405,
+          1.434,
+          1.122,
+          1.118,
+          1.065
+        ],
+        "fused": [
+          3.268,
+          1.849,
+          1.865,
+          1.824,
+          1.732
+        ]
+      },
+      "pool_in": 20,
+      "after_check": null,
+      "after_cut": null,
+      "after_screening": null,
+      "failed_checks": [],
+      "status": "ok",
+      "input_digest": "58d13b90712c0df1e034ad7fbea41b764fb7a5eeb53933b56c29d3342126a872",
+      "expected": {
+        "positives": [
+          3,
+          4,
+          16,
+          19
+        ],
+        "negatives": [
+          7,
+          8,
+          9,
+          13,
+          20
+        ],
+        "applied": [
+          4,
+          16
+        ]
+      },
+      "group": "applied-ai",
+      "split": "synthetic",
+      "id": "applied-ai-current",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 4e-07,
+          "latency_ms": 577.666874974966,
+          "input_tokens": 20,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 6.4e-07,
+          "latency_ms": 502.0162919536233,
+          "input_tokens": 32,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_embedding",
+          "model": "text-embedding-3-small",
+          "dollars": 6.22e-06,
+          "latency_ms": 545.1839175075293,
+          "input_tokens": 311,
+          "output_tokens": 0
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 363,
+        "output_tokens": 0
+      },
+      "path": "index_match → index_match → index_embedding",
+      "cost_usd": 7.26e-06,
+      "latency_ms": 1624.8670844361186,
+      "elapsed_ms": 1670.686
+    },
+    {
+      "engines": {
+        "dense_1000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 5
+          }
+        },
+        "dense_per_title_1000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 5
+          }
+        },
+        "fused_1000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 4
+          }
+        }
+      },
+      "query_latency_ms": {
+        "dense_1000_chars": [
+          2.031,
+          1.165,
+          1.256,
+          1.081,
+          1.273
+        ],
+        "dense_per_title_1000_chars": [
+          1.66,
+          1.583,
+          1.551,
+          1.587,
+          1.671
+        ],
+        "fused_1000_chars": [
+          3.793,
+          2.463,
+          2.515,
+          2.477,
+          2.432
+        ]
+      },
+      "pool_in": 20,
+      "after_check": null,
+      "after_cut": null,
+      "after_screening": null,
+      "failed_checks": [],
+      "status": "ok",
+      "input_digest": "36ef664b9b434ceb129f9a8e20f0bd98db922c1f91021730884014a46d02c6ad",
+      "expected": {
+        "positives": [
+          3,
+          4,
+          16,
+          19
+        ],
+        "negatives": [
+          7,
+          8,
+          9,
+          13,
+          20
+        ],
+        "applied": [
+          4,
+          16
+        ]
+      },
+      "group": "applied-ai",
+      "split": "synthetic",
+      "id": "applied-ai-half",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 4e-07,
+          "latency_ms": 481.50145821273327,
+          "input_tokens": 20,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 6.4e-07,
+          "latency_ms": 462.6312907785177,
+          "input_tokens": 32,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_embedding",
+          "model": "text-embedding-3-small",
+          "dollars": 6.22e-06,
+          "latency_ms": 714.629334397614,
+          "input_tokens": 311,
+          "output_tokens": 0
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 363,
+        "output_tokens": 0
+      },
+      "path": "index_match → index_match → index_embedding",
+      "cost_usd": 7.26e-06,
+      "latency_ms": 1658.762083388865,
+      "elapsed_ms": 1715.796
+    },
+    {
+      "engines": {
+        "dense_4000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 5
+          }
+        },
+        "dense_per_title_4000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 5
+          }
+        },
+        "fused_4000_chars": {
+          "depths": {
+            "300": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "600": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "1000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "2000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            },
+            "5000": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ],
+              "pool_out": 20,
+              "applied": {
+                "hits": 2,
+                "total": 2,
+                "recall": 1.0,
+                "wilson_95": [
+                  0.34238022750665303,
+                  1
+                ]
+              },
+              "known_negatives": 5,
+              "labeled_precision": 0.4444444444444444
+            }
+          },
+          "positive_ranks": {
+            "3": 2,
+            "4": 1,
+            "16": 3,
+            "19": 4
+          }
+        }
+      },
+      "query_latency_ms": {
+        "dense_4000_chars": [
+          1.579,
+          0.876,
+          0.724,
+          0.694,
+          0.764
+        ],
+        "dense_per_title_4000_chars": [
+          1.252,
+          1.092,
+          0.988,
+          0.955,
+          0.961
+        ],
+        "fused_4000_chars": [
+          2.692,
+          1.706,
+          1.726,
+          1.5,
+          1.575
+        ]
+      },
+      "pool_in": 20,
+      "after_check": null,
+      "after_cut": null,
+      "after_screening": null,
+      "failed_checks": [],
+      "status": "ok",
+      "input_digest": "88c1e96e5bd05102bcbe0f0dc27840ac1b7d4a3624dca77caf5689798602e329",
+      "expected": {
+        "positives": [
+          3,
+          4,
+          16,
+          19
+        ],
+        "negatives": [
+          7,
+          8,
+          9,
+          13,
+          20
+        ],
+        "applied": [
+          4,
+          16
+        ]
+      },
+      "group": "applied-ai",
+      "split": "synthetic",
+      "id": "applied-ai-double",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 4e-07,
+          "latency_ms": 397.29500003159046,
+          "input_tokens": 20,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_match",
+          "model": "text-embedding-3-small",
+          "dollars": 6.4e-07,
+          "latency_ms": 613.7868342921138,
+          "input_tokens": 32,
+          "output_tokens": 0
+        },
+        {
+          "provider": "embedding",
+          "step": "index_embedding",
+          "model": "text-embedding-3-small",
+          "dollars": 6.22e-06,
+          "latency_ms": 632.1150828152895,
+          "input_tokens": 311,
+          "output_tokens": 0
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 363,
+        "output_tokens": 0
+      },
+      "path": "index_match → index_match → index_embedding",
+      "cost_usd": 7.26e-06,
+      "latency_ms": 1643.1969171389937,
+      "elapsed_ms": 1686.386
+    }
+  ],
+  "quality": {
+    "primary_errors": 0,
+    "primary_denominator": 8,
+    "secondary_errors": 10,
+    "secondary_denominator": 10,
+    "engines": {
+      "dense": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 0.819,
+          "p95_ms": 1.886
+        }
+      },
+      "dense_per_title": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 1.12,
+          "p95_ms": 1.434
+        }
+      },
+      "fused": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 1.8365,
+          "p95_ms": 5.136
+        }
+      },
+      "dense_1000_chars": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 1.123,
+          "p95_ms": 2.031
+        }
+      },
+      "dense_per_title_1000_chars": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 1.2759999999999998,
+          "p95_ms": 1.671
+        }
+      },
+      "fused_1000_chars": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 2.315,
+          "p95_ms": 3.793
+        }
+      },
+      "dense_4000_chars": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 0.744,
+          "p95_ms": 1.587
+        }
+      },
+      "dense_per_title_4000_chars": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 1.034,
+          "p95_ms": 1.252
+        }
+      },
+      "fused_4000_chars": {
+        "depths": {
+          "300": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "600": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "1000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "2000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          },
+          "5000": {
+            "hits": 8,
+            "total": 8,
+            "recall": 1.0,
+            "wilson_95": [
+              0.6755924351161198,
+              1
+            ],
+            "applied": {
+              "hits": 4,
+              "total": 4,
+              "recall": 1.0,
+              "wilson_95": [
+                0.5101091635454027,
+                1
+              ]
+            },
+            "pool_out": 40,
+            "known_negatives": 10,
+            "labeled_precision": 0.4444444444444444
+          }
+        },
+        "query_latency": {
+          "count": 10,
+          "p50_ms": 1.6275,
+          "p95_ms": 2.854
+        }
+      }
+    },
+    "engine_gates": {
+      "dense_per_title": {
+        "gain_at_1000": 0.0,
+        "no_loss_at_300": true,
+        "passed": false
+      },
+      "fused": {
+        "gain_at_1000": 0.0,
+        "no_loss_at_300": true,
+        "passed": false
+      }
+    },
+    "recall_floor_passed": true,
+    "groups": 2
+  },
+  "coverage": {
+    "attempted": 6,
+    "completed": 6,
+    "comparable": 6,
+    "total": 6,
+    "by_status": {
+      "ok": 6
+    },
+    "by_error": {}
+  },
+  "cost": {
+    "usd": 4.398e-05,
+    "usd_per_item": 7.33e-06,
+    "usd_per_1000_items": 0.00733,
+    "estimated_spend_usd": 4.398e-05,
+    "unreported_live_cost_upper_bound_usd": 0.0,
+    "live_calls": 18,
+    "by_provider": {
+      "embedding": {
+        "calls": 18,
+        "usd": 4.398e-05,
+        "unpriced_calls": 0,
+        "basis": "provider reply"
+      }
+    },
+    "by_step": {
+      "index_embedding": {
+        "calls": 6,
+        "usd": 3.732e-05,
+        "unpriced_calls": 0
+      },
+      "index_match": {
+        "calls": 12,
+        "usd": 6.66e-06,
+        "unpriced_calls": 0
+      }
+    }
+  },
+  "latency": {
+    "item": {
+      "count": 6,
+      "p50_ms": 1694.3682292476296,
+      "p95_ms": 1896.4987490326166
+    },
+    "by_step": {
+      "index_embedding": {
+        "count": 6,
+        "p50_ms": 650.3519373945892,
+        "p95_ms": 831.9002082571387
+      },
+      "index_match": {
+        "count": 12,
+        "p50_ms": 506.93691661581397,
+        "p95_ms": 689.7353753447533
+      }
+    },
+    "by_path": {
+      "index_match → index_match → index_embedding": {
+        "count": 6,
+        "p50_ms": 1694.3682292476296,
+        "p95_ms": 1896.4987490326166
+      }
+    },
+    "wall_clock": {
+      "count": 6,
+      "p50_ms": 1746.029,
+      "p95_ms": 1943.705
+    }
+  },
+  "downstream": {
+    "outcomes": {},
+    "forwarded": 0,
+    "cost_usd": null
+  }
+}

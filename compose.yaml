@@ -2,7 +2,7 @@ x-database-url: &database-url postgresql://rolewatch:rolewatch@db:5432/rolewatch
 
 services:
   db:
-    image: postgres:16-bookworm
+    image: pgvector/pgvector:0.8.2-pg16
     restart: unless-stopped
     environment:
       POSTGRES_USER: rolewatch

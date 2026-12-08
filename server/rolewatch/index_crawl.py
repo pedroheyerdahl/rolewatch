@@ -12,10 +12,11 @@ from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 from zlib import crc32
 
-from . import index_dedup, index_store, source_http
+from . import index_dedup, index_match, index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
+from .config import model_configured
 from .store import db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -213,7 +214,16 @@ def run_crawl(run):
     for source in feeds:
         check_cancelled()
         _add_step(totals, read_changes(run, source))
-    return dict(totals) | index_dedup.dedup_new_openings(check_cancelled)
+    totals.update(index_dedup.dedup_new_openings(check_cancelled))
+    if model_configured():
+        with db(control=True) as conn:
+            previous = conn.execute("""
+                SELECT coalesce(max(finished_at) FILTER (WHERE state = 'complete'), min(started_at)) AS since
+                FROM rolewatch_index.crawl_runs WHERE slot <= %s
+            """, (run["slot"],)).fetchone()["since"]
+        totals["embedded"], _ = index_match.embed_openings(
+            since=previous, check_cancelled=check_cancelled)
+    return dict(totals)
 
 
 def _error_detail(exc):

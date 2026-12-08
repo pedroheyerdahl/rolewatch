@@ -325,6 +325,22 @@ environment and workspace, preview the scope, and verify the result. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
 existing records behave until then.
 
+### Job index embedding
+
+The hosted Postgres image must provide pgvector, and the database administrator
+must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
+before the first embedding migration. After the API has migrated and the worker
+runs the new release, use Railway SSH on the worker to fill older open versions.
+
+```sh
+python -m rolewatch.index_match embed --max-usd 1.50
+```
+
+Use the remaining budget for the rollout if it differs from the example.
+Start between the 02:00 and 14:00 São Paulo crawl slots and confirm no crawl
+is running or queued. The command commits each batch and skips saved versions
+if interrupted. Crawls embed their own new versions.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds

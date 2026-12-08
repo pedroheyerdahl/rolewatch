@@ -1,0 +1,237 @@
+"""Compare index rankers on a frozen open index and saved Search Briefs."""
+import argparse
+import json
+from itertools import batched
+from math import sqrt
+from pathlib import Path
+from time import perf_counter, sleep
+from uuid import UUID
+
+from openai import RateLimitError
+from psycopg import sql
+
+from ... import index_match, store
+from ...config import admin_subject
+from ...criteria import stage_brief
+from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
+from ...source_http import retry_after_seconds
+from ..recordings import private_path, write_atomic
+from ..scorecard import completed, percentiles
+from .profile_panel import read_panel
+
+DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
+DEPTHS = (300, 600, 1000, 2000, 5000)
+MIN_GAIN = .03
+RECALL_FLOOR = .40
+WILSON_95_Z = 1.959963984540054
+QUERY_REPEATS = 5
+RATE_LIMIT_DELAYS = (5, 10, 20, 40)
+LENGTH_ARMS = {"current": (1, 1), "half": (1, 2), "double": (2, 1)}
+SNAPSHOT_POOL = sql.SQL("SELECT id, title, description, embedding FROM match_snapshot")
+
+
+def cases(args):
+    data, panel = read_panel(args, DEFAULT_DATASET)
+    if data.get("private"):
+        private_path(Path(args.dataset))
+    for row in data["cases"]:
+        for arm in LENGTH_ARMS:
+            yield {
+                "id": f"{row['id']}-{arm}", "group": row["group"], "split": row["split"], "panel": panel,
+                "input": {"brief": row["brief"], "snapshot": panel["digest"], "arm": arm},
+                "postings": data["postings"], "retry": bool(data.get("private") and args.mode == "cache"),
+                "expected": {field: row[field] for field in ("positives", "negatives", "applied")},
+                "traffic": bool(data.get("private")),
+                "workspace": UUID(row["group"]) if data.get("private") else None,
+                "steps": (index_match.EMBEDDING_STEP, index_match.QUERY_STEP), "providers": ("openai",),
+            }
+
+
+def _embed_batch(texts, retry):
+    for delay in RATE_LIMIT_DELAYS if retry else ():
+        try:
+            return index_match.embed(texts)
+        except RateLimitError as exc:
+            if exc.code == "insufficient_quota":
+                raise
+            retry_after = retry_after_seconds(exc.response.headers.get("retry-after", ""), default=delay)
+            sleep(min(60, max(delay, retry_after)))
+    return index_match.embed(texts)
+
+
+def _fill_snapshot(conn, postings, chars, retry):
+    for batch in batched(postings, index_match.EMBEDDING_BATCH):
+        vectors = _embed_batch([index_match.opening_text(row, chars) for row in batch], retry)
+        with conn.cursor().copy("COPY match_snapshot (id, title, description, embedding) FROM STDIN") as copy:
+            for row, vector in zip(batch, vectors, strict=True):
+                copy.write_row((row["id"], row["title"], row["description"][:chars], index_match.vector_text(vector)))
+
+
+def run(case):
+    brief, arm = case["input"]["brief"], case["input"]["arm"]
+    numerator, denominator = LENGTH_ARMS[arm]
+    chars = index_match.EMBEDDING_TEXT_CHARS * numerator // denominator
+    dense = index_match.query_vectors(brief, "dense")
+    per_title = index_match.query_vectors(brief, "dense_per_title")
+    rankings, latency = {}, {}
+    with store.db(control=True) as conn:
+        conn.execute("""CREATE TEMP TABLE match_snapshot (id bigint, title text, description text, embedding vector)
+                        ON COMMIT DROP""")
+        _fill_snapshot(conn, case["postings"], chars, case["retry"])
+        for _ in range(QUERY_REPEATS):
+            for engine in index_match.ENGINES:
+                name = engine if arm == "current" else f"{engine}_{chars}_chars"
+                started = perf_counter()
+                pairs = index_match.rank_pool(conn, SNAPSHOT_POOL, {"chars": chars}, brief, engine,
+                                              max(DEPTHS), dense, per_title)
+                latency.setdefault(name, []).append(round((perf_counter() - started) * 1000, 3))
+                rankings[name] = [opening_id for opening_id, _ in pairs]
+    return rankings, latency
+
+
+def _recall(hits, total):
+    if not total:
+        return {"hits": hits, "total": total, "recall": None, "wilson_95": None}
+    p, z = hits / total, WILSON_95_Z
+    denominator = 1 + z * z / total
+    middle = (p + z * z / (2 * total)) / denominator
+    radius = z * sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / denominator
+    return {"hits": hits, "total": total, "recall": p, "wilson_95": [max(0, middle - radius), min(1, middle + radius)]}
+
+
+def score(case, output):
+    rankings, latency = output
+    expected = case["expected"]
+    engines = {}
+    for name, ranked in rankings.items():
+        positions = {opening_id: rank for rank, opening_id in enumerate(ranked, 1)}
+        positives = {str(i): positions.get(i) for i in expected["positives"]}
+        depths = {}
+        for depth in DEPTHS:
+            kept = set(ranked[:depth])
+            hits = len(kept.intersection(expected["positives"]))
+            negatives = len(kept.intersection(expected["negatives"]))
+            depths[str(depth)] = _recall(hits, len(expected["positives"])) | {
+                "pool_out": len(kept), "applied": _recall(len(kept.intersection(expected["applied"])),
+                                                        len(expected["applied"])),
+                "known_negatives": negatives,
+                "labeled_precision": hits / (hits + negatives) if hits + negatives else None,
+            }
+        engines[name] = {"depths": depths, "positive_ranks": positives}
+    return {"engines": engines, "query_latency_ms": latency, "pool_in": len(case["postings"]),
+            "after_check": None, "after_cut": None, "after_screening": None, "failed_checks": []}
+
+
+def summary(rows):
+    rows = [row for row in rows if completed(row)]
+    quality = {"primary_errors": None, "primary_denominator": 0, "secondary_errors": None,
+               "secondary_denominator": 0}
+    engines = {}
+    for name in dict.fromkeys(name for row in rows for name in row["engines"]):
+        arms = [row for row in rows if name in row["engines"]]
+        depths = {}
+        for depth in map(str, DEPTHS):
+            counts = [row["engines"][name]["depths"][depth] for row in arms]
+            hits = sum(count["hits"] for count in counts)
+            negatives = sum(count["known_negatives"] for count in counts)
+            depths[depth] = _recall(hits, sum(count["total"] for count in counts)) | {
+                "applied": _recall(sum(count["applied"]["hits"] for count in counts),
+                                   sum(count["applied"]["total"] for count in counts)),
+                "pool_out": sum(count["pool_out"] for count in counts),
+                "known_negatives": negatives,
+                "labeled_precision": hits / (hits + negatives) if hits + negatives else None,
+            }
+        engines[name] = {"depths": depths, "query_latency": percentiles(ms for row in arms for ms in row["query_latency_ms"][name])}
+    quality["engines"] = engines
+    if "dense" not in engines:
+        return quality
+    baseline = engines["dense"]["depths"]
+    at_1000 = baseline["1000"]
+    quality.update(primary_errors=at_1000["total"] - at_1000["hits"], primary_denominator=at_1000["total"],
+                   secondary_errors=at_1000["known_negatives"],
+                   secondary_denominator=sum(len(row["expected"]["negatives"])
+                                             for row in rows if "dense" in row["engines"]))
+    gates = {}
+    for name in ("dense_per_title", "fused"):
+        candidate = engines[name]["depths"]
+        gain = candidate["1000"]["recall"] - baseline["1000"]["recall"] if baseline["1000"]["total"] else None
+        no_loss = candidate["300"]["hits"] >= baseline["300"]["hits"]
+        gates[name] = {"gain_at_1000": gain, "no_loss_at_300": no_loss,
+                       "passed": gain is not None and no_loss and (candidate["1000"]["hits"] - baseline["1000"]["hits"]) >= MIN_GAIN * baseline["1000"]["total"]}
+    best = max(engines[name]["depths"]["1000"]["recall"] or 0 for name in index_match.ENGINES)
+    return quality | {"engine_gates": gates, "recall_floor_passed": best >= RECALL_FLOOR}
+
+
+def markdown_details(report, _amount, _whole):
+    quality = report["quality"]
+    if not quality["engines"]:
+        return []
+    lines = ["", "| Engine | Depth | Recall (Wilson 95%) | Applied recall | p50 / p95 query ms |",
+             "| --- | ---: | ---: | ---: | ---: |"]
+    for name, result in quality["engines"].items():
+        latency = result["query_latency"]
+        for depth, stats in result["depths"].items():
+            ci = stats["wilson_95"]
+            recall = f"{stats['recall']:.1%} ({ci[0]:.1%}–{ci[1]:.1%})" if ci else "—"
+            applied = stats["applied"]["recall"]
+            applied_text = f"{applied:.1%}" if applied is not None else "—"
+            lines.append(f"| {name} | {depth} | {recall} | {applied_text} | "
+                         f"{latency['p50_ms']:.1f} / {latency['p95_ms']:.1f} |")
+    return lines
+
+
+def build(workspace):
+    """Freeze the current brief, open index inputs, and exact-identity labeled openings."""
+    if workspace is None:
+        workspace = store.workspace_id_for_subject(admin_subject()) if admin_subject() else None
+    if workspace is None:
+        raise ValueError("Set ROLEWATCH_ADMIN_SUBJECT or pass --workspace for the owner of the saved brief.")
+    with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
+        brief = stage_brief(store.saved_criteria(conn), "index_match")
+        if not (brief["titles"] or brief["skills"]):
+            raise ValueError("The selected workspace has no target work in its Search Brief.")
+        postings = conn.execute(sql.SQL("""
+            SELECT id, posting->>'title' AS title, left(coalesce(posting->>'description', ''), %s) AS description
+            FROM ({postings}) p ORDER BY id
+        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_match.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
+        labels = conn.execute(f"""
+            WITH labeled AS (
+                SELECT j.identity_keys,
+                    CASE WHEN j.status = ANY(%s) THEN 'applied'
+                         WHEN {SKIPPED} THEN 'negative'
+                         WHEN {TO_REVIEW} AND {INBOX_ASSESSMENT} THEN 'visible' END AS label
+                {JOBS}
+                WHERE {CANONICAL_JOB}
+            )
+            SELECT o.id,
+                bool_or(l.label = 'applied') AS applied,
+                bool_or(l.label = 'negative') AS dismissed,
+                bool_or(l.label = 'visible') AS visible
+            FROM labeled l JOIN rolewatch_index.openings o ON o.identity_keys && l.identity_keys
+            WHERE l.label IS NOT NULL AND o.state = 'open'
+            GROUP BY o.id ORDER BY o.id
+        """, (list(store.APPLIED_STATUSES) + [store.UNKNOWN_APPLICATION_STAGE],)).fetchall()
+    row = {
+        "id": "owner", "group": str(workspace), "split": "private", "brief": brief,
+        "positives": [row["id"] for row in labels if row["applied"] or (row["visible"] and not row["dismissed"])],
+        "negatives": [row["id"] for row in labels if row["dismissed"] and not row["applied"]],
+        "applied": [row["id"] for row in labels if row["applied"]],
+    }
+    if not row["positives"]:
+        raise ValueError("The restored index contains no labeled positives for this workspace.")
+    return {"version": "index-match-private-v1", "private": True, "postings": postings, "cases": [row]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--workspace", type=UUID)
+    args = parser.parse_args()
+    path = private_path(args.build / "panel.json")
+    data = build(args.workspace)
+    write_atomic(path, lambda file: json.dump(data, file, ensure_ascii=False, separators=(",", ":")))
+    print(f"Saved {len(data['postings'])} openings and {len(data['cases'][0]['positives'])} positives to {path}.")
+
+
+if __name__ == "__main__":
+    main()

@@ -9,6 +9,14 @@ from pydantic import BaseModel
 
 
 STEPS = {
+    "index_embedding": (
+        "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.EMBEDDING_TEXT_CHARS",
+        "index_match.POSTING_TEXT", "index_match.EMBEDDING_INPUT_BYTES",
+    ),
+    "index_match": (
+        "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
+        "index_match.EMBEDDING_INPUT_BYTES", "index_match.RRF_K",
+    ),
     "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
                      "worker.TITLE_TRIAGE_BATCH"),
     "screening_assessment": ("graph.ASSESSMENT_PROMPT", "graph.ModelAssessment", "graph.ASSESSMENT_MODEL"),

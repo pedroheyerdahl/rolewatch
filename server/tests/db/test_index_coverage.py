@@ -19,6 +19,11 @@ def listing(number):
             "absolute_url": f"{JOBS}/{number}", "content": "Build data pipelines.", "location": {"name": "Remote"}}
 
 
+@pytest.fixture(autouse=True)
+def disable_embeddings(monkeypatch):
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
+
+
 def ref(sample, url, title, employer="Acme", family=None):
     return index_coverage.reference(sample, url, employer, title, "Remote", country="GB", family=family)
 

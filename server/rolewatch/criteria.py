@@ -22,6 +22,7 @@ BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your mi
 LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 # The order of fields determines their order in the serialized model payload.
 STAGE_FIELDS = {
+    "index_match": ("titles", "skills"),
     "title_triage": ("titles", "skills", "avoid"),
     "preferred_search": ("titles", "skills", "avoid"),
     "discovery_planner": (
