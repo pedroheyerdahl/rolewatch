@@ -58,11 +58,8 @@ def _ad(row):
     identifier = row["id"]
     employer = row.get("employer") if isinstance(row.get("employer"), dict) else {}
     application = row.get("application_details") if isinstance(row.get("application_details"), dict) else {}
-    description = row.get("description") if isinstance(row.get("description"), dict) else {}
     return {
         **row,
-        # The formatted copy repeats the text as HTML.
-        "description": {key: value for key, value in description.items() if key != "text_formatted"},
         "title": row.get("headline"), "application_url": application.get("url"),
         # Platsbanken's page for the ad, which is also its webpage_url.
         "url": f"https://arbetsformedlingen.se/platsbanken/annonser/{identifier}",
