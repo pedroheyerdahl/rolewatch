@@ -44,7 +44,9 @@ jobs:
           version: '0.10.9'
       - name: Start PostgreSQL for the matching panel
         if: inputs.target == 'index_match' && (inputs.check == 'panel' || inputs.check == 'record')
-        run: docker compose up -d --wait db
+        run: |
+          docker compose up -d --wait db
+          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U rolewatch -d rolewatch -c 'CREATE EXTENSION IF NOT EXISTS vector'
       - name: Evaluate the synthetic panel
         if: inputs.check == 'panel' || inputs.check == 'record'
         env:
