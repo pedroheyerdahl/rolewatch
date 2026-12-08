@@ -81,7 +81,7 @@ export default async function Landing({
   const matchesLabel = requestingInvite ? copy.requestInvite : copy.findMatches;
   return (
     <div className="landing">
-      <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />
+      <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} messages={copy.analyticsChoice} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{

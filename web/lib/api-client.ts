@@ -26,7 +26,7 @@ export function apiQuery<T>(url: string, queryKey: string[] = [url]) {
   return queryOptions({ queryKey, queryFn: ({ signal }) => api<T>(url, { signal }) });
 }
 
-const countRefreshOptions = { staleTime: 30_000, refetchOnWindowFocus: 'always' } as const;
+export const countRefreshOptions = { staleTime: 30_000, refetchOnWindowFocus: 'always' } as const;
 
 export function jobCountsQuery() {
   return {

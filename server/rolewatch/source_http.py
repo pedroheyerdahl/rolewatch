@@ -1,16 +1,21 @@
 """Bounded HTTP reads shared by public source clients."""
+import ipaddress
 import json
 import os
+import socket
 from contextlib import nullcontext
 from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from http.client import HTTPConnection, HTTPSConnection
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 from zlib import crc32
 
 MAX_RESPONSE_BYTES = 60_000_000
+# Names the crawler and a contact page. Sites match the "rolewatch" token in robots.txt.
+USER_AGENT = "rolewatch (+https://rolewatch.app)"
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 
@@ -24,8 +29,67 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-# Every outbound request targets an allowlisted host and must not be redirected off it.
-OPENER = build_opener(_NoRedirect())
+class NonPublicAddress(OSError):
+    """A request host resolved to a private, loopback or otherwise non-public address."""
+
+
+def public_addresses(host, port):
+    """The host's resolved addresses, refusing the request when any of them is not public."""
+    found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    for *_, address in found:
+        ip = ipaddress.ip_address(address[0].split("%", 1)[0])
+        if not (getattr(ip, "ipv4_mapped", None) or ip).is_global:
+            raise NonPublicAddress(f"{host} resolves to the non-public address {ip}")
+    return found
+
+
+class _PublicOnly:
+    """Checks the address at connect time, so a public hostname cannot point the crawler inside the network."""
+
+    def connect(self):
+        if self._tunnel_host:  # Behind a proxy the proxy connects, so check the host it is asked to reach.
+            public_addresses(self._tunnel_host, self._tunnel_port)
+            return super().connect()
+        addresses = public_addresses(self.host, self.port)
+        # Connect to the addresses just checked rather than resolving the name again.
+        self._create_connection = lambda _target, *args: _connect_first(addresses, *args)
+        return super().connect()
+
+
+def _connect_first(addresses, *args):
+    """A connection to the first address that answers, in resolver order, as socket.create_connection makes."""
+    for index, (*_, address) in enumerate(addresses):
+        try:
+            return socket.create_connection(address[:2], *args)
+        except OSError:
+            if index == len(addresses) - 1:
+                raise
+
+
+class _PublicHTTPConnection(_PublicOnly, HTTPConnection):
+    pass
+
+
+class _PublicHTTPSConnection(_PublicOnly, HTTPSConnection):
+    pass
+
+
+class _PublicHTTP(HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(_PublicHTTPConnection, request)
+
+
+class _PublicHTTPS(HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_PublicHTTPSConnection, request, context=self._context)
+
+
+def _opener(*handlers):
+    # Every outbound request leaves through these handlers: no redirects followed, public addresses only.
+    return build_opener(_NoRedirect(), _PublicHTTP(), _PublicHTTPS(), *handlers)
+
+
+OPENER = _opener()
 # Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress, and Workday throttles any one IP
 # that reads many tenants. Fixed-IP proxies reach them, and each host keeps one proxy.
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
@@ -40,7 +104,7 @@ def proxy_url(line):
     return f"http://{user}:{password}@{host}:{port}"
 
 
-PROXY_OPENERS = tuple(build_opener(_NoRedirect(), ProxyHandler({"https": proxy_url(line)}))
+PROXY_OPENERS = tuple(_opener(ProxyHandler({"https": proxy_url(line)}))
                       for line in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
 
 
@@ -58,7 +122,7 @@ def opener(url):
 
 
 def build_request(url, accept, payload=None):
-    headers = {"Accept": accept, "User-Agent": "rolewatch"}
+    headers = {"Accept": accept, "User-Agent": USER_AGENT}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)

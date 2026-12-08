@@ -98,7 +98,7 @@ FULL = {
     }, {
         "work_options": [("onsite", None, ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
     }),
-    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims")},
+    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims", "jsonld")},
     "recruitee": ({
         "remote": False, "hybrid": True, "on_site": False, "employment_type_code": "fulltime_permanent",
         "locations": [{"name": "Utrecht", "country": "Netherlands", "country_code": "NL"},

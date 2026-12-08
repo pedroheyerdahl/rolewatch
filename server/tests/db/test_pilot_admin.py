@@ -32,6 +32,7 @@ def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client,
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
 
     submit, review = "/internal/product-feedback", "/api/admin/product-feedback"
+    seen = f"{review}/seen"
     submission_id = str(uuid4())
     for invalid in (" ", "a" * 2001, "contains\x00null"):
         assert pilot_client.post(submit, json={"submission_id": submission_id, "message": invalid}).status_code == 422
@@ -45,6 +46,10 @@ def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client,
     data = response.json()
     assert [item["message"] for item in data["entries"]] == ["Search stalled.\nThen I retried."]
     assert data["next_before"] is None
+    assert data["new_count"] == 1
+    oldest_id = data["entries"][0]["id"]
+    assert pilot_client.put(seen, json={"through_id": oldest_id}).status_code == 401
+    assert pilot_client.put(seen, headers=member, json={"through_id": oldest_id}).status_code == 403
     with store.db(control=True) as conn:
         assert not conn.execute("""SELECT has_table_privilege('rolewatch_workspace',
             'rolewatch_control.product_feedback', 'SELECT') AS can_read""").fetchone()["can_read"]
@@ -53,8 +58,20 @@ def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client,
     page = pilot_client.get(review, headers=admin).json()
     assert len(page["entries"]) == 25
     assert page["entries"][0]["message"] == "Message 25"
+    assert page["new_count"] == 26
     older = pilot_client.get(review, headers=admin, params={"before": page["next_before"]}).json()
-    assert older == data
+    assert older["entries"] == data["entries"]
+    assert older["next_before"] is None
+
+    # An arrival after the displayed page stays new, including after a delayed retry.
+    newest_seen = page["entries"][0]["id"]
+    assert pilot_client.post(submit, json={"submission_id": str(uuid4()), "message": "Arrived later"}).status_code == 201
+    assert pilot_client.put(seen, headers=admin, json={"through_id": newest_seen + 1000}).status_code == 404
+    assert pilot_client.put(seen, headers=admin, json={"through_id": newest_seen}).json() == {"new_count": 1}
+    assert pilot_client.put(seen, headers=admin, json={"through_id": oldest_id}).json() == {"new_count": 1}
+    assert pilot_client.get(review, headers=admin).json()["new_count"] == 1
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_bob")
+    assert pilot_client.get(review, headers=member).json()["new_count"] == 27
 
 
 def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
