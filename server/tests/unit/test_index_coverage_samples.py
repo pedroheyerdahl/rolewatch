@@ -10,6 +10,8 @@ from rolewatch.evals.targets import index_coverage
 
 def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypatch, tmp_path):
     monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setenv("ADZUNA_APP_ID", "test-id")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "test-key")
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB",))
     monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("nurse",))
@@ -17,6 +19,14 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
 
     def read_response(request, **_):
         requests.append(request.full_url)
+        if "adzuna" in request.full_url:
+            return json.dumps({"results": [
+                # Google Jobs lists this opening too, so it counts once.
+                {"title": "Nurse", "company": {"display_name": "NHS Trust"}, "location": {"display_name": "Leeds"},
+                 "redirect_url": "https://www.adzuna.co.uk/jobs/details/1"},
+                {"title": "Night nurse", "company": {"display_name": "Care Ltd"},
+                 "location": {"display_name": "Hull, East Riding"}, "redirect_url": "https://www.adzuna.co.uk/jobs/details/2"},
+            ]})
         return json.dumps({"jobs_results": [
             {"title": "Nurse", "company_name": "NHS Trust", "location": "Leeds",
              "apply_options": [{"link": "https://nhs.example/jobs/1"}]},
@@ -28,15 +38,17 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
     monkeypatch.setattr(job_search_apis, "read_response", read_response)
 
     first = index_coverage.write_sample("audit", tmp_path / "first", tmp_path / "cache", max_usd=1)
-    assert len(requests) == 1 and first["references_by_country"] == {"GB": 2}
+    assert len(requests) == 2 and first["references_by_country"] == {"GB": 3}
     second = index_coverage.write_sample("audit", tmp_path / "second", tmp_path / "cache", max_usd=1)
-    assert len(requests) == 1 and second["provider_calls"] == 1
-    assert all("test-key" not in path.read_text() for path in (tmp_path / "cache").rglob("*.json"))
+    assert len(requests) == 2 and second["provider_calls"] == 2
+    assert all("test-key" not in path.read_text() and "test-id" not in path.read_text()
+               for path in (tmp_path / "cache").rglob("*.json"))
     saved = json.loads((tmp_path / "second" / "cases.json").read_text())
     # A result's ATS requisition wins over an aggregator link.
     assert [(row["employer"], row["url"], row["source_kind"]) for row in saved["references"]] == [
         ("NHS Trust", "https://nhs.example/jobs/1", "web"),
-        ("Care Ltd", "https://job-boards.greenhouse.io/care/jobs/2", "greenhouse")]
+        ("Care Ltd", "https://job-boards.greenhouse.io/care/jobs/2", "greenhouse"),
+        ("Care Ltd", "https://www.adzuna.co.uk/jobs/details/2", "web")]
 
 
 def coverage_row(sample, url, title, location, found=False):
@@ -59,6 +71,7 @@ def test_fallback_location_matches_whole_places():
 
 def test_an_audit_with_a_failed_cell_is_incomplete(monkeypatch, tmp_path):
     monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB", "US"))
     monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("nurse",))
