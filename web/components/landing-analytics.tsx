@@ -27,7 +27,18 @@ export function trackLandingEvent(event: LandingClick | 'invite-request-submitte
   window.umami?.track(event);
 }
 
+// Umami's own opt-out flag (https://docs.umami.is/docs/exclude-my-own-visits).
+function umamiDisabled() {
+  try {
+    return localStorage.getItem('umami.disabled') !== null;
+  } catch {
+    return false;
+  }
+}
+
 function sendUmamiEvent(website: string, url: string, name?: string, guide?: string) {
+  // Report a skipped event as delivered so the guide receipt logic does not retry it.
+  if (umamiDisabled()) return Promise.resolve(new Response(null, { status: 204 }));
   return fetch('https://gateway.umami.is/api/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
