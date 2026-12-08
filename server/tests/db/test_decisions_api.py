@@ -14,13 +14,17 @@ def test_decisions_and_undo_preserve_later_actions(conn, api_client):
               'role_level': {'level': 'mid', 'quote': level_quote}}
     conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES ('decision-test','Role','Company','https://example.test',%s,%s)", (version, Jsonb({'raw': {}})))
     conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,'decision-test','complete','{}',%s)", (version, Jsonb(result)))
+    click = '/api/jobs/decision-test/posting-click'
+    assert api_client.patch(click, json={'action': 'open'}).status_code == 200
     skip = api_client.post('/api/jobs/decision-test/skip', json={'version': version, 'reason': 'target-level-mismatch'}).json()
     skipped, = api_client.get('/api/jobs/browse?queue=skipped').json()['jobs']
     assert skipped['skip_reason'] == 'target-level-mismatch'
+    assert api_client.patch(click, json={'action': 'open'}).status_code == 404
     feedback = api_client.get('/api/screening-feedback').json()['entries'][0]
     assert feedback['reason'] == 'target-level-mismatch'
     assert [item['quote'] for item in feedback['evidence']['evidence']] == ['SQL', level_quote]
     restore = api_client.post('/api/jobs/decision-test/restore', json={'version': version, 'reason': 'changed-mind'}).json()
+    assert api_client.get('/api/jobs/decision-test').json()['posting_clicked_at'] is None
     assert api_client.post('/api/jobs/decision-test/undo', json={'version': version, 'decision_id': skip['decision_id']}).status_code == 409
     assert api_client.post('/api/jobs/decision-test/undo', json={'version': version, 'decision_id': restore['decision_id']}).status_code == 200
     assert conn.execute("SELECT status FROM jobs WHERE id='decision-test'").fetchone()['status'] == 'Decided not to apply'

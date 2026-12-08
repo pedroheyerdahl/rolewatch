@@ -46,6 +46,49 @@ async function mockJobWithVerdicts(page: Page) {
   );
 }
 
+test('dismissing application confirmation keeps the job in the inbox @mobile', async ({ page }) => {
+  const job = {
+    ...pollingJob,
+    posting_url: 'https://example.test/job/apply',
+    posting_clicked_at: '2026-11-24T12:00:00Z',
+    application_prompt_dismissed: false,
+  };
+  await mockLatestRun(page, () => runSummary(false));
+  await mockBrowse(page, () => [job]);
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+  await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'dismiss' });
+    job.application_prompt_dismissed = true;
+    return route.fulfill({ json: { saved: true } });
+  });
+
+  await page.goto('/inbox');
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  const question = detail.getByRole('group', { name: 'Did you apply?' });
+  const jobPost = detail.getByRole('link', { name: /View job post/ });
+  await card.click();
+  await expect(question).toBeVisible();
+  const skip = detail.getByRole('button', { name: 'Skip', exact: true });
+  const postBox = (await jobPost.boundingBox())!;
+  const skipBox = (await skip.boundingBox())!;
+  const questionBox = (await question.boundingBox())!;
+  expect(Math.abs(postBox.y - skipBox.y)).toBeLessThan(2);
+  expect(questionBox.y).toBeGreaterThanOrEqual(postBox.y + postBox.height);
+  expect(questionBox.height).toBeLessThanOrEqual(48);
+  expect(questionBox.y - postBox.y - postBox.height).toBeLessThanOrEqual(16);
+  await question.getByRole('button', { name: 'No', exact: true }).click();
+  await expect(question).toHaveCount(0);
+
+  await page.reload();
+  await card.click();
+  await expect(detail.getByText('Opened job post', { exact: true })).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await expect(jobPost).toHaveClass('button-link');
+  await expect(skip).toHaveClass('quiet');
+  await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeVisible();
+});
+
 test('the inbox card leaves the screening verdicts and explanation to the details', async ({
   page,
 }) => {

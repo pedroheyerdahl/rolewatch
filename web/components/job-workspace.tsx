@@ -311,6 +311,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         job && {
           ...job,
           ...update,
+          ...(status === NOT_APPLIED &&
+            job.status !== NOT_APPLIED && {
+              posting_clicked_at: null,
+              application_prompt_dismissed: false,
+            }),
           ...(eventId !== undefined && { application_event_id: eventId }),
         },
     );
