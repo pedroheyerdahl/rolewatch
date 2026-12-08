@@ -151,9 +151,18 @@ def work_arrangements(facts, settings):
     options, attendance = described_options(facts)
     if any(claim.value.mode in allowed for claim in options):
         return CLEAR
-    # A posting that names worksites and never offers remote work has no remote option.
-    if options or allowed == ["remote"] and attendance:
+    # A location whose mode no source states may be worked on-site or hybrid, but it never says the posting has no
+    # remote option: that needs a stated incompatible mode or an attendance requirement.
+    unmoded = [claim for claim in options if not claim.value.mode]
+    remote_only = allowed == ["remote"]
+    if unmoded and not remote_only:
+        if {"hybrid", "onsite"} <= set(allowed):
+            return CLEAR
+        return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
+    if len(unmoded) < len(options) or remote_only and attendance:
         return options + (attendance if "remote" in allowed else []), []
+    if unmoded:
+        return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
     return [], [gap("work_arrangements", "work_options", facts.work_options)]
 
 

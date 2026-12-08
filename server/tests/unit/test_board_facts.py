@@ -1,0 +1,452 @@
+import json
+from decimal import Decimal
+
+import pytest
+
+from rolewatch.boards import ADAPTERS
+from rolewatch.boards.facts import MAPPINGS, board_facts
+from tests.citations import quotes_cited_fields, text_at
+from tests.saved_feeds import ATS_FEEDS, saved_feed
+
+POSTING = {"company": "Acme"}
+
+
+def summary(facts):
+    """Each stated fact as compact values, and each unread fact as its cause."""
+    def value(item):
+        item = item.value
+        if hasattr(item, "worksites"):
+            return item.mode, item.hiring_area, item.worksites
+        if hasattr(item, "currency"):
+            return item.minimum, item.maximum, item.currency, item.period, item.market
+        return item
+    return {name: [value(item) for item in fact.claims] or fact.unread_cause
+            for name, fact in facts if fact.claims or fact.unread_cause}
+
+
+def ashby_tier(low, high, currency="USD", interval="1 YEAR", **tier):
+    return {**tier, "components": [{"compensationType": "Salary", "minValue": low, "maxValue": high,
+                                    "currencyCode": currency, "interval": interval}]}
+
+
+def schema_job(**job):
+    return {"jobPosting": {"@type": "JobPosting", **job}}
+
+
+SCHEMA_JOB = schema_job(
+    jobLocationType="TELECOMMUTE", employmentType=["FULL_TIME", "CONTRACTOR"],
+    applicantLocationRequirements=[{"@type": "Country", "name": "Brazil"}, {"@type": "Country", "name": "Mexico"}],
+    jobLocation=[{"address": {"addressLocality": "São Paulo", "addressCountry": "BR"}}, {"address": "London, UK"}],
+    baseSalary={"currency": "USD", "value": {"minValue": 90000, "maxValue": 120000, "unitText": "YEAR"}},
+)
+SCHEMA_FACTS = {
+    "work_options": [("remote", ["BR", "MX"], []), (None, None, ["São Paulo, BR", "London, UK"])],
+    "employment_types": ["full-time", "contract"],
+    "pay": [(Decimal(90000), Decimal(120000), "USD", "annual", None)],
+}
+WEB_LOCATION = {"work_options": [("remote", ["PT"], [])]}
+
+# For each board kind, a payload with every field the board can publish and the facts it states.
+FULL = {
+    "ashby": ({
+        "workplaceType": "Hybrid", "isRemote": True, "employmentType": "FullTime",
+        "location": "Lisbon", "address": {"postalAddress": {"addressCountry": "Portugal"}},
+        "secondaryLocations": [{"location": "Spain", "address": {"postalAddress": {"addressCountry": "Spain"}}}],
+        "compensation": {"compensationTiers": [ashby_tier(60000, 80000, "EUR", tierSummary="€60K – €80K"),
+                                               ashby_tier(3, 4, title="Brazil")]},
+    }, {
+        "work_options": [("hybrid", ["ES", "PT"], ["Lisbon, PT"])], "employment_types": ["full-time"],
+        "pay": [(Decimal(60000), Decimal(80000), "EUR", "annual", None),
+                (Decimal(3), Decimal(4), "USD", "annual", ["BR"])],
+    }),
+    "lever": ({
+        "workplaceType": "remote", "country": "BR",
+        "categories": {"location": "Remote - Brazil", "allLocations": ["Remote - Brazil", "Argentina"],
+                       "commitment": "Full-time"},
+        "salaryRange": {"min": 5000, "max": 7000, "currency": "USD", "interval": "per-month-salary"},
+    }, {
+        "work_options": [("remote", ["BR", "AR"], [])], "employment_types": ["full-time"],
+        "pay": [(Decimal(5000), Decimal(7000), "USD", "monthly", None)],
+    }),
+    "greenhouse": ({
+        "location": {"name": "Toronto, ON; Remote - Canada"},
+        "metadata": [{"name": "Workplace Type", "value": "Remote"}, {"name": "Type of contract", "value": "Contractor"}],
+        "pay_input_ranges": [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "CAD", "title": "Canada"}],
+    }, {
+        "work_options": [("remote", ["CA"], ["Toronto, ON"])], "employment_types": ["contract"],
+        "pay": [(Decimal(100000), Decimal(120000), "CAD", None, ["CA"])],
+    }),
+    "workable": ({
+        "telecommuting": True, "locations": [{"country": "Colombia", "countryCode": "CO", "city": "", "region": ""}],
+    }, {"work_options": [("remote", ["CO"], [])]}),
+    "workday": ({"jobPostingInfo": {
+        "location": "Austin, TX", "remoteType": "Hybrid", "jobRequisitionLocation": {"country": {"alpha2Code": "US"}},
+        "additionalLocations": ["Remote - Canada", "Denver, CO"], "timeType": "Full time",
+    }}, {
+        # The remote type describes only the primary location. Denver states no mode.
+        "work_options": [("hybrid", None, ["Austin, TX, US"]), ("remote", ["CA"], []), (None, None, ["Denver, CO"])],
+        "employment_types": ["full-time"],
+    }),
+    "breezy": ({"locations": [{"name": "Bogotá", "country": {"name": "Colombia", "id": "CO"}, "is_remote": True}]},
+               {"work_options": [("remote", None, ["Bogotá, CO"])]}),
+    "codelitt": ({"place_labels": ["Remote (Brazil)"]}, {"work_options": [("remote", ["BR"], [])]}),
+    # An employer field wins over a generic remote flag.
+    "smartrecruiters": ({
+        "location": {"city": "Madrid", "country": "es", "remote": True, "hybrid": False, "fullLocation": "Madrid, Spain"},
+        "customField": [{"fieldLabel": "Role Type", "valueLabel": "Office"}],
+        "typeOfEmployment": {"label": "Part-time"}, "language": {"code": "es"},
+    }, {
+        "work_options": [("onsite", None, ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
+    }),
+    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims", "jsonld")},
+    "recruitee": ({
+        "remote": False, "hybrid": True, "on_site": False, "employment_type_code": "fulltime_permanent",
+        "locations": [{"name": "Utrecht", "country": "Netherlands", "country_code": "NL"},
+                      {"name": "Bosnia and Herzegovina", "country": "Bosnia and Herzegovina", "country_code": "BA"}],
+        "salary": {"min": "100000", "max": "120000", "period": "year", "currency": "EUR"},
+    }, {
+        "work_options": [("hybrid", ["BA", "NL"], ["Utrecht, NL"])], "employment_types": ["full-time"],
+        "pay": [(Decimal(100000), Decimal(120000), "EUR", "annual", None)],
+    }),
+    "personio": ({
+        "office": "Berlin", "additionalOffices": ["Munich"], "employmentType": "permanent", "timeType": "full-time",
+        "salaryInformation": {"min": "50000", "max": "70000", "currencyCode": "EUR", "type": "yearly"},
+    }, {
+        "work_options": [(None, None, ["Berlin", "Munich"])], "employment_types": ["full-time"],
+        "pay": [(Decimal(50000), Decimal(70000), "EUR", "annual", None)],
+    }),
+    "pinpoint": ({
+        "workplace_type": "onsite", "location": {"name": "Poole", "city": "Poole"},
+        "employment_type": "fixed_term_full_time", "compensation_visible": True,
+        "compensation": "£30,000 - £35,000 / year", "compensation_minimum": 30000.0, "compensation_maximum": 35000.0,
+        "compensation_currency": "GBP", "compensation_frequency": "year",
+    }, {
+        "work_options": [("onsite", None, ["Poole"])], "employment_types": ["full-time", "temporary"],
+        "pay": [(Decimal(30000), Decimal(35000), "GBP", "annual", None)],
+    }),
+    "bamboohr": ({
+        "isRemote": True, "locationType": "2", "employmentStatusLabel": "Full-Time",
+        "atsLocation": {"city": "Boston", "state": "Massachusetts", "country": "United States"},
+    }, {
+        "work_options": [("hybrid", None, ["Boston, Massachusetts, United States"])],
+        "employment_types": ["full-time"],
+    }),
+    "rippling": ({
+        "locations": [{"name": "Remote (United States)", "countryCode": "US", "workplaceType": "REMOTE"}],
+        # The adapter saves the label of Rippling's employment type.
+        "employmentType": "SALARIED_FT",
+        "payRangeDetails": [{"rangeStart": 80, "rangeEnd": 100, "currency": "USD", "frequency": "HOURLY",
+                             "location": "Remote (United States)"}],
+    }, {
+        "work_options": [("remote", ["US"], [])], "employment_types": ["full-time"],
+        "pay": [(Decimal(80), Decimal(100), "USD", "hourly", ["US"])],
+    }),
+    "oracle": ({"requisition": {
+        "WorkplaceType": "On-site", "PrimaryLocation": "Dublin", "PrimaryLocationCountry": "IE",
+        "secondaryLocations": [{"Name": "Cork", "CountryCode": "IE"}], "JobSchedule": "Full time",
+    }}, {"work_options": [("onsite", None, ["Dublin, IE", "Cork, IE"])], "employment_types": ["full-time"]}),
+    "taleo": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
+    "successfactors": ({"description": "Role"}, {}),
+    "web": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
+}
+
+
+def test_every_board_kind_has_a_fact_mapping():
+    assert MAPPINGS.keys() == ADAPTERS.keys() | {"web"}
+    assert FULL.keys() == MAPPINGS.keys()
+
+
+@pytest.mark.parametrize("kind", FULL)
+def test_each_board_turns_every_field_it_publishes_into_facts(kind):
+    raw, expected = FULL[kind]
+    assert summary(board_facts(kind, raw, POSTING)) == {"employer": ["Acme"], **expected}
+
+
+@pytest.mark.parametrize("kind", FULL)
+def test_an_empty_payload_states_nothing_and_a_missing_one_leaves_the_board_facts_unread(kind):
+    assert all(fact.state == "unstated" for _, fact in board_facts(kind, {}, {}))
+    assert summary(board_facts(kind, None, POSTING)) == {"employer": ["Acme"],
+                                                          **dict.fromkeys(FULL[kind][1], "read_failed")}
+
+
+def test_a_malformed_field_fails_only_the_facts_that_read_it():
+    facts = board_facts("lever", {"workplaceType": "remote", "categories": "Remote"}, POSTING)
+    assert summary(facts) == {"employer": ["Acme"], "work_options": "read_failed", "employment_types": "read_failed"}
+    facts = board_facts("lever", {"workplaceType": "remote", "salaryRange": "USD 5,000"}, POSTING)
+    assert summary(facts) == {"employer": ["Acme"], "work_options": [("remote", None, [])], "pay": "read_failed"}
+    for kind, raw in (("rippling", {"payRangeDetails": True}), ("recruitee", {"salary": "USD 5,000"})):
+        assert summary(board_facts(kind, raw, POSTING)) == {"employer": ["Acme"], "pay": "read_failed"}
+
+
+@pytest.mark.parametrize("label, options", [
+    # A Remote entry with no place states no hiring area. The other entry is a location with no stated mode.
+    ("Canada | Remote", [("remote", None, []), (None, ["CA"], [])]),
+    ("Burlington, MA | Hybrid", [("hybrid", None, ["Burlington, MA"])]),
+    ("Hybrid", [("hybrid", None, [])]),
+    ("US Remote", [("remote", ["US"], [])]),
+    ("Remote - Worldwide", [("remote", "anywhere", [])]),
+    ("Remote - LATAM", [("remote", None, ["LATAM"])]),
+    ("Austin, TX; Denver, CO", [(None, None, ["Austin, TX", "Denver, CO"])]),
+    ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
+    # A part may name several modes.
+    ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),
+])
+def test_a_location_label_with_a_mode_states_the_option_it_describes(label, options):
+    facts = board_facts("greenhouse", {"location": {"name": label}}, {})
+    assert summary(facts)["work_options"] == options
+    assert {(item.ref, item.quote) for item in facts.work_options.claims} == {("location.name", label)}
+
+
+@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed"])
+def test_a_placeholder_label_names_no_place(label):
+    assert board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.state == "unstated"
+    assert board_facts("web", {"place_labels": [label]}, {}).work_options.state == "unstated"
+
+
+def test_a_long_label_from_a_board_is_read_without_backtracking():
+    label = "Berlin" + " -" * 50_000 + " x"
+    [option] = board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.claims
+    assert option.value.worksites == [label]
+
+
+def test_a_remote_board_field_with_a_place_listed_as_remote_keeps_the_other_countries_out_of_the_hiring_area():
+    raw = {"workplaceType": "remote", "categories": {"location": "Remote", "allLocations": ["Remote", "Canada"]}}
+    assert summary(board_facts("lever", raw, {}))["work_options"] == [("remote", None, []), (None, ["CA"], [])]
+
+
+def test_locations_listed_in_separate_fields_are_one_option_per_mode():
+    raw = {"locations": [{"name": "Remote (United States)", "workplaceType": "REMOTE"},
+                         {"name": "Remote (Canada)", "workplaceType": "REMOTE"}]}
+    [option] = board_facts("rippling", raw, {}).work_options.claims
+    assert (option.value.mode, option.value.hiring_area, option.ref) == (
+        "remote", ["US", "CA"], "locations[0].workplaceType, locations[0].name, locations[1].workplaceType, "
+                                "locations[1].name")
+
+
+@pytest.mark.parametrize("interval, period", [("1 MONTH", "monthly"), ("2 WEEK", None), ("0.5 MONTH", None)])
+def test_a_pay_interval_that_is_a_multiple_of_a_period_states_no_period(interval, period):
+    raw = {"compensation": {"compensationTiers": [ashby_tier(1, 2, interval=interval)]}}
+    assert summary(board_facts("ashby", raw, {}))["pay"] == [(Decimal(1), Decimal(2), "USD", period, None)]
+
+
+@pytest.mark.parametrize("label, types", [
+    ("Full Time / Contractor", ["full-time", "contract"]),
+    ("Part Time, Temporary", ["part-time", "temporary"]),
+    ("Full-time and Intern", ["full-time", "internship"]),
+    ("Full-time/Contract", ["full-time", "contract"]),
+    # A label no type names states nothing.
+    ("Regular", []),
+    ("Non-US Contractor", []),
+])
+def test_an_explicit_list_of_employment_types_is_split_before_each_label_is_read_whole(label, types):
+    facts = board_facts("greenhouse", {"metadata": [{"name": "Employment Type", "value": label}]}, {})
+    assert [claim.value for claim in facts.employment_types.claims] == types
+    assert facts.employment_types.state == ("stated" if types else "unstated")
+
+
+@pytest.mark.parametrize("label", ["Full Time / Freelancer-ish", "Full Time, Seasonal"])
+def test_a_list_with_a_label_no_type_names_could_hold_another_option_so_the_fact_fails(label):
+    facts = board_facts("greenhouse", {"metadata": [{"name": "Employment Type", "value": label}]}, {})
+    assert (facts.employment_types.claims, facts.employment_types.unread_cause) == ([], "read_failed")
+
+
+TUCSON = {"jobLocationType": "TELECOMMUTE",
+          "jobLocation": {"address": {"addressLocality": "Tucson", "addressRegion": "AZ", "addressCountry": "US"}}}
+
+
+@pytest.mark.parametrize("job, options", [
+    # Google defines TELECOMMUTE with a worksite country and no applicant requirement as remote in that country.
+    (TUCSON, [("remote", ["US"], []), (None, None, ["Tucson, AZ, US"])]),
+    ({**TUCSON, "applicantLocationRequirements": {"@type": "Country", "name": "Canada"}},
+     [("remote", ["CA"], []), (None, None, ["Tucson, AZ, US"])]),
+    # An applicant requirement that names no country takes precedence and states no hiring area.
+    ({**TUCSON, "applicantLocationRequirements": {"@type": "AdministrativeArea", "name": "Latin America"}},
+     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+    # A requirement that identifies its place only by @id, here Wikidata's Canada, is explicit and states no hiring
+    # area, whether it stands alone or beside a named country. The US office never stands in for it.
+    ({**TUCSON, "applicantLocationRequirements": {"@type": "Country", "@id": "https://www.wikidata.org/wiki/Q16"}},
+     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+    ({**TUCSON, "applicantLocationRequirements": [{"@type": "Country", "name": "Brazil"},
+                                                  {"@type": "Country", "@id": "https://www.wikidata.org/wiki/Q16"}]},
+     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+    # An entry that names no place and has no @id is explicit and unresolved too, and it is not cited.
+    ({**TUCSON, "applicantLocationRequirements": {"@type": "Country"}},
+     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+    # With no work mode to cite, the entry leaves nothing to cite, so only the work options fail to read.
+    ({"applicantLocationRequirements": {"@type": "Country"}}, "read_failed"),
+    ({"applicantLocationRequirements": [{"@type": "Country", "name": "  "}], "employmentType": "FULL_TIME"},
+     "read_failed"),
+    # A worksite with no country states no hiring area, and so does a remote posting with no worksite country.
+    ({**TUCSON, "jobLocation": [TUCSON["jobLocation"], {"address": "London"}]},
+     [("remote", None, ["Tucson, AZ, US", "London"])]),
+])
+def test_remote_job_posting_markup_falls_back_to_the_worksite_country_as_its_hiring_area(job, options):
+    assert summary(board_facts("teamtailor", schema_job(**job), {}))["work_options"] == options
+
+
+def test_the_claim_builder_refuses_a_claim_with_no_citation():
+    from rolewatch.boards.facts import Malformed, claim
+    assert claim("x", [("a", "b"), ("", "q"), ("r", " "), (None, "q"), ("r", None)])["ref"] == "a"
+    for cites in ([], [("", "")], [("ref", "  ")], [(" ", "quote")], [("ref", None)], [(None, None)]):
+        with pytest.raises(Malformed):
+            claim("x", cites)
+
+
+JUNK = ["", "  ", None, {}, [], [{}], {"name": ""}, {"@type": "Country"}, [{"@type": "Country"}], 0, False]
+
+
+@pytest.mark.parametrize("kind", FULL)
+def test_junk_in_any_published_field_never_aborts_the_read_or_yields_an_uncited_claim(kind):
+    def leaves(node, path=()):
+        yield path
+        if isinstance(node, dict):
+            for key, child in node.items():
+                yield from leaves(child, (*path, key))
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                yield from leaves(child, (*path, index))
+
+    def replaced(node, path, junk):
+        if not path:
+            return junk
+        copy = dict(node) if isinstance(node, dict) else list(node)
+        copy[path[0]] = replaced(node[path[0]], path[1:], junk)
+        return copy
+
+    raw = FULL[kind][0]
+    for path in leaves(raw):
+        for junk in JUNK:
+            facts = board_facts(kind, replaced(raw, path, junk), POSTING)
+            for _, fact in facts:
+                for item in fact.claims:
+                    assert item.ref.strip() and item.quote.strip()
+
+
+def test_an_applicant_requirement_known_only_by_id_is_cited_by_it():
+    job = schema_job(**{**TUCSON, "applicantLocationRequirements": {"@id": "https://www.wikidata.org/wiki/Q16"}})
+    claim = board_facts("teamtailor", job, {}).work_options.claims[0]
+    assert "jobPosting.applicantLocationRequirements.@id" in claim.ref
+    assert "https://www.wikidata.org/wiki/Q16" in claim.quote
+
+
+@pytest.mark.parametrize("kind, raw, field", [
+    ("lever", {"workplaceType": "remote", "country": "{}", "categories": {"location": "London"}}, "country"),
+    ("workable", {"workplaceType": "remote", "locations": [{"city": "London", "countryCode": "{}"}]},
+     "locations[0].countryCode"),
+    ("breezy", {"locations": [{"name": "London", "country": {"id": "{}"}}]}, "locations[0].country.id"),
+    ("ashby", {"workplaceType": "Remote", "location": "London", "address": {"postalAddress": {"addressCountry": "{}"}}},
+     "address.postalAddress.addressCountry"),
+    ("workday", {"jobPostingInfo": {"location": "London", "country": {"alpha2Code": "{}"}}},
+     "jobPostingInfo.country.alpha2Code"),
+    ("oracle", {"requisition": {"PrimaryLocation": "London", "PrimaryLocationCountry": "{}"}},
+     "requisition.PrimaryLocationCountry"),
+])
+def test_a_board_country_that_shapes_the_location_is_cited_so_changing_it_changes_the_evidence(kind, raw, field):
+    def claim(country):
+        filled = json.loads(json.dumps(raw).replace("{}", country))
+        return board_facts(kind, filled, {}).work_options.claims[0]
+    uk, canada = claim("GB"), claim("CA")
+    assert field in uk.ref.split(", ") and uk.quote != canada.quote and uk.value != canada.value
+
+
+@pytest.mark.parametrize("kind, raw", [
+    ("lever", {"workplaceType": {"value": "remote"}}),
+    ("ashby", {"workplaceType": ["Remote"]}),
+    ("workable", {"workplaceType": 1}),
+    ("greenhouse", {"metadata": [{"name": "Workplace Type", "value": {"label": "Remote"}}]}),
+    ("greenhouse", {"metadata": ["Workplace Type"]}),
+    ("workday", {"jobPostingInfo": {"remoteType": {"label": "Remote"}}}),
+    ("smartrecruiters", {"customField": [{"fieldLabel": "Role Type", "valueLabel": {"label": "Home"}}]}),
+    ("pinpoint", {"workplace_type": True}),
+    ("rippling", {"locations": [{"name": "Remote (United States)", "workplaceType": {"id": "REMOTE"}}]}),
+    ("oracle", {"requisition": {"WorkplaceType": ["On-site"]}}),
+    ("bamboohr", {"locationType": {"id": 2}}),
+    ("recruitee", {"locations": ["Utrecht"]}),
+    ("personio", {"additionalOffices": [{"name": "Munich"}]}),
+    ("codelitt", {"place_labels": [{"name": "Remote"}]}),
+])
+def test_a_workplace_or_location_field_of_the_wrong_shape_fails_the_work_options(kind, raw):
+    facts = board_facts(kind, raw, {})
+    assert (facts.work_options.claims, facts.work_options.unread_cause) == ([], "read_failed")
+
+
+@pytest.mark.parametrize("kind, raw", [("lever", {"workplaceType": None}), ("lever", {"workplaceType": ""}),
+                                       ("lever", {}), ("pinpoint", {"workplace_type": None})])
+def test_an_absent_workplace_field_states_nothing(kind, raw):
+    assert board_facts(kind, raw, {}).work_options.state == "unstated"
+
+
+@pytest.mark.parametrize("kind, raw, fact", [
+    ("lever", {"categories": {"commitment": {"id": "ft"}}}, "employment_types"),
+    ("rippling", {"payRangeDetails": [{"rangeStart": {"value": 1}, "currency": "USD"}]}, "pay"),
+    ("rippling", {"payRangeDetails": [{"rangeStart": 1, "currency": ["USD"]}]}, "pay"),
+    ("rippling", {"payRangeDetails": ["USD 1"]}, "pay"),
+    ("greenhouse", {"pay_input_ranges": [{"min_cents": "a lot", "currency_type": "USD"}]}, "pay"),
+])
+def test_a_field_of_the_wrong_shape_fails_the_fact_it_feeds(kind, raw, fact):
+    facts = board_facts(kind, raw, {})
+    assert (getattr(facts, fact).claims, getattr(facts, fact).unread_cause) == ([], "read_failed")
+
+
+@pytest.mark.parametrize("case", ATS_FEEDS, ids=lambda case: case["kind"])
+def test_every_board_claim_on_a_saved_feed_quotes_the_fields_it_cites(monkeypatch, case):
+    postings = saved_feed(monkeypatch, case)
+    for posting in postings:
+        facts = board_facts(case["kind"], posting["raw"], posting)
+        for name, fact in facts:
+            for item in fact.claims:
+                if item.ref == "company":
+                    continue
+                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)
+
+
+def test_a_salary_claim_cites_the_amount_currency_period_and_market_fields(monkeypatch):
+    case = next(case for case in ATS_FEEDS if case["kind"] == "rippling")
+    posting = next(posting for posting in saved_feed(monkeypatch, case) if posting["raw"].get("payRangeDetails"))
+    [claim] = board_facts("rippling", posting["raw"], posting).pay.claims
+    assert claim.value.market == ["US"] and (claim.value.minimum, claim.value.maximum) == (165000, 185000)
+    assert claim.ref == ("payRangeDetails[0].rangeStart, payRangeDetails[0].rangeEnd, payRangeDetails[0].currency, "
+                         "payRangeDetails[0].frequency, payRangeDetails[0].location")
+    assert claim.quote == "165000.0\n185000.0\nUSD\nYEAR\nRemote (United States)"
+
+
+@pytest.mark.parametrize("job, pay", [
+    ({"baseSalary": {"currency": "USD", "value": {"minValue": 90000, "maxValue": 120000, "unitText": "MONTH"}}},
+     (Decimal(90000), Decimal(120000), "USD", "monthly", None)),
+    # An exact figure is both ends of the range, as a bare number or as a value with no bounds.
+    ({"baseSalary": {"currency": "EUR", "value": 5000}}, (Decimal(5000), Decimal(5000), "EUR", None, None)),
+    ({"baseSalary": {"currency": "USD", "value": {"value": 40, "minValue": 0, "unitText": "HOUR"}}},
+     (Decimal(40), Decimal(40), "USD", "hourly", None)),
+])
+def test_job_posting_salary_reads_a_range_or_an_exact_figure(job, pay):
+    assert summary(board_facts("teamtailor", schema_job(**job), {}))["pay"] == [pay]
+
+
+def test_job_posting_employment_type_may_be_one_label():
+    assert summary(board_facts("teamtailor", schema_job(employmentType="PART_TIME"), {}))["employment_types"] == [
+        "part-time"]
+
+
+@pytest.mark.parametrize("kind, raw", [
+    ("ashby", {"compensation": {"compensationTiers": [ashby_tier(100, 120, title="United States"),
+                                                      ashby_tier(150, 180, title="San Francisco Bay Area")]}}),
+    ("rippling", {"payRangeDetails": [{"rangeStart": 100, "currency": "USD", "location": "Remote (United States)"},
+                                      {"rangeStart": 150, "currency": "USD", "location": "Bay Area"}]}),
+])
+def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_to_the_description(kind, raw):
+    assert board_facts(kind, raw, {}).pay.state == "unstated"
+
+
+@pytest.mark.parametrize("raw, options", [
+    # A worksite in another country than the one listed is hirable too.
+    ({"workplaceType": "remote", "country": "GB",
+      "categories": {"location": "London", "allLocations": ["London", "United States"]}},
+     [("remote", ["US", "GB"], ["London, GB"])]),
+    # A label that is the board's own country code is the country.
+    ({"workplaceType": "remote", "country": "DE", "categories": {"location": "DE"}}, [("remote", ["DE"], [])]),
+    # A label that names another country than the board's is a worksite, such as Georgia in the United States.
+    ({"workplaceType": "remote", "country": "US", "categories": {"location": "Georgia"}},
+     [("remote", None, ["Georgia, US"])]),
+])
+def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_states_them(raw, options):
+    assert summary(board_facts("lever", raw, {}))["work_options"] == options

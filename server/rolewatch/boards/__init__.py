@@ -5,7 +5,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from . import (bamboohr, breezy, career, codelitt, feeds, icims, jsonld, oracle, personio, pinpoint, recruitee,
                rippling, smartrecruiters, successfactors, taleo, workday)
-from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
+from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, employment_terms, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
 ADAPTERS = {
@@ -291,24 +291,6 @@ def with_greenhouse_pay(posting, ranges, *, salary=None):
     return {**posting, "raw": raw, "salary": salary, "source_facts": facts}
 
 
-_TYPES = {
-    "fulltime": "full-time", "parttime": "part-time", "contract": "contract",
-    "contractor": "contract", "independentcontractor": "contract", "freelance": "contract",
-    "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
-    "internship": "internship", "volunteer": "volunteer", "other": "other",
-    "temp": "temporary", "trainee": "internship", "traineeship": "internship",
-}
-# ATS enums that combine hours with a contract term.
-_COMBINED_TYPES = {
-    "fulltimecontract": ("full-time", "contract"), "parttimecontract": ("part-time", "contract"),
-    "fulltimepermanent": ("full-time",), "parttimepermanent": ("part-time",),
-    "permanentfulltime": ("full-time",), "permanentparttime": ("part-time",),
-    "fulltimefixedterm": ("full-time", "temporary"), "parttimefixedterm": ("part-time", "temporary"),
-    "fixedtermfulltime": ("full-time", "temporary"), "fixedtermparttime": ("part-time", "temporary"),
-    "salariedft": ("full-time",), "salariedpt": ("part-time",), "hourlyft": ("full-time",), "hourlypt": ("part-time",),
-}
-
-
 def posting_employment(raw):
     """Read employment types from structured board metadata."""
     candidates = [raw.get(key) for key in ("employmentType", "typeOfEmployment", "timeType")]
@@ -322,12 +304,8 @@ def posting_employment(raw):
         for label in values:
             if not isinstance(label, str):
                 continue
-            term = re.sub(r"[^a-z]", "", label.casefold())
-            if term in _COMBINED_TYPES:
-                types.update(_COMBINED_TYPES[term])
-                labels.append(label)
-            elif term in _TYPES:
-                types.add(_TYPES[term])
+            if terms := employment_terms(label):
+                types.update(terms)
                 labels.append(label)
     return {"types": sorted(types), "quote": ", ".join(dict.fromkeys(labels))} if types else None
 

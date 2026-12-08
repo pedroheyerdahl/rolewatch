@@ -27,7 +27,23 @@ export function trackLandingEvent(event: LandingClick | 'invite-request-submitte
   window.umami?.track(event);
 }
 
-function sendUmamiEvent(website: string, url: string, name?: string, guide?: string) {
+// Umami's own opt-out flag (https://docs.umami.is/docs/exclude-my-own-visits).
+function umamiDisabled() {
+  try {
+    return Boolean(localStorage.getItem('umami.disabled'));
+  } catch {
+    return false;
+  }
+}
+
+function sendUmamiEvent(
+  website: string,
+  url: string,
+  name?: string,
+  guide?: string,
+): Promise<Response | undefined> {
+  // A skipped event counts as not delivered, so no guide receipt is saved for it.
+  if (umamiDisabled()) return Promise.resolve(undefined);
   return fetch('https://gateway.umami.is/api/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -186,6 +202,19 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
   return (
     <>
       <Script id="umami-landing-config">{`
+        // Opt a browser out of (or back into) analytics: /?analytics=off or /?analytics=on.
+        try {
+          const choice = new URLSearchParams(location.search).get('analytics');
+          if (choice === 'off') localStorage.setItem('umami.disabled', '1');
+          if (choice === 'on') localStorage.removeItem('umami.disabled');
+          if (choice === 'off' || choice === 'on') {
+            const clean = new URL(location.href);
+            clean.searchParams.delete('analytics');
+            history.replaceState(history.state, '', clean);
+          }
+        } catch {
+          // Storage can be blocked; analytics then stays as the browser allows.
+        }
         window.umamiFilterLanding = function (type, payload) {
           if (type !== 'event') return null;
 
