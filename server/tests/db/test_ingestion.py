@@ -378,7 +378,9 @@ def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(con
 
 
 def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
-    from rolewatch.graph import facts_gate
+    from rolewatch import graph
+    from rolewatch.eligibility import check
+    from rolewatch.posting_facts import PostingFacts
 
     labels = ["Hybrid, United States", "Remote, Brazil"]
     posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
@@ -393,11 +395,12 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     saved = conn.execute("SELECT input->'posting' AS posting FROM assessments WHERE run_id=%s", (run,)).fetchone()["posting"]
     assert saved["location"] == posting["location"]
     assert saved["location_evidence"] == "Remote, Brazil"
-    assert saved["location_scope"] == "unknown"
-    assert saved["source_facts"]["workplace"] == [
-        {"source": "jobPostingInfo.remoteType", "value": "hybrid", "scope": "primary_worksite"},
-    ]
-    assert facts_gate(saved, profile) is None
+    facts = PostingFacts.model_validate(saved["board_facts"])
+    assert {(claim.value.mode, tuple(claim.value.hiring_area or ())) for claim in facts.work_options.claims} == {
+        ("hybrid", ("US",)), ("remote", ("BR",)),
+    }
+    # The US worksite keeps the opening for a US resident, though the screening location names Brazil.
+    assert check(facts, graph.settings({"profile": profile})).outcome != "excluded"
 
 
 def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reopen_it(conn):
@@ -546,18 +549,17 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert recheck["job_id"] == old_id
 
 
-@pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "quota", "refusal"), [
-    pytest.param(POSTING["description"], "strong", "target", None, None, id="verified-duty"),
-    pytest.param("Build billing systems.", "needs_review", "unclear", None, None, id="unverified-duty"),
-    pytest.param(None, "needs_review", "unclear", None, "model", id="model-refusal"),
-    pytest.param(None, "needs_review", "unclear", None, "content_filter", id="content-filter"),
-    pytest.param(POSTING["description"], "strong", "target", "workspace", None, id="workspace-limit"),
-    pytest.param(POSTING["description"], "strong", "target", "shared", None, id="shared-limit"),
+@pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "refusal"), [
+    pytest.param(POSTING["description"], "strong", "target", None, id="verified-duty"),
+    pytest.param("Build billing systems.", "plausible", "unclear", None, id="unverified-duty"),
+    pytest.param(None, "needs_review", "unclear", "model", id="model-refusal"),
+    pytest.param(None, "needs_review", "unclear", "content_filter", id="content-filter"),
 ])
 def test_worker_keeps_unknown_eligibility_in_the_inbox(
     api_client, search_connections, conn, monkeypatch, capsys, record_provider_replies,
-    central_duty, outcome, role_fit, quota, refusal,
+    central_duty, outcome, role_fit, refusal,
 ):
+    """A remote opening that names no hiring area stays in the inbox with the unknown, through the real model client."""
     import json
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import nullcontext
@@ -565,26 +567,19 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     from unittest.mock import Mock
 
     from langchain_openai import ChatOpenAI
-    from rolewatch import graph, paid_usage, store
+    from rolewatch import description_facts, graph, paid_usage, store
+    from rolewatch.posting_facts import PostingFacts
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    if quota:
-        monkeypatch.setenv("EXA_API_KEY", "stub")
-        research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), None))
-        monkeypatch.setattr(graph, "research_employer", research)
-        if quota == "workspace":
-            monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
-        else:
-            limit = paid_usage.PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 1, 1))
-            monkeypatch.setattr(paid_usage, "reserve_call", Mock(side_effect=[None, limit]))
+    # The description states nothing about location, so only the fit step calls the model.
+    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
     }).status_code == 200
     assert api_client.put("/api/profile", json={
         "facts": [{"id": "agents", "text": "Built production agent systems."}], "languages": [],
     }).status_code == 200
-    posting = {**POSTING, "location": "Remote", "workplace": "remote",
-               "countries": [], "location_scope": "unknown"}
+    posting = {**POSTING, "location": "Remote", "workplace": "remote", "countries": []}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, store.profile_data(conn), run)
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
@@ -595,8 +590,6 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
         "evidence": [{"quote": posting["description"], "fact_ids": ["agents"]}], "central_duty": central_duty,
         "primary_work": "target", "requirements_fit": "met",
-        "eligibility": {
-                        "employer": {"country": None, "quote": None, "source": None}},
     }
     message = {"role": "assistant", "content": None if refusal else json.dumps(parsed)}
     if refusal == "model":
@@ -612,7 +605,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
                      "message": message}],
         "usage": {"prompt_tokens": 1600, "completion_tokens": 10, "total_tokens": 1610},
     }))
-    recorded = central_duty == POSTING["description"] and quota is None
+    recorded = central_duty == POSTING["description"]
     context = record_provider_replies() if recorded else nullcontext((None, None))
     with (httpx.Client(transport=httpx.MockTransport(respond)) as http,
           ThreadPoolExecutor(max_workers=1) as pool, context as (records, replay)):
@@ -627,13 +620,10 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         with paid_usage.replay_provider_calls(replay, providers={"openai"}):
             output = worker.SCREENING_GRAPH.invoke(saved)
         assert output["result"]["outcome"] == outcome
-        assert (output["input_tokens"], output["output_tokens"]) == (1600, 10)
         (provider, step, identity), (maximum, reply) = next(iter(records.items()))
-        assert (provider, step) == ("openai", "screening_assessment")
+        assert (provider, step) == ("openai", "screening_fit")
         assert maximum > reply["dollars"] > 0 and reply["latency_ms"] >= 0
     respond.assert_called_once()
-    if quota:
-        research.assert_called_once()
     request = json.loads(respond.call_args.args[0].content)
     assert request.get("max_completion_tokens") == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT if refusal or recorded else None)
     assert request.get("service_tier") == ("default" if refusal or recorded else None)
@@ -644,8 +634,9 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     system, user = request["messages"]
     assert request["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
     payload = json.loads(user["content"])
-    assert payload["residence_country"] == "Brazil"
-    assert payload["search_criteria"]["salary_minimum"] == 110_000
+    # Where the role hires and pay are checked in code, so the fit step sees only the work and the profile.
+    assert payload["search_criteria"]["skills"] == ["Build production agent systems"]
+    assert "residence_country" not in payload and "salary_minimum" not in payload["search_criteria"]
     if refusal:
         record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
         saved = conn.execute("SELECT state,attempts,retry_at,result,error FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
@@ -657,93 +648,63 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert issue["category"] == "model_refusal"
         from langchain_core.messages import AIMessage
 
-        monkeypatch.setattr(graph, "invoke_screening", Mock(side_effect=graph.ModelRefusalError(
-            raw_message=AIMessage(content=""),
-        )))
+        monkeypatch.setattr(graph, "invoke_screening", Mock(return_value={
+            "parsed": None, "parsing_error": graph.ModelRefusalError(raw_message=AIMessage(content="")), "raw": None,
+        }))
         matcher = graph.build_graph()
         for _ in range(screening_runs.MAX_ATTEMPTS - 1):
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
             task, = claim_test_assessments(conn)
             worker.assess(task, matcher)
-        opening, = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
-        assert (opening["id"], opening["outcome"]) == (job_id, "needs_review")
-        return
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})
     assert response.status_code == 200
     opening, = response.json()["jobs"]
     assert opening["id"] == job_id
     assert (opening["outcome"], opening["fit"]["role"]) == (outcome, role_fit)
     assert opening["fit"]["location"] == "unknown"
-    assert opening["screening_stage"] == "assessment"
+    assert opening["screening_stage"] == "fit"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
+    assert [unknown["criterion"] for unknown in detail["unknowns"]] == ["residence", "authorized"]
 
 
-@pytest.mark.parametrize("failure", ["daily", "lifetime", "lifetime_with_location_conflict", "missing_answer", "remote_after_switch"])
+@pytest.mark.parametrize("failure", ["daily", "lifetime"])
 def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile, failure):
-    from rolewatch import graph, jev, store
+    """A limit while confirming a conflict the fit step found: a daily limit waits for tomorrow and confirms then;
+    the lifetime limit shows the fit step's card for review."""
+    from rolewatch import description_facts, graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
+    from rolewatch.posting_facts import PostingFacts
 
     duty = POSTING["description"]
-    restriction = "U.S. citizenship is required for this role."
-    alternative = "Applicants must already hold a Canadian work permit."
-    remote = "Hiring remotely from Brazil."
-    posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}\n{remote}"}
-    if failure in ("lifetime_with_location_conflict", "remote_after_switch"):
-        posting["source_facts"] = {"applicant_locations": [
-            {"source": "applicantLocation", "value": {"country": "US", "label": "United States"}},
-        ]}
+    requirement = "Production Kubernetes experience is required."
+    posting = {**POSTING, "description": f"{duty}\n{requirement}"}
     fact = {"id": "context", "text": "Built production agent systems."}
-    experience = "production agent monitoring"
     uncertainty = "The exact work remains unclear."
-    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"], "authorized": ["BR"]}}
-    profile["facts"] = [fact]
+    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"]},
+               "missing_skills": ["Kubernetes"], "facts": [fact]}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
-    if failure == "remote_after_switch":
-        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
-        old_draft = {"route": "jev", "draft": {"card": graph.result("needs_review", "Older Jev draft.")}}
-        provisional = {**old_draft["draft"]["card"], "screening_model": jev.MODEL, "screening_route": "jev",
-                       "screening_completion_pending": True, "location_scope": "eligible"}
-        conn.execute("""UPDATE assessments SET input=jsonb_set(input, '{screening_confirmation_checkpoint}', %s),result=%s
-                      WHERE run_id=%s""", (Jsonb(old_draft), Jsonb(provisional), run))
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
-    if failure.startswith("lifetime"):
+    if failure == "lifetime":
         limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
     checks = []
 
-    def invoke(schema, _prompt, payload, *, step):
-        if schema is graph.ModelAssessment:
-            checks.append("assess")
+    def invoke(schema, _prompt, _payload, *, step):
+        checks.append(step)
+        if schema is graph.FitAssessment:
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
                           evidence=[{"quote": duty, "fact_ids": [fact["id"]]}],
-                          primary_work="target", requirements_fit="unknown", central_duty=duty,
-                          eligibility={
-                              "employer": {"country": None, "source": None, "quote": None},
-                              "work_options": [{"arrangement": "remote", "status": "eligible", "source": 0, "quote": remote}],
-                          },
-                          requirement_conflicts=[
-                              {"kind": "work_authorization", "country": "CA", "quote": alternative},
-                              {"kind": "work_authorization", "country": "US", "quote": restriction},
-                          ])
-            if failure == "missing_answer":
-                parsed.update(outcome="needs_review", profile_question={"experience": experience, "quote": duty})
-            if failure == "remote_after_switch":
-                parsed.update(requirements_fit="gaps", requirement_conflicts=[])
-        elif step == "remote_option_confirmation":
-            checks.append(step)
-            parsed = None
+                          primary_work="target", requirements_fit="gaps", central_duty=duty,
+                          preference_conflicts=[{"kind": "missing_skill", "preference": "Kubernetes",
+                                                 "quote": requirement}])
+        elif checks.count(step) == 1:
+            raise limit
         else:
-            checks.append(payload["country"])
-            if failure == "missing_answer":
-                parsed = None
-            elif checks.count("US") == 1 and payload["country"] == "US":
-                raise limit
-            else:
-                parsed = {"confirmed": payload["country"] == "US"}
-        return {"parsed": parsed}, {"model_calls": 1}
+            parsed = {"confirmed": True}
+        return {"parsed": parsed}
 
+    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
@@ -753,50 +714,23 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     worker.assess(task, matcher)
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
-    if failure == "missing_answer":
-        # Another opening supplied the answer while this assessment was pending.
-        answer = {"id": graph.experience_fact_id(experience), "text": f"Experience with {experience}."}
-        store.save_profile(conn, {**profile, "facts": [fact, answer]})
-    if failure in ("missing_answer", "remote_after_switch"):
-        for _ in range(screening_runs.MAX_ATTEMPTS - 1):
-            conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
-            retry, = claim_test_assessments(conn)
-            worker.assess(retry, matcher)
-    if failure != "daily":
-        saved = conn.execute(read, params).fetchone()
-        assert saved["state"] == "complete"
-        result = saved["result"]
+    if failure == "lifetime":
+        result = conn.execute(read, params).fetchone()["result"]
+        assert (result["outcome"], result["requirements_fit"]) == ("needs_review", "unknown")
         assert result["evidence"] == [{"quote": duty, "fact_ids": [fact["id"]]}]
-        assert uncertainty in result["uncertainties"]
-        assert result["profile_facts"] == [fact]
-        assert result["outcome"] == "needs_review"
-        assert result["requirements_fit"] == "unknown"
-        if failure == "missing_answer":
-            assert result["screening_issues"] == ["screening_confirmation_unavailable"]
-            recheck = conn.execute("""SELECT a.state,a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
-                                      WHERE j.id=%s AND a.version<>%s""", (posting_id(posting), task["version"])).fetchone()
-            assert recheck["state"] == "queued" and answer in recheck["input"]["profile"]["facts"]
-        elif failure == "remote_after_switch":
-            assert checks == ["assess", "remote_option_confirmation"] * screening_runs.MAX_ATTEMPTS
-            assert result["screening_issues"] == ["screening_confirmation_unavailable"]
-            assert result["screening_route"] == "luna" and result["screening_model"] == graph.ASSESSMENT_MODEL
-            assert result["location_scope"] == "unknown"
-        else:
-            expected_location = "unknown" if failure == "lifetime_with_location_conflict" else "eligible"
-            assert result["location_scope"] == expected_location
+        assert uncertainty in result["uncertainties"] and result["screening_issues"] == ["account_lifetime"]
+        assert checks == ["screening_fit", "preference_confirmation"]
         return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
     }
-    checkpoint = conn.execute("SELECT input FROM assessments WHERE version=%s", params).fetchone()["input"]
-    assert "screening_confirmation_checkpoint" in checkpoint and "jev_checkpoint" not in checkpoint
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
     task, = claim_test_assessments(conn)
     worker.assess(task, matcher)
     saved = conn.execute(read, params).fetchone()
     assert saved["state"] == "complete"
-    assert saved["result"]["screening_criterion"] == "work_authorization"
-    assert checks == ["assess", "CA", "US", "US"]
+    assert saved["result"]["screening_criterion"] == "missing_skills"
+    assert checks == ["screening_fit", "preference_confirmation"] * 2
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
@@ -805,7 +739,8 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
 ):
     from concurrent.futures import ThreadPoolExecutor
 
-    from rolewatch import graph, store
+    from rolewatch import description_facts, graph, store
+    from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 
     criteria = {"residence": "BR", "skills": ["Build agent systems"], "work_arrangements": ["remote"]}
     missing_experience = {"id": "no-clinical", "text": "I have never worked with clinical data."}
@@ -828,28 +763,29 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
     def screen(_schema, _prompt, data, *, step):
-        if _schema is graph.PreferenceConflictConfirmation:
+        if step == "qualification_confirmation":
             assert data["quote"] == requirement
             assert data["profile_facts"] == [missing_experience]
-            return {"parsed": {"confirmed": True}}, {"model_calls": 1}
+            return {"parsed": {"confirmed": True}}
         title = data["title"]
         reply = {
-            "outcome": "excluded" if title == POSTING["title"] else "strong",
+            "outcome": "excluded" if title == outside_role["title"] else "strong",
             "primary_work": "other" if title == outside_role["title"] else "target",
             "reason": "The candidate lacks required experience.", "central_duty": duty,
-            "requirements_fit": "conflict" if title == POSTING["title"] else "met",
-            "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "uncertainties": [],
-            "eligibility": {
-                            "employer": {"country": None, "quote": None, "source": None}},
+            "requirements_fit": "met", "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "uncertainties": [],
         }
-        if title == onsite["title"]:
-            reply["eligibility"]["work_options"] = [
-                {"arrangement": "remote", "status": "unavailable", "quote": quote, "source": 0},
-            ]
         if title == profile_posting["title"]:
             reply["qualification_conflict"] = {"quote": requirement, "fact_ids": [missing_experience["id"]]}
-        return {"parsed": reply}, {"model_calls": 1}
+        return {"parsed": reply}
 
+    def read_description(posting):
+        if quote not in posting["description"]:
+            return PostingFacts()
+        return PostingFacts(work_options=Fact(claims=[Claim(
+            value=WorkOption(mode="onsite", worksites=["São Paulo"]), source="description", ref="description",
+            quote=quote)]))
+
+    monkeypatch.setattr(description_facts, "extract", read_description)
     monkeypatch.setattr(graph, "invoke_screening", screen)
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert process_next(pool)
@@ -872,7 +808,8 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     assert not version_posting(conn, onsite, updated, refresh)
     openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
     arrangement = next(job for job in openings if job["id"] == posting_id(onsite))
-    assert (arrangement["screening_stage"], arrangement["reason"]) == ("geography", graph.ARRANGEMENT_CONFLICT_REASON)
+    assert (arrangement["screening_stage"], arrangement["reason"]) == (
+        "geography", graph.EXCLUSION_REASONS["work_arrangements"])
     assert version_posting(conn, {**outside_role, "description": "Own something new."}, updated, refresh)
 
 
@@ -1080,7 +1017,7 @@ def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
 
 def test_web_first_then_active_board_does_not_thrash(conn, profile):
     from rolewatch.collector import _normalize
-    from rolewatch.graph import posting_sources
+    from rolewatch.posting_facts import PostingFacts
 
     uid = '4ab47068-65ee-4f77-bf67-e930f9e29498'
     web = {'company': 'Example', 'title': 'Engineer', 'key': 'web:example-2',
@@ -1098,7 +1035,8 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
                          (canonical,)).fetchone()['posting']
     assert saved['key'] == web['key']
     assert saved['description'] == ats['description']
-    assert posting_sources(saved)[0]['remote_posting_locations'] == 'Canada'
+    options = PostingFacts.model_validate(saved['board_facts']).work_options.claims
+    assert [(claim.value.mode, claim.value.hiring_area) for claim in options] == [('remote', ['CA'])]
 
 
 @pytest.fixture
@@ -1234,6 +1172,7 @@ def test_worker_recovery_requeues_interrupted_work_only(conn):
 
 def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(search_stack, monkeypatch, conn):
     from rolewatch import collector, source_http
+    from rolewatch.posting_facts import PostingFacts
     from rolewatch.store import add_source, profile_data
 
     board = add_source(conn, "Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/fixture/jobs")
@@ -1277,11 +1216,12 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         assert "raw" not in posting
         if revision.startswith("2026-12-02"):
             assert posting["salary"] == "USD 100,000–120,000"
-            assert posting["source_facts"]["pay"] == [{"source": "pay_input_ranges", "value": ranges}]
+            pay, = PostingFacts.model_validate(posting["board_facts"]).pay.claims
+            assert (pay.value.minimum, pay.value.maximum, pay.value.currency) == (100000, 120000, "USD")
         else:
             assert posting["salary"] == "Not disclosed"
             assert "pay_input_ranges" not in saved["posting"]["raw"]
-            assert "pay" not in posting["source_facts"]
+            assert not PostingFacts.model_validate(posting["board_facts"]).pay.claims
 
     assert versions[0] == versions[1] != versions[2]
     assert calls == [board["url"] + "/100?pay_transparency=true"] * 2
@@ -1580,132 +1520,6 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
         {"job_id": posting_id(known), "on_board": True},
     ]
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
-
-
-def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monkeypatch, conn, capsys):
-    import json
-    import sys
-
-    from psycopg.types.json import Jsonb
-    from rolewatch import graph, jev
-
-    run_id = enqueue_run(conn, "search")
-    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
-    duty = "Build production data pipelines."
-    remote = "Remote hiring is limited to the United States."
-    hybrid = "Hybrid work is available in São Paulo, Brazil."
-    hybrid_canada = "Hybrid work is limited to Canada."
-    onsite_unavailable = "This opening does not offer on-site work."
-    travel = "Attend quarterly team weeks in the United States."
-    on_call = "Participate in the on-call rotation."
-    azure = "Proficiency in using Azure Synapse Analytics is required."
-    pay = "Analytics Engineer Level 2: USD 7,500 to USD 8,500 per month. Equity is available."
-    mixed_pay = "Analytics Engineer Level 3: USD 8,000 to 9,000 GBP per month."
-    reversed_pay = "Analytics Engineer Level 1: USD 8,000 to 7,000 per month."
-    unclear_hq = "We support customers based in the United States."
-    profile = {"facts": ["private candidate evidence"], "languages": [],
-               "missing_skills": ["Azure"],
-               "criteria": {"residence": "BR", "authorized": ["CA"], "work_arrangements": ["remote"],
-                            "employment_types": ["contract"], "excluded_posting_languages": ["es"],
-                            "employer_locations": ["BR"], "salary_minimum": 108000, "pay_currency": "USD",
-                            "avoid": ["Platform operations"], "avoid_required_duties": ["on-call"]}}
-    for name, evidence in {"remote-scope": f"{remote} {hybrid}", "mandatory-duty": on_call,
-                           "all-arrangements": f"{remote}\n{hybrid_canada}\n{onsite_unavailable}",
-                           "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}\n{reversed_pay}",
-                           "travel": travel, "unclear-hq": unclear_hq}.items():
-        posting = {**POSTING, "key": f"fixture:jev:{name}", "url": f"https://jobs.example.com/{name}",
-                   "company": name, "description": f"{duty}\n{evidence}"}
-        assert version_posting(conn, posting, profile, run_id)
-        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
-                     (Jsonb({"outcome": "plausible", "location_scope": "unknown",
-                             "reason": "private candidate evidence",
-                             "profile_facts": [{"id": "private", "text": "private candidate evidence"}],
-                             "evidence": [{"quote": duty, "fact_ids": ["private"]}]}), posting_id(posting)))
-    # Older assessments can predate the arrangement setting.
-    conn.execute("""UPDATE assessments SET input=input #- '{profile,criteria,work_arrangements}'
-                    WHERE input#>>'{posting,company}' IN ('mandatory-duty', 'all-arrangements')""")
-    conn.execute("INSERT INTO employer_exclusions(name) VALUES ('unclear-hq')")
-
-    def respond(request, _timeout):
-        payload = json.loads(request.data)
-        state = json.loads(payload["state"])
-        if "restrictions" in state:
-            assert state["residence_country"] == "Brazil"
-            return json.dumps({"answers": {key: {"probability": int(restriction["quote"] == travel)}
-                                           for key, restriction in state["restrictions"].items()},
-                               "usage": {"inputTokens": 100}})
-        saved = state["search_criteria"]
-        assert {k: saved[k] for k in ("authorized", "employment_types", "avoid_required_duties")} == {
-            "authorized": ["CA"], "employment_types": ["contract"], "avoid_required_duties": ["on-call"],
-        }
-        assert state["candidate_missing_skills"] == ["Azure"]
-        assert "private candidate evidence" not in payload["state"]
-        name = state["sources"][0]["url"].rsplit("/", 1)[1]
-        assert saved["work_arrangements"] == ([] if name in ("mandatory-duty", "all-arrangements") else ["remote"])
-        questions = payload["questions"]
-        assert {"employment_type", "work_authorization"} <= questions.keys()
-        passages = {text: key for key, text in state["passages"].items()}
-        choices = {"work": "target_work", "work_quote": passages[duty]}
-        if name == "remote-scope":
-            choices.update(option_remote="excluded", option_remote_quote=passages[remote])
-        elif name == "travel":
-            choices.update(option_remote="excluded", option_remote_quote=passages[travel])
-        elif name == "all-arrangements":
-            assert {"option_remote", "option_hybrid", "option_onsite"} <= questions.keys()
-            choices.update(option_remote="excluded", option_remote_quote=passages[remote],
-                           option_hybrid="excluded", option_hybrid_quote=passages[hybrid_canada],
-                           option_onsite="unavailable", option_onsite_quote=passages[onsite_unavailable])
-        elif name == "mandatory-duty":
-            choices.update(work="ambiguous", required_duty="0", required_duty_quote=passages[on_call])
-        elif name == "missing-skill":
-            assert set(questions["missing_skill_0_quote"]["criteria"]) == {passages[azure], "no_evidence"}
-            choices.update(missing_skill_0_quote=passages[azure])
-        elif name == "below-pay":
-            assert set(questions["applicable_pay"]["criteria"]) == {passages[pay], "no_evidence"}
-            choices.update(applicable_pay=passages[pay])
-        else:
-            choices.update(employer="US", employer_quote=passages[unclear_hq])
-        answers = {}
-        for key, question in questions.items():
-            if question["type"] == "boolean":
-                answers[key] = {"probability": int((key, name) in {
-                        ("missing_skill_0", "missing-skill"),
-                })}
-            else:
-                selected = choices.get(key, "no_evidence")
-                scores = {option: int(option == selected) for option in question["criteria"]}
-                if name == "unclear-hq" and key == "employer":
-                    scores.update(US=0.51, no_evidence=0.49)
-                answers[key] = {"choice": selected, "probabilities": scores}
-        return json.dumps({"answers": answers, "usage": {"inputTokens": 100}})
-
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(jev, "read_response", respond)
-    def verify(_schema, _prompt, evidence, *, step):
-        assert step in ("preference_confirmation", "pay_confirmation")
-        assert evidence["quote"] in (on_call, azure, pay)
-        return {"parsed": {"confirmed": step == "preference_confirmation"}}, {}
-
-    monkeypatch.setattr(graph, "invoke_screening", verify)
-    monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
-    jev.main()
-
-    output = capsys.readouterr().out
-    assert "private candidate evidence" not in output
-    report = json.loads(output)["postings"]
-    assert (report["sampled"], report["scored"], report["failures"]) == (7, 7, [])
-    assert report["disagreements"]["screened_out"] == 4
-    below_pay, = [row["jev"] for row in report["decisions"]
-                  if row["job_id"] == posting_id({"key": "fixture:jev:below-pay"})]
-    assert below_pay["outcome"] == "needs_review"
-    assert {item["quote"] for row in report["decisions"] for item in row["jev"]["evidence"]} == {
-        remote, hybrid_canada, onsite_unavailable, on_call, azure,
-    }
-    assert all([evidence["quote"] for evidence in row["current"]["evidence"]] == [duty] for row in report["decisions"])
-    usage = conn.execute("SELECT calls,input_tokens FROM rolewatch_control.provider_usage WHERE provider='jev'").fetchone()
-    assert usage == {"calls": 10, "input_tokens": 1000}
 
 
 def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack, monkeypatch, conn):

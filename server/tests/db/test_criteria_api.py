@@ -2,6 +2,7 @@ from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from threading import Event
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -9,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
-from rolewatch import api, screening_runs, worker
+from rolewatch import api, description_facts, graph, screening_runs, worker
+from rolewatch.posting_facts import PostingFacts
 from rolewatch.criteria import SearchCriteria
 
 TEXT = """Skills
@@ -297,10 +299,10 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
         assert (card["outcome"], card["previous_assessment"]) == expected
 
 
-def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client, monkeypatch):
+def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkeypatch):
     from rolewatch.store import digest, enqueue_run, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
-    posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
+    posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
                'salary_cap': None, 'raw': {'employmentType': 'PART_TIME'}}
@@ -309,6 +311,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert version_posting(conn, posting, profile, run)
     job_id = digest(posting['key'])[:24]
     record_presence(conn, 'criteria-fixture', [job_id])
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'""")
     conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))
     before = conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version']
     response = api_client.put('/api/criteria', json={
@@ -322,13 +325,34 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
 
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     assert process_next(None)
-    job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
-    assert job['scope'] == 'unknown' and job['current_version'] != before
+    job = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()
+    assert job['current_version'] != before
     queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
                           (job['current_version'],)).fetchone()
     assert queued['state'] == 'queued'
     assert queued['input']['profile']['criteria']['employment_types'] == ['full-time']
-    assert queued['input']['posting']['board_employment']['quote'] == 'PART_TIME'
+    employment, = PostingFacts.model_validate(queued['input']['posting']['board_facts']).employment_types.claims
+    assert employment.quote == 'PART_TIME'
+
+    # Each later settings change re-screens from the saved facts, so the description is read only once.
+    reads = Mock(side_effect=lambda _posting: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", reads)
+    monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("plausible", "The work matches the brief."), None, 0))
+    monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
+
+    def screen():
+        task, = claim_test_assessments(conn)
+        worker.assess(task, graph.build_graph())
+        return conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"]
+
+    assert (screen()["screening_criterion"], reads.call_count) == ('employment_types', 0)
+    for employment_types in (['part-time'], ['part-time', 'full-time']):
+        assert api_client.put('/api/criteria', json={
+            **profile['criteria'], 'residence': 'PT', 'employment_types': employment_types, 'skills': ['Build systems'],
+        }).status_code == 200
+        assert process_next(None)
+        assert screen()['outcome'] == 'plausible'
+    assert reads.call_count == 1
 
 
 def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(workspace_database, monkeypatch):
