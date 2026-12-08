@@ -33,7 +33,7 @@ def _detail(source, row):
     payload = source_http.fetch_json(f"https://{host}/careers/{req}/detail")
     result = payload.get("result") if isinstance(payload, dict) else None
     job = result.get("jobOpening") if isinstance(result, dict) else None
-    if (not isinstance(job, dict) or not isinstance(job.get("jobOpeningStatus"), str)
+    if (not isinstance(job, dict) or not str(job.get("jobOpeningStatus") or "").strip()
             or job.get("jobOpeningShareUrl") not in (None, f"https://{host}/careers/{req}")):
         raise ValueError("Invalid BambooHR opening response")
     if job.get("jobOpeningStatus") != "Open":
