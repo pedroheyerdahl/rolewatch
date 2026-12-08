@@ -24,7 +24,7 @@ INDEX_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
 INDEX_REQUEST_DELAY_SECONDS = 1
 INDEX_RETRY_SECONDS = (10, 30, 90, 270)
 INDEX_TIMEOUT_SECONDS = 300
-VALIDATION_CONCURRENCY = 8
+VALIDATION_CONCURRENCY = 4  # per ATS kind
 HARVEST_CHECK_SECONDS = 6 * 60 * 60
 # idx-2d discovers Workday tenants from the same index. A validation read here fetches every
 # posting's detail through the throttled production egress.
@@ -154,9 +154,11 @@ def harvest(crawl):
             counts["rejected_earlier"] += 1
         else:
             pending.append(board)
-    pool = ThreadPoolExecutor(max_workers=VALIDATION_CONCURRENCY)
+    event("index_harvest_validating", crawl=crawl, candidates=len(boards), reads=len(pending))
+    # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
+    pools = defaultdict(lambda: ThreadPoolExecutor(max_workers=VALIDATION_CONCURRENCY))
     try:
-        reads = {pool.submit(copy_context().run, _validate, board): board for board in pending}
+        reads = {pools[board["kind"]].submit(copy_context().run, _validate, board): board for board in pending}
         for read in as_completed(reads):
             check_worker_stopping()
             board, outcome = reads[read], _outcome(read.exception())
@@ -165,7 +167,8 @@ def harvest(crawl):
             with db(control=True) as conn:
                 counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
     finally:
-        pool.shutdown(cancel_futures=True)
+        for pool in pools.values():
+            pool.shutdown(cancel_futures=True)
     return {kind: dict(counts) for kind, counts in sorted(report.items())}
 
 
