@@ -14,6 +14,7 @@ def migrate(conn, _version):
             WHERE dedup_checked_at IS NULL AND state<>'merged';
         CREATE INDEX openings_employer_key ON rolewatch_index.openings (({COMPANY_NAME_KEY_SQL.format('employer')}))
             WHERE state<>'merged';
+        CREATE INDEX openings_merged_into ON rolewatch_index.openings (merged_into) WHERE merged_into IS NOT NULL;
 
         CREATE TABLE rolewatch_index.opening_merges (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -23,7 +24,6 @@ def migrate(conn, _version):
             evidence jsonb NOT NULL,
             keys_added text[] NOT NULL,
             posting_keys text[] NOT NULL,
-            sources jsonb NOT NULL,
             merged_at timestamptz NOT NULL DEFAULT now(),
             reversed_at timestamptz
         );

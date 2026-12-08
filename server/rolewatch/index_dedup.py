@@ -81,7 +81,10 @@ def title_similarity(first, second):
 def candidate(first, second):
     """Whether a pair can be one opening: similar titles, a shared place, and no board listing both at once."""
     first_places, second_places = _places(first.get("location")), _places(second.get("location"))
-    return (title_similarity(first["title"], second["title"]) >= DEDUP_TITLE_FLOOR
+    modes = {"remote", "hybrid", "onsite"}
+    first_mode, second_mode = first.get("workplace"), second.get("workplace")
+    return (not (first_mode in modes and second_mode in modes and first_mode != second_mode)
+            and title_similarity(first["title"], second["title"]) >= DEDUP_TITLE_FLOOR
             and not (first_places and second_places and not first_places & second_places)
             and not set(first.get("sources") or ()) & set(second.get("sources") or ()))
 

@@ -430,8 +430,12 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     list_posting(index_conn, BOARD, index_posting(1))
     other_board = index_conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (OTHER_BOARD,)).fetchone()
     assert list(index_store.known_postings(index_conn, other_board["id"])) == ["custom:2"]
-
+    # Re-observing an older payload makes it the latest version again.
+    list_posting(index_conn, BOARD, index_posting(1, description="New description"))
+    before[older]["postings"].append("custom:1")
+    list_posting(index_conn, BOARD, index_posting(1))
     assert index_store.unmerge_opening(index_conn, newer)
+    assert index_store.current_postings(index_conn, [older])[older]["description"] == "Build data pipelines."
     assert {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)} == before
     assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == newer
     assert not index_store.unmerge_opening(index_conn, newer)
@@ -446,6 +450,11 @@ def test_a_posting_whose_keys_reach_two_openings_merges_them(index_conn):
     merge, = index_conn.execute("SELECT method,into_id FROM rolewatch_index.opening_merges WHERE opening_id=%s",
                                 (newer,)).fetchall()
     assert merge == {"method": "identity_key", "into_id": older}
+    assert index_store.unmerge_opening(index_conn, newer)
+    for posting, url, expected in [(index_posting(2), OTHER_BOARD, newer), (bridge, BOARD, older),
+                                   (index_posting(2), OTHER_BOARD, newer)]:
+        assert list_posting(index_conn, url, posting) == expected
+        assert index_state(index_conn, newer)["state"] == "open"
 
 
 def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index_conn):
@@ -484,3 +493,40 @@ def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     merged, = index_rows("SELECT id FROM rolewatch_index.openings WHERE state='merged'")
     with store.db(control=True) as conn:
         assert index_store.unmerge_opening(conn, merged["id"])
+
+
+def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
+    def claim(slot):
+        with store.db(control=True) as conn:
+            index_store.queue_crawl(conn, slot)
+            return index_store.claim_crawl(conn, uuid4())
+
+    sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    source = sources[BOARD]
+    run = claim(SLOT)
+    index_store.record_source_read(run, {"id": source}, [index_posting(1), index_posting(2)], complete=True)
+    index_store.record_source_read(run, {"id": sources[OTHER_BOARD]}, [index_posting(3)], complete=True)
+    with store.db(control=True) as conn:
+        ids = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings ORDER BY id")]
+        assert index_store.merge_openings(conn, ids[1], ids[0], "model", {})
+        index_store.finish_crawl(conn, run, "complete")
+    run = claim(SLOT + timedelta(hours=12))
+    index_store.record_source_read(run, {"id": source}, [index_posting(1)], complete=True)
+    with store.db(control=True) as conn:
+        assert list(index_store.known_postings(conn, source)) == ["custom:1"]
+        assert index_store.unmerge_opening(conn, ids[1])
+        assert [index_state(conn, opening)["state"] for opening in ids] == ["open", "closed", "open"]
+        assert list(index_store.known_postings(conn, sources[OTHER_BOARD])) == ["custom:3"]
+
+
+def test_reversed_identity_bridge_stays_split_after_one_side_later_merges(index_conn):
+    older = list_posting(index_conn, BOARD, index_posting(1))
+    survivor = list_posting(index_conn, OTHER_BOARD, index_posting(3))
+    newer = list_posting(index_conn, OTHER_BOARD, index_posting(2))
+    bridge = index_posting(4, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
+    assert list_posting(index_conn, BOARD, bridge) == older
+    assert index_store.unmerge_opening(index_conn, newer)
+    assert index_store.merge_openings(index_conn, newer, survivor, "identity_key", {})
+
+    assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == survivor
+    assert index_state(index_conn, survivor)["state"] == "open"

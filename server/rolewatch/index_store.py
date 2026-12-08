@@ -157,13 +157,10 @@ def crawl_sources(conn, run_id):
 
 def known_postings(conn, source_id):
     """The latest posting this source saved for each open opening it lists, by posting key."""
-    # An opening other sources also list can show their posting, so read this source's own versions.
     rows = conn.execute("""
-        SELECT DISTINCT ON (v.posting->>'key') v.posting FROM rolewatch_index.opening_sources os
-        JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
-        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.source_id=os.source_id
-        WHERE os.source_id=%s AND os.present
-        ORDER BY v.posting->>'key', v.seen_at DESC
+        SELECT v.posting FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        WHERE p.source_id=%s AND p.present
     """, (source_id,)).fetchall()
     return {row["posting"]["key"]: row["posting"] for row in rows}
 
@@ -190,24 +187,53 @@ def upsert_posting(conn, source_id, posting):
     matches = conn.execute("""SELECT id,current_version,identity_keys FROM rolewatch_index.openings
                               WHERE identity_keys && %s AND state<>'merged' ORDER BY id FOR UPDATE""",
                            (keys,)).fetchall()
+    if len(matches) > 1:
+        # A reversed merge is an explicit decision to keep these openings apart, even if
+        # an old bridge still carries their shared alias or one side now has a different opening ID.
+        ids = [row["id"] for row in matches]
+        splits = {frozenset((row["first"], row["second"])) for row in conn.execute("""
+            WITH RECURSIVE lineage AS (
+                SELECT id,id AS survivor FROM rolewatch_index.openings WHERE id=ANY(%s)
+                UNION ALL SELECT o.id,l.survivor FROM rolewatch_index.openings o
+                    JOIN lineage l ON o.merged_into=l.id
+            )
+            SELECT a.survivor AS first,b.survivor AS second FROM rolewatch_index.opening_merges m
+            JOIN lineage a ON a.id=m.opening_id JOIN lineage b ON b.id=m.into_id
+            WHERE m.reversed_at IS NOT NULL AND a.survivor<>b.survivor
+        """, (ids,))}
+        if splits:
+            native = {row["opening_id"] for row in conn.execute("""
+                SELECT opening_id FROM rolewatch_index.posting_presence
+                WHERE source_id=%s AND posting_key=%s
+            """, (source_id, posting["key"]))}
+            matches.sort(key=lambda row: row["id"] not in native)
+            selected = []
+            for row in matches:
+                if not any(frozenset((row["id"], other["id"])) in splits for other in selected):
+                    selected.append(row)
+            matches = sorted(selected, key=lambda row: row["id"])
     opening = matches[0] if matches else None
+    published = _published_at(posting.get("raw") or {})
     new_opening = opening is None
     if new_opening:
         opening = conn.execute("""
             INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at)
             VALUES (%s,%s,%s,%s,%s) RETURNING id,current_version,identity_keys
-        """, (keys, posting["title"], posting["company"], version, _published_at(posting.get("raw") or {}))).fetchone()
+        """, (keys, posting["title"], posting["company"], version, published)).fetchone()
+    conn.execute("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
+                    VALUES (%s,%s,%s,%s) ON CONFLICT (source_id,posting_key) DO UPDATE
+                    SET opening_id=EXCLUDED.opening_id,present=true,last_seen=now(),version=EXCLUDED.version""",
+                 (source_id, posting["key"], opening["id"], version))
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
                                   VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                                (opening["id"], version, Jsonb(posting), source_id)).rowcount > 0
     if not new_opening:
-        conn.execute("""UPDATE rolewatch_index.openings SET title=%s,employer=%s,current_version=%s,
-                            identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1),
-                            state='open',closed_at=NULL,
-                            published_at=COALESCE(published_at,%s)
-                        WHERE id=%s""",
-                     (posting["title"], posting["company"], version, keys,
-                      _published_at(posting.get("raw") or {}), opening["id"]))
+        conn.execute("""UPDATE rolewatch_index.openings SET
+                            identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %(keys)s::text[]) ORDER BY 1),
+                            published_at=COALESCE(published_at,%(published)s)
+                        WHERE id=%(id)s AND (NOT identity_keys @> %(keys)s::text[]
+                            OR (published_at IS NULL AND %(published)s::timestamptz IS NOT NULL))""",
+                     {"keys": keys, "published": published, "id": opening["id"]})
     # A posting whose keys reach several openings shows they are one opening.
     for duplicate in matches[1:]:
         merge_openings(conn, duplicate["id"], opening["id"], "identity_key",
@@ -220,10 +246,10 @@ def _mark_present(conn, source_id, opening_ids):
                     SELECT unnest(%s::bigint[]),%s
                     ON CONFLICT (opening_id,source_id) DO UPDATE SET last_seen=now(),present=true""",
                  (opening_ids, source_id))
-    conn.execute("UPDATE rolewatch_index.openings SET last_seen=now() WHERE id=ANY(%s)", (opening_ids,))
+    _refresh_openings(conn, opening_ids)
 
 
-def close_absent(conn, source_id, present_ids):
+def close_absent(conn, source_id, present_ids, posting_keys):
     """Close openings a complete read no longer lists. Returns the count, or None when held for review."""
     linked = conn.execute("""SELECT os.opening_id FROM rolewatch_index.opening_sources os
                              JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
@@ -234,31 +260,26 @@ def close_absent(conn, source_id, present_ids):
         return None
     conn.execute("""UPDATE rolewatch_index.opening_sources SET present=false
                     WHERE source_id=%s AND opening_id=ANY(%s)""", (source_id, absent))
-    # Another source can still list the same opening.
-    return conn.execute("""UPDATE rolewatch_index.openings o SET state='closed',closed_at=now()
-                           WHERE id=ANY(%s) AND NOT EXISTS (SELECT FROM rolewatch_index.opening_sources os
-                                                            WHERE os.opening_id=o.id AND os.present)""",
-                        (absent,)).rowcount
+    conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
+                    WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, posting_keys))
+    return _refresh_openings(conn, absent)
 
 
 def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None):
     """Save one source read of a crawl and its step in one transaction."""
     with db(control=True) as conn:
-        present, new_openings, new_versions = set(), 0, 0
+        new_openings, new_versions = 0, 0
         for posting in postings:
-            opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
-            present.add(opening_id)
+            _, opened, versioned = upsert_posting(conn, source["id"], posting)
             new_openings += opened
             new_versions += versioned
-        # A later posting of this read can merge an opening an earlier one resolved to.
-        present = {row["id"] for row in conn.execute("""
-            WITH RECURSIVE survivor AS (
-                SELECT id,merged_into FROM rolewatch_index.openings WHERE id=ANY(%s)
-                UNION SELECT o.id,o.merged_into FROM rolewatch_index.openings o
-                JOIN survivor s ON o.id=s.merged_into)
-            SELECT id FROM survivor WHERE merged_into IS NULL""", (sorted(present),))}
+        keys = [posting["key"] for posting in postings]
+        # A later posting in the read can move an earlier posting to a different opening.
+        present = {row["opening_id"] for row in conn.execute("""
+            SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence
+            WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], keys))}
         # Close before linking this read's new openings, so they cannot dilute the closure share.
-        closed = close_absent(conn, source["id"], present) if complete else 0
+        closed = close_absent(conn, source["id"], present, keys) if complete else 0
         _mark_present(conn, source["id"], sorted(present))
         if complete:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=now(),
@@ -307,58 +328,73 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
     if len(rows) != 2 or opening_id <= into_id or any(row["state"] == "merged" for row in rows):
         return False
     into, opening = rows
-    posting_keys = [row["key"] for row in conn.execute("""SELECT DISTINCT posting->>'key' AS key
-        FROM rolewatch_index.posting_versions WHERE opening_id=%s ORDER BY 1""", (opening_id,))]
-    # A source both openings list keeps the older opening's own link state, to restore on reversal.
-    sources = conn.execute("""SELECT n.source_id,o.source_id IS NOT NULL AS shared,
-               o.present AS into_present,o.last_seen::text AS into_last_seen
-        FROM rolewatch_index.opening_sources n
-        LEFT JOIN rolewatch_index.opening_sources o ON o.opening_id=%s AND o.source_id=n.source_id
-        WHERE n.opening_id=%s ORDER BY n.source_id""", (into_id, opening_id)).fetchall()
+    posting_keys = [row["posting_key"] for row in conn.execute("""SELECT DISTINCT posting_key
+        FROM rolewatch_index.posting_presence WHERE opening_id=%s ORDER BY 1""", (opening_id,))]
     # A repost can carry a version the older opening already holds.
-    conn.execute("""DELETE FROM rolewatch_index.posting_versions n WHERE n.opening_id=%s AND EXISTS (
-                        SELECT FROM rolewatch_index.posting_versions o WHERE o.opening_id=%s AND o.version=n.version)""",
-                 (opening_id, into_id))
-    conn.execute("UPDATE rolewatch_index.posting_versions SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
+    conn.execute("""
+        DELETE FROM rolewatch_index.posting_versions n USING rolewatch_index.posting_presence p
+        WHERE (p.opening_id,p.source_id,p.posting_key)=(n.opening_id,n.source_id,n.posting->>'key')
+          AND n.opening_id=%s AND EXISTS (
+              SELECT FROM rolewatch_index.posting_versions o WHERE o.opening_id=%s AND o.version=n.version)
+    """, (opening_id, into_id))
+    conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET opening_id=%s
+        FROM rolewatch_index.posting_presence p
+        WHERE (p.opening_id,p.source_id,p.posting_key)=(v.opening_id,v.source_id,v.posting->>'key')
+          AND v.opening_id=%s
+    """, (into_id, opening_id))
+    conn.execute("UPDATE rolewatch_index.posting_presence SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
     conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,last_seen,present)
                     SELECT %s,source_id,last_seen,present FROM rolewatch_index.opening_sources WHERE opening_id=%s
                     ON CONFLICT (opening_id,source_id) DO UPDATE SET
                         last_seen=GREATEST(opening_sources.last_seen,EXCLUDED.last_seen),
                         present=opening_sources.present OR EXCLUDED.present""", (into_id, opening_id))
     conn.execute("DELETE FROM rolewatch_index.opening_sources WHERE opening_id=%s", (opening_id,))
-    # A closed opening that is reposted shows the live posting.
     conn.execute("""UPDATE rolewatch_index.openings o SET
                         identity_keys=ARRAY(SELECT DISTINCT unnest(o.identity_keys || n.identity_keys) ORDER BY 1),
-                        current_version=CASE WHEN o.state='closed' THEN n.current_version ELSE o.current_version END,
-                        title=CASE WHEN o.state='closed' THEN n.title ELSE o.title END,
-                        employer=CASE WHEN o.state='closed' THEN n.employer ELSE o.employer END,
-                        state=CASE WHEN n.state='open' THEN 'open' ELSE o.state END,
-                        closed_at=CASE WHEN n.state='open' THEN NULL ELSE o.closed_at END,
                         last_seen=GREATEST(o.last_seen,n.last_seen),
                         published_at=LEAST(o.published_at,n.published_at)
                     FROM rolewatch_index.openings n WHERE o.id=%s AND n.id=%s""", (into_id, opening_id))
     conn.execute("""UPDATE rolewatch_index.openings SET state='merged',merged_into=%s,
                         dedup_checked_at=COALESCE(dedup_checked_at,now()) WHERE id=%s""", (into_id, opening_id))
+    _refresh_openings(conn, [into_id])
     conn.execute("""INSERT INTO rolewatch_index.opening_merges
-                        (opening_id,into_id,method,evidence,keys_added,posting_keys,sources)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                        (opening_id,into_id,method,evidence,keys_added,posting_keys)
+                    VALUES (%s,%s,%s,%s,%s,%s)""",
                  (opening_id, into_id, method, Jsonb(evidence),
-                  sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys,
-                  Jsonb(sources)))
+                  sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys))
     return True
 
 
-def _refresh_opening(conn, opening_id):
-    """Show an opening's latest version, open while any source lists it."""
-    conn.execute("""UPDATE rolewatch_index.openings o SET current_version=v.version,
-                        title=v.posting->>'title',employer=v.posting->>'company',
-                        state=CASE WHEN listed THEN 'open' ELSE 'closed' END,
-                        closed_at=CASE WHEN listed THEN NULL ELSE COALESCE(o.closed_at,now()) END
-                    FROM (SELECT version,posting FROM rolewatch_index.posting_versions WHERE opening_id=%s
-                          ORDER BY seen_at DESC,version LIMIT 1) v,
-                         (SELECT EXISTS (SELECT FROM rolewatch_index.opening_sources
-                                         WHERE opening_id=%s AND present) AS listed) s
-                    WHERE o.id=%s""", (opening_id, opening_id, opening_id))
+def _refresh_openings(conn, opening_ids):
+    """Show the latest live posting, or retain the last observation for a closed opening."""
+    if not opening_ids:
+        return 0
+    rows = conn.execute("""
+        WITH latest AS (
+            SELECT DISTINCT ON (p.opening_id) p.opening_id,p.version,p.present,v.posting,
+                   max(p.last_seen) OVER (PARTITION BY p.opening_id) AS last_seen
+            FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+            WHERE p.opening_id=ANY(%s)
+            ORDER BY p.opening_id,p.present DESC,p.last_seen DESC,p.version
+        )
+        UPDATE rolewatch_index.openings o SET
+            current_version=COALESCE(latest.version,o.current_version),
+            title=COALESCE(latest.posting->>'title',o.title),
+            employer=COALESCE(latest.posting->>'company',o.employer),
+            last_seen=GREATEST(o.last_seen,latest.last_seen),
+            state=CASE WHEN latest.present THEN 'open' ELSE 'closed' END,
+            closed_at=CASE WHEN latest.present IS NOT TRUE THEN COALESCE(o.closed_at,now()) END
+        FROM rolewatch_index.openings old LEFT JOIN latest ON latest.opening_id=old.id AND (
+            latest.present OR NOT EXISTS (
+                SELECT FROM rolewatch_index.posting_versions v WHERE (v.opening_id,v.version)=(old.id,old.current_version)
+            )
+        )
+        WHERE o.id=old.id AND old.id=ANY(%s)
+        RETURNING o.state
+    """, (opening_ids, opening_ids)).fetchall()
+    return sum(row["state"] == "closed" for row in rows)
 
 
 def unmerge_opening(conn, opening_id):
@@ -374,23 +410,21 @@ def unmerge_opening(conn, opening_id):
         # Its postings now sit one merge further on, so that merge is reversed first.
         raise ValueError(f"Reverse the merge of opening {into_id} first.")
     # Versions the older opening saved from these postings after the merge go back with them.
-    moved = conn.execute("""UPDATE rolewatch_index.posting_versions SET opening_id=%s
-                            WHERE opening_id=%s AND posting->>'key'=ANY(%s) RETURNING posting""",
-                         (opening_id, into_id, merge["posting_keys"])).fetchall()
-    for source in merge["sources"]:
-        conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,last_seen,present)
-                        SELECT %s,source_id,last_seen,present FROM rolewatch_index.opening_sources
-                        WHERE opening_id=%s AND source_id=%s
-                        ON CONFLICT (opening_id,source_id) DO UPDATE SET
-                            last_seen=EXCLUDED.last_seen,present=EXCLUDED.present""",
-                     (opening_id, into_id, source["source_id"]))
-        if source["shared"]:
-            conn.execute("""UPDATE rolewatch_index.opening_sources SET present=%s,last_seen=%s::timestamptz
-                            WHERE opening_id=%s AND source_id=%s""",
-                         (source["into_present"], source["into_last_seen"], into_id, source["source_id"]))
-        else:
-            conn.execute("DELETE FROM rolewatch_index.opening_sources WHERE opening_id=%s AND source_id=%s",
-                         (into_id, source["source_id"]))
+    moved = conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET opening_id=%s
+        FROM rolewatch_index.posting_presence p
+        WHERE (p.opening_id,p.source_id,p.posting_key)=(v.opening_id,v.source_id,v.posting->>'key')
+          AND v.opening_id=%s AND p.posting_key=ANY(%s) RETURNING v.posting
+    """, (opening_id, into_id, merge["posting_keys"])).fetchall()
+    conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
+                    WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
+    # Rebuild both links from the latest source observations for their own posting keys.
+    conn.execute("DELETE FROM rolewatch_index.opening_sources WHERE opening_id=ANY(%s)",
+                 ([opening_id, into_id],))
+    conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,last_seen,present)
+                    SELECT opening_id,source_id,max(last_seen),bool_or(present)
+                    FROM rolewatch_index.posting_presence
+                    WHERE opening_id=ANY(%s) GROUP BY opening_id,source_id""", ([opening_id, into_id],))
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
     kept = {key for row in conn.execute("SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s",
                                         (into_id,)) for key in _posting_keys(row["posting"])}
@@ -400,8 +434,7 @@ def unmerge_opening(conn, opening_id):
     conn.execute("""UPDATE rolewatch_index.openings SET merged_into=NULL,
                         identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1)
                     WHERE id=%s""", (sorted(returned), opening_id))
-    _refresh_opening(conn, into_id)
-    _refresh_opening(conn, opening_id)
+    _refresh_openings(conn, [into_id, opening_id])
     conn.execute("UPDATE rolewatch_index.opening_merges SET reversed_at=now() WHERE id=%s", (merge["id"],))
     return True
 
@@ -421,6 +454,7 @@ def employer_openings(conn, employer, closed_within):
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
         WHERE {COMPANY_NAME_KEY_SQL.format('o.employer')}=%s AND o.state<>'merged'
+          AND cardinality(o.identity_keys)>0
           AND (o.state='open' OR o.closed_at>now()-%s OR o.dedup_checked_at IS NULL)
         ORDER BY o.id""", (employer, closed_within)).fetchall()
 

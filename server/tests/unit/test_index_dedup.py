@@ -124,3 +124,19 @@ def test_the_model_sees_the_named_number_of_description_characters(monkeypatch):
     assert payload["first"] == {"title": "Senior Backend Engineer", "employer": "Northwind",
                                 "location": "Berlin, Germany", "description": TEXT[:40]}
     assert payload["second"]["location"] == ""
+
+@pytest.mark.parametrize("first,second,expected", [
+    ("remote", "onsite", "different"),
+    ("hybrid", "remote", "different"),
+    (None, "onsite", "same"),
+    ("unknown", "remote", "same"),
+])
+def test_explicit_workplace_conflicts_block_identical_postings(model, first, second, expected):
+    calls = model("same")
+    left = {**posting(), "workplace": first}
+    right = {**posting(sources=(2,)), "workplace": second}
+    from rolewatch.evals.targets import index_dedup as panel
+
+    case = {"input": {"first": left, "second": right}, "expected": expected}
+    assert panel.score(case, panel.run(case))["failed_checks"] == []
+    assert calls == []

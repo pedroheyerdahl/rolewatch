@@ -16,7 +16,7 @@ STEP = "index_dedup"
 DEFAULT_DATASET = "tests/fixtures/index_dedup_eval.json"
 LABELS = ("same", "different")
 BANDS = {"same": "similarity_same", None: "model", "different": "similarity_different"}
-POSTING_FIELDS = ("title", "company", "location", "description")
+POSTING_FIELDS = ("title", "company", "location", "description", "workplace")
 
 
 def cases(args):
