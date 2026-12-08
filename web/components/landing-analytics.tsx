@@ -36,9 +36,14 @@ function umamiDisabled() {
   }
 }
 
-function sendUmamiEvent(website: string, url: string, name?: string, guide?: string) {
-  // Report a skipped event as delivered so the guide receipt logic does not retry it.
-  if (umamiDisabled()) return Promise.resolve(new Response(null, { status: 204 }));
+function sendUmamiEvent(
+  website: string,
+  url: string,
+  name?: string,
+  guide?: string,
+): Promise<Response | undefined> {
+  // A skipped event counts as not delivered, so no guide receipt is saved for it.
+  if (umamiDisabled()) return Promise.resolve(undefined);
   return fetch('https://gateway.umami.is/api/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -202,6 +207,11 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
           const choice = new URLSearchParams(location.search).get('analytics');
           if (choice === 'off') localStorage.setItem('umami.disabled', '1');
           if (choice === 'on') localStorage.removeItem('umami.disabled');
+          if (choice === 'off' || choice === 'on') {
+            const clean = new URL(location.href);
+            clean.searchParams.delete('analytics');
+            history.replaceState(history.state, '', clean);
+          }
         } catch {
           // Storage can be blocked; analytics then stays as the browser allows.
         }
