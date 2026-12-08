@@ -7,7 +7,7 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_store, screening_runs, source_http, store
+from rolewatch import index_crawl, index_dedup, index_store, screening_runs, source_http, store
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 
@@ -333,6 +333,33 @@ def test_crawl_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_r
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'")[0]["n"] == 0
 
 
+def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_the_rest(boards, monkeypatch):
+    second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
+    roles = {1: {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."},
+             2: {"title": "Product Manager", "content": "Own the scheduling roadmap with clinicians."}}
+    boards.rows[BOARD] = [listing(number, **role) for number, role in roles.items()]
+    boards.rows[second_board] = []
+    crawl()
+    boards.rows[second_board] = [
+        listing(number + 6, absolute_url=f"https://job-boards.greenhouse.io/acmejobs/jobs/{number + 6}", **role)
+        for number, role in roles.items()]
+    compare = index_dedup._repeated_opening
+
+    def fail_data_engineer(new, older_rows, totals):
+        if new["title"] == "Data Engineer":
+            raise ValueError("invalid reply")
+        return compare(new, older_rows, totals)
+
+    monkeypatch.setattr(index_dedup, "_repeated_opening", fail_data_engineer)
+    crawl(12)
+    rows = index_rows("""SELECT title,state,dedup_checked_at IS NOT NULL AS checked FROM rolewatch_index.openings
+                         WHERE id>2 ORDER BY id""")
+    assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
+                    {"title": "Product Manager", "state": "merged", "checked": True}]
+
+
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
@@ -399,6 +426,10 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     assert set(before[newer]["identity_keys"]) <= set(merged["identity_keys"])
     # The newer opening's posting now resolves to the older opening.
     assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == older
+    # Each board still finds its own posting when the opening shows the other board's.
+    list_posting(index_conn, BOARD, index_posting(1))
+    other_board = index_conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (OTHER_BOARD,)).fetchone()
+    assert list(index_store.known_postings(index_conn, other_board["id"])) == ["custom:2"]
 
     assert index_store.unmerge_opening(index_conn, newer)
     assert {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)} == before
@@ -415,3 +446,41 @@ def test_a_posting_whose_keys_reach_two_openings_merges_them(index_conn):
     merge, = index_conn.execute("SELECT method,into_id FROM rolewatch_index.opening_merges WHERE opening_id=%s",
                                 (newer,)).fetchall()
     assert merge == {"method": "identity_key", "into_id": older}
+
+
+def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index_conn):
+    first, second, third = (list_posting(index_conn, url, index_posting(number))
+                            for number, url in ((1, BOARD), (2, OTHER_BOARD), (3, BOARD)))
+    assert index_store.merge_openings(index_conn, third, second, "model", {})
+    assert index_store.merge_openings(index_conn, second, first, "identity_key", {})
+    with pytest.raises(ValueError, match=f"opening {second} first"):
+        index_store.unmerge_opening(index_conn, third)
+    assert index_store.unmerge_opening(index_conn, second)
+    assert index_store.unmerge_opening(index_conn, third)
+    assert [index_state(index_conn, opening)["postings"] for opening in (first, second, third)] == [
+        ["custom:1"], ["custom:2"], ["custom:3"]]
+
+
+def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
+    def claim(slot):
+        with store.db(control=True) as conn:
+            index_store.queue_crawl(conn, slot)
+            return index_store.claim_crawl(conn, uuid4())
+
+    sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    run = claim(SLOT)
+    index_store.record_source_read(run, {"id": sources[BOARD]}, [index_posting(1)], complete=True)
+    index_store.record_source_read(run, {"id": sources[OTHER_BOARD]}, [index_posting(2)], complete=True)
+    with store.db(control=True) as conn:
+        index_store.finish_crawl(conn, run, "complete")
+    # The first posting reaches the second opening, then the next one bridges both openings.
+    bridge = index_posting(6, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
+    index_store.record_source_read(claim(SLOT + timedelta(hours=12)), {"id": sources[BOARD]},
+                                   [index_posting(5, url=index_posting(2)["url"]), bridge], complete=True)
+    links = index_rows("""SELECT o.state,ARRAY(SELECT source_id FROM rolewatch_index.opening_sources
+                                                WHERE opening_id=o.id AND present ORDER BY 1) AS sources
+                          FROM rolewatch_index.openings o ORDER BY o.id""")
+    assert links == [{"state": "open", "sources": sorted(sources.values())}, {"state": "merged", "sources": []}]
+    merged, = index_rows("SELECT id FROM rolewatch_index.openings WHERE state='merged'")
+    with store.db(control=True) as conn:
+        assert index_store.unmerge_opening(conn, merged["id"])

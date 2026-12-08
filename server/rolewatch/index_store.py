@@ -156,12 +156,14 @@ def crawl_sources(conn, run_id):
 
 
 def known_postings(conn, source_id):
-    """The current posting of each open opening this source lists, by posting key."""
+    """The latest posting this source saved for each open opening it lists, by posting key."""
+    # An opening other sources also list can show their posting, so read this source's own versions.
     rows = conn.execute("""
-        SELECT v.posting FROM rolewatch_index.opening_sources os
+        SELECT DISTINCT ON (v.posting->>'key') v.posting FROM rolewatch_index.opening_sources os
         JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
-        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.source_id=os.source_id
         WHERE os.source_id=%s AND os.present
+        ORDER BY v.posting->>'key', v.seen_at DESC
     """, (source_id,)).fetchall()
     return {row["posting"]["key"]: row["posting"] for row in rows}
 
@@ -248,6 +250,13 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
             present.add(opening_id)
             new_openings += opened
             new_versions += versioned
+        # A later posting of this read can merge an opening an earlier one resolved to.
+        present = {row["id"] for row in conn.execute("""
+            WITH RECURSIVE survivor AS (
+                SELECT id,merged_into FROM rolewatch_index.openings WHERE id=ANY(%s)
+                UNION SELECT o.id,o.merged_into FROM rolewatch_index.openings o
+                JOIN survivor s ON o.id=s.merged_into)
+            SELECT id FROM survivor WHERE merged_into IS NULL""", (sorted(present),))}
         # Close before linking this read's new openings, so they cannot dilute the closure share.
         closed = close_absent(conn, source["id"], present) if complete else 0
         _mark_present(conn, source["id"], sorted(present))
@@ -359,8 +368,11 @@ def unmerge_opening(conn, opening_id):
     if merge is None:
         return False
     into_id = merge["into_id"]
-    conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id IN (%s,%s) ORDER BY id FOR UPDATE",
-                 (into_id, opening_id))
+    into = conn.execute("""SELECT state FROM rolewatch_index.openings WHERE id IN (%s,%s) ORDER BY id FOR UPDATE""",
+                        (into_id, opening_id)).fetchall()[0]
+    if into["state"] == "merged":
+        # Its postings now sit one merge further on, so that merge is reversed first.
+        raise ValueError(f"Reverse the merge of opening {into_id} first.")
     # Versions the older opening saved from these postings after the merge go back with them.
     moved = conn.execute("""UPDATE rolewatch_index.posting_versions SET opening_id=%s
                             WHERE opening_id=%s AND posting->>'key'=ANY(%s) RETURNING posting""",
@@ -368,7 +380,10 @@ def unmerge_opening(conn, opening_id):
     for source in merge["sources"]:
         conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,last_seen,present)
                         SELECT %s,source_id,last_seen,present FROM rolewatch_index.opening_sources
-                        WHERE opening_id=%s AND source_id=%s""", (opening_id, into_id, source["source_id"]))
+                        WHERE opening_id=%s AND source_id=%s
+                        ON CONFLICT (opening_id,source_id) DO UPDATE SET
+                            last_seen=EXCLUDED.last_seen,present=EXCLUDED.present""",
+                     (opening_id, into_id, source["source_id"]))
         if source["shared"]:
             conn.execute("""UPDATE rolewatch_index.opening_sources SET present=%s,last_seen=%s::timestamptz
                             WHERE opening_id=%s AND source_id=%s""",

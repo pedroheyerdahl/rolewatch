@@ -90,7 +90,8 @@ def similarity(first, second):
     """Title similarity, and how much of the descriptions' character shingles the pair shares.
 
     Overlap counts shared text against both descriptions, so near-identical text scores high. Containment counts it
-    against the shorter one, so a feed snippet of a longer posting still reaches the model."""
+    against the shorter one, so a feed snippet of a longer posting still reaches the model. A posting without a
+    description has no containment, since no text was compared."""
     first_text, second_text = _shingles(first.get("description")), _shingles(second.get("description"))
     shared = len(first_text & second_text)
     return {"title": title_similarity(first["title"], second["title"]),
@@ -99,7 +100,7 @@ def similarity(first, second):
             "same_places": _places(first.get("location"), every_part=True)
             == _places(second.get("location"), every_part=True),
             "overlap": shared / len(first_text | second_text) if first_text | second_text else 0.0,
-            "containment": shared / min(len(first_text), len(second_text)) if first_text and second_text else 0.0}
+            "containment": shared / min(len(first_text), len(second_text)) if first_text and second_text else None}
 
 
 def _model_posting(posting):
@@ -122,7 +123,9 @@ def similarity_verdict(scores):
     """Same or different when the similarity bands settle a candidate pair, else None for the model."""
     if scores["same_title"] and scores["same_places"] and scores["overlap"] >= DEDUP_SAME:
         return "same"
-    return "different" if scores["containment"] < DEDUP_DIFFERENT else None
+    if scores["containment"] is not None and scores["containment"] < DEDUP_DIFFERENT:
+        return "different"
+    return None
 
 
 def decide(first, second, scores=None):
@@ -142,7 +145,7 @@ def ranked_candidates(new, older):
     pairs = [(similarity(new, posting), posting) for posting in older if candidate(new, posting)]
     # The sort is stable, so equally similar candidates keep their oldest-first order.
     pairs.sort(key=lambda pair: (pair[0]["same_title"] and pair[0]["same_places"], pair[0]["overlap"],
-                                 pair[0]["containment"]), reverse=True)
+                                 pair[0]["containment"] or 0.0), reverse=True)
     return pairs[:DEDUP_CANDIDATE_LIMIT]
 
 
@@ -176,7 +179,15 @@ def _dedup_employer(employer, check_claim, totals):
             older_rows = [row for row in rows.values() if row["id"] < new["id"]
                           and not set(row["sources"]) & set(new["sources"])
                           and title_similarity(new["title"], row["title"]) >= DEDUP_TITLE_FLOOR]
-            if older_rows and (repeat := _repeated_opening(new, older_rows, totals)):
+            try:
+                repeat = _repeated_opening(new, older_rows, totals) if older_rows else None
+            except (CancelledError, PaidUsageLimit):
+                raise
+            except Exception as error:
+                # This opening waits for the next crawl, and the employer's later openings are still compared.
+                event("index_dedup_failed", level="warn", reason=failure_reason(error))
+                continue
+            if repeat:
                 check_claim()
                 with db(control=True) as conn:
                     if index_store.merge_openings(conn, new["id"], repeat[0], repeat[1]["method"], repeat[1]):

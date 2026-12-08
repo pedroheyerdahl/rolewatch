@@ -86,6 +86,13 @@ def test_the_model_decides_close_pairs(model, answer):
     assert calls == [("Sr. Backend Engineer", "Senior Backend Engineer")]
 
 
+def test_a_posting_without_a_description_goes_to_the_model(model):
+    calls = model("unclear")
+    verdict, evidence = index_dedup.decide(posting(description="", sources=(2,)), posting())
+    assert (verdict, evidence["method"], evidence["containment"]) == ("unclear", "model", None)
+    assert len(calls) == 1
+
+
 def test_close_pairs_stay_separate_without_a_model_key(monkeypatch):
     monkeypatch.setattr(index_dedup, "model_configured", lambda: False)
     verdict, evidence = index_dedup.decide(posting(title="Sr. Backend Engineer", sources=(2,)), posting())
