@@ -59,7 +59,7 @@ def openings():
     return {row["title"]: row["state"] for row in index_rows("SELECT title,state FROM rolewatch_index.openings")}
 
 
-def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
+def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1), listing(2)]
     crawl()
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
@@ -83,6 +83,16 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert source == {"consecutive_failures": 0, "last_yield": 1}
 
 
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "embed", lambda texts, **_: ([[1, 0] for _ in texts], 0))
+    boards.rows[BOARD].append(listing(2))
+    crawl(48)
+    assert openings()["Engineer 2"] == "open"
+    assert index_rows("""
+        SELECT o.title FROM rolewatch_index.openings o
+        JOIN rolewatch_index.embeddings e ON e.version = o.current_version
+    """) == [{"title": "Engineer 2"}]
+
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],
@@ -93,7 +103,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     def embed(texts, **_):
         assert store.current_workspace_id() == INDEX_WORKSPACE_ID
         embedded.extend(texts)
-        return [vectors_by_text[text] for text in texts]
+        return [vectors_by_text[text] for text in texts], 0
 
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
     monkeypatch.setattr(index_match, "embed", embed)
@@ -112,25 +122,6 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
 
-def test_crawl_embeds_an_unchanged_reopening_and_leaves_the_old_backlog_for_backfill(boards, monkeypatch):
-    boards.rows[BOARD] = [listing(n) for n in range(1, 7)]
-    crawl()
-    boards.rows[BOARD].pop()
-    crawl(12)
-    assert openings()["Engineer 6"] == "closed"
-
-    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
-    monkeypatch.setattr(index_match, "embed", lambda texts, **_: [[1, 0] for _ in texts])
-    boards.rows[BOARD].append(listing(6))
-    crawl(24)
-
-    assert openings()["Engineer 6"] == "open"
-    assert index_rows("""
-        SELECT o.title FROM rolewatch_index.openings o
-        JOIN rolewatch_index.embeddings e ON e.version = o.current_version
-    """) == [{"title": "Engineer 6"}]
-
-
 def test_retry_embeds_versions_left_by_a_failed_first_crawl(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
@@ -142,7 +133,7 @@ def test_retry_embeds_versions_left_by_a_failed_first_crawl(boards, monkeypatch)
     crawl()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 0}]
 
-    monkeypatch.setattr(index_match, "embed", lambda texts: [[1, 0] for _ in texts])
+    monkeypatch.setattr(index_match, "embed", lambda texts: ([[1, 0] for _ in texts], 0))
     crawl(12)
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
 
@@ -151,7 +142,7 @@ def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatc
     boards.rows[BOARD] = [listing(1, title="Airflow Engineer"), listing(2, title="Shop Manager")]
     crawl()
     monkeypatch.setattr(index_match, "RANKING_ENGINE", "fused")
-    monkeypatch.setattr(index_match, "embed", lambda _texts, **_: [[1, 0]])
+    monkeypatch.setattr(index_match, "embed", lambda _texts, **_: ([[1, 0]], 0))
     ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     brief = {"titles": ["Airflow"], "skills": []}
     assert index_match.rank(brief, 10) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
@@ -162,7 +153,7 @@ def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposa
     from rolewatch.evals import __main__ as evals, recordings
 
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
-    monkeypatch.setattr(index_match, "embed", lambda texts, **_: [[1, 0] for _ in texts])
+    monkeypatch.setattr(index_match, "embed", lambda texts, **_: ([[1, 0] for _ in texts], 0))
     dataset = tmp_path / "panel.json"
     report = tmp_path / "report.json"
     dataset.write_text(json.dumps({
@@ -176,7 +167,13 @@ def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposa
                                   "excluded_positives": {"1": "residence"}},
         }],
     }))
-    assert evals.main(["index_match", "--dataset", str(dataset), "--out", str(report), "--max-usd", "0"]) == 0
+    args = ["index_match", "--dataset", str(dataset), "--max-usd", "0"]
+    original = dataset.read_bytes()
+    with pytest.raises(SystemExit, match="2"):
+        evals.main([*args, "--out", str(dataset)])
+    assert dataset.read_bytes() == original
+
+    assert evals.main([*args, "--out", str(report)]) == 0
     result = json.loads(report.read_text())
     item, = result["items"]
     assert item["after_check"] == {"pool_size": 1, "positives": 1, "excluded_by_rule": {"residence": 1},

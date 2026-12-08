@@ -7,7 +7,7 @@ from psycopg import sql
 
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .paid_usage import bind_provider_claim_check, embedding_cost_upper_bound, invoke_embedding, measure_spend
+from .paid_usage import bind_provider_claim_check, embedding_cost_upper_bound, invoke_embedding
 from .store import bind_workspace, db
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -54,22 +54,27 @@ def query_vectors(brief, engine):
     titles, skills = brief.get("titles", []), "\n".join(brief.get("skills", []))
     targets = titles if engine == "dense_per_title" and titles else ["\n".join(titles)]
     texts = [BRIEF_TEXT.format(title=title, skills=skills).strip() for title in targets]
-    return embed(texts, step=QUERY_STEP) if any(texts) else []
+    return embed(texts, step=QUERY_STEP)[0] if any(texts) else []
 
 
 def embed(texts, *, step=EMBEDDING_STEP):
-    batch, vectors, size = [], [], 0
+    batches, batch, size = [], [], 0
     for text in texts:
         encoded = text.encode()[:EMBEDDING_INPUT_BYTES]
         if size + len(encoded) > EMBEDDING_REQUEST_BYTES:
-            vectors.extend(invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
-                                            step=step))
+            batches.append(batch)
             batch, size = [], 0
         batch.append(encoded.decode(errors="ignore"))
         size += len(encoded)
     if batch:
-        vectors.extend(invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=step))
-    return vectors
+        batches.append(batch)
+
+    vectors, cost = [], Decimal(0)
+    for batch in batches:
+        embedded, amount = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=step)
+        vectors.extend(embedded)
+        cost += amount
+    return vectors, cost
 
 
 def vector_text(vector):
@@ -98,20 +103,20 @@ def _versions_to_embed(conn, after, since):
 def embed_openings(*, since=None, check_cancelled=lambda: None, max_usd=None):
     """Return the count and cost of embedding missing versions, saving each batch before it advances."""
     after, total = (0 if since is None else ""), 0
-    model = embedding_model()
-    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), measure_spend() as spend:
+    model, cost = embedding_model(), Decimal(0)
+    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
         while True:
             check_cancelled()
             with db(control=True) as conn:
                 page = _versions_to_embed(conn, after, since)
-            cost = sum(spend.values())
             if not page:
                 return total, cost
             rows = {row["version"]: row["posting"] for row in page}
             texts = [opening_text(posting, EMBEDDING_TEXT_CHARS) for posting in rows.values()]
             if max_usd is not None and cost + embedding_cost_upper_bound(EMBEDDING_MODEL, texts) > max_usd:
                 raise RuntimeError(f"Embedding budget exhausted after {total} versions and ${cost:.4f}.")
-            vectors = embed(texts)
+            vectors, batch_cost = embed(texts)
+            cost += batch_cost
             check_cancelled()
             with db(control=True) as conn, conn.cursor() as cur:
                 cur.executemany("""
@@ -125,22 +130,20 @@ def embed_openings(*, since=None, check_cancelled=lambda: None, max_usd=None):
             total += len(rows)
 
 
-def rank_legs(engine, limit, brief_vectors, title_vectors, dense, lexical):
-    if engine == "dense_per_title":
-        return dense(title_vectors, limit)
-    if engine == "dense":
-        return dense(brief_vectors, limit)
+def rank_legs(engine, limit, dense, lexical):
+    if engine != "fused":
+        return dense(limit)
 
     scores = defaultdict(float)
     # RRF ranks are over the whole pool, so a request for a smaller page keeps the same ordering.
-    for ids in ([opening_id for opening_id, _ in dense(brief_vectors, None)], lexical()):
+    for ids in ([opening_id for opening_id, _ in dense(None)], lexical()):
         for position, opening_id in enumerate(ids, 1):
             scores[opening_id] += 1 / (RRF_K + position)
     return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
 
 
-def rank_pool(conn, pool, params, brief, engine, limit, brief_vectors, title_vectors):
-    def dense(vectors, depth):
+def rank_pool(conn, pool, params, brief, engine, limit, vectors):
+    def dense(depth):
         if not vectors:
             return []
         distances = sql.SQL(", ").join(sql.SQL("embedding <=> {}::vector").format(sql.Placeholder(f"v{i}"))
@@ -170,7 +173,7 @@ def rank_pool(conn, pool, params, brief, engine, limit, brief_vectors, title_vec
         """).format(pool=pool), params | {"terms": terms})
         return [row["id"] for row in rows]
 
-    return rank_legs(engine, limit, brief_vectors, title_vectors, dense, lexical)
+    return rank_legs(engine, limit, dense, lexical)
 
 
 def rank(brief, limit, opening_ids=None):
@@ -184,7 +187,7 @@ def rank(brief, limit, opening_ids=None):
     params = {"model": embedding_model(), "ids": ids,
               "chars": EMBEDDING_TEXT_CHARS}
     with db(control=True, read_snapshot=True) as conn:
-        return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors, vectors)
+        return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)
 
 
 def main():

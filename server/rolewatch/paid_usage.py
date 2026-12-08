@@ -10,7 +10,6 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
-from threading import Lock
 from time import monotonic
 
 from langchain.chat_models import init_chat_model
@@ -49,9 +48,6 @@ OPENAI_TOKEN_RATES = {
 # Standard USD per million input tokens.
 EMBEDDING_TOKEN_RATES = {"text-embedding-3-small": Decimal("0.02")}
 EMBEDDING_TIMEOUT = 60
-# Estimated dollars per provider for a caller that reports its own spend, such as an index match.
-_spend = ContextVar("spend", default=None)
-_spend_lock = Lock()
 
 
 @contextmanager
@@ -192,23 +188,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
     return workspace, day, provider, reserved
 
 
-@contextmanager
-def measure_spend():
-    """Sum the estimated dollars of the paid calls made in this context, including threads copied from it."""
-    totals = {}
-    token = _spend.set(totals)
-    try:
-        yield totals
-    finally:
-        _spend.reset(token)
-
-
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
     workspace, day, provider, reserved = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
-    if (totals := _spend.get()) is not None:
-        with _spend_lock:
-            totals[provider] = totals.get(provider, Decimal(0)) + (reserved if cost is None else cost)
     if not (reserved or input_tokens or output_tokens) and cost is None:
         return
     # A completed attempt without usage can still be billed at up to its reservation.
@@ -434,7 +416,7 @@ def embedding_cost_upper_bound(model, texts):
 
 
 def invoke_embedding(model, texts, *, dimensions, step):
-    """Embed texts with one OpenAI request on the embedding ledger. Returns one vector per text."""
+    """Embed texts with one OpenAI request. Return the vectors and the recorded input cost."""
     rate = EMBEDDING_TOKEN_RATES[model]
     maximum_cost = embedding_cost_upper_bound(model, texts)
     observer = provider_observer.get()
@@ -467,4 +449,4 @@ def invoke_embedding(model, texts, *, dimensions, step):
         vectors.append(vector.tolist())
     if len(vectors) != len(texts) or any(len(vector) != dimensions for vector in vectors):
         raise ValueError("The embedding reply does not match the request")
-    return vectors
+    return vectors, Decimal(reply["input_tokens"]) * rate / 1_000_000

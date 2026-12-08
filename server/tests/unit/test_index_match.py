@@ -16,10 +16,10 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
     positives = panel["cases"][0]["positives"]
     platform, analytics, archive, streaming = positives
 
-    def dense(vectors, limit):
-        scores = [(platform, .9), (analytics, .8), (streaming, .7)] if len(vectors) == 1 else [
-            (analytics, .9), (streaming, .8), (platform, .7)]
+    def dense(limit):
+        scores = [(analytics, .9), (streaming, .8), (platform, .7)] if engine == "dense_per_title" else [
+            (platform, .9), (analytics, .8), (streaming, .7)]
         return scores[:limit]
 
-    result = index_match.rank_legs(engine, 10, [[1, 0]], [[0, 1], [1, 0]], dense, lambda: [analytics, archive])
+    result = index_match.rank_legs(engine, 10, dense, lambda: [analytics, archive])
     assert [opening_id for opening_id, _ in result] == expected

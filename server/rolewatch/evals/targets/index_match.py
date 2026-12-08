@@ -42,7 +42,7 @@ def cases(args):
         board_eligibility = row.get("board_eligibility")
         if board_eligibility is not None and not data.get("private"):
             raise ValueError("A board-filtered panel must stay under private data/evals/.")
-        arms = ("current",) if board_eligibility is not None else LENGTH_ARMS
+        arms = LENGTH_ARMS if data.get("private") and board_eligibility is None else ("current",)
         for arm in arms:
             case_id = f"{row['id']}-filtered" if board_eligibility is not None else f"{row['id']}-{arm}"
             yield {
@@ -61,21 +61,23 @@ def cases(args):
 def _embed_batch(texts, retry):
     for delay in RATE_LIMIT_DELAYS if retry else ():
         try:
-            return index_match.embed(texts)
+            return index_match.embed(texts)[0]
         except RateLimitError as exc:
             if exc.code == "insufficient_quota":
                 raise
             retry_after = retry_after_seconds(exc.response.headers.get("retry-after", ""), default=delay)
             sleep(min(60, max(delay, retry_after)))
-    return index_match.embed(texts)
+    return index_match.embed(texts)[0]
 
 
-def _fill_snapshot(conn, postings, chars, retry):
+def _fill_snapshot(conn, postings, chars, retry, eligible_ids):
+    # Keep the full provider batches so filtered and unfiltered runs can share replies.
     for batch in batched(postings, index_match.EMBEDDING_BATCH):
         vectors = _embed_batch([index_match.opening_text(row, chars) for row in batch], retry)
         with conn.cursor().copy("COPY match_snapshot (id, title, description, embedding) FROM STDIN") as copy:
             for row, vector in zip(batch, vectors, strict=True):
-                copy.write_row((row["id"], row["title"], row["description"][:chars], index_match.vector_text(vector)))
+                if eligible_ids is None or row["id"] in eligible_ids:
+                    copy.write_row((row["id"], row["title"], row["description"][:chars], index_match.vector_text(vector)))
 
 
 def run(case):
@@ -85,20 +87,19 @@ def run(case):
     dense = index_match.query_vectors(brief, "dense")
     per_title = index_match.query_vectors(brief, "dense_per_title")
     rankings, latency = {}, {}
-    pool, params = SNAPSHOT_POOL, {"chars": chars}
-    if (filtered := case["board_eligibility"]) is not None:
-        pool += sql.SQL(" WHERE id = ANY(%(eligible_ids)s::bigint[])")
-        params["eligible_ids"] = filtered["opening_ids"]
+    filtered = case["board_eligibility"]
+    eligible_ids = set(filtered["opening_ids"]) if filtered is not None else None
     with store.db(control=True) as conn:
         conn.execute("""CREATE TEMP TABLE match_snapshot (id bigint, title text, description text, embedding vector)
                         ON COMMIT DROP""")
-        _fill_snapshot(conn, case["postings"], chars, case["retry"])
+        _fill_snapshot(conn, case["postings"], chars, case["retry"], eligible_ids)
         for _ in range(QUERY_REPEATS):
             for engine in index_match.ENGINES:
                 name = engine if arm == "current" else f"{engine}_{chars}_chars"
                 started = perf_counter()
-                pairs = index_match.rank_pool(conn, pool, params, brief, engine,
-                                              max(DEPTHS), dense, per_title)
+                vectors = per_title if engine == "dense_per_title" else dense
+                pairs = index_match.rank_pool(conn, SNAPSHOT_POOL, {"chars": chars}, brief, engine,
+                                              max(DEPTHS), vectors)
                 latency.setdefault(name, []).append(round((perf_counter() - started) * 1000, 3))
                 rankings[name] = [opening_id for opening_id, _ in pairs]
     return rankings, latency

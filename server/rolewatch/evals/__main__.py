@@ -191,7 +191,12 @@ def run(args, target, baseline, evidence):
             args.out = private_path(args.out)
             if args.markdown:
                 args.markdown = private_path(args.markdown)
-            inputs = {(args.dataset / "sample.json").resolve()}
+            inputs = set()
+            if args.dataset is not None:
+                dataset = args.dataset.resolve()
+                inputs.add(dataset)
+                if dataset.is_dir():
+                    inputs.add((dataset / "sample.json").resolve())
             if args.baseline and args.baseline != "-":
                 inputs.add(Path(args.baseline).resolve())
             if args.promotion_evidence:
