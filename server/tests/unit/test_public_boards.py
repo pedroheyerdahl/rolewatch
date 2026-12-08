@@ -1,17 +1,19 @@
 import json
 from collections import defaultdict, deque
 from concurrent.futures import CancelledError
+from dataclasses import replace
+from datetime import UTC, datetime
 from html import escape
 from io import BytesIO
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from rolewatch import collector, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
-                              canonical_ats_url, posting_employment, posting_key, structured_source_facts,
+                              canonical_ats_url, jsonld, posting_employment, posting_key, structured_source_facts,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
@@ -140,7 +142,7 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     for index in range(4):
         url = f"https://fixture{index}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
         checks.append((source(url)[0], {"exact_urls": [url]}))
-    # A different provider starts in the next batch.
+    # A different provider starts once a Workday check ends.
     checks.append((source("https://jobs.lever.co/fixture/engineer")[0], {}))
 
     with telemetry.context(run_id="test-run", workspace_id="test-workspace"):
@@ -999,3 +1001,123 @@ def test_workday_cooldown_on_one_proxy_does_not_hold_tenants_on_another(workday_
         workday.fetch_json(f"https://{hosts[0]}/wday/cxs/t/Careers/jobs")
     assert workday.fetch_json(f"https://{hosts[1]}/wday/cxs/t/Careers/jobs") == {}
     assert calls[1][2] == calls[0][2]  # The other proxy's tenant did not wait out the cooldown.
+
+
+CAREERS = "https://werkenbij.vanderzee.nl"
+CAREERS_SITEMAP = f"{CAREERS}/vacature-sitemap.xml"
+WWW = "https://www.vanderzee.nl"
+
+
+def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_host_rule_out(jsonld_site):
+    reads = jsonld_site.reads
+    postings = collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"})
+
+    assert [posting["title"] for posting in postings] == ["Chauffeur CE", "Planner", "Heftruckchauffeur"]
+    chauffeur = postings[0]
+    assert chauffeur["key"] == posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/chauffeur-ce/")
+    assert chauffeur["company"] == "Van der Zee Logistiek"
+    assert chauffeur["salary_cap"] == {"currency": "EUR", "annual_maximum": 43200}
+    assert chauffeur["source_facts"]["worksites"][0]["value"] == {"country": "NL", "region": "OV", "city": "Zwolle"}
+    # The page missing datePosted and hiringOrganization, the expired page, and the gone page are not postings.
+    assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
+    assert not any("/intern/" in url or "andere-site" in url for url in reads)
+    # Any host is a JobPosting site, so only a validated harvest registers one.
+    with pytest.raises(ValueError):
+        watchable_board(CAREERS_SITEMAP)
+
+
+def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(jsonld_site, monkeypatch):
+    reads = jsonld_site.reads
+    board = {"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"}
+    planner, = [posting for posting in collector.collect(board) if posting["title"] == "Planner"]
+    monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=1))
+    reads.clear()
+
+    postings = collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False)
+
+    assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
+    assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
+
+
+@pytest.mark.parametrize(("valid_through", "now", "is_expired"), [
+    ("2026-12-08", datetime(2026, 12, 8, 23, 59, tzinfo=UTC), False),
+    ("2026-12-08", datetime(2026, 12, 9, tzinfo=UTC), True),
+    ("20261208", datetime(2026, 12, 8, 23, 59, tzinfo=UTC), False),
+    ("2026-12-08T12:00:00+01:00", datetime(2026, 12, 8, 11, 30, tzinfo=UTC), True),
+    ("2026-12-08T12:00:00", datetime(2026, 12, 8, 11, 30, tzinfo=UTC), False),
+    ("9999-12-31", datetime(2026, 12, 8, tzinfo=UTC), False),
+    ("soon", datetime(2026, 12, 8, tzinfo=UTC), False),
+    (None, datetime(2026, 12, 8, tzinfo=UTC), False),
+])
+def test_valid_through_expires_a_posting_once_it_has_passed(valid_through, now, is_expired):
+    assert jsonld.expired({"validThrough": valid_through}, now) is is_expired
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_jsonld_listed_page_that_redirects_holds_no_posting(jsonld_site, status):
+    pages = jsonld_site.pages
+    url = f"{CAREERS}/vacatures/planner/"
+    pages[url] = (status, f"{CAREERS}/vacatures/")
+    assert jsonld.read_page(None, url) is None
+
+
+def test_jsonld_posting_repeated_in_an_seo_graph_is_one_posting(jsonld_site):
+    pages = jsonld_site.pages
+    url = f"{CAREERS}/vacatures/planner/"
+    job = json.loads(pages[url].split('<script type="application/ld+json">')[2].split("</script>")[0])
+    graph = {"@context": "https://schema.org", "@graph": [{"@type": "WebPage"}, {**job, "url": url}]}
+    pages[url] = pages[url].replace("</head>", f'<script type="application/ld+json">{json.dumps(graph)}</script></head>')
+    assert jsonld.read_page(None, url)["jobPosting"]["url"] == url
+
+
+@pytest.mark.parametrize(("domain", "sources"), [
+    ("werkenbij.vanderzee.nl", [{"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek",
+                                 "aggregator": False}]),
+    # A staffing site whose postings name its clients is an aggregator.
+    ("dewolffwerkt.nl", [{"kind": "jsonld", "url": "https://dewolffwerkt.nl/job_listing-sitemap.xml",
+                          "name": "dewolffwerkt.nl", "aggregator": True}]),
+])
+def test_jsonld_validation_registers_job_sitemaps_from_a_sitemap_index(jsonld_site, monkeypatch, domain, sources):
+    assert jsonld.discover(domain) == sources
+    # Job sitemaps found before the sitemap limit are kept.
+    monkeypatch.setattr(jsonld, "MAX_SITEMAP_FILES", 3)
+    assert jsonld.discover(domain) == sources
+
+
+@pytest.mark.parametrize(("domain", "robots", "default_sitemap"), [
+    # WordPress answers /sitemap.xml with a redirect to its index.
+    ("werkenbij.vanderzee.nl", "User-agent: rolewatch\nDisallow: /vacatures/intern/\n", (301, "/sitemap_index.xml")),
+    ("vanderzee.nl", "", (301, f"{WWW}/sitemap.xml")),
+    ("vanderzee.nl", f"Sitemap: {WWW}/sitemap_index.xml\n", 404),
+    ("werkenbij.vanderzee.nl", "User-agent: *\nDisallow: /vacatures/intern/\n"
+                               "Sitemap: http://werkenbij.vanderzee.nl/sitemap_index.xml\n", 404),
+    # The bare domain does not resolve.
+    ("vanderzee.nl", URLError("Name or service not known"), 404),
+])
+def test_jsonld_validation_follows_a_site_to_its_sitemaps_on_its_host_or_the_www_host(jsonld_site, domain, robots,
+                                                                                     default_sitemap):
+    pages = jsonld_site.pages
+    pages |= {url.replace(CAREERS, WWW): body.replace(CAREERS, WWW) if isinstance(body, str) else body
+              for url, body in list(pages.items()) if url.startswith(CAREERS)}
+    pages[f"https://{domain}/robots.txt"] = robots
+    pages[f"https://{domain}/sitemap.xml"] = default_sitemap
+    found, = jsonld.discover(domain)
+    assert found["url"] == (CAREERS if domain.startswith("werkenbij") else WWW) + "/vacature-sitemap.xml"
+
+
+def test_jsonld_site_whose_robots_txt_refuses_the_crawler_is_blocked(jsonld_site):
+    pages = jsonld_site.pages
+    pages[f"{CAREERS}/robots.txt"] = 403
+    with pytest.raises(jsonld.SiteBlocked):
+        jsonld.discover("werkenbij.vanderzee.nl")
+
+
+@pytest.mark.parametrize(("broken", "failure"), [
+    (f"{CAREERS}/page-sitemap.xml", 503), (f"{CAREERS}/page-sitemap.xml", TimeoutError()), (f"{CAREERS}/", 403),
+    (f"{CAREERS}/over-ons/", (302, f"{CAREERS}/")),
+])
+def test_jsonld_validation_keeps_a_job_sitemap_when_another_part_of_the_site_fails(jsonld_site, broken, failure):
+    pages = jsonld_site.pages
+    pages[broken] = failure
+    found, = jsonld.discover("werkenbij.vanderzee.nl")
+    assert found["url"] == CAREERS_SITEMAP

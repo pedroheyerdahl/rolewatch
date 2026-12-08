@@ -15,13 +15,25 @@ SOURCE_FAILURE_LIMIT = 5
 CRAWL_SLOTS = ("05:00", "17:00")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
+# A JobPosting site found to have no job sitemap is not validated again for this long, whichever crawl lists it.
+SITE_REJECTION_DAYS = timedelta(days=180)
+LISTED_LEAD_WINDOW = timedelta(days=7)
+# Leads unseen this long are deleted. idx-4a reads the current ones.
+LEAD_RETENTION = timedelta(days=30)
+# A listed page without a posting is checked again on its refresh turn. One unchecked this long is no longer listed.
+PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
 
-def register_source(conn, kind, url, employer, origin):
-    """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new."""
-    return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
-                           ON CONFLICT (url) DO NOTHING""",
-                        (kind, validate_source(kind, url), employer, origin)).rowcount > 0
+def register_source(conn, kind, url, employer, origin, *, aggregator=False):
+    """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new.
+
+    An aggregator's postings are saved as leads, never as openings."""
+    url = validate_source(kind, url)
+    new = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
+                          ON CONFLICT (url) DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
+    if new and aggregator:  # Earlier migrations register sources before the aggregator column exists.
+        conn.execute("UPDATE rolewatch_index.sources SET aggregator=true WHERE url=%s", (url,))
+    return new
 
 
 def register_workspace_board(conn, kind, url, employer):
@@ -60,10 +72,11 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered board URLs, and the ones a harvest of this crawl already rejected."""
+    """Registered board URLs, and the ones a harvest of this crawl, or a recent one for a site, already rejected."""
     known = {row["url"] for row in conn.execute("SELECT url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
-        "SELECT url FROM rolewatch_index.harvest_rejections WHERE crawl=%s", (crawl,))}
+        """SELECT url FROM rolewatch_index.harvest_rejections
+           WHERE crawl=%s OR (kind='jsonld' AND rejected_at>now()-%s)""", (crawl, SITE_REJECTION_DAYS))}
     return known, rejected
 
 
@@ -75,7 +88,10 @@ def record_harvested_board(conn, crawl, board, outcome):
     """Register a validated board, or record why it was rejected. A transient failure records nothing."""
     renew_harvest(conn, crawl)
     if outcome == "validated":
-        return register_source(conn, board["kind"], board["url"], board["name"], "harvest")
+        # A site's validation finds its sources. A board is its own source.
+        return sum(register_source(conn, source["kind"], source["url"], source["name"], "harvest",
+                                   aggregator=source.get("aggregator", False))
+                   for source in board.get("sources", [board]))
     if outcome == "failed":
         return False
     conn.execute("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl) VALUES (%s,%s,%s,%s)
@@ -145,23 +161,30 @@ def finish_crawl(conn, run, state):
 
 
 def crawl_sources(conn, run_id):
-    """Active sources this crawl has not finished."""
+    """Active sources this crawl has not finished, taking each host in turn.
+
+    host_slot caps requests per host, so sources on one host in a row would hold every crawl slot while they wait."""
     return conn.execute("""
-        SELECT s.id, s.kind, s.url, s.employer AS name
+        SELECT s.id, s.kind, s.url, s.employer AS name, s.aggregator
         FROM rolewatch_index.sources s
         WHERE s.state='active' AND NOT EXISTS (
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=s.id)
-        ORDER BY s.id
+        ORDER BY row_number() OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)') ORDER BY s.id), s.id
     """, (run_id,)).fetchall()
 
 
-def known_postings(conn, source_id):
-    """The latest posting this source saved for each open opening it lists, by posting key."""
+def known_postings(conn, source):
+    """The latest posting this source saved for each posting it lists, or each lead an aggregator lists, by key."""
+    if source.get("aggregator"):
+        # Every read saves the leads it lists, so an older lead is no longer listed.
+        rows = conn.execute("""SELECT posting FROM rolewatch_index.leads WHERE source_id=%s AND last_seen>now()-%s""",
+                            (source["id"], LISTED_LEAD_WINDOW)).fetchall()
+        return {row["posting"]["key"]: row["posting"] for row in rows}
     rows = conn.execute("""
         SELECT v.posting FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
         WHERE p.source_id=%s AND p.present
-    """, (source_id,)).fetchall()
+    """, (source["id"],)).fetchall()
     return {row["posting"]["key"]: row["posting"] for row in rows}
 
 
@@ -241,49 +264,119 @@ def upsert_posting(conn, source_id, posting):
     return opening["id"], new_opening, new_version and not new_opening
 
 
-def close_absent(conn, source_id, listed_keys, present_ids, read_keys):
-    """Close openings a complete read no longer lists. Returns the count, or None when held for review."""
-    # Only openings the source listed before this read count, so new ones cannot dilute the closure share.
-    linked = {row["opening_id"] for row in conn.execute("""
+def _listed_openings(conn, source_id, posting_keys):
+    return {row["opening_id"] for row in conn.execute("""
         SELECT p.opening_id FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-        WHERE p.source_id=%s AND p.posting_key=ANY(%s)""", (source_id, listed_keys))}
-    absent = sorted(linked - present_ids)
-    if absent and len(absent) > MAX_CLOSURE_SHARE * len(linked):
+        WHERE p.source_id=%s AND p.posting_key=ANY(%s)""", (source_id, list(posting_keys)))}
+
+
+def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=()):
+    """Close the postings whose own page this read found gone, and, when listed_keys holds what the source listed
+    before a complete read, the ones the read no longer lists. Returns the count closed and whether the read was
+    held for review.
+
+    A complete read that would close most of what the source listed is held: the source is paused and closes only
+    what was confirmed gone page by page, so a wave of expiring postings does not count as a broken read."""
+    gone_keys = sorted(set(gone_keys) - set(read_keys))
+    gone = _listed_openings(conn, source_id, gone_keys) - present_ids
+    # Only openings the source listed before this read count, so new ones cannot dilute the closure share.
+    linked = _listed_openings(conn, source_id, set(listed_keys) - set(gone_keys)) - gone
+    absent = linked - present_ids
+    held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
+    if held:
         conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
-        return None
-    conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
-                    WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
-    return _refresh_openings(conn, absent)
+    if listed_keys and not held:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
+                        WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
+    else:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
+                        WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
+        absent = set()
+    return _refresh_openings(conn, sorted(absent | gone)), held
 
 
-def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None):
-    """Save one source read of a crawl and its step in one transaction."""
+def pages_without_posting(conn, source_id):
+    return {row["key"] for row in conn.execute(
+        "SELECT key FROM rolewatch_index.pages_without_posting WHERE source_id=%s", (source_id,))}
+
+
+def _record_pages_without_posting(conn, source_id, keys, posting_keys):
+    """Remember the pages this read found no posting on, forget the ones that now hold one, and drop the ones
+    no read has checked for a long time, which the source no longer lists."""
+    conn.execute("""INSERT INTO rolewatch_index.pages_without_posting (source_id,key) SELECT %s,unnest(%s::text[])
+                    ON CONFLICT (source_id,key) DO UPDATE SET checked_at=now()""", (source_id, sorted(keys)))
+    conn.execute("""DELETE FROM rolewatch_index.pages_without_posting
+                    WHERE source_id=%s AND (key=ANY(%s) OR checked_at<now()-%s)""",
+                 (source_id, posting_keys, PAGE_WITHOUT_POSTING_RETENTION))
+
+
+def save_leads(conn, source_id, postings):
+    """Save an aggregator's ads as leads to their employers' postings, and drop the ones long unlisted.
+
+    A lead keeps its first sighting. A lead whose ad is unchanged keeps its stored posting, so a read rewrites
+    only its sighting."""
+    conn.cursor().executemany("""
+        INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting) VALUES (%s,%s,%s,%s,%s,%s)
+        ON CONFLICT (source_id,key) DO UPDATE SET url=EXCLUDED.url,employer=EXCLUDED.employer,title=EXCLUDED.title,
+            posting=CASE WHEN leads.posting=EXCLUDED.posting THEN leads.posting ELSE EXCLUDED.posting END,
+            last_seen=now()
+    """, [(source_id, posting["key"], posting["url"], posting["company"], posting["title"], Jsonb(posting))
+          for posting in postings])
+    conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND last_seen<now()-%s",
+                 (source_id, LEAD_RETENTION))
+
+
+def posting_hosts(conn):
+    """One open posting URL for each host the index's openings are published on."""
+    return conn.execute("""
+        SELECT DISTINCT ON (host) host, url FROM (
+            SELECT lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host, v.posting->>'url' AS url
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            WHERE o.state='open') postings
+        WHERE host IS NOT NULL ORDER BY host
+    """).fetchall()
+
+
+
+
+def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None, gone=(), without_posting=()):
+    """Save one source read of a crawl and its step in one transaction.
+
+    gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
+    found no posting on."""
     with db(control=True) as conn:
-        listed = [row["posting_key"] for row in conn.execute("""
-            SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present""",
-            (source["id"],))] if complete else []
-        new_openings, new_versions = 0, 0
-        for posting in postings:
-            _, opened, versioned = upsert_posting(conn, source["id"], posting)
-            new_openings += opened
-            new_versions += versioned
+        new_openings, new_versions, closed, held = 0, 0, 0, False
         keys = [posting["key"] for posting in postings]
-        # A later posting in the read can move an earlier posting to a different opening.
-        present = {row["opening_id"] for row in conn.execute("""
-            SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence
-            WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], keys))}
-        closed = close_absent(conn, source["id"], listed, present, keys) if complete else 0
-        _refresh_openings(conn, sorted(present))
+        if source.get("aggregator"):
+            save_leads(conn, source["id"], postings)
+            seen = len(postings)
+        else:
+            listed = [row["posting_key"] for row in conn.execute("""
+                SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present""",
+                (source["id"],))] if complete else []
+            for posting in postings:
+                _, opened, versioned = upsert_posting(conn, source["id"], posting)
+                new_openings += opened
+                new_versions += versioned
+            # A later posting in the read can move an earlier posting to a different opening.
+            present = {row["opening_id"] for row in conn.execute("""
+                SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence
+                WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], keys))}
+            closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone)
+            _refresh_openings(conn, sorted(present))
+            seen = len(present)
+        _record_pages_without_posting(conn, source["id"], without_posting, keys)
         if complete:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=now(),
-                                last_yield=%s,updated_at=now() WHERE id=%s""", (len(present), source["id"]))
+                                last_yield=%s,updated_at=now() WHERE id=%s""", (seen, source["id"]))
         else:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
                                 state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
                                 updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
-        step = {"state": "complete" if complete else "partial" if present else "error", "seen": len(present),
-                "new_openings": new_openings, "new_versions": new_versions, "closed": closed or 0}
+        step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen,
+                "new_openings": new_openings, "new_versions": new_versions, "closed": closed}
         # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
         check_crawl_claim(conn, run, lock=True)
         conn.execute("""INSERT INTO rolewatch_index.crawl_steps
@@ -291,7 +384,7 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                      (run["id"], source["id"], step["state"], step["seen"], new_openings, new_versions,
                       step["closed"], error, duration_ms))
-    return {**step, "held_for_review": closed is None}
+    return {**step, "held_for_review": held}
 
 
 def index_summary(conn):

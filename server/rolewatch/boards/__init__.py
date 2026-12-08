@@ -3,8 +3,8 @@ import re
 from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from . import (bamboohr, breezy, career, codelitt, feeds, icims, oracle, personio, pinpoint, recruitee, rippling,
-               smartrecruiters, successfactors, taleo, workday)
+from . import (bamboohr, breezy, career, codelitt, feeds, icims, jsonld, oracle, personio, pinpoint, recruitee,
+               rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
@@ -24,6 +24,7 @@ ADAPTERS = {
     "oracle": oracle.ADAPTER,
     "taleo": taleo.ADAPTER,
     "successfactors": successfactors.ADAPTER,
+    "jsonld": jsonld.ADAPTER,
 }
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
@@ -137,7 +138,8 @@ def _board_index(url):
         if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{SITE_SLUG}", path):
             return "smartrecruiters", validate_source(
                 "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
-        for kind in ADAPTERS:
+        # A JobPosting site is any host, so only the index registers one, from a validated sitemap.
+        for kind in (kind for kind in ADAPTERS if kind != "jsonld"):
             try:
                 return kind, validate_source(kind, url)
             except ValueError:
