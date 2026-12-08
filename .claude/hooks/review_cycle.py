@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Hold every pull request until the review cycle has run on its branch.
 
-Agents see one step each time they try to open a pull request for review or
-mark a draft ready, and only reach the next step by trying again. Drafts open
-freely. Progress is kept per branch in the repository's git directory and
-cleared once the call succeeds, so a reused branch name starts over.
+The first attempt to open a pull request for review, or to mark a draft
+ready, is blocked with the first review prompt. Each later prompt arrives only
+when the agent finishes its reply, the way a person would send the next one.
+After the last prompt the agent is told to open the pull request with the
+completion line, and the gate lets it through. Drafts open freely. Progress
+is kept per branch in the repository's git directory and cleared once the
+pull request goes through, so a reused branch name starts over.
 
-  review_cycle.py hook    Pre/PostToolUse hook for Claude Code and Codex (JSON on stdin)
-  review_cycle.py next    the same gate for agents without hooks
+  review_cycle.py hook    PreToolUse/PostToolUse/Stop hook for Claude Code and Codex
+  review_cycle.py next    the same prompts, one per call, for agents without hooks
   review_cycle.py check   CI: exit 1 unless the PR body on stdin has the marker
 """
 
+import base64
 import json
 import re
 import shlex
@@ -20,22 +24,32 @@ from pathlib import Path
 
 MARKER = "Review cycle: complete"
 
-STEPS = [
-    "Run a Ponytail review of this branch's changes and fix everything it "
-    "finds. Use the ponytail-review skill if it is installed; otherwise read "
-    "https://raw.githubusercontent.com/DietrichGebert/ponytail/main/skills/"
-    "ponytail-review/SKILL.md and follow it.",
-    "Are you sure the changes follow AGENTS.md and solve the underlying "
-    "problem the way we'd design the solution from scratch today? Make sure "
-    "each behavior has one clear owner. Remove unnecessary files or layers, "
-    "duplicate paths, and superseded code.",
-    "Are you sure we need this much test code? Extend existing tests where "
-    "they fit, simplify setup, and remove overlapping cases. If the test diff "
-    "is still large, explain why.",
-    "Verify the affected flow through its normal entry point, using existing "
-    "data where relevant. Check for functional, security, and performance "
-    "regressions the change could introduce, and fix any you find within scope.",
-]
+# The prompts are encoded so that an agent searching the repository does not
+# read them ahead of time. Read them with:
+#   python3 -c 'import review_cycle as r; print(*r.PROMPTS, sep="\n\n")'
+PROMPTS = json.loads(base64.b64decode(
+    "WyJSdW4gYSBQb255dGFpbCByZXZpZXcgb2YgdGhpcyBicmFuY2gncyBjaGFuZ2VzIGFuZCBy"
+    "ZXBseSB3aXRoIHdoYXQgaXQgZmluZHMuIFVzZSB0aGUgcG9ueXRhaWwtcmV2aWV3IHNraWxs"
+    "IGlmIGl0IGlzIGluc3RhbGxlZDsgb3RoZXJ3aXNlIHJlYWQgaHR0cHM6Ly9yYXcuZ2l0aHVi"
+    "dXNlcmNvbnRlbnQuY29tL0RpZXRyaWNoR2ViZXJ0L3Bvbnl0YWlsL21haW4vc2tpbGxzL3Bv"
+    "bnl0YWlsLXJldmlldy9TS0lMTC5tZCBhbmQgZm9sbG93IGl0LiIsICJGaXggYWxsLiIsICJB"
+    "cmUgeW91IHN1cmUgdGhlIGNoYW5nZXMgZm9sbG93IEFHRU5UUy5tZCBhbmQgc29sdmUgdGhl"
+    "IHVuZGVybHlpbmcgcHJvYmxlbSB0aGUgd2F5IHdlJ2QgZGVzaWduIHRoZSBzb2x1dGlvbiBm"
+    "cm9tIHNjcmF0Y2ggdG9kYXk/IE1ha2Ugc3VyZSBlYWNoIGJlaGF2aW9yIGhhcyBvbmUgY2xl"
+    "YXIgb3duZXIuIFJlbW92ZSB1bm5lY2Vzc2FyeSBmaWxlcyBvciBsYXllcnMsIGR1cGxpY2F0"
+    "ZSBwYXRocywgYW5kIHN1cGVyc2VkZWQgY29kZS4iLCAiQXJlIHlvdSBzdXJlIHdlIG5lZWQg"
+    "dGhpcyBtdWNoIHRlc3QgY29kZT8gRXh0ZW5kIGV4aXN0aW5nIHRlc3RzIHdoZXJlIHRoZXkg"
+    "Zml0LCBzaW1wbGlmeSBzZXR1cCwgYW5kIHJlbW92ZSBvdmVybGFwcGluZyBjYXNlcy4gSWYg"
+    "dGhlIHRlc3QgZGlmZiBpcyBzdGlsbCBsYXJnZSwgZXhwbGFpbiB3aHkuIiwgIlZlcmlmeSB0"
+    "aGUgYWZmZWN0ZWQgZmxvdyB0aHJvdWdoIGl0cyBub3JtYWwgZW50cnkgcG9pbnQsIHVzaW5n"
+    "IGV4aXN0aW5nIGRhdGEgd2hlcmUgcmVsZXZhbnQuIENoZWNrIGZvciBmdW5jdGlvbmFsLCBz"
+    "ZWN1cml0eSwgYW5kIHBlcmZvcm1hbmNlIHJlZ3Jlc3Npb25zIHRoZSBjaGFuZ2UgY291bGQg"
+    "aW50cm9kdWNlLCBhbmQgZml4IGFueSB5b3UgZmluZCB3aXRoaW4gc2NvcGUuIl0="
+))
+FINISH = (
+    f"Review done. Now open the pull request, or mark it ready, with the line "
+    f"`{MARKER}` in its body (edit the body first if it already exists)."
+)
 
 DETACHED = (
     "Switch to the pull request's branch first (git switch <branch>): the "
@@ -91,24 +105,19 @@ def branch_state(cwd):
     return state_file, state, branch
 
 
-def advance(state_file, state, branch):
-    """Hand out the branch's next step, or None once all steps were handed out."""
-    done = state.get(branch, 0)
-    if done >= len(STEPS):
+def hand_out(state_file, state, branch):
+    """Return the branch's next message (prompt, then FINISH), or None when done."""
+    sent = state.get(branch, 0)
+    if sent > len(PROMPTS):
         return None
-    state[branch] = done + 1
+    state[branch] = sent + 1
     state_file.write_text(json.dumps(state, indent=2) + "\n")
-    message = (
-        f"Review cycle step {done + 1} of {len(STEPS)} for branch {branch}. "
-        "Do this now, before opening the pull request or marking it ready:\n\n"
-        f"{STEPS[done]}\n\nWhen it is done, try again."
-    )
-    if done + 1 == len(STEPS):
-        message += (
-            f" Put the line `{MARKER}` in the pull request body, editing the"
-            " body first if the pull request already exists as a draft."
-        )
-    return message
+    return PROMPTS[sent] if sent < len(PROMPTS) else FINISH
+
+
+def save_cleared(state_file, state, branch):
+    if state.pop(branch, None) is not None:
+        state_file.write_text(json.dumps(state, indent=2) + "\n")
 
 
 def body_mentions_marker(command, cwd):
@@ -129,11 +138,12 @@ def body_mentions_marker(command, cwd):
 
 
 def hook():
-    """Gate the call before it runs; clear the branch's progress once it worked."""
     event = json.load(sys.stdin)
+    cwd = event.get("cwd") or "."
+    if event.get("hook_event_name") == "Stop":
+        return on_stop(cwd)
     tool_name = event.get("tool_name", "")
     tool_input = event.get("tool_input") or {}
-    cwd = event.get("cwd") or "."
     action = pr_action(tool_name, tool_input)
     if action is None:
         return 0
@@ -145,23 +155,36 @@ def hook():
         return 2
     if event.get("hook_event_name") == "PostToolUse":
         response = json.dumps(event.get("tool_response"))
-        if re.search(r"/pull/\d+|ready for review", response) and branch in state:
-            del state[branch]
-            state_file.write_text(json.dumps(state, indent=2) + "\n")
+        if re.search(r"/pull/\d+|ready for review", response):
+            save_cleared(state_file, state, branch)
         return 0
-    if message := advance(state_file, state, branch):
-        print(message, file=sys.stderr)
+    sent = state.get(branch, 0)
+    if sent == 0:
+        print(
+            "Before this pull request opens, do the following and reply:\n\n"
+            + hand_out(state_file, state, branch),
+            file=sys.stderr,
+        )
+        return 2
+    if sent <= len(PROMPTS):
+        print("Finish what you were asked and reply first.", file=sys.stderr)
         return 2
     if action == "create":
         text = tool_input.get("command") if tool_name == "Bash" else None
         text = text if isinstance(text, str) else json.dumps(tool_input)
         if not body_mentions_marker(text, cwd):
-            print(
-                f"The review cycle is complete. Put the line `{MARKER}` in the "
-                "pull request body, then try again.",
-                file=sys.stderr,
-            )
+            print(FINISH, file=sys.stderr)
             return 2
+    return 0
+
+
+def on_stop(cwd):
+    """When the agent finishes a reply mid-cycle, send the next prompt."""
+    state_file, state, branch = branch_state(cwd)
+    if branch in (None, "HEAD") or state.get(branch, 0) == 0:
+        return 0
+    if message := hand_out(state_file, state, branch):
+        print(json.dumps({"decision": "block", "reason": message}))
     return 0
 
 
@@ -174,13 +197,16 @@ def main():
         if branch == "HEAD":
             print(DETACHED)
             return 1
-        print(advance(state_file, state, branch) or f"Review cycle complete. Put the line `{MARKER}` "
-              "in the pull request body.")
+        print(hand_out(state_file, state, branch) or FINISH)
         return 0
     if command == "check":
         if MARKER in sys.stdin.read():
             return 0
-        print(f"PR body lacks `{MARKER}`. Run the review cycle first: see AGENTS.md.")
+        print(
+            f"PR body lacks `{MARKER}`. Run `python3 .claude/hooks/review_cycle.py"
+            " next`, do what it prints and reply, and repeat until it says to open"
+            " the pull request."
+        )
         return 1
     print(__doc__, file=sys.stderr)
     return 64
