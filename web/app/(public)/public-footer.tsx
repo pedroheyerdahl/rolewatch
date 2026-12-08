@@ -1,26 +1,27 @@
 import Link from 'next/link';
 import { translator } from '../../lib/locale';
 import { publicMessages } from './public-messages';
-import {
-  guidesPath,
-  landingPaths,
-  withInviteSource,
-  type LandingLocale,
-} from '../../lib/public-site';
+import { campaignPath, guidesPath, landingPaths, type LandingLocale } from '../../lib/public-site';
 
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
-export function PublicFooter({ source, locale }: { source?: string; locale: LandingLocale }) {
+export function PublicFooter({
+  campaign,
+  locale,
+}: {
+  campaign: URLSearchParams;
+  locale: LandingLocale;
+}) {
   const t = translator(locale, publicMessages);
   return (
-    <footer className="public-footer">
-      <Link className="footer-wordmark" href={withInviteSource(landingPaths[locale], source)}>
+    <footer className="public-footer page-width">
+      <Link className="footer-wordmark" href={campaignPath(landingPaths[locale], campaign)}>
         Rolewatch
       </Link>
       <nav aria-label={t('Footer')}>
-        <Link href={withInviteSource(guidesPath, source)}>{t('Guides')}</Link>
-        <Link href="/privacy">{t('Privacy')}</Link>
-        <Link href="/contact">{t('Contact')}</Link>
+        <Link href={campaignPath(guidesPath, campaign)}>{t('Guides')}</Link>
+        <Link href={campaignPath('/privacy', campaign)}>{t('Privacy')}</Link>
+        <Link href={campaignPath('/contact', campaign)}>{t('Contact')}</Link>
         <a
           className="footer-github"
           href={rolewatchRepository}

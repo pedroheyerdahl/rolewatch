@@ -1,4 +1,3 @@
-import { LanguageMenu } from '../../../components/locale-provider';
 import { translator } from '../../../lib/locale';
 import { getLocale } from '../../../lib/server-locale';
 import { publicMessages } from '../public-messages';
@@ -11,20 +10,21 @@ import {
   enabledSocialProviders,
   openSignupEnabled,
   pilotEnabled,
+  signupEntryPath,
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
 import {
+  campaignPath,
   campaignQuery,
   inviteRequestPath,
   inviteSource,
-  landingPaths,
   parseGuideSignupEntry,
   signupEntryParam,
   withInviteSource,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
-import { readGuideTopics } from '../../../lib/guides';
+import { findGuideEdition } from '../../../lib/guides';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -38,6 +38,7 @@ import {
 import { EmailSignupForm, EmailVerificationForm } from './email-signup-form';
 import { InviteRequestForm } from './invite-request-form';
 import { SignInRadar } from './sign-in-radar';
+import { PublicHeader } from '../public-header';
 import './sign-in.css';
 
 export const dynamic = 'force-dynamic';
@@ -81,19 +82,23 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const locale = await getLocale();
   const t = translator(locale, publicMessages);
   const query = await searchParams;
+  const campaign = campaignQuery(query);
+  const registrationPath = signupEntryPath(campaign);
+  const signInPath = campaignPath('/sign-in', campaign);
   const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
-  if (!signup && open && request === 'invite') redirect(signupPath('register'));
+  if (!signup && open && request === 'invite') redirect(registrationPath);
   const verifying = signup && verify === '1';
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
   const websiteId = process.env.UMAMI_WEBSITE_ID;
-  const guideVisit = signup === 'register' && !verifying ? parseGuideSignupEntry(entry) : undefined;
-  const knownGuide =
-    guideVisit &&
-    readGuideTopics().some(({ editions }) => editions.some(({ path }) => path === guideVisit.path));
-  const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || knownGuide);
+  const recordingSignup = signup === 'register' && !verifying;
+  const candidate = recordingSignup ? parseGuideSignupEntry(entry) : undefined;
+  const guideVisit = candidate && findGuideEdition(candidate.path) ? candidate : undefined;
+  const explicitEntry = entry === 'landing' || Boolean(guideVisit);
+  const trackEntry =
+    recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));
   const heading = requesting
     ? t('Request a beta invite')
     : verifying
@@ -126,30 +131,26 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             ? t('We couldn’t sign you in. Please try again.')
             : null;
   return (
-    <div className="public-shell sign-in-shell">
+    <div className="sign-in-shell">
       {trackEntry && websiteId && (
         <SignupAttribution
           websiteId={websiteId}
-          campaign={campaignQuery(query).toString()}
+          campaign={campaign.toString()}
           guideVisit={guideVisit}
+          explicitEntry={explicitEntry}
         />
       )}
-      <a className="skip-link" href="#public-content">
-        {t('Skip to content')}
-      </a>
-      <header className="public-header header-brand">
-        <LanguageMenu />
-        <a className="brand" href={landingPaths[locale]}>
-          <span className="brand-mark" aria-hidden="true" />
-          Rolewatch
-        </a>
-      </header>
+      <PublicHeader
+        locale={locale}
+        campaign={campaign}
+        signupHref={signup ? '#public-content' : registrationPath}
+      />
       <main id="public-content" className="sign-in" tabIndex={-1}>
         <div className="sign-in-panel">
           <h1>{heading}</h1>
           {(requesting || (signup && !verifying)) && (
             <p>
-              <Link href="/privacy" prefetch={false}>
+              <Link href={campaignPath('/privacy', campaign)} prefetch={false}>
                 {t('Privacy notice')}
               </Link>
             </p>
@@ -218,13 +219,13 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
               )}
               {signup && (
                 <p>
-                  {t('Already have an account?')} <a href="/sign-in">{t('Sign in')}</a>
+                  {t('Already have an account?')} <a href={signInPath}>{t('Sign in')}</a>
                 </p>
               )}
               {!signup &&
                 (open ? (
                   <p>
-                    {t('New to Rolewatch?')} <a href={signupPath('register')}>{t('Sign up')}</a>
+                    {t('New to Rolewatch?')} <a href={registrationPath}>{t('Sign up')}</a>
                   </p>
                 ) : (
                   inviteNotice
@@ -233,7 +234,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           )}
         </div>
         {requesting && (
-          <a className="sign-in-back" href="/sign-in">
+          <a className="sign-in-back" href={signInPath}>
             {t('Back to sign in')}
           </a>
         )}

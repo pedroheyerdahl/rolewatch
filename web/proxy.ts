@@ -1,6 +1,6 @@
 import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
-import { pilotCallback, pilotEnabled } from './lib/auth-mode';
+import { pilotCallback, pilotEnabled, workosSessionCookieName } from './lib/auth-mode';
 import { findGuideEdition } from './lib/guides';
 import { localeCookie, localeCookieHeader, readLocale, type Locale } from './lib/locale';
 import { guidesPath, landingPaths } from './lib/public-site';
@@ -32,12 +32,16 @@ export async function proxy(request: NextRequest) {
     request.method === 'GET' &&
     request.headers.get('sec-fetch-mode') === 'navigate' &&
     !readLocale(request.cookies.get(localeCookie)?.value);
-  const landingLocale = initializeLocale ? landingLocales.get(path) : undefined;
-  function rememberDocumentLocale(response: NextResponse, locale?: Locale) {
-    if (initializeLocale && locale) {
+  const documentLocale = initializeLocale
+    ? guide
+      ? findGuideEdition(path)?.guide.language
+      : landingLocales.get(path)
+    : undefined;
+  function rememberDocumentLocale(response: NextResponse) {
+    if (documentLocale) {
       response.headers.append(
         'Set-Cookie',
-        localeCookieHeader(locale, request.nextUrl.protocol === 'https:'),
+        localeCookieHeader(documentLocale, request.nextUrl.protocol === 'https:'),
       );
       response.headers.set('Cache-Control', 'private, no-store');
     }
@@ -45,11 +49,9 @@ export async function proxy(request: NextRequest) {
   }
 
   if (request.method === 'GET' || request.method === 'HEAD') {
-    if (publicInfo) {
-      const guideLocale = guide ? readLocale(findGuideEdition(path)?.guide.language) : undefined;
+    if (publicInfo && (!pilot || !request.cookies.has(workosSessionCookieName))) {
       return rememberDocumentLocale(
         NextResponse.next({ headers: { 'Cache-Control': 'private, no-cache' } }),
-        guideLocale,
       );
     }
     if (
@@ -62,7 +64,7 @@ export async function proxy(request: NextRequest) {
     }
   }
   if (!pilot || path.startsWith('/_next/static/'))
-    return rememberDocumentLocale(NextResponse.next(), landingLocale);
+    return rememberDocumentLocale(NextResponse.next());
   const callback = pilotCallback();
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
@@ -84,5 +86,5 @@ export async function proxy(request: NextRequest) {
     !session.user && pageNeedsSignIn ? { redirect: new URL('/sign-in', callback) } : undefined,
   );
   response.headers.set('Cache-Control', 'private, no-store');
-  return rememberDocumentLocale(response, landingLocale);
+  return rememberDocumentLocale(response);
 }

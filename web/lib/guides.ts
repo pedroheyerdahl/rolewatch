@@ -1,18 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { readLocale } from './locale';
 import { guidesPath } from './public-site';
 
 const contentRoot = join(process.cwd(), 'content', 'guides');
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function readEdition(file: string, locale: string) {
-  let language: string;
-  try {
-    [language] = Intl.getCanonicalLocales(locale);
-  } catch {
-    throw new Error(`${file}: use a locale such as en, pt-BR, or es for the filename`);
-  }
+  const language = readLocale(locale);
+  if (!language) throw new Error(`${file}: use en, pt-BR, or es for the filename`);
 
   const markdown = readFileSync(file, 'utf8');
   const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(markdown);
@@ -41,13 +38,11 @@ function readEdition(file: string, locale: string) {
 
   const body = markdown.slice(frontMatter[0].length).trim();
   if (!body) throw new Error(`${file}: add the guide body below the front matter`);
-  const languageName = new Intl.DisplayNames(language, { type: 'language' }).of(language)!;
 
   return {
     slug,
     path: `${guidesPath}/${slug}`,
     language,
-    languageName: languageName[0].toLocaleUpperCase(language) + languageName.slice(1),
     title: field('title'),
     description: field('description'),
     published,

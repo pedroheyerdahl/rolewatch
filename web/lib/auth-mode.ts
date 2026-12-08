@@ -1,4 +1,7 @@
-import { signupEntryParam } from './public-site';
+import { campaignPath, signupEntryParam } from './public-site';
+
+// Match AuthKit's default when no custom session cookie name is configured.
+export const workosSessionCookieName = process.env.WORKOS_COOKIE_NAME || 'wos-session';
 
 const socialProviders = [
   { id: 'google', label: 'Google', provider: 'GoogleOAuth' },
@@ -31,10 +34,10 @@ export function signupPath(mode: SignupMode) {
   return `/sign-in?mode=${mode}`;
 }
 
-export function signupEntryPath(campaign: URLSearchParams, entry = 'landing') {
+export function signupEntryPath(campaign: URLSearchParams, entry?: string) {
   const query = new URLSearchParams(campaign);
-  query.set(signupEntryParam, entry);
-  return `${signupPath('register')}&${query}`;
+  if (entry) query.set(signupEntryParam, entry);
+  return campaignPath(signupPath('register'), query);
 }
 
 export function enabledSocialProviders() {
