@@ -11,7 +11,7 @@ body:has(> .sign-in-shell) {
   width: 100%;
 }
 .sign-in {
-  width: min(100%, 440px);
+  width: min(calc(100% - 40px), 440px);
   margin: auto;
   padding-block: clamp(16px, 4dvh, 32px);
   text-align: center;
@@ -153,16 +153,12 @@ body:has(> .sign-in-shell) {
 }
 
 @media (min-width: 860px) and (min-height: 440px) {
-  .public-shell.sign-in-shell {
+  .sign-in-shell {
     grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
-    max-width: none;
-    padding: 0;
   }
 
   .sign-in-shell .public-header {
-    border: 0;
-    min-height: 88px;
-    padding-inline: clamp(32px, 4vw, 64px);
+    grid-column: 1 / -1;
   }
 
   .sign-in-shell .sign-in {
@@ -192,7 +188,7 @@ body:has(> .sign-in-shell) {
     display: grid;
     place-items: end start;
     grid-column: 2;
-    grid-row: 1 / -1;
+    grid-row: 2;
     position: relative;
     isolation: isolate;
     overflow: hidden;

@@ -1,5 +1,4 @@
 export const publicMessages = {
-  'Skip to content': ['Ir para o conteúdo', 'Ir al contenido'],
   'Don’t let your next job fly': ['Encontre vagas que passam', 'Encuentra empleos que pasan'],
   'under the radar.': ['despercebidas.', 'desapercibidos.'],
   'Discover openings beyond your usual job boards.': [

@@ -207,13 +207,6 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   ).toBeHidden();
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
-
-  await page.goto('/');
-  await page.locator('summary[aria-label="Language"]').press('Enter');
-  const languageMenu = page.locator('.language-switch .popup-panel');
-  const brand = page.getByRole('banner').getByRole('link', { name: 'Rolewatch' });
-  await expect(languageMenu).toBeInViewport({ ratio: 1 });
-  expect((await languageMenu.boundingBox())!.x).toBeLessThan((await brand.boundingBox())!.x);
 });
 
 test('desktop signup radar reveals seven jobs and respects reduced motion', async ({ page }) => {
@@ -643,6 +636,17 @@ test.describe('open signup', () => {
     await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
     expect(await events()).toEqual(['signup-cta-clicked']);
 
+    const guidesCampaign = '?utm_source=community&utm_campaign=guide-index';
+    await page.goto(`/pt-br${guidesCampaign}`);
+    await page
+      .getByRole('navigation', { name: 'Rodapé' })
+      .getByRole('link', { name: 'Guias' })
+      .click();
+    await expect(page).toHaveURL(`/guides${guidesCampaign}`);
+    await page.getByRole('banner').getByRole('link', { name: 'Criar conta' }).click();
+    await expect(page).toHaveURL(
+      '/sign-in?mode=register&utm_source=community&utm_campaign=guide-index&signup_entry=landing',
+    );
     await page.getByLabel('Nome', { exact: true }).fill('Pilot');
     await page.getByLabel('Sobrenome').fill('Tester');
     await page.getByLabel('Email', { exact: true }).fill(`open-signup-${Date.now()}@example.test`);
@@ -659,13 +663,18 @@ test.describe('open signup', () => {
       .toMatchObject([
         {
           name: 'signup-completed',
-          url: '/inbox?utm_source=community&utm_campaign=launch',
+          url: '/inbox?utm_source=community&utm_campaign=guide-index',
         },
       ]);
     await expect(page.locator('script[data-website-id]')).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Caixa de entrada' })).toBeVisible();
     expect(conversions).toHaveLength(1);
+
+    await page.goto('/guides');
+    await expect(
+      page.getByRole('banner').getByRole('link', { name: 'Ver minhas vagas' }),
+    ).toBeVisible();
   });
 
   test('records one paid guide funnel across tabs and concurrent visits', async ({
@@ -685,6 +694,10 @@ test.describe('open signup', () => {
     });
 
     await page.goto(`${guide}&unrelated=ignored`);
+    await expect(page.getByRole('link', { name: /habilidades que você já tem/ })).toHaveAttribute(
+      'href',
+      `/guides/vagas-com-habilidades-transferiveis?${campaign}`,
+    );
     const buttons = page.getByRole('link', { name: 'Buscar vagas com o Rolewatch' });
     await expect(buttons).toHaveCount(2);
     await expect(buttons.first()).toBeInViewport();
@@ -701,14 +714,11 @@ test.describe('open signup', () => {
     const guideClick = `guide-signup-clicked ${guide} from ${path}`;
     await expect.poll(() => tracked).toEqual([`view ${guide}`, guideClick]);
 
+    await page.getByLabel('Idioma', { exact: true }).click();
     await page.getByRole('link', { name: 'Español', exact: true }).click();
     await expect(page).toHaveURL(otherGuide);
     await expect.poll(() => tracked).toEqual([`view ${guide}`, guideClick, `view ${otherGuide}`]);
-    const translationButtons = page.getByRole('link', {
-      name: 'Buscar empleos con Rolewatch',
-    });
-    await expect(translationButtons).toHaveCount(2);
-    await translationButtons.first().click();
+    await page.getByRole('banner').getByRole('link', { name: 'Crear cuenta' }).click();
     const translationClick = `guide-signup-clicked ${otherGuide} from ${guidePaths.es}`;
     await expect.poll(() => tracked.at(-1)).toBe(translationClick);
     await signup.getByLabel('Idioma', { exact: true }).click();
@@ -878,9 +888,11 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await english.click();
   const examples = page.locator('table[aria-labelledby="location-examples"]');
   await expect(examples.getByRole('rowheader').first()).toBeVisible();
+  await page.getByLabel('Language', { exact: true }).click();
   await page.getByRole('link', { name: 'Español', exact: true }).click();
   await expect(page).toHaveURL(`${guidePaths.es}${source}`);
-  await page.getByRole('link', { name: 'Português (Brasil)', exact: true }).click();
+  await page.getByLabel('Idioma', { exact: true }).click();
+  await page.getByRole('link', { name: 'Português', exact: true }).click();
   await expect(page).toHaveURL(`${guidePaths['pt-BR']}${source}`);
   await expect(page.getByRole('link', { name: 'Todos os guias' })).toHaveAttribute(
     'href',

@@ -11,7 +11,6 @@ import {
   type Locale,
   type Messages,
 } from '../lib/locale';
-import { landingPaths } from '../lib/public-site';
 import { closePopup, Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 
@@ -50,30 +49,6 @@ function rememberLocale(language: string) {
   if (locale) document.cookie = localeCookieHeader(locale, window.location.protocol === 'https:');
 }
 
-export function LanguageLink({
-  href,
-  language,
-  children,
-  current,
-}: {
-  href: string;
-  language: string;
-  children: ReactNode;
-  current?: boolean;
-}) {
-  return (
-    <a
-      href={href}
-      hrefLang={language}
-      lang={language}
-      aria-current={current ? 'page' : undefined}
-      onClick={() => rememberLocale(language)}
-    >
-      {children}
-    </a>
-  );
-}
-
 function navigateLanguageOptions(event: KeyboardEvent<HTMLDetailsElement>) {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   event.preventDefault();
@@ -89,15 +64,18 @@ function navigateLanguageOptions(event: KeyboardEvent<HTMLDetailsElement>) {
   next?.focus();
 }
 
-const languages = Object.keys(languageNames) as Locale[];
+const languages = Object.keys(languageNames);
 
 export function LanguageMenu({
   account,
-  landingQuery,
-}: { account: true; landingQuery?: never } | { account?: never; landingQuery?: string }) {
+  links,
+}: { account: true; links?: never } | { account?: never; links?: Record<string, string> }) {
   const router = useRouter();
   const locale = useLocale();
   const languageLabel = translate(locale, languageMessages, 'Language');
+  const options = links
+    ? Object.keys({ ...languageNames, ...links }).filter((language) => links[language])
+    : languages;
 
   return (
     <Popup
@@ -124,25 +102,33 @@ export function LanguageMenu({
         )}
       </summary>
       <ul className={account ? 'language-options' : 'popup-panel language-options'}>
-        {languages.map((language) => {
+        {options.map((language) => {
+          const href = links?.[language];
+          const supportedLocale = readLocale(language);
           const label = (
             <>
-              <svg className="language-flag" aria-hidden="true" focusable="false">
-                <use href={`/landing/language-flags.svg#${language}`} />
-              </svg>
-              {languageNames[language]}
+              {supportedLocale && (
+                <svg className="language-flag" aria-hidden="true" focusable="false">
+                  <use href={`/landing/language-flags.svg#${supportedLocale}`} />
+                </svg>
+              )}
+              {supportedLocale
+                ? languageNames[supportedLocale]
+                : new Intl.DisplayNames(language, { type: 'language' }).of(language)}
             </>
           );
           return (
             <li key={language}>
-              {landingQuery !== undefined ? (
-                <LanguageLink
-                  href={`${landingPaths[language]}${landingQuery}`}
-                  language={language}
-                  current={language === locale}
+              {href ? (
+                <a
+                  href={href}
+                  hrefLang={language}
+                  lang={language}
+                  aria-current={language === locale ? 'page' : undefined}
+                  onClick={() => rememberLocale(language)}
                 >
                   {label}
-                </LanguageLink>
+                </a>
               ) : (
                 <button
                   type="button"

@@ -1,4 +1,6 @@
-import { signupEntryParam } from './public-site';
+import { campaignPath, signupEntryParam } from './public-site';
+
+export const workosSessionCookieName = process.env.WORKOS_COOKIE_NAME || 'wos-session';
 
 const socialProviders = [
   { id: 'google', label: 'Google', provider: 'GoogleOAuth' },
@@ -34,7 +36,7 @@ export function signupPath(mode: SignupMode) {
 export function signupEntryPath(campaign: URLSearchParams, entry = 'landing') {
   const query = new URLSearchParams(campaign);
   query.set(signupEntryParam, entry);
-  return `${signupPath('register')}&${query}`;
+  return campaignPath(signupPath('register'), query);
 }
 
 export function enabledSocialProviders() {

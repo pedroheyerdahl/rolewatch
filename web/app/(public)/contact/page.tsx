@@ -3,6 +3,7 @@ import { FeedbackForm } from '../../../components/product-feedback';
 import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
 import { getLocale } from '../../../lib/server-locale';
+import { campaignQuery } from '../../../lib/public-site';
 import { rolewatchRepository } from '../public-footer';
 import { PublicInfo } from '../public-info';
 
@@ -18,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function Contact() {
+export default async function Contact({ searchParams }: PageProps<'/contact'>) {
   const locale = await getLocale();
   const [accountHeading, emailLead, emailHelp, feedbackHeading, issuesLead, issuesHelp] = {
     en: [
@@ -47,7 +48,7 @@ export default async function Contact() {
     ],
   }[locale];
   return (
-    <PublicInfo>
+    <PublicInfo campaign={campaignQuery(await searchParams)}>
       <h1>{translator(locale, publicMessages)('Contact')}</h1>
       <section aria-labelledby="contact-private">
         <h2 id="contact-private">{accountHeading}</h2>

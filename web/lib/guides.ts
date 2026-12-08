@@ -41,13 +41,11 @@ function readEdition(file: string, locale: string) {
 
   const body = markdown.slice(frontMatter[0].length).trim();
   if (!body) throw new Error(`${file}: add the guide body below the front matter`);
-  const languageName = new Intl.DisplayNames(language, { type: 'language' }).of(language)!;
 
   return {
     slug,
     path: `${guidesPath}/${slug}`,
     language,
-    languageName: languageName[0].toLocaleUpperCase(language) + languageName.slice(1),
     title: field('title'),
     description: field('description'),
     published,

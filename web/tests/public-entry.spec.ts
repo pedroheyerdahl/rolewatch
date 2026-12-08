@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { PaperShaderElement } from '@paper-design/shaders';
-import { siteOrigin, withInviteSource } from '../lib/public-site';
+import { campaignPath, siteOrigin } from '../lib/public-site';
 
-test('invite attribution preserves the origin of same-site links', () => {
-  const href = withInviteSource(`${siteOrigin}//example.test/guide`, 'community');
-  const url = new URL(href, siteOrigin);
-  expect(url.origin).toBe(siteOrigin);
-  expect(url.searchParams.get('utm_source')).toBe('community');
+test('campaign links preserve the origin, query, and fragment of safe destinations', () => {
+  const campaign = new URLSearchParams('utm_source=community&utm_campaign=launch');
+  const local = `${siteOrigin}//example.test/guide?extra=1`;
+  const external = '//example.test/guide';
+  expect(campaignPath(`${local}#intro`, campaign)).toBe(`${local}&${campaign}#intro`);
+  expect(campaignPath(external, campaign)).toBe(external);
 });
 
 test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
@@ -21,8 +22,7 @@ test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   const afterIntro = await frame();
   await expect.poll(frame).toBeGreaterThan(afterIntro + 15);
 
-  await page.getByRole('navigation', { name: 'Account' }).getByRole('link').last().focus();
-  await page.keyboard.press('Tab');
+  await page.getByLabel('Language', { exact: true }).press('Tab');
   await expect(pause).toBeFocused();
   await expect(pause).toHaveCSS('opacity', '1');
   await page.keyboard.press('Space');
@@ -316,16 +316,17 @@ test('the admin page is unavailable without hosted sign-in', async ({ request })
 });
 
 for (const width of [320, 1280]) {
-  test(`landing language icons sit to the left at ${width}px`, async ({ page }) => {
+  test(`the language menu stays on the right at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
     await page.goto('/');
     const header = page.locator('.public-header');
     const toggle = header.locator('summary[aria-label="Language"]');
-    const globe = await toggle.locator('svg').boundingBox();
-    const brand = await header.getByRole('link', { name: 'Rolewatch', exact: true }).boundingBox();
-    expect(globe!.x + globe!.width).toBeLessThan(brand!.x);
+    const bounds = (await header.boundingBox())!;
+    const globe = (await toggle.boundingBox())!;
+    expect(globe.x + globe.width).toBeCloseTo(bounds.x + bounds.width, 0);
 
     await toggle.click();
+    await expect(header.locator('.popup-panel')).toBeInViewport({ ratio: 1 });
     for (const name of ['English', 'Português', 'Español']) {
       const link = header.getByRole('link', { name, exact: true });
       await expect(link).toBeVisible();
