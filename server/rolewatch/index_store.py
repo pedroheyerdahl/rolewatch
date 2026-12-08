@@ -18,11 +18,9 @@ HARVEST_STALE_AFTER = timedelta(hours=1)
 
 def register_source(conn, kind, url, employer, origin):
     """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new."""
-    # Workday throttles production egress, and a crawl 429 pauses the slot workspace reads share. idx-2d resumes them.
-    state = "paused" if kind == "workday" else "active"
-    return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,state) VALUES (%s,%s,%s,%s,%s)
+    return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
                            ON CONFLICT (url) DO NOTHING""",
-                        (kind, validate_source(kind, url), employer, origin, state)).rowcount > 0
+                        (kind, validate_source(kind, url), employer, origin)).rowcount > 0
 
 
 def register_workspace_board(conn, kind, url, employer):
@@ -68,9 +66,13 @@ def harvest_skips(conn, crawl):
     return known, rejected
 
 
+def renew_harvest(conn, crawl):
+    conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now() WHERE crawl=%s", (crawl,))
+
+
 def record_harvested_board(conn, crawl, board, outcome):
     """Register a validated board, or record why it was rejected. A transient failure records nothing."""
-    conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now() WHERE crawl=%s", (crawl,))
+    renew_harvest(conn, crawl)
     if outcome == "validated":
         return register_source(conn, board["kind"], board["url"], board["name"], "harvest")
     if outcome == "failed":
@@ -150,6 +152,17 @@ def crawl_sources(conn, run_id):
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=s.id)
         ORDER BY s.id
     """, (run_id,)).fetchall()
+
+
+def known_postings(conn, source_id):
+    """The current posting of each open opening this source lists, by posting key."""
+    rows = conn.execute("""
+        SELECT v.posting FROM rolewatch_index.opening_sources os
+        JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        WHERE os.source_id=%s AND os.present
+    """, (source_id,)).fetchall()
+    return {row["posting"]["key"]: row["posting"] for row in rows}
 
 
 def _published_at(raw):

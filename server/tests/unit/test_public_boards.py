@@ -3,8 +3,8 @@ from collections import deque
 from concurrent.futures import CancelledError
 from html import escape
 from io import BytesIO
-from urllib.error import HTTPError
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -43,6 +43,7 @@ def workday_http(monkeypatch):
     monkeypatch.setattr(source_http, "time", lambda: 0)
     monkeypatch.setattr(workday, "sleep", advance)
     monkeypatch.setattr(workday, "_workday_ready_at", 0.0)
+    monkeypatch.setattr(source_http, "PROXY_OPENER", None)
     return responses, calls, advance
 
 
@@ -764,3 +765,203 @@ def test_ashby_partial_graphql_response_is_incomplete(monkeypatch):
         "errors": [{"message": "Partial application response"}],
     }).encode())
     assert application.application_source(application.application_target(url))["kind"] == "incomplete_application_form"
+
+
+ENTERPRISE = json.loads((Path(__file__).parents[1] / "fixtures/enterprise_sites.json").read_text())
+_ICIMS = "https://americas-cookmedical.icims.com/jobs"
+_ORACLE = "https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001"
+_TALEO = "https://aa067.taleo.net/careersection/ex/jobsearch.ftl"
+_SUCCESSFACTORS = "https://career2.successfactors.eu/career?company=viegaholdi"
+
+
+def _enterprise_routes():
+    """Saved public responses by URL fragment. An int answers with that HTTP status, and an exception is raised."""
+    taleo_page = f"<script>var portal = {{{ENTERPRISE['taleo_portal']}}};</script>"
+    return {
+        "recruitingCEJobRequisitions?": ENTERPRISE["oracle_listing"],
+        "Id=%22210664604%22": ENTERPRISE["oracle_detail"], 'Id="210664604"': ENTERPRISE["oracle_detail"],
+        'Id="210668997"': ENTERPRISE["oracle_closed"],
+        "/jobs/search?pr=0": ENTERPRISE["icims_listing"], "/jobs/search?pr=1": "<html><body>No jobs</body></html>",
+        "/jobs/20736/job": f'<script type="application/ld+json">{json.dumps(ENTERPRISE["icims_detail_ld"])}</script>',
+        "/jobs/18242/job": 410,
+        "jobsearch.ftl?lang=en": taleo_page, "/rest/jobboard/searchjobs": ENTERPRISE["taleo_listing"],
+        "jobdetail.ftl?job=10034215": f"<script>{ENTERPRISE['taleo_detail']}</script>",
+        "jobdetail.ftl?job=10036733": f"<script>{ENTERPRISE['taleo_closed']}</script>",
+        "career_ns=job_listing_summary": ENTERPRISE["successfactors_listing"],
+    }
+
+
+@pytest.fixture
+def enterprise_http(monkeypatch):
+    routes, requests = _enterprise_routes(), []
+
+    def open_request(request, *, timeout):
+        url = request.full_url
+        requests.append(url)
+        response = next(value for fragment, value in routes.items() if fragment in url)
+        if isinstance(response, int):
+            raise HTTPError(url, response, "", {}, BytesIO())
+        if isinstance(response, Exception):
+            raise response
+        return BytesIO(response.encode() if isinstance(response, str) else json.dumps(response).encode())
+
+    monkeypatch.setattr(source_http.OPENER, "open", open_request)
+    monkeypatch.setattr(source_http, "PROXY_OPENER", None)
+    return routes, requests
+
+
+@pytest.mark.parametrize("kind, board, posted, closed, text, place", [
+    ("oracle", _ORACLE, "210664604", "210668997", "Private Client Advisor", "Silverthorne, CO, United States"),
+    ("icims", _ICIMS, "20736", "18242", "Employee Development and Training Manager", "US"),
+    ("taleo", _TALEO, "10034215", "10036733", "Patient Care Assistant I", "United States-California-Duarte"),
+    ("successfactors", _SUCCESSFACTORS, "16539", None, "Corporate Auditor", "Attendorn|Cologne"),
+])
+def test_enterprise_site_reads_listing_details_and_skips_closed_requisitions(
+        enterprise_http, kind, board, posted, closed, text, place):
+    postings = collector.collect({"kind": kind, "url": board, "name": "Employer"})
+
+    keys = {posting["key"]: posting for posting in postings}
+    posting = keys.pop(posting_key(kind, board, posted))
+    assert text in posting["title"] and posting["description"]
+    assert place in posting["location"] + posting["description"]
+    assert ats_lead(posting["url"]) == ({"kind": kind, "name": ats_lead(posting["url"])[0]["name"], "url": board},
+                                        posted)
+    assert ats_lead(canonical_ats_url(urlsplit(posting["url"]))) == ats_lead(posting["url"])
+    if closed:
+        assert not keys  # The closed requisition's page says so, and it is not an opening.
+    else:
+        assert [item["raw"]["id"] for item in keys.values()] == ["17737"]
+
+
+@pytest.mark.parametrize("kind, board, listing", [
+    ("oracle", _ORACLE, "recruitingCEJobRequisitions?"), ("icims", _ICIMS, "/jobs/search?pr=0"),
+    ("taleo", _TALEO, "jobsearch.ftl?lang=en"), ("successfactors", _SUCCESSFACTORS, "career_ns=job_listing_summary"),
+])
+def test_throttled_enterprise_site_gets_a_second_pass_after_other_boards(enterprise_http, kind, board, listing):
+    routes, _ = enterprise_http
+    saved, routes[listing] = routes[listing], 429
+    routes["boards-api.greenhouse.io"] = {"jobs": []}
+    other = {"kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs", "name": "Acme"}
+    order = []
+
+    def read(source):
+        order.append(source["kind"])
+        if order.count(kind) == 2:
+            routes[listing] = saved
+        return collector.collect(source)
+
+    results = list(collector.collect_boards([({"kind": kind, "url": board, "name": "Employer"}, {}), (other, {})], read))
+
+    assert sorted(order[:2]) == sorted([kind, "greenhouse"]) and order[2] == kind
+    assert [(item[0]["kind"], item[3]) for item in results] == [("greenhouse", None), (kind, None)]
+    assert results[-1][2]
+
+
+def _oracle_detail(routes, req, response):
+    routes[f'Id="{req}"'] = routes[f"Id=%22{req}%22"] = response
+
+
+def test_enterprise_throttle_after_another_detail_failure_still_gets_a_second_pass(enterprise_http):
+    routes, _ = enterprise_http
+    saved = _enterprise_routes()
+    _oracle_detail(routes, "210664604", TimeoutError("timed out"))
+    routes['Id="210668997"'] = 429
+    reads = []
+
+    def read(source):
+        reads.append(source["kind"])
+        if len(reads) == 2:
+            routes.update(saved)
+        return collector.collect(source)
+
+    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read)
+
+    assert len(reads) == 2 and failure is None
+    assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
+
+
+def test_failed_second_pass_keeps_postings_read_before_the_throttle(enterprise_http):
+    routes, _ = enterprise_http
+    routes['Id="210668997"'] = 429
+    reads = []
+
+    def read(source):
+        reads.append(source["kind"])
+        if len(reads) == 2:
+            routes["recruitingCEJobRequisitions?"] = TimeoutError("timed out")
+        return collector.collect(source)
+
+    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read)
+
+    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, TimeoutError)
+    assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
+
+
+def test_workday_tenant_discovery_registers_each_career_site_in_robots():
+    host = "nvidia.wd5.myworkdayjobs.com"
+
+    assert workday.career_sites(host, ENTERPRISE["workday_robots"]) == [
+        "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs"]
+    assert workday.career_sites("evil.example.com", ENTERPRISE["workday_robots"]) == []
+
+
+def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw(workday_http):
+    responses, calls, _ = workday_http
+    responses.extend([ENTERPRISE["workday_robots"].encode(), {"Retry-After": "0"}, {"Retry-After": "0"}, b""])
+    urls = ["https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/Engineer_JR1",
+            "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "https://example.com/careers",
+            "https://gone.wd1.myworkdayjobs.com/External", "https://next.wd1.myworkdayjobs.com/External"]
+
+    assert list(workday.tenant_sites(urls)) == [
+        ("nvidia.wd5.myworkdayjobs.com", ["https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs"]),
+        ("gone.wd1.myworkdayjobs.com", []), ("next.wd1.myworkdayjobs.com", [])]
+    # The tenant after the throttled one waits out its cooldown and is read.
+    assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2,
+                                              "next.wd1.myworkdayjobs.com"]
+    assert calls[-1][2] - calls[-2][2] >= 60
+
+
+def test_each_known_posting_is_reread_once_every_refresh_cycle_of_crawls():
+    from datetime import datetime, timedelta, timezone
+
+    from rolewatch import index_crawl
+
+    first = datetime(2026, 12, 8, 5, tzinfo=timezone.utc)
+    cycle = [first + timedelta(hours=12 * turn) for turn in range(index_crawl.KNOWN_DETAIL_REFRESH_CRAWLS)]
+    for key in ("workday:acme.wd1.myworkdayjobs.com:acme:jr-0042", "oracle:jpmc.fa.oraclecloud.com:cx_1001:1"):
+        assert sum(index_crawl.refresh_due(key, slot) for slot in cycle) == 1
+
+
+def test_crawl_reads_details_only_for_new_requisitions_and_the_refresh_share(enterprise_http):
+    _, requests = enterprise_http
+    source = {"kind": "oracle", "url": _ORACLE, "name": "JPMorgan"}
+    first = collector.collect(source)
+    known = {posting["key"]: posting for posting in first}
+    details = lambda: [url for url in requests if "recruitingCEJobRequisitionDetails" in url]
+
+    requests.clear()
+    again = collector.collect(source, known_postings=known, refresh=lambda key: False)
+    assert again == first
+    assert len(details()) == 1  # Only the requisition the index does not hold.
+
+    requests.clear()
+    collector.collect(source, known_postings=known, refresh=lambda key: True)
+    assert len(details()) == 2
+
+    # Workday maps a listing path to the requisition its posting key uses.
+    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    requisition = workday.ADAPTER.target_requisition({"url": board}, "/job/Remote/Engineer_JR-0042")
+    assert posting_key("workday", board, requisition) == "workday:acme.wd1.myworkdayjobs.com:acme:jr-0042"
+
+
+def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
+    from rolewatch.boards import ADAPTERS, ENTERPRISE_KINDS
+
+    assert set(source_http.PROXIED_DOMAINS) == {domain for kind in ENTERPRISE_KINDS
+                                                for domain in ADAPTERS[kind].search_domains}
+    proxy = object()
+    monkeypatch.setattr(source_http, "PROXY_OPENER", proxy)
+    assert source_http.opener("https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs") is proxy
+    assert source_http.opener("https://jpmc.fa.oraclecloud.com/hcmRestApi/x") is proxy
+    assert source_http.opener("https://boards-api.greenhouse.io/v1/boards/acme/jobs") is source_http.OPENER
+    assert source_http.opener("https://notoraclecloud.com/") is source_http.OPENER

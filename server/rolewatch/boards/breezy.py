@@ -73,6 +73,6 @@ def _breezy_detail(source, row):
 ADAPTER = Adapter(
     (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
     opening=(_BREEZY_POSTING, "https://{host}/json", None),
-    detail_targets=_breezy_targets, fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
+    detail_targets=_breezy_targets, target_requisition=lambda _source, row: row["id"], fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
     search_domains=(_BREEZY_DOMAIN,),
 )

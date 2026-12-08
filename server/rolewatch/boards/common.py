@@ -150,10 +150,17 @@ class Adapter:
     merge_openings: Callable | None = None
     detail_targets: Callable | None = None
     fetch_detail: Callable | None = None
+    # Maps a detail target to its requisition, so a crawl can reuse details it already holds.
+    target_requisition: Callable = lambda _source, target: target
+    # The board's identity is in its query, as on SuccessFactors' career?company= pages.
+    query_route: bool = False
+
+    def route_target(self, parts):
+        return f"{parts.path}?{parts.query}" if self.query_route else parts.path
 
     def posting_key(self, kind: str, board_url: str, requisition: str) -> str:
         board = urlsplit(board_url)
-        slug = unquote(self.route[1].fullmatch(board.path).group(1))
+        slug = unquote(self.route[1].fullmatch(self.route_target(board)).group(1))
         if self.fetch_detail:
             slug = board.hostname.split(".")[0] if kind == "breezy" else slug.lower()
         return f"{kind}:{board.hostname}:{slug}:{requisition}"

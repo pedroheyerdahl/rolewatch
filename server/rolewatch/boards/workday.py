@@ -96,6 +96,37 @@ def _workday_lead(parts, path):
     return None
 
 
+def career_sites(host, robots):
+    """Board endpoints of the career sites a tenant's robots.txt lists. Workday writes one sitemap per site."""
+    tenant = _WORKDAY_HOST.fullmatch(host)
+    if not tenant:
+        return []
+    sites = re.findall(rf"^Sitemap:\s*https://{re.escape(host)}/({SITE_SLUG})/siteMap\.xml\s*$", robots, re.M | re.I)
+    return [f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs" for site in dict.fromkeys(sites)]
+
+
+def tenant_sites(urls):
+    """Yield each Workday host among the URLs with its career site boards, reading its robots.txt once.
+
+    Only hosts the URLs name are probed."""
+    hosts = dict.fromkeys(host for url in urls if (host := urlsplit(url).hostname) and _WORKDAY_HOST.fullmatch(host))
+    for host in hosts:
+        try:
+            # Each tenant waits out a cooldown another tenant set, instead of being skipped unread.
+            robots = request_context(None, retry=True).run(
+                _fetch_workday, source_http.build_request(f"https://{host}/robots.txt", "text/plain"), 25)
+        except (OSError, ValueError):
+            yield host, []  # A tenant that is gone, throttled or unreadable registers nothing this harvest.
+            continue
+        yield host, career_sites(host, robots.decode("utf-8", errors="replace"))
+
+
+def _target_requisition(source, path):
+    parts = urlsplit(source["url"])
+    lead = _workday_lead(parts, f"/{parts.path.rsplit('/', 2)[1]}{path}")
+    return lead[2] if lead else path
+
+
 def _detail_path(path):
     return _WORKDAY_POSTING.fullmatch(path)[2]
 
@@ -211,5 +242,6 @@ def _workday_detail(source, path):
 ADAPTER = Adapter(
     (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({TENANT})/{SITE_SLUG}/jobs/?"), ""),
     detail_targets=_workday_targets, fetch_detail=_workday_detail, lead=_workday_lead,
+    target_requisition=_target_requisition,
     search_domains=(_WORKDAY_DOMAIN,),
 )

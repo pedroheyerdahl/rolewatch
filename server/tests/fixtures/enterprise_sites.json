@@ -1,0 +1,173 @@
+{
+ "oracle_listing": {
+  "items": [
+   {
+    "TotalJobsCount": 2,
+    "Offset": 0,
+    "Limit": 200,
+    "requisitionList": [
+     {
+      "Id": "210664604",
+      "Title": "J.P. Morgan Wealth Management – Private Client Advisor - Silverthorne, CO",
+      "PostedDate": "2026-12-07",
+      "PrimaryLocation": "Silverthorne, CO, United States",
+      "PrimaryLocationCountry": "US",
+      "WorkplaceType": "",
+      "WorkplaceTypeCode": null,
+      "secondaryLocations": [],
+      "ShortDescriptionStr": "The branch-based Private Client Advisor offers comprehensive financial planning and advice to individuals and families"
+     },
+     {
+      "Id": "210668997",
+      "Title": "Senior Home Lending Advisor, Columbia, SC",
+      "PostedDate": "2026-12-07",
+      "PrimaryLocation": "Columbia, SC, United States",
+      "PrimaryLocationCountry": "US",
+      "WorkplaceType": "",
+      "WorkplaceTypeCode": null,
+      "secondaryLocations": [],
+      "ShortDescriptionStr": "As a Senior Home Lending Advisor, you take your clients on a first-class journey to home ownership and deliver strong sales results."
+     }
+    ]
+   }
+  ],
+  "count": 1,
+  "hasMore": false
+ },
+ "oracle_detail": {
+  "items": [
+   {
+    "Id": "210664604",
+    "Title": "J.P. Morgan Wealth Management – Private Client Advisor - Silverthorne, CO",
+    "ExternalPostedStartDate": "2026-12-07T22:11:08+00:00",
+    "JobSchedule": "Full time",
+    "ExternalDescriptionStr": "<div>\n <div>\n  At J.P. Morgan Chase, we have an enthusiasm for helping our clients, taking care of our employees, building relationships, and delivering extraordinary customer service while maintaining a strong commitment to diversity and inclusion. Using a broad investment product and thought leadership platform along with cutting edge digital technology, you will be front and center representing our brand and interacting with our clients to offer the best investment solutions to meet their financial needs.&nbsp;\n </div>\n <div>\n  <br/>As a Private Client Advisor in Chase Wealth Management, you will offer comprehensive financial planning and advice to individuals and families. Your expertise will support a wide range of clients, from those just starting to save to those with significant wealth. You provide an exceptional investor experience by offering advised solutions and Chase partner referrals that deepen client relationships.\n </div>\n <div>\n  <br/>\n </div>\n <div>\n  <b>Job responsibilities</b>\n </div>\n <div>\n  <ul>\n   <li>Champion and support your teammates’ success and the goals of the bank, while fostering a culture of diversity</li>\n   <li>Build a book of business and deliver personalized investment solutions to your clients by relying on leadership and relationship-building skills. This will be done with a consistent focus on relationship management, not portfolio management</li>\n   <li>Demonstrate a deep understanding of financial markets and sound business judgement",
+    "ExternalResponsibilitiesStr": "",
+    "ExternalQualificationsStr": "",
+    "CorporateDescriptionStr": "<p class=\"MsoNormal\" style=\"margin-bottom: 0.0001pt;\">Chase is a leading financial services firm, helping nearly half of America’s households and small businesses achieve their financial goals through a broad range of financial products. Our mission is to create engaged, lifelong relationships and put our customers at the heart of everything we do. We also help small businesses, nonprofits and cit",
+    "PrimaryLocation": "Silverthorne, CO, United States",
+    "PrimaryLocationCountry": "US",
+    "WorkplaceType": "",
+    "WorkplaceTypeCode": null,
+    "secondaryLocations": [],
+    "workLocation": [
+     {
+      "LocationId": 300031766824050,
+      "LocationName": "89872-600966 Silverthorne",
+      "AddressLine1": "165 Stephens Way",
+      "AddressLine2": null,
+      "AddressLine3": null,
+      "AddressLine4": null,
+      "Building": null,
+      "TownOrCity": "Silverthorne",
+      "PostalCode": "80498",
+      "Country": "US",
+      "Region1": "Summit",
+      "Region2": "CO",
+      "Region3": null,
+      "Longitude": "-106.15485",
+      "Latitude": "39.72423"
+     }
+    ],
+    "otherWorkLocations": [],
+    "requisitionFlexFields": [
+     {
+      "Prompt": "Base Pay/Salary",
+      "Value": "Silverthorne,CO $56,520.00-$56,520.00",
+      "ControlType": "TextArea",
+      "SequenceNumber": 30
+     }
+    ]
+   }
+  ],
+  "count": 1,
+  "hasMore": false
+ },
+ "oracle_closed": {
+  "items": [],
+  "count": 0,
+  "hasMore": false
+ },
+ "icims_detail_ld": {
+  "hiringOrganization": {
+   "@type": "Organization",
+   "name": "Cook Group",
+   "sameAs": "https://www.cookgroup.com/"
+  },
+  "validThrough": "2027-12-07T05:00:00.000Z",
+  "jobLocation": [
+   {
+    "address": {
+     "addressCountry": "US",
+     "streetAddress": "UNAVAILABLE",
+     "@type": "PostalAddress",
+     "postalCode": "UNAVAILABLE",
+     "addressLocality": "Bloomington",
+     "addressRegion": "IN",
+     "postOfficeBoxNumber": "UNAVAILABLE"
+    },
+    "@type": "Place"
+   }
+  ],
+  "employmentType": "FULL_TIME",
+  "@type": "JobPosting",
+  "description": "<h2>Overview</h2>\n<p>Responsible for development and ensuring delivery of educational contentor product management employees, in alignment with divisions’ mission, vision and purpose, division and company employee training and development priorities, and overall company priorities. </p>\n<p>&nbsp;</p>\n<p>Lead and support global product management training programs within the divisions, aligning work and priorities with division training leadership and teams, learning and development leadership, HR and global function, division, and operational units.</p>\n<p>&nbsp;</p>\n<p>Collaborate with HR and Learning and Development (L&amp;D) on employee development matters and initiatives.</p>\n<p>&nbsp;</p>\n<p>Ensure global product management employee education and development programs are efficient, effective, and compliant in meeting the needs of our employee and the business.</p>\n<h2>Responsibilities</h2>\n<p>Work closely with leadership and stakeholders within product management, learning &amp; development, HR, and company function and operational units to implement and ensure consistency in global employee training and development priorities, processes, and structure.</p>\n<p>&nbsp;</p>\n<p>Ensure global direction and alignment across specialties while accommodating local and regional regulations and needs.</p>\n<p>&nbsp;</p>\n<p>Develop, communicate, deliver, and support cross-division product management education and development programs.</p>\n<p>&nbsp;</p>\n<p>Consistently collaborate with product management leadership to establish, measure, and meet training needs and employee development goals.</p>\n<p>&nbsp;</p>\n<p>Act as a resource for employees in achieving their development goals.</p>\n<p>&nbsp;</p>\n<p>Work closely with leadership to define and manage comprehensive development pathways and training requirements for each position</p>\n<p>&nbsp;</p>\n<p>Support and participate in development, design, and review of training content to ensure training is effective</p>\n<p>&nbsp;</p>\n<p>Evaluates the training need and determines whether internal content can be created or the need to seek external expertise</p>\n<p>&nbsp;</p>\n<p>Create learning solutions and processes aligned with organizational competencies and product management initiatives.</p>\n<p>&nbsp;</p>\n<p>Partner with HR and Learning and Development (L&amp;D) on training and development initiatives, including but not limited to, manager training, competencies, Individual Development Plans (IDPs), etc.</p>\n<p>&nbsp;</p>\n<p>Understand and be accountable for conducting Cook business with integrity and in compliance with applicable standards including Cook policies.</p>\n<p>&nbsp;</p>\n<p>Within scope of responsibility, ensure all quality, regulatory, compliance and product-specific requirements are met.</p>\n<p>&nbsp;</p>\n<h2>Qualifications</h2>\n<p><strong>Required Experience:</strong></p>\n<p>College degree in related field and/or equivalent relevant experience.</p>\n<p>Experience in organizational planning and/or project management. &nbsp;</p>\n<p>Display positive and constructive behaviors that drive team cooperation in achieving objectives.</p>\n<p>Demonstrate excellent communication, written, and presentation skills</p>\n<p>Experience in eLearning programs and/or Cook’s Learning Management System (LMS).&nbsp;</p>\n<p>Strong computer usage skills, including proficiency in the Microsoft Office Suite (PowerPoint/ Word/ Excel)</p>\n<p>&nbsp;</p>\n<p><strong>Preferred Qualifications:</strong></p>\n<p>Demonstrate strong business skills.</p>\n<p>Demonstrate ability to work with leadership</p>\n<p>Extensive experience in a training environment.</p>\n<p>Prior experience leading organizational change.</p>\n<p>Knowledge of training documentation systems/methods.</p>\n<p>Knowledge in adult learning theories including assessments and competency-based training.</p>\n<p>Model the company standards that others are expected to follow.</p>\n<p>Demonstrate positive and constructive behaviors that drive team cooperation in achieving market objectives.</p>\n<p><strong>&nbsp;</strong></p>\n<p><strong>Physical Requirements/Work Environment:</strong></p>\n<p>Ability to travel domestic, international, and weekends as needed up to 20%</p>\n<p>Work under general office environmental conditions.</p>\n<p><strong>&nbsp;</strong></p>\n<p><strong>Other Requirements:</strong></p>\n<p>Employee signs a non-competition and confidentiality agreement in relation to his/her employment with Cook. Employee acts in compliance with company policies including but not limited to, the Cook Employee Manual, Cook Code of Conduct, Cook Electronic Information Policy, Product Complaints, Privacy regulations and Cook Policy &amp; Guidance on Interaction with Healthcare Professionals.</p>",
+  "directApply": true,
+  "datePosted": "2026-12-07T05:00:00.000Z",
+  "title": "Employee Development and Training Manager",
+  "occupationalCategory": "Training",
+  "@context": "http://schema.org",
+  "url": "https://americas-cookmedical.icims.com/jobs/20736/employee-development-and-training-manager/job"
+ },
+ "taleo_portal": "portalNo: '101430233'",
+ "taleo_listing": {
+  "requisitionList": [
+   {
+    "hotJob": false,
+    "addedToJobCart": false,
+    "draft": false,
+    "alreadyAppliedOn": false,
+    "toReApply": false,
+    "jobId": "235666",
+    "contestNo": "10034215",
+    "column": [
+     "Patient Care Assistant I",
+     "[\"United States-California-Duarte\"]",
+     "Dec 7, 2026"
+    ],
+    "linkedColumn": 0,
+    "locationsColumns": [
+     1
+    ]
+   },
+   {
+    "hotJob": false,
+    "addedToJobCart": false,
+    "draft": false,
+    "alreadyAppliedOn": false,
+    "toReApply": false,
+    "jobId": "250034",
+    "contestNo": "10036733",
+    "column": [
+     "Social Worker II",
+     "[\"United States-California-Torrance\"]",
+     "Dec 7, 2026"
+    ],
+    "linkedColumn": 0,
+    "locationsColumns": [
+     1
+    ]
+   }
+  ],
+  "pagingData": {
+   "currentPageNo": 1,
+   "pageSize": 25,
+   "totalCount": 2
+  }
+ },
+ "taleo_detail": "api.fillList('requisitionDescriptionInterface', 'descRequisition', ['235666','true','235666','false','Submission for the position: Patient Care Assistant I - (Job Number: 10034215)','false','235666','false','true','Patient Care Assistant I','10034215','!*!%3Cp class=%22MsoNormal%22 style=%22-webkit-text-stroke-width:0px;background-color:rgb(255, 255, 255);color:rgb(0, 0, 0);font-family:%26quot;Open Sans%26quot;, %26quot;Segoe UI%26quot;, Frutiger, %26quot;Frutiger Linotype%26quot;, %26quot;Dejavu Sans%26quot;, %26quot;Helvetica Neue%26quot;, Arial, sans-serif;font-size:13.02px;font-style:normal;font-variant-caps:normal;font-variant-ligatures:normal;font-weight:400;letter-spacing:normal;margin:0px 0px 12px;orphans:2;text-align:start;text-decoration-color:initial;text-decoration-style:initial;text-decoration-thickness:initial;text-indent:0px;text-transform:none;white-space:normal;widows:2;word-spacing:0px;%22%3E%3Cspan style=%22font-family:arial, helvetica, sans-serif;font-size:14px;%22%3E%3Cstrong%3EPatient Care Assistant I%26nbsp;%3C/strong%3E%3C/span%3E%3C/p%3E%3Cp class=%22MsoNormal%22 style=%22-webkit-text-stroke-width:0px;backgroun','!*!%3Cp class=%22MsoNormal%22 style=%22-webkit-text-stroke-width:0px;background-color:rgb(255, 255, 255);color:rgb(0, 0, 0);font-family:%26quot;Open Sans%26quot;, %26quot;Segoe UI%26quot;, Frutiger, %26quot;Frutiger Linotype%26quot;, %26quot;Dejavu Sans%26quot;, %26quot;Helvetica Neue%26quot;, Arial, sans-serif;font-size:13.02px;font-style:normal;font-variant-caps:normal;font-variant-ligatures:normal;font-weight:400;letter-spacing:normal;margin:0px 0px 12px;orphans:2;text-align:start;text-decoration-color:initial;text-decoration-style:initial;text-decoration-thickness:initial;text-indent:0px;text-transform:none;white-space:normal;widows:2;word-spacing:0px;%22%3E%3Cspan style=%22font-family:arial, helvetica, sans-serif;font-size:14px;%22%3E%3Cstrong%3EPatient Care Assistant I%26nbsp;%3C/strong%3E%3C/span%3E%3C/p%3E%3Cp class=%22MsoNormal%22 style=%22-webkit-text-stroke-width:0px;backgroun','!*!%3Cp class=%22MsoNormal%22 style=%22-webkit-text-stroke-width:0px;background-color:rgb(255, 255, 255);color:rgb(0, 0, 0);font-family:%26quot;Open Sans%26quot;, %26quot;Segoe UI%26quot;, Frutiger, %26quot;Frutiger Linotype%26quot;, %26quot;Dejavu Sans%26quot;, %26quot;Helvetica Neue%26quot;, Arial, sans-serif;font-size:13.02px;font-style:normal;font-variant-caps:normal;font-variant-ligatures:normal;font-weight:400;letter-spacing:normal;line-height:normal;margin:0px 0px 0in;orphans:2;text-align:start;text-decoration-color:initial;text-decoration-style:initial;text-decoration-thickness:initial;text-indent:0px;text-transform:none;white-space:normal;widows:2;word-spacing:0px;%22%3E%3Cspan style=%22background-color:white;color:black;font-family:arial, helvetica, sans-serif;font-size:14px;%22%3E%3Cstrong%3EYour qualifications should include:%3C/strong%3E%3C/span%3E%3C/p%3E%3Cul style=%22-web','!*!%3Cp class=%22MsoNormal%22 style=%22-webkit-text-stroke-width:0px;background-color:rgb(255, 255, 255);color:rgb(0, 0, 0);font-family:%26quot;Open Sans%26quot;, %26quot;Segoe UI%26quot;, Frutiger, %26quot;Frutiger Linotype%26quot;, %26quot;Dejavu Sans%26quot;, %26quot;Helvetica Neue%26quot;, Arial, sans-serif;font-size:13.02px;font-style:normal;font-variant-caps:normal;font-variant-ligatures:normal;font-weight:400;letter-spacing:normal;line-height:normal;margin:0px 0px 0in;orphans:2;text-align:start;text-decoration-color:initial;text-decoration-style:initial;text-decoration-thickness:initial;text-indent:0px;text-transform:none;white-space:normal;widows:2;word-spacing:0px;%22%3E%3Cspan style=%22background-color:white;color:black;font-family:arial, helvetica, sans-serif;font-size:14px;%22%3E%3Cstrong%3EYour qualifications should include:%3C/strong%3E%3C/span%3E%3C/p%3E%3Cul style=%22-web','United States-California-Duarte','United States-California-Duarte','','','Allied Health','Allied Health','Onsite','Onsite','Nights','Nights','Dec 7, 2026','Dec 7, 2026','22.734000','22.734000','30.725000','30.725000','false','235666','235666','true','235666','false','Submission for the position: Patient Care Assistant I - (Job Number: 10034215)','false','235666','false','true']);",
+ "taleo_closed": "  api.fillInterface('requisitionUnavailableInterface', ['Return to the home page','Return to the Career section home page','Back to prior page','Return to the previous page','The job is no longer available.','The job description you are trying to view is no longer available.']);",
+ "icims_listing": "<html><body><div class=\"iCIMS_JobsTable\"><div class=\"row\"><a href=\"https://americas-cookmedical.icims.com/jobs/20736/employee-development-and-training-manager/job?in_iframe=1\" class=\"iCIMS_Anchor\" title=\"20736 - Employee Development and Training Manager\"><h3>Job</h3></a></div><div class=\"row\"><a href=\"https://americas-cookmedical.icims.com/jobs/18242/district-manager---prostate-health-%28zenflow%29-%28houston-or-dallas%29/job?in_iframe=1\" class=\"iCIMS_Anchor\" title=\"18242 - District Manager - Prostate Health (Zenflow) (Houston or Dallas)\"><h3>Job</h3></a></div><a href=\"https://americas-cookmedical.icims.com/jobs/intro?in_iframe=1\">Back</a></div></body></html>",
+ "successfactors_listing": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Job-Listing>\n<Job>\n<JobTitle><![CDATA[(Junior) Corporate Auditor (all genders)]]></JobTitle>\n<Job-Description><![CDATA[<p><strong>Job-ID: [[id]]; Location(s): <span contenteditable=\"false\">[[filter2]]</span> </strong></p>\n<p> </p>\n<p> </p><p><strong>Internal Audit rethought – for all who like to question and think ahead</strong></p>\n<p> </p>\n<p>Are you coming from external audit or internal audit and looking for a new challenge with impact? Do you want to truly understand complex business processes, identify weaknesses, and create real added value with your recommendations? Then you've come to the right place!</p>\n<p> </p>\n<p>In our modern audit function, you will work on risk-oriented audits along central end-to-end processes – in close cooperation with specialist departments, IT, and external partners. Wit]]></Job-Description>\n<ReqId>16539</ReqId>\n<>402</>\n<Posted-Date>09/10/2026</Posted-Date>\n<filter1>\n<label>Posting Country (obsolet)</label>\n<value>Germany</value>\n</filter1>\n<mfield4>\n<label>City</label>\n<value>Attendorn|Cologne</value>\n</mfield4>\n<mfield3>\n<label>Region/State</label>\n<value>Nordrhein-Westfalen</value>\n</mfield3>\n<mfield2>\n<label>Posting Location</label>\n<value>Germany</value>\n</mfield2>\n<filter2>\n<label>City (obsolet)</label>\n<value>Attendorn</value>\n</filter2>\n<filter3>\n<label>Job Function</label>\n<value>Finance/Controlling</value>\n</filter3>\n<filter4>\n<label>Experience Level</label>\n<value>Professionals</value>\n</filter4>\n</Job>\n<Job>\n<JobTitle><![CDATA[Business Development Manager - Data Centers]]></JobTitle>\n<Job-Description><![CDATA[<p><b>Job-ID: <span contenteditable=\"false\">[[id]]</span>; Location(s): <span contenteditable=\"false\">[[filter2]]</span> </b></p>\n\n<p> </p>\n<table style=\"width: 1833.0px;\" border=\"0\">\n<tbody>\n<tr>\n<td style=\"height: 36.0px;\">\n<div>\n<div id=\"tor__flistingLayout_div\"><span id=\"sr-only-notify-tor__flistingLayout\"></span></div>\n<div id=\"tor__flistingLayout_readOnlyDiv\">\n<div id=\"tor__flistingLayout_content\">\n<p><strong>Job Description Summary</strong></p>\n<p>The <strong>Business Development Manager- Data Center (Southwest)</strong> is responsible for supporting the development and implementation of sales and account strategies within the Data Center Construction space within the Southwestern US ]]></Job-Description>\n<ReqId>17737</ReqId>\n<>584</>\n<Posted-Date>11/30/2026</Posted-Date>\n<filter1>\n<label>Posting Country (obsolet)</label>\n<value>United States</value>\n</filter1>\n<mfield4>\n<label>City</label>\n<value>Field</value>\n</mfield4>\n<mfield3>\n<label>Region/State</label>\n<value>Field USA</value>\n</mfield3>\n<mfield2>\n<label>Posting Location</label>\n<value>United States</value>\n</mfield2>\n<filter2>\n<label>City (obsolet)</label>\n<value>Field</value>\n</filter2>\n<filter3>\n<label>Job Function</label>\n<value>Sales</value>\n</filter3>\n<filter4>\n<label>Experience Level</label>\n<value>Professionals</value>\n</filter4>\n</Job>\n</Job-Listing>",
+ "workday_robots": "Sitemap: https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/siteMap.xml\n\nUser-agent: *\nAllow: /NVIDIAExternalCareerSite/\nDisallow: /NVIDIAExternalCareerSiteResearch/\nDisallow: /talentcommunity/\nDisallow: /NVIDIARecruitAds/\nDisallow: /refreshFacet/\n"
+}

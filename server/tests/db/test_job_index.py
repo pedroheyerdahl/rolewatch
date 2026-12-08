@@ -194,6 +194,50 @@ def test_index_migration_registers_each_workspace_board_once(unmigrated_database
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
 
 
+def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_paused(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", [item for item in store.MIGRATIONS if item[0] < 16])
+        store.migrate()
+    boards = {name: f"https://{name}.wd1.myworkdayjobs.com/wday/cxs/{name}/Careers/jobs"
+              for name in ("registered", "failing")}
+    with store.db(control=True) as conn:
+        for name, url in boards.items():
+            conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,state,consecutive_failures)
+                            VALUES ('workday',%s,%s,'workspace','paused',%s)""",
+                         (url, name, index_store.SOURCE_FAILURE_LIMIT if name == "failing" else 0))
+    store.migrate()
+    rows = index_rows("SELECT employer,state FROM rolewatch_index.sources ORDER BY employer")
+    assert rows == [{"employer": "failing", "state": "paused"}, {"employer": "registered", "state": "active"}]
+
+
+ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
+
+
+def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_database, monkeypatch):
+    listed, detail_reads = ["1", "2"], []
+
+    def fetch(url, **_):
+        if "recruitingCEJobRequisitions?" in url:
+            return {"items": [{"TotalJobsCount": len(listed), "requisitionList": [{"Id": req} for req in listed]}]}
+        req = url.split('Id="')[1].split('"')[0]
+        detail_reads.append(req)
+        return {"items": [{"Id": req, "Title": f"Analyst {req}", "ExternalDescriptionStr": "Model risk.",
+                           "PrimaryLocation": "Austin, TX, United States", "PrimaryLocationCountry": "US"}]}
+
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
+    crawl()
+    assert sorted(detail_reads) == ["1", "2"]
+
+    listed.append("3")
+    detail_reads.clear()
+    crawl(hours=12)
+    assert detail_reads == ["3"]
+    assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "open"}
+
+
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     upsert, locked = index_store.upsert_posting, []
@@ -242,3 +286,25 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-03")
     assert sorted(boards.reads) == [board("broken"), board("flaky"), board("gone")]
+
+
+def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_reading_them(boards, monkeypatch):
+    from rolewatch import index_harvest
+    from rolewatch.boards import workday
+
+    site = "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/{}/jobs".format
+    captured = ["https://nvidia.wd5.myworkdayjobs.com/en-US/External/job/Engineer_JR1",
+                "https://nvidia.wd5.myworkdayjobs.com/en-US/External"]
+    probed = []
+
+    def tenant_sites(urls):
+        probed.extend(urls)
+        yield "nvidia.wd5.myworkdayjobs.com", [site("External"), site("University")]
+
+    monkeypatch.setattr(index_harvest, "captured_urls", lambda *_: iter(captured))
+    monkeypatch.setattr(workday, "tenant_sites", tenant_sites)
+    # A landing page alone names the tenant too.
+    assert index_harvest.harvest("CC-MAIN-2026-47") == {"workday": {"candidates": 2, "validated": 2, "new": 2}}
+    assert probed == captured[:1] and boards.reads == []  # One URL per host.
+    assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
+        {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
