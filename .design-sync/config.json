@@ -27,6 +27,7 @@
     "WorkHistory": "components/profile-records.tsx",
     "WorkspaceDialog": "components/workspace-dialog.tsx",
     "WorkspaceIcon": "components/workspace-icon.tsx",
+    "WorkspaceSelect": "components/workspace-select.tsx",
     "WorkspaceSidebar": "components/workspace-sidebar.tsx"
   },
   "overrides": {

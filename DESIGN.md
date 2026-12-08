@@ -67,8 +67,9 @@ Keep the full job description collapsed by default.
 Keep action confirmations and Undo beside the controls that triggered them.
 When a job moves out of the current queue, place the confirmation above the
 remaining openings. Use the same checkmark and short feedback transition
-for successful saves in Settings. Show checked options with a green tint
-and keep native control semantics and visible keyboard focus. Show active
+for successful saves in Settings. Use [WorkspaceSelect](web/components/workspace-select.tsx)
+for single-choice dropdowns. Show the selected option with a green tint and
+keep the field name, selected value, and keyboard focus accessible. Show active
 filter counts and preserve sort when clearing filters. Use brief motion and
 honor reduced-motion preferences.
 

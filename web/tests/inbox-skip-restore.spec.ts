@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseOption } from './choose-option';
 import {
   mockLatestRun,
   browseResponse,
@@ -12,6 +13,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.clock.install();
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
@@ -77,9 +79,18 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await page.keyboard.press('Escape');
   await expect(skip).toBeFocused();
   await skip.click();
-  await dialog
-    .getByRole('combobox', { name: 'Reason' })
-    .selectOption({ label: 'Possible duplicate' });
+  const reasonField = dialog.getByRole('combobox', { name: 'Reason' });
+  await dialog.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+  });
+  await reasonField.press('Space');
+  const reasonMenu = dialog.getByRole('listbox');
+  await expect(reasonMenu).toBeVisible();
+  expect((await reasonMenu.boundingBox())?.height).toBeGreaterThan(250);
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('listbox')).toBeHidden();
+  await expect(reasonField).toBeFocused();
+  await chooseOption(reasonField, 'Possible duplicate');
   const moved = page
     .getByRole('region', { name: 'Job inbox' })
     .getByRole('status')
@@ -100,9 +111,10 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await undo.click();
   await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await dialog
-    .getByRole('combobox', { name: 'Reason' })
-    .selectOption({ label: 'Employer outside preferred locations' });
+  await chooseOption(
+    dialog.getByRole('combobox', { name: 'Reason' }),
+    'Employer outside preferred locations',
+  );
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(moved).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search', exact: true })).toHaveCount(0);
@@ -118,7 +130,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await expect(card.getByText('Skipped', { exact: true })).toHaveCount(0);
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
   const restore = page.getByRole('dialog', { name: 'Restore this role?' });
-  await restore.getByRole('combobox', { name: 'Reason' }).selectOption('changed-mind');
+  await chooseOption(restore.getByRole('combobox', { name: 'Reason' }), 'I changed my mind');
   await restore.getByRole('button', { name: 'Restore to inbox' }).click();
   await expect(
     page

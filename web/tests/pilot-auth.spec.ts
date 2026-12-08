@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { chooseOption } from './choose-option';
 
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
@@ -811,6 +812,18 @@ test('email verification handles the WorkOS resend limit', async ({ page }) => {
 test('the auth start route rejects other providers', async ({ request }) => {
   const response = await request.get('/auth/start?provider=GitHubOAuth', { maxRedirects: 0 });
   expect(response.status()).toBe(404);
+});
+
+test('filters Admin workspaces by status', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/admin');
+  const status = page.getByRole('combobox', { name: 'Status', exact: true });
+  await chooseOption(status, 'Blocked');
+  await expect(page.getByText('No workspaces match.')).toBeVisible();
+  await chooseOption(status, 'All');
+  await expect(
+    page.getByRole('table', { name: 'Workspace activity and provider usage' }),
+  ).toBeVisible();
 });
 
 test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {

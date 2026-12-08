@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseOption } from './choose-option';
 import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('refreshes beta eligibility on focus, navigation, and during a deferred search', async ({
@@ -87,12 +88,12 @@ test('schedule feedback follows save and clears when the form changes', async ({
   const form = page.locator('.schedule form');
   await form.getByRole('button', { name: 'Save schedule' }).click();
   await expect(form.getByRole('alert')).toHaveText('Invalid schedule');
-  await page.getByLabel('Frequency').selectOption('daily');
+  await chooseOption(page.getByRole('combobox', { name: 'Frequency' }), 'Daily');
   await expect(form.getByRole('alert')).toHaveCount(0);
   fail = false;
   await form.getByRole('button', { name: 'Save schedule' }).click();
   await expect(form.getByRole('status')).toHaveText('Schedule saved.');
-  await page.getByLabel('Frequency').selectOption('paused');
+  await form.getByRole('button', { name: 'Add time' }).click();
   await expect(form.getByRole('status')).toHaveCount(0);
 });
 
