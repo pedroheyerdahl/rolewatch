@@ -346,7 +346,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": ["full-time"],
+              "value": "full-time",
               "source": "board_field",
               "ref": "categories.commitment",
               "quote": "Full-time"
@@ -357,7 +357,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own the architecture of our agentic and retrieval systems end to end",
+              "value": {"text": "You own the architecture of our agentic and retrieval systems end to end"},
               "source": "description",
               "ref": "description",
               "quote": "you own the architecture of our agentic and retrieval systems end to end"
@@ -423,7 +423,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own the architecture of our agentic and retrieval systems end to end",
+              "value": {"text": "You own the architecture of our agentic and retrieval systems end to end"},
               "source": "description",
               "ref": "description",
               "quote": "you own the architecture of our agentic and retrieval systems end to end"
@@ -481,23 +481,7 @@
         "research": {"state": "unread", "cause": "not_run"}
       },
       "expected_facts": {
-        "work_options": {
-          "state": "stated",
-          "claims": [
-            {
-              "value": {
-                "mode": null,
-                "hiring_area": null,
-                "worksites": ["Cambridge, MA, US", "San Francisco, CA, US"],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "location.name",
-              "quote": "Cambridge, MA USA; San Francisco, CA USA"
-            }
-          ]
-        },
+        "work_options": {"state": "unread", "unread_cause": "not_run"},
         "application_requirements": {
           "state": "stated",
           "claims": [
@@ -585,18 +569,6 @@
           "claims": [
             {
               "value": {
-                "mode": null,
-                "hiring_area": null,
-                "worksites": ["Cambridge, MA, US", "San Francisco, CA, US"],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "location.name",
-              "quote": "Cambridge, MA USA; San Francisco, CA USA"
-            },
-            {
-              "value": {
                 "mode": "remote",
                 "hiring_area": ["BR", "AR", "MX"],
                 "worksites": [],
@@ -658,7 +630,7 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "cause": "read_failed"}
+        "application_requirements": {"state": "unread", "unread_cause": "read_failed"}
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "work_arrangements", "stage": "board"}]
     },
@@ -697,7 +669,7 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "cause": "read_failed"}
+        "application_requirements": {"state": "unread", "unread_cause": "read_failed"}
       },
       "expected": [
         {
@@ -773,7 +745,7 @@
           "state": "stated",
           "claims": [{"value": "en", "source": "board_field", "ref": "language.code", "quote": "en"}]
         },
-        "application_requirements": {"state": "unread", "cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "work_arrangements", "stage": "board"}]
     },
@@ -839,7 +811,7 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
       },
       "expected": [
         {
@@ -896,7 +868,7 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
       },
       "expected": [
         {
@@ -1049,7 +1021,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": ["full-time"],
+              "value": "full-time",
               "source": "board_field",
               "ref": "jobPostingInfo.timeType",
               "quote": "Full time"
@@ -1136,7 +1108,7 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
       },
       "expected": [
         {
@@ -1237,7 +1209,7 @@
         },
         "employment_types": {
           "state": "stated",
-          "claims": [{"value": ["full-time"], "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
         }
       },
       "expected": [
@@ -1315,7 +1287,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": ["contract"],
+              "value": "contract",
               "source": "board_field",
               "ref": "metadata[0].value",
               "quote": "Contractor"
@@ -1396,7 +1368,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": ["contract"],
+              "value": "contract",
               "source": "board_field",
               "ref": "metadata[0].value",
               "quote": "Contractor"
@@ -1485,13 +1457,13 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"language": "spanish", "level": "business"},
+              "value": {"text": "Spanish, native or business fluency"},
               "source": "description",
               "ref": "description",
               "quote": "Native or business fluency in Spanish and Portuguese is required."
             },
             {
-              "value": {"language": "portuguese", "level": "business"},
+              "value": {"text": "Portuguese, native or business fluency"},
               "source": "description",
               "ref": "description",
               "quote": "Native or business fluency in Spanish and Portuguese is required."
@@ -1579,13 +1551,13 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"language": "spanish", "level": "business"},
+              "value": {"text": "Spanish, native or business fluency"},
               "source": "description",
               "ref": "description",
               "quote": "Native or business fluency in Spanish and Portuguese is required."
             },
             {
-              "value": {"language": "portuguese", "level": "business"},
+              "value": {"text": "Portuguese, native or business fluency"},
               "source": "description",
               "ref": "description",
               "quote": "Native or business fluency in Spanish and Portuguese is required."
@@ -1836,7 +1808,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": ["internship"],
+              "value": "internship",
               "source": "board_field",
               "ref": "categories.commitment",
               "quote": "Internship"
@@ -1965,7 +1937,7 @@
                 "maximum": 80000,
                 "currency": "USD",
                 "period": "annual",
-                "market": "anywhere"
+                "market": null
               },
               "source": "description",
               "ref": "description",
@@ -2104,7 +2076,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"minimum": 5000, "maximum": 7000, "currency": null, "period": null, "market": null},
+              "value": {"minimum": 5000, "maximum": 7000, "currency": "USD", "period": null, "market": null},
               "source": "description",
               "ref": "description",
               "quote": "Compensation: $5,000 - $7,000."
@@ -2173,18 +2145,6 @@
           "claims": [
             {
               "value": {
-                "mode": null,
-                "hiring_area": null,
-                "worksites": ["Austin, TX, US", "Denver, CO, US"],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "location.name",
-              "quote": "Austin, TX; Denver, CO"
-            },
-            {
-              "value": {
                 "mode": "onsite",
                 "hiring_area": null,
                 "worksites": ["Austin, TX, US", "Denver, CO, US"],
@@ -2229,18 +2189,6 @@
         "work_options": {
           "state": "stated",
           "claims": [
-            {
-              "value": {
-                "mode": null,
-                "hiring_area": null,
-                "worksites": ["Austin, TX, US", "Denver, CO, US"],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "location.name",
-              "quote": "Austin, TX; Denver, CO"
-            },
             {
               "value": {
                 "mode": "remote",
@@ -2291,35 +2239,7 @@
         "research": {"state": "unread", "cause": "not_run"}
       },
       "expected_facts": {
-        "work_options": {
-          "state": "stated",
-          "claims": [
-            {
-              "value": {
-                "mode": null,
-                "hiring_area": null,
-                "worksites": ["Chicago, US"],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "location",
-              "quote": "Chicago"
-            },
-            {
-              "value": {
-                "mode": null,
-                "hiring_area": null,
-                "worksites": ["Toronto, CA"],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "secondaryLocations[0].location",
-              "quote": "Toronto"
-            }
-          ]
-        },
+        "work_options": {"state": "unread", "unread_cause": "not_run"},
         "application_requirements": {
           "state": "stated",
           "claims": [
@@ -3417,7 +3337,7 @@
         "research": {"state": "unread", "cause": "deferred"}
       },
       "expected_facts": {
-        "employer_hq_country": {"state": "unread", "cause": "deferred"},
+        "employer_hq_country": {"state": "unread", "unread_cause": "deferred"},
         "work_options": {
           "state": "stated",
           "claims": [
@@ -3513,7 +3433,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own our batch and streaming pipelines, the warehouse, and data quality alerts.",
+              "value": {"text": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."},
               "source": "description",
               "ref": "description",
               "quote": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."
@@ -3524,7 +3444,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "Participation in the on-call rotation, one week in six, is required.",
+              "value": {"text": "Participation in the on-call rotation, one week in six, is required."},
               "source": "description",
               "ref": "description",
               "quote": "Participation in the on-call rotation, one week in six, is required."
@@ -3597,7 +3517,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own our batch and streaming pipelines, the warehouse, and data quality alerts.",
+              "value": {"text": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."},
               "source": "description",
               "ref": "description",
               "quote": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."
@@ -3664,7 +3584,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own our batch and streaming pipelines, the warehouse, and data quality alerts.",
+              "value": {"text": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."},
               "source": "description",
               "ref": "description",
               "quote": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."
@@ -3675,7 +3595,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "Required: three or more years of production Kotlin.",
+              "value": {"text": "Required: three or more years of production Kotlin."},
               "source": "description",
               "ref": "description",
               "quote": "Required: three or more years of production Kotlin."
@@ -3748,7 +3668,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own our batch and streaming pipelines, the warehouse, and data quality alerts.",
+              "value": {"text": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."},
               "source": "description",
               "ref": "description",
               "quote": "You own our batch and streaming pipelines, the warehouse, and data quality alerts."
@@ -3759,7 +3679,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "Nice to have: experience with Kotlin.",
+              "value": {"text": "Nice to have: experience with Kotlin."},
               "source": "description",
               "ref": "description",
               "quote": "Nice to have: experience with Kotlin."
@@ -3825,7 +3745,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own a sales quota and run discovery calls and demos with new enterprise prospects.",
+              "value": {"text": "You own a sales quota and run discovery calls and demos with new enterprise prospects."},
               "source": "description",
               "ref": "description",
               "quote": "You own a sales quota and run discovery calls and demos with new enterprise prospects."
@@ -3891,7 +3811,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": "You own our data platform and pipelines, and join customer demos a few times a quarter.",
+              "value": {"text": "You own our data platform and pipelines, and join customer demos a few times a quarter."},
               "source": "description",
               "ref": "description",
               "quote": "You own our data platform and pipelines, and join customer demos a few times a quarter."
@@ -3957,7 +3877,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"language": "german", "level": "fluent"},
+              "value": {"text": "German, fluent"},
               "source": "description",
               "ref": "description",
               "quote": "Fluent German is required."
@@ -4030,7 +3950,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"language": "german", "level": null},
+              "value": {"text": "German"},
               "source": "description",
               "ref": "description",
               "quote": "You will work with German-speaking customers, so German is required."
@@ -4088,7 +4008,7 @@
                 "maximum": 140000,
                 "currency": "USD",
                 "period": "annual",
-                "market": "anywhere"
+                "market": null
               },
               "source": "description",
               "ref": "description",

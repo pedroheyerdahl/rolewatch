@@ -3,10 +3,12 @@ import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from rolewatch.criteria import SearchCriteria
+from rolewatch.posting_facts import UNREAD_CAUSES, ApplicationRequirement, PostingFacts
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = json.loads((ROOT / "server/tests/fixtures/posting_facts_eval.json").read_text(encoding="utf-8"))
@@ -33,16 +35,10 @@ RANKING_RULES = {"Target seniority": "target_levels", "Salary target": "salary_t
 # Rows that guide search or ground claims and never decide visibility.
 OTHER_ROWS = {"Target titles", "Preferred employers", "Profile facts", "Decisions and skip reasons"}
 SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values()}
-SOURCES = {"board_field", "application_form", "description", "research"}
-CAUSES = {"no_reader", "read_failed", "deferred", "not_run"}
-UNKNOWN_REASONS = {"unstated", "disagreement", *CAUSES}
+UNKNOWN_REASONS = {"unstated", "disagreement", *UNREAD_CAUSES}
 STAGES = ("board", "application", "description", "research", "fit")
 STAGE_SOURCES = dict(zip(STAGES, ("board_field", "application_form", "description", "research")))
-REQUIREMENT_KINDS = {"work_authorization", "citizenship", "sponsorship_declined", "residency", "relocation",
-                     "onsite_attendance"}
-MODES = {"remote", "hybrid", "onsite"}
-EMPLOYMENT_TYPES = {"full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"}
-STATEMENTS = {"mandatory_duties", "required_skills", "preferred_skills", "primary_work"}
+REQUIREMENT_KINDS = set(get_args(ApplicationRequirement.model_fields["kind"].annotation))
 
 
 def section(heading):
@@ -56,38 +52,6 @@ def first_column(table):
 
 
 SPEC_FIELDS = {name for cell in first_column(section("### 3.2 Posting facts")) for name in re.findall(r"`(\w+)`", cell)}
-
-
-def is_country(value):
-    return isinstance(value, str) and re.fullmatch(r"[A-Z]{2}", value)
-
-
-def valid_value(field, value):
-    if field in ("employer", "language", "employer_hq_country"):
-        return isinstance(value, str) and value
-    if field == "employment_types":
-        return isinstance(value, list) and value and set(value) <= EMPLOYMENT_TYPES
-    if field == "local_payroll_only":
-        return isinstance(value, bool)
-    if field == "role_level":
-        return value in ("entry", "mid", "senior", "staff_principal")
-    if field in STATEMENTS:
-        return isinstance(value, str) and value
-    if field == "required_languages":
-        return value.keys() == {"language", "level"}
-    if field == "application_requirements":
-        return (value.keys() == {"kind", "country"} and value["kind"] in REQUIREMENT_KINDS
-                and (value["country"] is None or is_country(value["country"])))
-    if field == "pay":
-        return value.keys() == {"minimum", "maximum", "currency", "period", "market"} and (
-            value["market"] in (None, "anywhere") or all(map(is_country, value["market"])))
-    if field == "work_options":
-        area, zones = value["hiring_area"], value["located_utc_range"]
-        return (value.keys() == {"mode", "hiring_area", "worksites", "attendance", "located_utc_range"}
-                and value["mode"] in (None, *MODES)
-                and (area in (None, "anywhere") or (area and all(map(is_country, area))))
-                and (zones is None or (len(zones) == 2 and zones[0] <= zones[1])))
-    raise AssertionError(f"No value check for {field}")
 
 
 def text_at(payload, ref):
@@ -113,27 +77,21 @@ def expectations():
     return [(case, item) for case in CASES for item in case["expected"]]
 
 
-def test_spec_field_list_is_complete():
-    assert SPEC_FIELDS == {
-        "employer", "language", "employment_types", "pay", "work_options", "application_requirements",
-        "local_payroll_only", "employer_hq_country", "required_languages", "role_level", "mandatory_duties",
-        "required_skills", "preferred_skills", "primary_work",
-    }
+def test_spec_field_list_matches_posting_facts():
+    assert SPEC_FIELDS == PostingFacts.model_fields.keys()
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
-def test_expected_facts_use_spec_fields_and_grounded_claims(case):
-    posting = case["posting"]
-    assert set(case["expected_facts"]) <= SPEC_FIELDS
-    for field, fact in case["expected_facts"].items():
-        assert fact["state"] in ("stated", "unstated", "unread")
-        assert (fact["state"] == "unread") == ("cause" in fact)
-        assert fact.get("cause", "no_reader") in CAUSES
-        assert (fact["state"] == "stated") == bool(fact.get("claims"))
+def test_expected_facts_validate_as_posting_facts_with_grounded_claims(case):
+    expected = case["expected_facts"]
+    assert set(expected) <= SPEC_FIELDS
+    assert all(set(fact) <= {"state", "claims", "unread_cause"} for fact in expected.values())
+    facts = PostingFacts.model_validate(expected)
+    assert {field: getattr(facts, field).state for field in expected} == {
+        field: fact["state"] for field, fact in expected.items()}
+    for field, fact in expected.items():
         for item in fact.get("claims", []):
-            assert item["source"] in SOURCES
-            assert valid_value(field, item["value"]), (field, item["value"])
-            assert item["quote"] and item["quote"] in source_text(posting, item), (field, item["ref"])
+            assert item["quote"] in source_text(case["posting"], item), (field, item["ref"])
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
@@ -141,7 +99,7 @@ def test_sources_and_decisions_are_well_formed(case):
     posting = case["posting"]
     for source in ("application", "research"):
         state = posting[source]
-        assert (state["state"] == "read") != ("cause" in state) and state.get("cause", "not_run") in CAUSES
+        assert (state["state"] == "read") != ("cause" in state) and state.get("cause", "not_run") in UNREAD_CAUSES
     if posting["application"]["state"] == "read":
         assert all(question.keys() == {"text", "required", "options"} for question in posting["application"]["questions"])
     claimed = {item["source"] for fact in case["expected_facts"].values() for item in fact.get("claims", [])}
@@ -244,8 +202,11 @@ def test_production_exclusions_name_the_setting_they_applied():
     ({"workplace": [{"value": "hybrid"}]}, {"work_arrangements": ["remote"]}, "work_arrangements"),
 ])
 def test_board_stage_reads_board_fields_the_way_production_does(facts, criteria, expected):
-    from rolewatch.evals.posting_facts_sample import board_exclusion, board_facts
+    from rolewatch.evals.posting_facts_sample import board_exclusion, board_facts, funnel_stage
 
-    row = {"kind": "workday", "posting": {"company": "Example", "raw": {}, "source_facts": facts},
+    row = {"kind": "workday", "posting": {"company": "Example", "source_facts": facts}, "raw": None,
            "criteria": criteria, "blocked": []}
-    assert board_exclusion(row, board_facts(row)) == expected
+    board = board_exclusion(row, board_facts(row))
+    assert board == expected
+    # The board rule also ends postings production kept visible.
+    assert funnel_stage({"outcome": "strong"}, board) == ("board" if expected else "published")
