@@ -16,6 +16,8 @@ from .collector import PartialBoardRead, collect, collect_boards
 from .store import db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
+# Sources read at once. Most sources are on hosts of their own, and host_slot keeps each host at its own cap.
+CRAWL_CONCURRENCY = 32
 CRAWL_HOST_CONCURRENCY = 2
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
@@ -91,7 +93,8 @@ def run_crawl(run):
     detail_reads = []
     checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads}) for source in sources]
     totals = defaultdict(int)
-    for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
+    for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled,
+                                                                     concurrency=CRAWL_CONCURRENCY):
         error = None
         if failure is not None:
             error = f"{type(failure).__name__}: {str(failure)[:ERROR_DETAIL_LIMIT]}"

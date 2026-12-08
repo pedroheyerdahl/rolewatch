@@ -12,7 +12,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
 from .. import source_http
-from .career import page_job_postings, schema_posting, structured_salary
+from .career import page_job_postings, schema_posting, schema_salary
 from .common import Adapter, url_parts
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
@@ -251,6 +251,6 @@ def discover(domain):
 ADAPTER = Adapter(
     (_HOST, _SITEMAP, ""),
     detail_targets=_listed_pages, fetch_detail=read_page, target_requisition=lambda _source, url: requisition(url),
-    salary=lambda raw: structured_salary(raw.get("baseSalary")), new_detail_limit=NEW_PAGES_PER_READ,
+    salary=schema_salary, new_detail_limit=NEW_PAGES_PER_READ,
     expired=lambda raw: isinstance(raw.get("jobPosting"), dict) and expired(raw["jobPosting"]),
 )

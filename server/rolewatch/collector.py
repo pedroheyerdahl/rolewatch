@@ -1,7 +1,7 @@
 """Collect and normalize postings from supported public boards."""
-from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
-from itertools import batched
+from itertools import islice
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlunsplit
@@ -53,23 +53,26 @@ def _throttled(source, cause):
     return source["kind"] in ENTERPRISE_KINDS and isinstance(cause, HTTPError) and cause.code in (429, 503)
 
 
-def collect_boards(checks, collect_board, *, check_cancelled=None):
-    """Finish other board checks before giving throttled enterprise boards a second pass."""
-    deferred = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for batch in batched(checks, 4):
-            if check_cancelled:
+def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4):
+    """Read boards in order with up to concurrency in flight, then give throttled enterprise boards a second pass."""
+    deferred, pending, fetching = [], iter(checks), {}
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        while True:
+            starting = list(islice(pending, concurrency - len(fetching)))
+            if starting and check_cancelled:
                 check_cancelled()
-            fetching = {}
-            for source, options in batch:
+            for source, options in starting:
                 if check_cancelled and source["kind"] == "workday":
                     call_context = workday.request_context(check_cancelled)
                 else:
                     call_context = copy_context()
                 future = pool.submit(call_context.run, collect_board, source, **options)
                 fetching[future] = source, options, monotonic()
-            for future in as_completed(fetching):
-                source, options, started = fetching[future]
+            if not fetching:
+                break
+            # A slow board holds only its own slot, so the next board starts as soon as any read ends.
+            for future in wait(fetching, return_when=FIRST_COMPLETED).done:
+                source, options, started = fetching.pop(future)
                 postings, failure = _board_result(future)
                 cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
                 if _throttled(source, cause):

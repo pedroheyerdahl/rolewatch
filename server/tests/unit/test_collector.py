@@ -351,3 +351,44 @@ def test_harvest_reads_an_index_file_again_when_its_stream_ends_early(monkeypatc
     monkeypatch.setattr(source_http.OPENER, "open", lambda *_, **__: next(streams))
     monkeypatch.setattr(index_harvest, "sleep", lambda _: None)
     assert index_harvest._read("https://data.commoncrawl.org/cluster.idx", list, stream=True) == [b"a\n", b"b\n"]
+
+
+def test_harvest_takes_the_newest_wdc_release_and_skips_years_not_yet_published(monkeypatch):
+    from datetime import datetime
+    from urllib.error import HTTPError
+
+    from rolewatch import index_harvest
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 8, tzinfo=tz)
+
+    def read(url, parse, **_options):
+        if "/2024-12/" not in url:
+            raise HTTPError(url, 403, "Forbidden", {}, None)  # The server's answer for an unpublished release.
+        return parse(b"p")
+
+    monkeypatch.setattr(index_harvest, "datetime", Now)
+    monkeypatch.setattr(index_harvest, "_read", read)
+    assert index_harvest.newest_wdc_release() == "WDC-2024-12"
+
+
+def test_a_slow_board_holds_only_its_own_slot():
+    from threading import Event
+
+    from rolewatch import collector
+
+    third_started = Event()
+
+    def read(source):
+        if source["name"] == "slow":
+            assert third_started.wait(5), "the third board waited for the slow one"
+        if source["name"] == "third":
+            third_started.set()
+        return []
+
+    checks = [({"name": name, "kind": "greenhouse"}, {}) for name in ("slow", "quick", "third")]
+    results = list(collector.collect_boards(checks, read, concurrency=2))
+    assert sorted((source["name"], failure) for source, _, _, failure in results) == [
+        ("quick", None), ("slow", None), ("third", None)]

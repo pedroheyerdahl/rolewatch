@@ -228,7 +228,7 @@ def _career_board(kind, host, index, name, id_pattern, *, suffix="", allow_slug=
         return value.casefold()
 
     return Adapter(
-        ((host,), re.compile(rf"/({index})/?"), ""), lead=lead, salary=_salary,
+        ((host,), re.compile(rf"/({index})/?"), ""), lead=lead, salary=schema_salary,
         detail_targets=partial(_index_targets, suffix=suffix),
         fetch_detail=partial(_structured_job_detail, suffix=suffix, identify=posting_identifier),
     )
@@ -268,7 +268,7 @@ def structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
-def _salary(raw):
+def schema_salary(raw):
     return structured_salary(raw.get("baseSalary"))
 
 
@@ -276,12 +276,12 @@ ADAPTERS = {
     "strider": Adapter(
         (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
         opening=(r"/jobs/[a-z0-9-]+-(?P<req>[0-9a-f]{8})", "https://{host}/jobs", "Strider"),
-        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=_salary,
+        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=schema_salary,
     ),
     "teamtailor": Adapter(
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
         lead=_teamtailor_opening,
-        read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=_salary,
+        read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=schema_salary,
         search_domains=(_TEAMTAILOR_DOMAIN,),
     ),
     "agileengine": _career_board("agileengine", "join.agileengine.com", "open-positions", "AgileEngine", r"id\d+",
