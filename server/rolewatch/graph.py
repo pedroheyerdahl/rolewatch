@@ -353,7 +353,7 @@ LANGUAGE_CONFLICT_RULE = FIT_RULES["candidate_language"]
 @dataclass
 class Exclusion:
     card: dict
-    finding: PreferenceConflict | LanguageConflict | Evidence | None = None
+    finding: PreferenceConflict | LanguageConflict | Evidence
 
 
 def result(outcome, reason, evidence=None, uncertainties=None):
@@ -469,10 +469,8 @@ def fit_brief(profile):
     return criteria, criteria.pop("languages", []), criteria.pop("missing_skills", [])
 
 
-def exclusion_proposals(card, assessment, posting, profile, facts, *, saved_preference=None):
+def exclusion_proposals(card, assessment, posting, profile, facts):
     """Grounded exclusions in policy order. Each one is confirmed against its quote before it applies."""
-    if saved_preference:
-        return [Exclusion(saved_preference)]
     if card.get("primary_work") == "other":
         return []
     description, url = posting["description"], posting["url"]

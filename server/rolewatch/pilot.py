@@ -7,8 +7,7 @@ from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .store import allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
 
-# Open jobs whose current automatic screening excluded them on location before the funnel (block 7). Board facts and
-# `check` decide most of them again with no model call.
+# Open jobs whose current automatic screening excluded them on location before the funnel (block 7).
 LOCATION_EXCLUSIONS = f"""
     FROM jobs j JOIN assessments a ON a.version=j.current_version
     WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND a.state='complete'

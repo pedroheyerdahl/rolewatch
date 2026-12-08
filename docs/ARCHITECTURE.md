@@ -70,9 +70,10 @@ from the cheapest to the most open-ended: the job board's own fields, the public
 application form, the description, and, only when a setting still needs it, research
 on the employer's own pages. After each stage, `check` in `eligibility.py` compares
 the facts read so far with the saved settings in code. A clear conflict publishes the
-exclusion at that stage, so location and remote conflicts usually cost no model call.
-Each fact stage saves what it read per posting version for every workspace, so a
-settings change re-runs `check` and the fit step without reading again.
+exclusion at that stage. A location conflict first waits for the description, which can
+offer another option or a broader hiring area. Each fact stage saves what it read per
+posting version for every workspace and the job index, so a posting's description is
+read once, and a settings change re-runs `check` and the fit step without reading again.
 
 The fit step runs last, for openings that pass every check. It judges what needs the
 candidate's profile: whether the primary work is the target work, declined duties,

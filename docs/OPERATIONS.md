@@ -165,10 +165,10 @@ separate evaluation keys and their own spending caps.
 
 Screening reads facts in order: the job board's own fields, then the application
 form, the description, and employer research, and checks the saved settings in
-code after each stage. A clear conflict ends screening at that stage, so most
-location exclusions cost no model call. Facts read for a posting version are saved
-for every workspace, so a settings change re-screens from the saved facts with no
-new read. The fit step runs last, only for openings that pass every check.
+code after each stage. A clear conflict ends screening at that stage; a location
+conflict first waits for the description, which can offer another option. Facts read
+for a posting version are saved for every workspace and the job index, so each
+description is read once and a settings change re-screens with no new read. The fit step runs last, only for openings that pass every check.
 
 A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
 stage that cannot be read after the worker's last attempt, publishes the opening
@@ -248,7 +248,8 @@ python -m rolewatch.pilot rescreen-location-exclusions
 python -m rolewatch.pilot rescreen-location-exclusions --apply
 ```
 
-Board facts and `check` run first, so most of them cost no model call. Saved
+Each costs at most a description read, shared with every workspace that has the
+posting, and the fit step for jobs that pass every check. Saved
 application decisions stay. Remove `ROLEWATCH_SCREENING_ENGINE` from the API and the
 worker if it is still set.
 
