@@ -48,7 +48,7 @@ No challenge case newly fails, false drops do not rise, and cost per fit call fa
 
 **After merge**
 
-- None when the panels were recorded locally. For each missing recording, run Model regression on `main` with `check=record`, `target=screening`, and `overrides=graph.FIT_CONTEXT=facts` or `graph.FIT_CONTEXT=description`, and commit it under `server/tests/fixtures/recordings/screening_fit_<value>/`.
+- None when the panels were recorded locally. For each missing recording, run Model regression on `main` with `check=record`, `target=screening_fit`, and `overrides=graph.FIT_CONTEXT=facts` or `graph.FIT_CONTEXT=description`, and commit it under `server/tests/fixtures/recordings/screening_fit_<value>/`. Record the composed `screening` panels in separate runs.
 
 **At deploy**
 

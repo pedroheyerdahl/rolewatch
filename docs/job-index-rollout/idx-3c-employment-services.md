@@ -21,7 +21,7 @@ Add national vacancy feeds. They carry local and public-sector jobs that never r
 
 ## Build
 
-1. **One adapter per feed**, as a source kind with its own module under `server/rolewatch/boards/`. Each maps the feed's fields into the standard posting and `source_facts`, reads incrementally where the feed supports it, and identifies the crawler as the feed's terms require.
+1. **One adapter per feed**, as a source kind with its own module under `server/rolewatch/boards/`. Each maps the feed's fields into the standard posting and `source_facts`, or into `board_facts` once block 7 has merged, reads incrementally where the feed supports it, and identifies the crawler as the feed's terms require.
 2. **Publisher rule.** When a feed item links an employer posting, the item is a lead to that posting and enters through the normal resolution path. When it does not, the feed is the publisher and the item becomes an opening whose URL is the feed's own page for it.
 3. **Terms.** Each adapter's module docstring names the feed's terms page and any attribution it requires. A feed whose terms forbid this use is listed in the pull request and not built.
 4. **Feed list.** Search for every national employment service with an open or keyed vacancy API and list them in the pull request with their terms and volume. Build the ones that need no key in this prompt, and the keyed ones whose keys the owner supplies.

@@ -26,7 +26,7 @@ Block 7 deleted the old screening route. This block removes what is left around 
 | Reads of `review_question` | The job queries in `api.py`, `REVIEW_RESULT` in `queues.py`, the screening target | No stored assessment result has the key |
 | The shadow sample: `ROLEWATCH_JEV_SHADOW`, `JEV_SAMPLE_SIZE`, and `title_triage_sample` | `worker.py` | The `title_triage` target from block 3c builds its cases from the database |
 | The comparison commands and their helpers in `jev.py` | `compare_title_triage`, `compare_postings`, and the command-line entry | No engine constant in `ai_steps` can select Jev for title triage |
-| `jev.py` itself, its pricing, and its ledger name | `jev.py`, `paid_usage.py`, `config.py` | No step has a Jev engine, because blocks 8b and 8d kept none |
+| `jev.py` itself, its pricing, and its ledger name | `jev.py`, `paid_usage.py`, `config.py` | No step has a Jev engine, because blocks 8b and 8d kept none, and no evaluation target uses Jev, including the judge in `search_suggestions` |
 | The pricing row for `gpt-6.1-terra` | `paid_usage.py` and `config.py` | No step's model constant names it, and the fallback reservation in `paid_usage.py` uses the models that steps name |
 | The name `SEARCH_MODEL` | `config.py`, `store.py`, `worker.py` | Rename it to say what it is, a salt that keeps saved assessment versions and title decisions valid, and keep its value so nothing re-versions |
 | The older-results branch | The result reader in `store.py` | No stored result has the older shape |

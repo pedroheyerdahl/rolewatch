@@ -21,7 +21,7 @@ Keep the match step's candidate slots for openings a workspace can take. Drop a 
 
 ## Build
 
-1. **Filter.** After the SQL filter and the vector ranking, compute `board_facts` from each candidate's current version `raw` and apply `check` with the workspace's settings. Drop the candidates it excludes. Keep those whose facts are unstated or unread. Rank a named multiple of `MATCH_CANDIDATES` before filtering so the step still returns up to `MATCH_CANDIDATES` openings.
+1. **Filter.** After the SQL filter and the vector ranking, compute `board_facts` from each candidate's current version `raw` and apply `check` with the workspace's settings. Drop the candidates it excludes. Keep those whose facts are unstated or unread. Read the ranking in pages until `MATCH_CANDIDATES` openings pass or the ranking ends.
 2. **No new storage.** Board facts are computed from `raw`. Application and description facts stay in the table block 7 adds. Do not add a facts table to `rolewatch_index`.
 3. **Shadow report.** Add to idx-3a's shadow record the share of ranked candidates `check` dropped, by criterion, and every dropped opening that the workspace's screening left visible, with the deciding claim.
 
@@ -33,7 +33,7 @@ Keep the match step's candidate slots for openings a workspace can take. Drop a 
 ## Done when
 
 - A database test shows a candidate excluded on board facts is dropped and one with an unstated fact is kept.
-- A test shows the step still returns `MATCH_CANDIDATES` openings when the filter drops some.
+- A test shows the step still returns `MATCH_CANDIDATES` openings when the filter drops a whole page.
 - The unit and database suites pass.
 
 ## Impact evidence
@@ -52,7 +52,7 @@ One week of shadow records: share dropped by criterion, match latency before and
 
 **At deploy**
 
-- None. The filter runs only when `INDEX_MATCH_MODE` is `shadow`. The rollback is reverting the pull request.
+- None. The filter is part of the match step in every mode, so it keeps running when idx-5 switches matching to `live`. Until then the match step runs only in `shadow`. The rollback is reverting the pull request.
 
 ## Stop and report if
 

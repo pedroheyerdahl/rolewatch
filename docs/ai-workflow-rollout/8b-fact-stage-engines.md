@@ -22,7 +22,7 @@ Test Jev as the engine for the closed questions in the application and descripti
 
 ## Build
 
-1. **Application requirements.** Add a `jev` engine: one request per form, one choice question per form question over the requirement kinds and `none`, and one country question for each question that names a requirement. The state is the form's questions only.
+1. **Application requirements.** Add a `jev` engine: one request per form, one yes-or-no question per form question and requirement kind, so a question can state several, and one country question for each requirement found. The state is the form's questions only.
 2. **Description facts.** Add a `jev` engine for the `work_options` and `application_requirements` groups: choice and yes-or-no questions over selected passages, with the quote taken from the passage that decided each answer. The open groups (`duties_and_skills` and `primary_work`) stay on the generative engine.
 3. Each engine's cutoff is a named constant listed in `ai_steps`. An answer below the cutoff leaves the fact `unstated` for that source.
 4. A Jev failure raises like the default engine's, so the worker retries it. It does not fall back to the other engine inside the step.

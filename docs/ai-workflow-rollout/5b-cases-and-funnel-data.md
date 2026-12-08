@@ -36,7 +36,7 @@ Build the cases every later block is judged against, and measure the funnel on c
 3. **Funnel report.** The same module, with `--report`, reads the restored database and writes `docs/ai-workflow-rollout/results/5b.md` with counts only:
    - Share of screened postings excluded by each criterion, and at which stage.
    - Share of visible postings whose location is unknown.
-   - For each fact field and board kind, how often a board field supplies it.
+   - For each fact field and board kind, how often a board field supplies it, and how often the description contradicts it.
    - Share of postings on a board with a form reader, and how often the read succeeds.
    - Model calls, tokens, and cost per posting today, split by excluded and kept.
 

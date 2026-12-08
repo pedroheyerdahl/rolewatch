@@ -27,7 +27,7 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
    - Every fact node merges its claims into `facts` and goes to `check`.
    - `check` goes to `publish` on an exclusion. Otherwise it goes to the next fact node that has not run and can supply a fact in `needs`. When none can, it goes to `fit`.
    - `STAGE_ORDER` names the order of the fact nodes and is listed in `ai_steps`.
-   - A fact step that raises retries or defers the assessment through the worker's existing attempts, as [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows) says. Only after the last attempt does the fact become `unread` with `read_failed`. A test shows a provider outage publishes no opening.
+   - A fact step other than `research_facts` that raises retries or defers the assessment through the worker's existing attempts, as [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows) says. Only after the last attempt does the fact become `unread` with `read_failed`. A test shows a provider outage publishes no opening. A `research_facts` failure is optional: it records the issue, leaves its facts `unread` with `read_failed`, and keeps the result.
 2. **Saved facts.** One table for application and description facts, keyed by the step digest and the digest of what the step read: the questions of the form for application facts, and the posting's content for description facts, with no workspace key, written in a control transaction through `store.py`. The facts describe the posting only, so every workspace and the job index reuse one read. The workspace that misses pays for the call. A fact node reads the table first and calls its step only on a miss. A settings change therefore re-runs `check` and `fit` and no fact step.
 3. **Research as facts.** `research_facts` runs only when `needs` names `employer_hq_country` or a work option's hiring area. The existing first-party retrieval stays. Its follow-up model step returns claims with quotes and a source URL, and receives no settings.
 4. **Fit.** The assessment step keeps what needs judgment about the user: whether the work is the target work, declined duties, missing skills, qualification conflicts, the narrative, and the profile question. Remove everything `check` now decides from its prompt and schema: eligibility, work options, employer country, employment type, work authorization, local payroll, pay, required languages, and role level. Keep the confirmation of a fit exclusion against its quoted passage.
@@ -39,14 +39,14 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
    - The node targets `screening_early_exclusion`, `screening_confirm`, `screening_assessment`, and `screening_research`, and the `screening_jev` recording.
 7. **Targets.** `screening` invokes the new graph. Add `eligibility_check` over the incident set's expected facts, and `screening_fit`. Record every screening panel again.
 8. **Policy version.** Change `POLICY` once.
-9. **Re-screen old location exclusions.** A one-time backfill through `python -m rolewatch.pilot` queues every open job whose current assessment was excluded at the `eligibility` stage. Board facts and `check` run first, so most of them cost no model call. Saved human decisions stay. The owner confirmed this on December 8.
+9. **Re-screen old location exclusions.** A one-time backfill through `python -m rolewatch.pilot` queues every open job whose current assessment was excluded on location: at the `eligibility` stage, or at the `assessment` stage with `location_scope` set to `excluded`. Board facts and `check` run first, so most of them cost no model call. Saved human decisions stay. The owner confirmed this on December 8.
 10. **Index shadow.** If idx-3a has merged, its shadow dry run calls the screening graph. Point it at the new graph in this pull request.
 
 ## Measure
 
 Run the old route on `main` and the funnel on this branch with a shared `--cache`, then compare:
 
-1. The screening panel, the challenge set, and the incident set. On the incident set, also run three times.
+1. The screening panel, the challenge set, and the incident set. On the incident set, also run three times without `--cache`, so each run gets independent replies.
 2. `data/evals/screening-reviewed-24/`.
 3. The sealed `data/evals/screening-sample/`. This is its one use. Write a review file with every case whose visibility differs and a seeded tenth of the agreements, for the owner to adjudicate. Rates use the whole sample as the denominator.
 
@@ -56,7 +56,7 @@ Report false drops and missed conflicts by criterion, the share of visible openi
 
 - Every incident case and its twin is decided correctly, and all three runs agree on every case.
 - No challenge case newly fails.
-- On the adjudicated sample, false drops rise by at most one per 100 cases and cost per posting does not rise by more than 10%.
+- The [impact gate](../AI_WORKFLOWS.md#76-impact-gate) passes on the adjudicated sample. The gain recorded before the sample runs is fewer missed conflicts per 100 cases, the failure the incident set holds.
 
 ## Leave alone
 
