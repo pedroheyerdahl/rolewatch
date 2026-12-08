@@ -17,8 +17,8 @@ from .. import source_http
 from ..telemetry import event
 from .common import Adapter, format_description, plain
 
-FEED = "https://jobstream.api.jobtechdev.se/stream"
-SNAPSHOT = "https://jobstream.api.jobtechdev.se/snapshot"
+FEED = "https://jobstream.api.jobtechdev.se/v2/stream"
+SNAPSHOT = "https://jobstream.api.jobtechdev.se/v2/snapshot"
 # A busy hour of changes is a few megabytes, so each window stays well inside the response limit.
 WINDOW = timedelta(hours=1)
 # Reread the end of the last window, so a change the stream records late is not skipped.
@@ -122,7 +122,7 @@ def read_changes(source, since):
     start = since - OVERLAP
     while start < now:
         end = min(start + WINDOW, now)
-        query = urlencode({"date": _local(start), "updated-before-date": _local(end)})
+        query = urlencode({"updated-after": _local(start), "updated-before": _local(end)})
         rows = source_http.fetch_json(f"{source['url']}?{query}", timeout=60, user_agent=source_http.CRAWLER_USER_AGENT)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid JobStream window")
@@ -156,7 +156,7 @@ def description(raw):
 
 
 ADAPTER = Adapter(
-    (("jobstream.api.jobtechdev.se",), re.compile(r"/(stream)"), ""),
+    (("jobstream.api.jobtechdev.se",), re.compile(r"/v2/(stream)"), ""),
     feed=(FEED, "Arbetsförmedlingen"), read_changes=read_changes, places=places, description=description,
     salary=lambda raw: (plain(raw.get("salary_description")) or "Not disclosed", None),
 )

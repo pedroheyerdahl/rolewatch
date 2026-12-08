@@ -82,7 +82,7 @@ def read_source(source, *, crawl_slot=None, detail_reads=None):
 
 def read_changes(run, source):
     """Read a change feed from where its last read ended, saving each batch as it arrives, and record its step."""
-    source_http.request_slot.set(host_slot)
+    slot_token = source_http.request_slot.set(host_slot)
     started, error = monotonic(), None
     totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, leads=0, new_sources=0)
     read = {}
@@ -97,6 +97,8 @@ def read_changes(run, source):
     except Exception as exc:
         error = _error_detail(exc)
         event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
+    finally:
+        source_http.request_slot.reset(slot_token)
     # Overlapping windows can carry an ad twice, so count each opening the read saved once.
     totals["seen"] = len(read.get("saved", ()))
     return index_store.record_change_step(run, source, totals, error=error,

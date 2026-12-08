@@ -970,7 +970,7 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
 
 # Trimmed public employment-service responses saved from the live feeds.
 SERVICES = json.loads((Path(__file__).parents[1] / "fixtures" / "employment_services.json").read_text())
-_JOBSTREAM = "https://jobstream.api.jobtechdev.se/stream"
+_JOBSTREAM = "https://jobstream.api.jobtechdev.se/v2/stream"
 _FOREM = "https://www.odwb.be/api/explore/v2.1/catalog/datasets/offres-d-emploi-forem/exports/json"
 
 
@@ -987,7 +987,7 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     query = parse_qs(urlsplit(requests[0]).query)
     # The stream reads Swedish local time, from a little before the last read.
     start = (since - jobtech.OVERLAP).astimezone(ZoneInfo("Europe/Stockholm"))
-    assert query["date"] == [start.strftime("%Y-%m-%dT%H:%M:%S")]
+    assert query["updated-after"] == [start.strftime("%Y-%m-%dT%H:%M:%S")]
     assert through > since and removed == ["jobtech:jobstream.api.jobtechdev.se:stream:31720797"]
     linked, other, unlinked = postings
     assert linked["key"] == "jobtech:jobstream.api.jobtechdev.se:stream:31821670"
@@ -999,7 +999,7 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
         "label": "JÄRFÄLLA, Stockholms län, Sverige", "country": "Sverige", "region": "Stockholms län", "city": "JÄRFÄLLA"}}]
     assert linked["description"] and "text_formatted" not in linked["raw"]["description"]
     assert linked["raw"]["first_published"].endswith("+01:00")
-    # Only a link to a supported board makes the ad a lead to the employer's own posting.
+    # Both employer links survive normalization, including the link outside a supported ATS.
     assert ats_lead(linked["application_url"])[0]["kind"] == "teamtailor"
     assert other["application_url"] and not ats_lead(other["application_url"])
     assert unlinked["application_url"] is None
@@ -1010,7 +1010,7 @@ def test_jobstream_reads_each_hour_since_the_last_read_in_its_own_window(monkeyp
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(parse_qs(urlsplit(url).query)) or [])
     batches = _changes(datetime.now(timezone.utc) - timedelta(hours=3))
     assert len(batches) == len(requests) == 4  # Three hours and the overlap.
-    windows = [(query["date"][0], query["updated-before-date"][0]) for query in requests]
+    windows = [(query["updated-after"][0], query["updated-before"][0]) for query in requests]
     assert all(end == following for (_, end), (following, _) in zip(windows, windows[1:]))
     assert [through for _, _, through in batches] == sorted(through for _, _, through in batches)
 
@@ -1032,7 +1032,8 @@ def test_jobstream_first_read_streams_the_snapshot_in_batches(monkeypatch):
 
     @contextmanager
     def open_response(request, timeout):
-        assert request.full_url == jobtech.SNAPSHOT and request.get_header("User-agent") == source_http.CRAWLER_USER_AGENT
+        assert request.full_url == "https://jobstream.api.jobtechdev.se/v2/snapshot"
+        assert request.get_header("User-agent") == source_http.CRAWLER_USER_AGENT
         yield _Trickle(json.dumps(ads, ensure_ascii=False, indent=1).encode())
 
     monkeypatch.setattr(source_http, "open_response", open_response)
