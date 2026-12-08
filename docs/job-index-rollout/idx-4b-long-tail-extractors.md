@@ -38,7 +38,7 @@ Read careers sites that have no supported ATS and no `JobPosting` markup. The cu
 
 ## Impact evidence
 
-The `extractor_writer` scorecard, sites onboarded, openings they add per crawl, drift rate over a week of crawls, and generation cost per site.
+The `extractor_writer` scorecard, sites onboarded, openings they add per crawl, drift rate over 14 consecutive crawls, and generation cost per site.
 
 ## Owner actions
 

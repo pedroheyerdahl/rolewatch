@@ -54,7 +54,7 @@ For each stage on its own: no fact newly missed or wrong on the incident set, ru
 
 **At deploy**
 
-- None while the defaults are unchanged. If a stage is adopted, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker before the deploy. Saved facts for that step are read again as postings are screened. State the estimated cost. The rollback is reverting that stage's engine constant.
+- None while the defaults are unchanged. If a stage is adopted, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker before the deploy. Saved facts for that step are read again as postings are screened, and the job index's saved description facts become due again under idx-4c's digest rule. State the estimated cost of both. The rollback is reverting that stage's engine constant.
 
 ## Stop and report if
 
