@@ -11,7 +11,7 @@
 
 ## Goal
 
-Measure how close the index is to every job posted, after every crawl. No complete list of jobs exists, so the bench estimates coverage from independent samples. Its misses are the input to the source discovery agent in idx-4a, and its numbers decide the cutover in idx-5 and the cadence in idx-6.
+Measure how close the index is to every job posted, after every crawl. No complete list of jobs exists, so the bench estimates coverage from independent samples. Its misses are the input to the source discovery agent in idx-4a, and its numbers decide the cutover in idx-6 and the cadence in idx-7.
 
 ## Read first
 

@@ -399,6 +399,30 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         assert pilot_client.get('/api/stats/skills', headers=headers).json()['all']['applications'] == total
 
 
+def test_posting_click_isolation(pilot_client, pilot_accounts):
+    alice, bob = pilot_accounts
+    with workspace_scope('user_alice'):
+        insert_job('alice-only')
+        insert_job('same-opening')
+    with workspace_scope('user_bob'):
+        insert_job('same-opening')
+    path = '/api/jobs/same-opening'
+    action = f'{path}/posting-click'
+    assert pilot_client.patch('/api/jobs/alice-only/posting-click', headers=bob, json={'action': 'open'}).status_code == 404
+    assert pilot_client.patch(action, headers=alice, json={'action': 'open'}).status_code == 200
+    click = pilot_client.get(path, headers=alice).json()
+    assert click['posting_clicked_at'] and click['application_event_id'] is None
+    assert click['status'] == 'Not applied yet'
+    assert pilot_client.patch(action, headers=alice, json={'action': 'dismiss'}).status_code == 200
+    assert pilot_client.patch(action, headers=alice, json={'action': 'open'}).status_code == 200
+    alice_job = pilot_client.get(path, headers=alice).json()
+    bob_job = pilot_client.get(path, headers=bob).json()
+    assert alice_job['posting_clicked_at'] == click['posting_clicked_at']
+    assert alice_job['application_prompt_dismissed'] is True
+    assert bob_job['posting_clicked_at'] is None
+    assert bob_job['application_prompt_dismissed'] is False
+
+
 def test_schedule_crud(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     assert pilot_client.put('/api/schedule', headers=alice, json={'mode': 'daily', 'times': ['09:00']}).status_code == 200

@@ -221,7 +221,7 @@ def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_p
 
 def test_dedup_migration_records_each_listed_postings_opening_and_latest_presence(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 18])
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 19])
         store.migrate()
     with store.db(control=True) as conn:
         source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)

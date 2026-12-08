@@ -30,7 +30,7 @@ Grow the registry every day. The agent looks for sources the index lacks, never 
 
 ## Leave alone
 
-- Per-user discovery, which idx-5 removes.
+- Per-user discovery, which idx-6 removes.
 - Adapters. A source with no adapter is recorded for idx-4b.
 
 ## Done when
