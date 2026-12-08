@@ -192,8 +192,9 @@ def discover(label):
 
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
-    while employers := due_employers():
-        batch = employers[:EMPLOYERS_PER_ROUND]
+    employers = due_employers()
+    for start in range(0, len(employers), EMPLOYERS_PER_ROUND):
+        batch = employers[start:start + EMPLOYERS_PER_ROUND]
         # A miss on an unknown ATS board names its board, and one on an employer's own page names a site. Both are
         # free. Only employers with neither cost a search for their careers page.
         urls = [employer["url"] for employer in batch]
