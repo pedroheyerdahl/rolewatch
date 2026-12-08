@@ -154,16 +154,19 @@ def test_workday_pacing_owns_the_backoff_and_a_direct_read_cools_every_tenant(wo
     assert len(calls) == 1 and not slots  # The crawl's host slot never wrapped a Workday read.
 
 
-def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, capsys):
+def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, monkeypatch, capsys):
     responses, calls, _ = workday_http
     cooldown = {"Retry-After": "60"}
     opening = b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'
-    responses.extend([cooldown, opening, opening, opening, b"[]", cooldown])
+    responses.extend([cooldown, opening, opening, opening, cooldown])
     checks = []
     for index in range(4):
         url = f"https://fixture{index}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
         checks.append((source(url)[0], {"exact_urls": [url]}))
-    # A different provider starts once a Workday check ends.
+    # A different provider starts once a Workday check ends, while the others still run, so it answers on its own.
+    workday_open = source_http.OPENER.open
+    monkeypatch.setattr(source_http.OPENER, "open", lambda request, *, timeout: (
+        BytesIO(b"[]") if request.host == "api.lever.co" else workday_open(request, timeout=timeout)))
     checks.append((source("https://jobs.lever.co/fixture/engineer")[0], {}))
 
     with telemetry.context(run_id="test-run", workspace_id="test-workspace"):
@@ -179,7 +182,7 @@ def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, capsys)
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
         "reason": "rate_limited", "host": calls[index][0], "lane": 0, "run_id": "test-run",
         "workspace_id": "test-workspace",
-    } for index in (0, 5)]
+    } for index in (0, 4)]
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
