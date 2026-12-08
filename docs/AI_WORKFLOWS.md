@@ -45,7 +45,7 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Mandatory duties the user declines, such as on-call | `mandatory_duties` | The fit step matches each stated duty against the declined list. A mandatory match excludes an otherwise strong match. | Description |
 | Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill excludes. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
 | Target responsibilities, skills, and work to avoid | `primary_work` | The fit step judges whether the work the role owns is the target work. Exclude only when it is clearly different or is avoided work. Mixed roles stay visible. | Description |
-| Languages the user speaks, from the profile | `required_languages` | Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
+| Languages the user speaks, from the profile | `required_languages` | The fit step matches them against the profile. Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
 | Target seniority | `role_level` | Ranking only. Making it a hard filter is a separate product decision. | Description |
 | Salary target | `pay` | Ranking only. | Board, description |
 | Target titles | Title | Title triage and search vocabulary. Never a filter by exact match. | Board |
