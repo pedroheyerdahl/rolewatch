@@ -22,7 +22,7 @@ Merge postings that are the same opening but share no requisition ID or apply UR
 ## Build
 
 1. **Candidate pairs.** For each new opening, find open openings with the same normalized employer and a matching normalized title, and with a compatible location. Name the normalizers and the candidate limit.
-2. **Similarity.** Score each pair with character-level similarity of title and description. Pairs above `DEDUP_SAME` merge, pairs below `DEDUP_DIFFERENT` stay separate, and pairs in between go to the model.
+2. **Similarity.** Score each pair with character-level similarity of title and description. Pairs with identical normalized title, place, and description merge, pairs below `DEDUP_DIFFERENT` stay separate, and pairs in between go to the model.
 3. **Model check.** A step named `index_dedup` with a typed input (two postings' title, employer, location, and a named number of description characters) and a typed output (same opening, different opening, unclear). Unclear stays separate.
 4. **Merge.** A merge links the newer opening's postings to the older opening and records the evidence. Merges are reversible through `index_store.py`.
 5. **Eval target `index_dedup`.** A committed synthetic panel of about 40 pairs and a private set built from the index, labeled by the owner. Primary error: two different openings merged. Secondary error: a duplicate left separate.
@@ -54,7 +54,8 @@ The `index_dedup` scorecard on the labeled set, the share of new openings merged
 
 **At deploy**
 
-- None. The rollback is raising `DEDUP_SAME` above 1, which stops automatic merges.
+- Deploy outside the crawls (05:00 and 17:00 UTC, 02:00 and 14:00 in São Paulo, while a crawl runs): the migration drops `opening_sources`, which a crawl still running on the old worker reads, so that crawl would fail and its unread sources would wait for the next slot.
+- The rollback is setting `DEDUP_MERGES` to False, which stops similarity and model merges and leaves new openings unchecked until it is True again. `index_store.unmerge_opening` reverses merges already made.
 
 ## Stop and report if
 

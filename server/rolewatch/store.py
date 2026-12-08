@@ -24,8 +24,9 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import (consolidate, coverage_bench, enterprise_sites, first_matches_email, job_index, jsonld_sites,
-                         posting_click, product_feedback, registry_harvest, run_steps, saved_facts, work_leases)
+from .migrations import (consolidate, coverage_bench, enterprise_sites, first_matches_email, index_dedup, job_index,
+                         jsonld_sites, posting_click, product_feedback, registry_harvest, run_steps, saved_facts,
+                         work_leases)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
@@ -37,7 +38,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
               (16, enterprise_sites.migrate), (17, posting_click.migrate),
               (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
-              (20, jsonld_sites.migrate),
+              (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
@@ -357,10 +358,15 @@ def web_source_id(url):
     return "web:" + digest(url)[:20]
 
 
+def text_key(value):
+    """Compare names and titles without case or spacing differences."""
+    return " ".join((value or "").casefold().split())
+
+
 def identity_keys(posting):
     """Strong opening aliases: the exact requisition and the normalized application link."""
-    company = " ".join(posting.get("company", "").casefold().split())
-    title = " ".join(posting.get("title", "").casefold().split())
+    company = text_key(posting.get("company"))
+    title = text_key(posting.get("title"))
     keys = set()
     web = posting.get("key", "").startswith("web:")
     for field in ("url", "application_url"):
@@ -411,7 +417,7 @@ def review_fingerprint(posting):
         return None
     body_key = digest(description.casefold())
     title = re.findall(r"[\w+#]+", (posting.get("title") or "").casefold())
-    company = " ".join((posting.get("company") or "").casefold().split())
+    company = text_key(posting.get("company"))
     if not company or not title:
         return None
     categories = raw["categories"] if isinstance(raw.get("categories"), dict) else {}

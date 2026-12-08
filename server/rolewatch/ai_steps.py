@@ -93,6 +93,12 @@ STEPS = {
         "jev.SCREENING_QUESTION_TEMPLATES", "jev.POSTING_WORK_CHOICES", "jev.MODEL",
         "jev.EVIDENCE_CONFIDENCE_CUTOFF", "jev.TIMEOUT",
     ),
+    "index_dedup": (
+        "index_dedup.PROMPT", "index_dedup.DedupPair", "index_dedup.DedupVerdict", "index_dedup.DEDUP_MODEL",
+        "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_TITLE_FLOOR",
+        "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
+        "index_dedup.SHINGLE_CHARS",
+    ),
     "early_exclusion_location_confirmation": (
         "jev.LOCATION_CONFIRMATION", "jev.MODEL", "jev.EVIDENCE_CONFIDENCE_CUTOFF", "jev.TIMEOUT",
     ),
