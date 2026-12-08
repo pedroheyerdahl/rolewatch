@@ -5,7 +5,7 @@ import io
 import re
 import zlib
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
@@ -21,8 +21,9 @@ ROBOTS_AGENT = "rolewatch"
 # Sitemap files one read follows, counting nested sitemap indexes.
 MAX_SITEMAP_FILES = 50
 MAX_SITEMAP_BYTES = 50_000_000  # The sitemap protocol's own limit, uncompressed.
-# Pages a read fetches that the index does not hold yet. Newest first, so a large site catches up over crawls.
-NEW_PAGES_PER_READ = 200
+# Pages a read fetches that the index does not hold yet, newest first. A first read of a large site takes
+# several crawls, so one crawl of thousands of new sites still fits between slots.
+NEW_PAGES_PER_READ = 50
 # Pages a validation samples from each sitemap. A job sitemap is one where most of them are postings.
 SAMPLE_PAGES = 3
 
@@ -156,8 +157,10 @@ def expired(job, now=None):
         end = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return False
-    if len(value) == 10:
-        end += timedelta(days=1)
+    try:
+        end = datetime.combine(date.fromisoformat(value) + timedelta(days=1), datetime.min.time())
+    except ValueError:
+        pass  # It names a time.
     return end.replace(tzinfo=end.tzinfo or UTC) <= (now or datetime.now(UTC))
 
 

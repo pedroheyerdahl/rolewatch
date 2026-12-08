@@ -68,6 +68,7 @@ def test_a_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(site,
 @pytest.mark.parametrize(("valid_through", "now", "is_expired"), [
     ("2026-12-08", datetime(2026, 12, 8, 23, 59, tzinfo=UTC), False),
     ("2026-12-08", datetime(2026, 12, 9, tzinfo=UTC), True),
+    ("20261208", datetime(2026, 12, 8, 23, 59, tzinfo=UTC), False),
     ("2026-12-08T12:00:00+01:00", datetime(2026, 12, 8, 11, 30, tzinfo=UTC), True),
     ("2026-12-08T12:00:00", datetime(2026, 12, 8, 11, 30, tzinfo=UTC), False),
     ("soon", datetime(2026, 12, 8, tzinfo=UTC), False),

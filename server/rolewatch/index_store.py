@@ -21,12 +21,12 @@ def register_source(conn, kind, url, employer, origin, *, aggregator=False):
     """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new.
 
     An aggregator's postings are saved as leads, never as openings."""
-    values = {"kind": kind, "url": validate_source(kind, url), "employer": employer, "origin": origin}
-    if aggregator:  # Migration 13 seeds sources through here before migration 19 adds the column.
-        values["aggregator"] = True
-    return conn.execute(f"""INSERT INTO rolewatch_index.sources ({",".join(values)})
-                            VALUES ({",".join(["%s"] * len(values))}) ON CONFLICT (url) DO NOTHING""",
-                        list(values.values())).rowcount > 0
+    url = validate_source(kind, url)
+    new = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
+                          ON CONFLICT (url) DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
+    if new and aggregator:
+        conn.execute("UPDATE rolewatch_index.sources SET aggregator=true WHERE url=%s", (url,))
+    return new
 
 
 def register_workspace_board(conn, kind, url, employer):
