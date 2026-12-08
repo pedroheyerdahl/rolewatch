@@ -192,21 +192,50 @@ def test_production_exclusions_name_the_setting_they_applied():
     assert production_criterion({"reason": "Something else."}) == "unattributed"
 
 
-@pytest.mark.parametrize(("facts", "criteria", "expected"), [
+@pytest.mark.parametrize(("posting", "criteria", "expected"), [
     # A stated hiring area that omits the residence ends the posting, whatever permissions are saved.
-    ({"applicant_locations": [{"value": {"country": "US"}}]}, {"residence": "BR", "authorized": ["US"]}, "residence"),
+    ({"source_facts": {"applicant_locations": [{"value": {"country": "US"}}]}},
+     {"residence": "BR", "authorized": ["US"]}, "residence"),
     # A region the code cannot resolve to countries states no hiring area.
-    ({"applicant_locations": [{"value": {"label": "Latin America"}}]}, {"residence": "BR"}, None),
+    ({"source_facts": {"applicant_locations": [{"value": {"label": "Latin America"}}]}}, {"residence": "BR"}, None),
     # A Workday mode scoped to the primary worksite is not a posting-wide mode.
-    ({"workplace": [{"value": "hybrid", "scope": "primary_worksite"}]}, {"work_arrangements": ["remote"]}, None),
-    ({"workplace": [{"value": "hybrid"}]}, {"work_arrangements": ["remote"]}, "work_arrangements"),
+    ({"source_facts": {"workplace": [{"value": "hybrid", "scope": "primary_worksite"}]}},
+     {"work_arrangements": ["remote"]}, None),
+    ({"source_facts": {"workplace": [{"value": "hybrid"}]}}, {"work_arrangements": ["remote"]}, "work_arrangements"),
+    ({"salary": "USD 80,000 per year", "salary_cap": {"currency": "USD", "annual_maximum": 80_000}},
+     {"pay_currency": "USD", "salary_minimum": 100_000}, "salary_minimum"),
+    ({"salary": "EUR 80,000 per year", "salary_cap": {"currency": "EUR", "annual_maximum": 80_000}},
+     {"pay_currency": "USD", "salary_minimum": 100_000}, None),
 ])
-def test_board_stage_reads_board_fields_the_way_production_does(facts, criteria, expected):
+def test_board_stage_reads_board_fields_the_way_production_does(posting, criteria, expected):
     from rolewatch.evals.posting_facts_sample import board_exclusion, board_facts, funnel_stage
 
-    row = {"kind": "workday", "posting": {"company": "Example", "source_facts": facts}, "raw": None,
-           "criteria": criteria, "blocked": []}
+    row = {"kind": "workday", "posting": posting, "raw": None, "criteria": criteria, "blocked": []}
     board = board_exclusion(row, board_facts(row))
     assert board == expected
     # The board rule also ends postings production kept visible.
     assert funnel_stage({"outcome": "strong"}, board) == ("board" if expected else "published")
+
+
+@pytest.mark.parametrize(("citation", "expected"), [("Remote in Canada", "Canada"), ("Remote elsewhere", "")])
+def test_sample_prefills_remote_country_only_with_a_saved_description_citation(citation, expected):
+    from rolewatch.evals.posting_facts_sample import remote_hiring_area
+
+    row = {
+        "kind": "ashby", "raw": None, "posting": {"description": "Remote in Canada"},
+        "result": {"work_location": {"arrangement": "remote", "places": ["Canada"], "evidence": {"quote": citation}}},
+    }
+    assert remote_hiring_area(row) == expected
+
+
+def test_sample_review_sheet_keeps_posting_text_from_becoming_a_spreadsheet_formula():
+    import csv
+
+    from rolewatch.evals.posting_facts_sample import review_sheet
+
+    case = {"id": "example", "board_kind": "ashby", "title": " =posting text", "url": "https://example.test",
+            "production_result": {"outcome": "plausible"}, "form": {"state": "unread", "cause": "no_reader"},
+            "prefill": {"modes_offered": ["remote"], "remote_hiring_area": "Canada", "authorization_country": ""}}
+    row = next(csv.DictReader(review_sheet([case]).splitlines()))
+    assert row["title"] == "' =posting text"
+    assert row["remote_hiring_area"] == "Canada"

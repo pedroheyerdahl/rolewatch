@@ -17,12 +17,13 @@ from pathlib import Path
 from .. import store
 from ..boards import structured_source_facts
 from ..boards.application import application_questions, application_target
-from ..countries import COUNTRIES, country_code
-from ..graph import ARRANGEMENT_CONFLICT_REASON
-from ..criteria import BELOW_MINIMUM_REASON
 from ..config import OPENAI_MODEL
+from ..countries import COUNTRIES, country_code
+from ..criteria import BELOW_MINIMUM_REASON, quoted_pay_below_minimum
+from ..graph import ARRANGEMENT_CONFLICT_REASON
 from ..paid_usage import OPENAI_TOKEN_RATES
-from .recordings import Recorder, private_path
+from ..screening_facts import published_cap
+from .recordings import Recorder, private_path, write_atomic
 
 SAMPLE_VERSION = "posting-facts-sample-v2"
 EMPLOYER_CAP = 3
@@ -135,7 +136,9 @@ def offered_modes(row):
 def remote_hiring_area(row):
     labels = [item["value"].get("label") or item["value"].get("country")
               for item in source_facts(row).get("applicant_locations", [])]
-    return "; ".join(label for label in labels if label)
+    if area := "; ".join(label for label in labels if label):
+        return area
+    return "; ".join(COUNTRIES["names"][code] for code in sorted(description_countries(description_location(row))))
 
 
 def review_sheet(cases):
@@ -147,20 +150,24 @@ def review_sheet(cases):
     for case in cases[:REVIEW_ROWS]:
         result = case["production_result"]
         evidence = (result.get("work_location") or {}).get("evidence") or result.get("remote_evidence") or {}
-        writer.writerow({
+        row = {
             "case_id": case["id"], "board_kind": case["board_kind"], "title": case["title"], "url": case["url"],
             "production_outcome": result["outcome"], "production_location_evidence": evidence.get("quote", ""),
             "form_questions": form_text(case["form"]) if case["form"]["state"] == "read" else case["form"]["cause"],
             "modes_offered": " | ".join(case["prefill"]["modes_offered"]),
             "remote_hiring_area": case["prefill"]["remote_hiring_area"],
             "authorization_country": case["prefill"]["authorization_country"], "confirmed": "", "notes": "",
-        })
+        }
+        # Posting and form text are untrusted. Keep formula-like cells as text in spreadsheet apps.
+        writer.writerow({field: "'" + value if value and value.lstrip().startswith(("=", "+", "-", "@")) else value
+                         for field, value in row.items()})
     return buffer.getvalue()
 
 
 def build(conn, destination, *, workspaces, size, seed):
     destination = private_path(destination)
-    if (destination / "sample.json").exists():
+    sample_path, review_path = destination / "sample.json", destination / "review.csv"
+    if sample_path.exists() or review_path.exists():
         raise ValueError("A sample already exists at this destination. Choose a new --build directory.")
     rows = list(conn.execute(CURRENT_POSTINGS, {"workspaces": workspaces or None}))
     if len(rows) < 150:
@@ -182,10 +189,10 @@ def build(conn, destination, *, workspaces, size, seed):
                "by_board_kind": dict(Counter(case["board_kind"] for case in cases)),
                "workspaces": len({case["workspace"] for case in cases}),
                "forms": dict(Counter(case["form"].get("cause", "read") for case in cases))}
-    Recorder.save(destination / "sample.json", {"version": SAMPLE_VERSION, "seed": seed, "size": size,
-                                                "built_at": datetime.now(timezone.utc).isoformat(),
-                                                "summary": summary, "cases": cases}, replace=False)
-    (destination / "review.csv").write_text(review_sheet(cases), encoding="utf-8")
+    Recorder.save(sample_path, {"version": SAMPLE_VERSION, "seed": seed, "size": size,
+                                "built_at": datetime.now(timezone.utc).isoformat(),
+                                "summary": summary, "cases": cases}, replace=False)
+    write_atomic(review_path, lambda file: file.write(review_sheet(cases)), replace=False)
     return summary
 
 
@@ -227,10 +234,6 @@ def allowed_modes(criteria):
     return set(criteria.get("work_arrangements") or ALL_MODES)
 
 
-def residence_name(criteria):
-    return COUNTRIES["names"].get(criteria.get("residence") or "", "")
-
-
 def board_facts(row):
     """Board facts from the saved screening input. Only the language needs the board payload."""
     facts = source_facts(row)
@@ -261,6 +264,10 @@ def board_exclusion(row, facts):
     wanted_types = set(criteria.get("employment_types") or ())
     if facts["employment_types"] and wanted_types and not wanted_types & set(facts["employment_types"]["types"]):
         return "employment_types"
+    posting = row["posting"]
+    if quoted_pay_below_minimum(published_cap(posting, criteria.get("pay_currency")),
+                               criteria.get("salary_minimum"), posting.get("salary")):
+        return "salary_minimum"
     if facts["work_options.mode"] and not facts["work_options.mode"] & allowed_modes(criteria):
         return "work_arrangements"
     # Section 2.2: a stated hiring area must include the residence. Saved permissions count only for an area
@@ -280,13 +287,8 @@ def description_location(row):
     return {}
 
 
-def description_mode(row):
-    return description_location(row).get("arrangement")
-
-
-def description_countries(row):
-    """The remote hiring countries production read from the description, when every place is a country."""
-    location = description_location(row)
+def description_countries(location):
+    """Hiring countries from a grounded remote location, when every place is a country."""
     countries = [country_code(place) for place in location.get("places") or ()]
     return set(countries) if location.get("arrangement") == "remote" and countries and all(countries) else set()
 
@@ -360,18 +362,21 @@ def measure(rows):
         supply[kind]["payload"] += row["raw"] is not None
         for field, value in facts.items():
             supply[kind][field] += bool(value)
-        if facts["work_options.mode"] and (mode := description_mode(row)):
+        modes, hiring_area = facts["work_options.mode"], facts["work_options.hiring_area"]
+        location = description_location(row) if modes or hiring_area else {}
+        mode = location.get("arrangement")
+        if modes and mode:
             contradictions[(kind, "mode", "compared")] += 1
-            contradictions[(kind, "mode", "contradicted")] += mode not in facts["work_options.mode"]
-        if facts["work_options.hiring_area"] and (countries := description_countries(row)):
+            contradictions[(kind, "mode", "contradicted")] += mode not in modes
+        if hiring_area and (countries := description_countries(location)):
             contradictions[(kind, "hiring_area", "compared")] += 1
-            contradictions[(kind, "hiring_area", "contradicted")] += not countries & facts["work_options.hiring_area"]
-        if facts["work_options.mode"] and not facts["work_options.mode"] & allowed_modes(row["criteria"] or {}):
+            contradictions[(kind, "hiring_area", "contradicted")] += not countries & hiring_area
+        if modes and not modes & (saved_modes := allowed_modes(row["criteria"] or {})):
             # Production ends many of these before it reads the description, so only postings with a cited
             # description location can show a contradiction.
             board_mode_exclusions["board_excludes"] += 1
-            board_mode_exclusions["compared"] += description_mode(row) is not None
-            contradicted = description_mode(row) in allowed_modes(row["criteria"] or {})
+            board_mode_exclusions["compared"] += mode is not None
+            contradicted = mode in saved_modes
             board_mode_exclusions["description_allows"] += contradicted
             board_mode_exclusions["description_allows_kept"] += contradicted and not excluded
         board = board_exclusion(row, facts)
@@ -453,8 +458,8 @@ def render(scope, data):
         lines.append(f"| {kind or 'all'} | {cells[0]} | {cells[1]} |")
     lines += ["", "Employer, language, employment type and pay have no cited description quote to compare with.", "",
               f"A board mode would exclude {board_excludes:,} postings. {share(compared, board_excludes)} have a "
-              f"description location production cited; production ended the rest before it analyzed the description. "
-              f"Where both exist, the description offers a saved mode in {share(allows, compared)}. Over every "
+              f"location citation from the description. Where both exist, the description offers a saved mode in "
+              f"{share(allows, compared)}. Over every "
               f"board-mode exclusion that is {share(allows, board_excludes)}, an observed lower bound. Production kept "
               f"{exclusions['description_allows_kept']:,} of the contradicted postings visible.", "",
               f"The board rule would exclude {share(sum(newly.values()), totals['visible'])} of the postings "
