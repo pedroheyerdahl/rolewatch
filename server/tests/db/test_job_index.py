@@ -465,6 +465,19 @@ def test_a_verified_direct_link_resolves_to_one_opening(jobstream, boards, late)
                          ) AS has_feed_copy FROM rolewatch_index.openings o
                          JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                          WHERE o.title=%s AND o.state='open'""", title) == [{"url": url, "has_feed_copy": True}]
+    # A feed ad already indexed on its own joins the employer's opening by a merge, which can be reversed.
+    merges = index_rows("SELECT opening_id FROM rolewatch_index.opening_merges WHERE method='identity_key'")
+    assert len(merges) == (late == "feed")
+    if merges:
+        with store.db(control=True) as conn:
+            assert index_store.unmerge_opening(conn, merges[0]["opening_id"])
+        assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
+                          title) == [{"n": 2}]
+        # The reversed merge keeps them apart when the feed lists the ad again.
+        jobstream.window = [jobstream.other]
+        crawl(24)
+        assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
+                          title) == [{"n": 2}]
 
 
 def test_a_feed_removal_keeps_other_live_ads_for_the_opening(jobstream):
@@ -493,6 +506,15 @@ def test_a_change_feed_window_applies_changes_and_closes_the_ads_it_removes(jobs
     assert openings() == {plain(jobstream.linked["headline"]): "open", plain(jobstream.other["headline"]): "closed",
                           "Renamed": "open"}
     assert feed_source()["last_complete_read"] > snapshot_read and feed_source()["last_yield"] == 2
+
+
+def test_a_change_window_removing_most_of_the_feed_is_held(jobstream):
+    crawl()
+    before = feed_source()
+    jobstream.window = [{"id": jobstream.other["id"], "removed": True}, {"id": jobstream.unlinked["id"], "removed": True}]
+    crawl(12)
+    assert set(openings().values()) == {"open"}
+    assert feed_source() == {**before, "state": "paused"}
 
 
 def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream):
@@ -574,6 +596,15 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_
                          WHERE id>2 ORDER BY id""")
     assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
                     {"title": "Product Manager", "state": "merged", "checked": True}]
+
+
+def test_dedup_marks_ads_without_an_employer_compared_without_comparing_them(boards):
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                        VALUES ('{a}','Nurse','Not disclosed','v'),('{b}','Nurse','Acme','v')""")
+        assert index_store.dedup_pending_employers(conn) == ["acme"]
+    assert index_rows("SELECT employer FROM rolewatch_index.openings WHERE dedup_checked_at IS NULL") == [
+        {"employer": "Acme"}]
 
 
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):

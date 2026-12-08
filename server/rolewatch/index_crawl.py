@@ -109,6 +109,7 @@ def read_changes(run, source):
         source_http.request_slot.reset(slot_token)
     # Overlapping windows can carry an ad twice, so count each opening the read saved once.
     totals["seen"] = len(read.get("saved", ()))
+    totals["feed_leads"] = len(read.get("feed_leads", ()))
     return index_store.record_change_step(run, source, totals, error=error,
                                           duration_ms=round((monotonic() - started) * 1000))
 

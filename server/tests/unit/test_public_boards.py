@@ -992,6 +992,27 @@ def _changes(since):
     return list(collector.collect_changes({"kind": "jobtech", "url": _JOBSTREAM, "name": "Arbetsförmedlingen"}, since))
 
 
+def test_jobstream_halves_a_window_too_large_to_read(monkeypatch):
+    spans = []
+
+    def fetch(url, **_):
+        query = parse_qs(urlsplit(url).query)
+        span = datetime.fromisoformat(query["updated-before"][0]) - datetime.fromisoformat(query["updated-after"][0])
+        spans.append(span)
+        if span > timedelta(minutes=20):
+            raise source_http.ResponseTooLarge("Too many changes")
+        return []
+
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    since = datetime.now(timezone.utc) - timedelta(hours=1, minutes=50)
+    _changes(since)
+    # A split window is halved until it reads, and the next window starts at the full width again.
+    assert spans[:4] == [jobtech.WINDOW, jobtech.WINDOW / 2, jobtech.WINDOW / 4, jobtech.WINDOW]
+    monkeypatch.setattr(jobtech, "MIN_WINDOW", timedelta(hours=1))
+    with pytest.raises(source_http.ResponseTooLarge):
+        _changes(since)
+
+
 def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     requests = []
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(url) or SERVICES["jobtech"]["window"])

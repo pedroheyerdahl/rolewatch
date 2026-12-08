@@ -23,6 +23,8 @@ SNAPSHOT = "https://jobstream.api.jobtechdev.se/v2/snapshot"
 WINDOW = timedelta(hours=1)
 # Reread the end of the last window, so a change the stream records late is not skipped.
 OVERLAP = timedelta(minutes=10)
+# A window too large or slow to read is halved down to this, so one busy hour cannot stall the feed.
+MIN_WINDOW = timedelta(minutes=5)
 SNAPSHOT_BATCH = 500
 SNAPSHOT_TIMEOUT = 300
 _ZONE = ZoneInfo("Europe/Stockholm")
@@ -119,16 +121,22 @@ def read_changes(source, since):
         yield from _snapshot()
         return
     now = datetime.now(timezone.utc)
-    start = since - OVERLAP
+    start, window = since - OVERLAP, WINDOW
     while start < now:
-        end = min(start + WINDOW, now)
+        end = min(start + window, now)
         query = urlencode({"updated-after": _local(start), "updated-before": _local(end)})
-        rows = source_http.fetch_json(f"{source['url']}?{query}", timeout=60)
+        try:
+            rows = source_http.fetch_json(f"{source['url']}?{query}", timeout=60)
+        except (source_http.ResponseTooLarge, TimeoutError):
+            if end - start <= MIN_WINDOW:
+                raise
+            window = (end - start) / 2
+            continue
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid JobStream window")
         removed = [str(row.get("id")) for row in rows if row.get("removed") is True]
         yield _ads([row for row in rows if row.get("removed") is not True]), removed, end
-        start = end
+        start, window = end, WINDOW
 
 
 def places(raw):
