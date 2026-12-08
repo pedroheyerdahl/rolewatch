@@ -197,6 +197,14 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
   return (
     <>
       <Script id="umami-landing-config">{`
+        // Opt a browser out of (or back into) analytics: /?analytics=off or /?analytics=on.
+        try {
+          const choice = new URLSearchParams(location.search).get('analytics');
+          if (choice === 'off') localStorage.setItem('umami.disabled', '1');
+          if (choice === 'on') localStorage.removeItem('umami.disabled');
+        } catch {
+          // Storage can be blocked; analytics then stays as the browser allows.
+        }
         window.umamiFilterLanding = function (type, payload) {
           if (type !== 'event') return null;
 
