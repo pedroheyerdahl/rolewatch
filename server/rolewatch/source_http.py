@@ -8,6 +8,7 @@ from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from zlib import crc32
 
 MAX_RESPONSE_BYTES = 60_000_000
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
@@ -25,18 +26,35 @@ class _NoRedirect(HTTPRedirectHandler):
 
 # Every outbound request targets an allowlisted host and must not be redirected off it.
 OPENER = build_opener(_NoRedirect())
-# Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress. A fixed-IP proxy reaches them.
+# Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress, and Workday throttles any one IP
+# that reads many tenants. Fixed-IP proxies reach them, and each host keeps one proxy.
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
                    "oraclecloud.com")
-_PROXY_URL = os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").strip()
-PROXY_OPENER = build_opener(_NoRedirect(), ProxyHandler({"https": _PROXY_URL})) if _PROXY_URL else None
+
+
+def proxy_url(line):
+    """A proxy URL from either a URL or the ip:port:username:password line Webshare's list download gives."""
+    if "@" in line:
+        return line
+    host, port, user, password = line.split(":", 3)
+    return f"http://{user}:{password}@{host}:{port}"
+
+
+PROXY_OPENERS = tuple(build_opener(_NoRedirect(), ProxyHandler({"https": proxy_url(line)}))
+                      for line in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
+
+
+def egress_lane(url):
+    """The index of the proxy a host's requests leave through, or None when they leave directly."""
+    host = urlsplit(url).hostname or ""
+    if PROXY_OPENERS and any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS):
+        return crc32(host.encode()) % len(PROXY_OPENERS)
+    return None
 
 
 def opener(url):
-    host = urlsplit(url).hostname or ""
-    if PROXY_OPENER and any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS):
-        return PROXY_OPENER
-    return OPENER
+    lane = egress_lane(url)
+    return OPENER if lane is None else PROXY_OPENERS[lane]
 
 
 def build_request(url, accept, payload=None):

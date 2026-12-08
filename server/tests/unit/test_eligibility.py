@@ -1,0 +1,269 @@
+import pytest
+
+from rolewatch.eligibility import Settings, check
+from rolewatch.posting_facts import Fact, PostingFacts, merge
+
+
+def claim(value, source="board_field", quote=None):
+    return {"value": value, "source": source, "ref": f"{source}:ref", "quote": quote or f"Quoted {value}"}
+
+
+def fact(*claims, unread_cause=None):
+    return {"claims": list(claims), "unread_cause": unread_cause}
+
+
+def option(mode, source="board_field", quote=None, **terms):
+    return claim({"mode": mode, **terms}, source, quote)
+
+
+def requirement(kind, country=None, source="application_form"):
+    return claim({"kind": kind, "country": country}, source)
+
+
+def pay(maximum, currency="USD", period="annual", market=None):
+    return claim({"maximum": maximum, "currency": currency, "period": period, "market": market},
+                 "description", f"Pay: up to {maximum} {currency} {period}")
+
+
+def decide(settings, **facts):
+    return check(PostingFacts.model_validate(facts), Settings(**settings))
+
+
+REMOTE_BR = {"residence": "BR", "work_arrangements": ["remote"]}
+
+# Each rule: one posting it excludes and a twin it keeps.
+RULE_CASES = {
+    "blocked_employers": (
+        {"blocked_employers": ["Acme  Corp"]},
+        {"employer": fact(claim("acme corp"))},
+        {"employer": fact(claim("Acme Labs"))},
+    ),
+    "excluded_posting_languages": (
+        {"excluded_posting_languages": ["de"]},
+        {"language": fact(claim("de"))},
+        {"language": fact(claim("en"))},
+    ),
+    "employment_types": (
+        {"employment_types": ["full-time"]},
+        {"employment_types": fact(claim("contract"), claim("temporary", "description"))},
+        {"employment_types": fact(claim("contract"), claim("full-time", "description"))},
+    ),
+    "salary_minimum": (
+        {"salary_minimum": 10000, "pay_currency": "USD", "pay_period": "monthly", "residence": "BR"},
+        {"pay": fact(pay(100000))},
+        {"pay": fact(pay(130000))},
+    ),
+    "work_arrangements": (
+        {"work_arrangements": ["remote"]},
+        {"work_options": fact(option("hybrid", worksites=["Berlin"]))},
+        {"work_options": fact(option("hybrid", worksites=["Berlin"]), option("remote", "description"))},
+    ),
+    "residence": (
+        REMOTE_BR,
+        {"work_options": fact(option("remote", hiring_area=["US", "CA"]))},
+        {"work_options": fact(option("remote", hiring_area=["US", "BR"]))},
+    ),
+    "authorized": (
+        REMOTE_BR,
+        {"work_options": fact(option("remote")),
+         "application_requirements": fact(requirement("sponsorship_declined", "US"))},
+        {"work_options": fact(option("remote")),
+         "application_requirements": fact(requirement("relocation", "US"))},
+    ),
+    "exclude_local_payroll": (
+        {"exclude_local_payroll": True},
+        {"local_payroll_only": fact(claim(True, "description"))},
+        {"local_payroll_only": fact(claim(False, "description"))},
+    ),
+    "employer_locations": (
+        {"employer_locations": ["EUROPE"]},
+        {"employer_hq_country": fact(claim("US", "research"))},
+        {"employer_hq_country": fact(claim("DE", "research"))},
+    ),
+}
+
+
+@pytest.mark.parametrize("criterion", RULE_CASES)
+def test_each_rule_excludes_its_conflict_and_keeps_its_twin(criterion):
+    settings, conflict, twin = RULE_CASES[criterion]
+    excluded = decide(settings, **conflict)
+    assert (excluded.outcome, excluded.criterion) == ("excluded", criterion)
+    assert excluded.evidence
+    assert decide(settings, **twin).outcome == "continue"
+
+
+def test_the_first_rule_in_table_order_decides():
+    result = decide({"blocked_employers": ["Acme"], "excluded_posting_languages": ["de"]},
+                    employer=fact(claim("Acme")), language=fact(claim("de")))
+    assert result.criterion == "blocked_employers"
+
+
+@pytest.mark.parametrize("residence, utc_range, outcome", [
+    ("BR", (-8, -5), "continue"),  # Brazil's western zones reach UTC-5.
+    ("BR", (-10, -6), "excluded"),
+    ("IN", (5, 6), "continue"),
+    ("PT", (1, 3), "continue"),  # Mainland Portugal is UTC+1 in summer.
+])
+def test_a_time_zone_range_includes_a_country_when_any_of_its_zones_fits(residence, utc_range, outcome):
+    result = decide({"residence": residence},
+                    work_options=fact(option("remote", hiring_area="anywhere", located_utc_range=utc_range)))
+    assert result.outcome == outcome
+    assert result.criterion in (None, "residence")
+
+
+@pytest.mark.parametrize("pay_claim", [
+    pay(100000, market=["US"]),
+    pay(100000, currency="EUR"),
+    pay(50, period="hourly"),
+    pay(None),
+])
+def test_pay_that_does_not_apply_to_the_candidate_stays_unverified(pay_claim):
+    settings = {"salary_minimum": 120000, "pay_currency": "USD", "residence": "BR"}
+    result = decide(settings, pay=fact(pay_claim, unread_cause="not_run"))
+    assert result.outcome == "continue"
+    [unknown] = [unknown for unknown in result.unknowns if unknown.criterion == "salary_minimum"]
+    assert unknown.state == "stated"
+    assert result.needs == {"salary_minimum": ["pay"]}
+
+
+def test_one_pay_range_above_the_minimum_keeps_the_posting():
+    settings = {"salary_minimum": 120000, "pay_currency": "USD", "residence": "BR"}
+    assert decide(settings, pay=fact(pay(100000), pay(150000))).outcome == "continue"
+
+
+@pytest.mark.parametrize("unread_cause, needed", [
+    (None, False), ("no_reader", False), ("read_failed", False), ("deferred", True), ("not_run", True),
+])
+def test_an_unknown_names_its_state_and_cause(unread_cause, needed):
+    result = decide({"employment_types": ["full-time"]}, employment_types=fact(unread_cause=unread_cause))
+    assert result.outcome == "continue"
+    [unknown] = result.unknowns
+    assert (unknown.criterion, unknown.fact) == ("employment_types", "employment_types")
+    assert (unknown.state, unknown.unread_cause) == ("unread" if unread_cause else "unstated", unread_cause)
+    assert result.needs == ({"employment_types": ["employment_types"]} if needed else {})
+
+
+def test_sources_that_disagree_keep_the_posting_with_the_disagreement():
+    result = decide({"excluded_posting_languages": ["pt"]},
+                    language=fact(claim("en"), claim("pt", "description")))
+    assert result.outcome == "continue"
+    [unknown] = result.unknowns
+    assert unknown.disagreement and len(unknown.claims) == 2
+
+
+def test_empty_settings_add_no_restriction():
+    assert decide({}, work_options=fact(option("onsite", hiring_area=["US"]))) == decide({})
+    assert decide({}).unknowns == []
+
+
+# The shapes from the location incidents, written as facts.
+REMOTE_ANYWHERE_UNPLACED = option("remote")
+US_VISA_QUESTION = requirement("sponsorship_declined", "US")
+
+
+def test_a_hybrid_board_label_excludes_a_remote_only_search():
+    result = decide(REMOTE_BR, work_options=fact(option("hybrid", quote="Hybrid")))
+    assert (result.outcome, result.criterion) == ("excluded", "work_arrangements")
+
+
+def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search():
+    result = decide(REMOTE_BR,
+                    work_options=fact(option("onsite", worksites=["Austin"]), option("onsite", worksites=["Denver"])),
+                    application_requirements=fact(requirement("onsite_attendance")))
+    assert (result.outcome, result.criterion) == ("excluded", "work_arrangements")
+    assert [evidence.source for evidence in result.evidence] == ["board_field", "board_field", "application_form"]
+
+
+def test_an_attendance_requirement_removes_a_stated_remote_option():
+    result = decide(REMOTE_BR, work_options=fact(option("remote", "description")),
+                    application_requirements=fact(requirement("onsite_attendance")))
+    assert (result.outcome, result.criterion) == ("excluded", "work_arrangements")
+
+
+@pytest.mark.parametrize("authorized, outcome", [([], "excluded"), (["US"], "continue")])
+def test_a_united_states_authorization_question_hires_in_the_united_states(authorized, outcome):
+    result = decide({"residence": "BR", "authorized": authorized},
+                    application_requirements=fact(requirement("work_authorization", "US")))
+    assert (result.outcome, result.criterion, result.unknowns) == (
+        outcome, "authorized" if outcome == "excluded" else None, [])
+
+
+def test_a_remote_option_with_no_hiring_area_and_no_form_reader_stays_visible_with_the_reason():
+    result = decide(REMOTE_BR, work_options=fact(REMOTE_ANYWHERE_UNPLACED),
+                    application_requirements=fact(unread_cause="no_reader"))
+    assert result.outcome == "continue"
+    assert [(unknown.criterion, unknown.fact, unknown.state, unknown.unread_cause) for unknown in result.unknowns] == [
+        ("residence", "work_options", "unstated", None),
+        ("authorized", "application_requirements", "unread", "no_reader"),
+    ]
+    assert result.needs == {}
+
+
+def test_a_visa_question_places_a_remote_option_with_no_hiring_area():
+    result = decide(REMOTE_BR, work_options=fact(REMOTE_ANYWHERE_UNPLACED),
+                    application_requirements=fact(US_VISA_QUESTION))
+    assert (result.outcome, result.criterion) == ("excluded", "authorized")
+    assert [evidence.value.kind for evidence in result.evidence] == ["sponsorship_declined"]
+
+
+def test_a_stated_hiring_area_outranks_a_visa_question():
+    result = decide(REMOTE_BR,
+                    work_options=fact(REMOTE_ANYWHERE_UNPLACED, option("remote", "description", hiring_area=["BR"])),
+                    application_requirements=fact(US_VISA_QUESTION))
+    assert (result.outcome, result.unknowns) == ("continue", [])
+
+
+def test_a_description_and_a_board_field_that_place_the_remote_option_differently_disagree():
+    result = decide(REMOTE_BR, work_options=fact(option("remote", hiring_area=["US"]),
+                                                 option("remote", "description", hiring_area=["BR"])))
+    assert result.outcome == "continue"
+    [unknown] = result.unknowns
+    assert (unknown.criterion, unknown.disagreement) == ("residence", True)
+    assert [evidence.value.hiring_area for evidence in unknown.claims] == [["US"], ["BR"]]
+
+
+def test_a_residency_requirement_places_every_option():
+    result = decide({"residence": "BR"}, application_requirements=fact(requirement("residency", "US")))
+    assert (result.outcome, result.criterion) == ("excluded", "residence")
+
+
+def test_a_relocation_requirement_never_excludes():
+    result = decide(REMOTE_BR, work_options=fact(option("remote", hiring_area=["BR"])),
+                    application_requirements=fact(requirement("relocation", "US")))
+    assert result == decide(REMOTE_BR, work_options=fact(option("remote", hiring_area=["BR"])))
+
+
+def test_the_same_input_gives_the_same_decision():
+    facts = {"work_options": fact(option("remote", hiring_area=["US"]), option("remote", "description")),
+             "application_requirements": fact(US_VISA_QUESTION, unread_cause="deferred"),
+             "pay": fact(pay(90000, market=["US"]))}
+    settings = {**REMOTE_BR, "salary_minimum": 100000, "pay_currency": "USD"}
+    assert decide(settings, **facts) == decide(settings, **facts) == decide(settings, **facts)
+
+
+def test_merge_keeps_every_claim_and_resolves_each_state():
+    board = PostingFacts.model_validate({"work_options": fact(option("remote")), "pay": fact()})
+    form = PostingFacts.model_validate({"application_requirements": fact(unread_cause="no_reader")})
+    description = PostingFacts.model_validate({
+        "work_options": fact(option("remote", "description", hiring_area=["BR"])),
+        "pay": fact(unread_cause="not_run"),
+    })
+    merged = merge(board, form, description)
+    assert [claim.source for claim in merged.work_options.claims] == ["board_field", "description"]
+    assert (merged.work_options.state, merged.pay.state, merged.application_requirements.state,
+            merged.employer.state) == ("stated", "unread", "unread", "unstated")
+    assert merged.pay.unread_cause == "not_run"
+    assert Fact().state == "unstated"
+
+
+def test_merge_keeps_a_pending_cause_whatever_the_order():
+    form = PostingFacts.model_validate({"application_requirements": fact(unread_cause="no_reader")})
+    description = PostingFacts.model_validate({"application_requirements": fact(unread_cause="not_run")})
+    for records in ((form, description), (description, form)):
+        assert merge(*records).application_requirements.unread_cause == "not_run"
+
+
+@pytest.mark.parametrize("value", ["pt-BR", "PT", "Portuguese"])
+def test_a_posting_language_uses_the_setting_code(value):
+    with pytest.raises(ValueError):
+        PostingFacts.model_validate({"language": fact(claim(value))})

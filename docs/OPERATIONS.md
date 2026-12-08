@@ -10,7 +10,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
-| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, an `http://user:password@host:port` proxy with a fixed IP. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through it, because those hosts throttle Railway's shared egress. |
+| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy, and Workday is paced and cooled down per proxy. |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | API, worker | Optional [Jev early exclusion](#switch-screening-engines) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |

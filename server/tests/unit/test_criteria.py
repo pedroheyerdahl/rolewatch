@@ -1,14 +1,22 @@
 import pytest
 
-from rolewatch.criteria import CODE_ONLY, STAGE_FIELDS, SearchCriteria, criteria_from
+from rolewatch.criteria import LEGACY_SCREENING_DEFAULTS, NON_FUNNEL_OWNERS, SETTING_FACTS, STAGE_FIELDS, SearchCriteria, criteria_from
+from rolewatch.eligibility import RULES, Settings
+from rolewatch.posting_facts import PostingFacts
+
+RULE_NAMES = {rule.__name__ for rule in RULES}
 
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
 
 
-def test_each_saved_setting_has_an_owner():
-    settings = SearchCriteria.model_fields.keys() | {"residence", "authorized", "languages", "missing_skills"}
-    owned = set(CODE_ONLY).union(*STAGE_FIELDS.values())
-    assert not (unowned := settings - owned), f"Settings without an owner: {', '.join(sorted(unowned))}"
+def test_each_saved_setting_has_a_fact_and_rule_or_an_owner():
+    settings = Settings.model_fields.keys() | set(STAGE_FIELDS["screening"]) - LEGACY_SCREENING_DEFAULTS.keys()
+    assert not (unmapped := settings - SETTING_FACTS.keys()), f"Settings without a rule: {', '.join(sorted(unmapped))}"
+    for setting, (rule, fields) in SETTING_FACTS.items():
+        assert rule in NON_FUNNEL_OWNERS or rule in RULE_NAMES, f"{setting} names a missing rule: {rule}"
+        assert set(fields) <= PostingFacts.model_fields.keys(), f"{setting} names a missing fact"
+    fit = {setting for setting, (owner, _) in SETTING_FACTS.items() if owner == "fit"}
+    assert fit <= set(STAGE_FIELDS["screening"])
 
 
 def test_saved_criteria_replace_the_defaults():
