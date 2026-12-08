@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
@@ -257,8 +259,6 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
 
 
 def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_crawl(boards, monkeypatch):
-    from urllib.error import HTTPError
-
     from rolewatch import index_harvest
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
@@ -308,3 +308,82 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     assert probed == captured[:1] and boards.reads == []  # One URL per host.
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
+
+
+SITES = json.loads((Path(__file__).parents[1] / "fixtures" / "jsonld_sites.json").read_text())
+CAREERS = "https://werkenbij.vanderzee.nl"
+AGGREGATOR = "https://dewolffwerkt.nl"
+
+
+@pytest.fixture
+def sites(disposable_database, monkeypatch):
+    """Serve the saved JobPosting sites. An integer is the page's HTTP error status."""
+    state = SimpleNamespace(pages={**SITES["careers"], **SITES["aggregator"]}, reads=[])
+
+    def fetch(url, _accept, **_options):
+        state.reads.append(url)
+        body = state.pages[url]
+        if isinstance(body, int):
+            raise HTTPError(url, body, "Error", {}, None)
+        return body.encode()
+
+    monkeypatch.setattr(source_http, "fetch", fetch)
+    return state
+
+
+def test_jsonld_crawl_closes_expired_and_gone_postings_and_keeps_aggregator_ads_as_leads(sites, monkeypatch):
+    from rolewatch.boards import jsonld
+
+    refreshed = set()
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: key in refreshed)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
+                                    "harvest")
+        index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
+                                    "harvest", aggregator=True)
+    crawl()
+    assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
+    assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
+        "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
+
+    # Past its validThrough, a known posting is read again and closes. Known leads are not read again.
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 2, 1, tzinfo=tz)
+
+    monkeypatch.setattr(jsonld, "datetime", Later)
+    sites.reads.clear()
+    crawl(12)
+    assert openings() == {"Chauffeur CE": "closed", "Planner": "open", "Heftruckchauffeur": "open"}
+    assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")]
+
+    # A known page that is gone on its refresh turn closes.
+    sites.pages[f"{CAREERS}/vacatures/planner/"] = 404
+    refreshed.add("jsonld:werkenbij.vanderzee.nl:vacature-sitemap.xml:/vacatures/planner/")
+    crawl(24)
+    assert openings() == {"Chauffeur CE": "closed", "Planner": "closed", "Heftruckchauffeur": "open"}
+
+    # A failed sitemap read closes nothing.
+    sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
+    crawl(36)
+    assert openings()["Heftruckchauffeur"] == "open"
+
+
+def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, monkeypatch):
+    from rolewatch import index_harvest
+
+    sites.pages["https://geblokkeerd.nl/robots.txt"] = 403
+    monkeypatch.setattr(index_harvest, "wdc_domains", lambda release: [
+        "werkenbij.vanderzee.nl", "dewolffwerkt.nl", "geblokkeerd.nl", "indeed.co.uk", "myworkdayjobs.com", "co.uk"])
+    assert index_harvest.run_harvest("WDC-2024-12") == {"jsonld": {
+        "candidates": 3, "validated": 2, "new": 2, "blocked": 1}}
+    assert index_rows("SELECT url,employer,aggregator FROM rolewatch_index.sources ORDER BY url") == [
+        {"url": f"{AGGREGATOR}/job_listing-sitemap.xml", "employer": "dewolffwerkt.nl", "aggregator": True},
+        {"url": f"{CAREERS}/vacature-sitemap.xml", "employer": "Van der Zee Logistiek", "aggregator": False}]
+    assert index_rows("SELECT url,reason FROM rolewatch_index.harvest_rejections") == [
+        {"url": "https://geblokkeerd.nl", "reason": "blocked"}]
+    # A site already registered is not validated again.
+    sites.reads.clear()
+    assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "known": 2, "rejected_earlier": 1}
+    assert sites.reads == []

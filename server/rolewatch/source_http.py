@@ -11,6 +11,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from zlib import crc32
 
 MAX_RESPONSE_BYTES = 60_000_000
+# Names the crawler and a contact page. Sites match the "rolewatch" token in robots.txt.
+USER_AGENT = "rolewatch (+https://rolewatch.app)"
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 
@@ -58,7 +60,7 @@ def opener(url):
 
 
 def build_request(url, accept, payload=None):
-    headers = {"Accept": accept, "User-Agent": "rolewatch"}
+    headers = {"Accept": accept, "User-Agent": USER_AGENT}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)

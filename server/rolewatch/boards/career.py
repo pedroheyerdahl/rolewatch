@@ -58,13 +58,27 @@ class JobBoardHTML(HTMLParser):
             self.scripts.append(data)
 
 
-def _structured_job_detail(source, path, *, suffix="", identify=None):
-    host = teamtailor_public_host(urlsplit(source["url"]).hostname)
-    url = f"https://{host}{path}{suffix}"
+def _schema_items(data):
+    if isinstance(data, list):
+        for item in data:
+            yield from _schema_items(item)
+    elif isinstance(data, dict):
+        yield data
+        yield from _schema_items(data.get("@graph"))
+
+
+def _is_job_posting(item):
+    kind = item.get("@type")
+    return kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind)
+
+
+def page_job_postings(url):
+    """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
     try:
         html = source_http.fetch(url, "text/html").decode("utf-8", errors="replace")
     except HTTPError as exc:
         if exc.code in (404, 410):
+            exc.close()
             return None
         raise
     parser = JobBoardHTML()
@@ -75,8 +89,16 @@ def _structured_job_detail(source, path, *, suffix="", identify=None):
             data = json.loads(script)
         except ValueError:
             continue
-        if isinstance(data, dict) and data.get("@type") == "JobPosting":
-            jobs.append(data)
+        jobs += [item for item in _schema_items(data) if _is_job_posting(item)]
+    return jobs
+
+
+def _structured_job_detail(source, path, *, suffix="", identify=None):
+    host = teamtailor_public_host(urlsplit(source["url"]).hostname)
+    url = f"https://{host}{path}{suffix}"
+    jobs = page_job_postings(url)
+    if jobs is None:
+        return None
     if not jobs and source["kind"] == "teamtailor":
         raise MissingPostingSchema("Invalid teamtailor posting details")
     if len(jobs) != 1:
@@ -90,7 +112,7 @@ def _structured_job(source, url, job, *, identify=None, requisitions=None):
     lead = match_opening(ADAPTERS[kind], parts, opening_path(parts)) if parts else None
     if requisitions is not None and (not lead or lead[1] != source["url"] or lead[2] not in requisitions):
         return None
-    if not lead or lead[1] != source["url"] or not isinstance(job, dict) or job.get("@type") != "JobPosting":
+    if not lead or lead[1] != source["url"] or not isinstance(job, dict) or not _is_job_posting(job):
         raise ValueError(f"Invalid {kind} posting details")
     req = lead[2]
     identifier = job.get("identifier")

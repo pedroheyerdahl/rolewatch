@@ -64,8 +64,9 @@ def read_source(source, *, crawl_slot=None, detail_reads=None):
     if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
     with db(control=True) as conn:
-        known = index_store.known_postings(conn, source["id"])
-    refresh = lambda key: refresh_due(key, crawl_slot)
+        known = index_store.known_postings(conn, source)
+    expired = ADAPTERS[source["kind"]].expired
+    refresh = lambda key: refresh_due(key, crawl_slot) or expired(known[key]["raw"])
 
     def count_reads(postings):
         if detail_reads is not None:

@@ -1,18 +1,23 @@
-"""Harvest public ATS boards from the Common Crawl URL index into the index source registry."""
+"""Harvest public ATS boards from the Common Crawl URL index, and JobPosting sites from Web Data Commons, into the
+index source registry."""
 import argparse
+import csv
 import gzip
+import io
 import json
 import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from contextvars import copy_context
+from datetime import UTC, datetime
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import index_crawl, index_store, source_http
-from .boards import ADAPTERS, ats_lead, watchable_board, workday
+from .boards import ADAPTERS, ats_lead, jsonld, watchable_board, workday
+from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .store import check_worker_stopping, db
 from .telemetry import event, failure_reason
@@ -20,11 +25,17 @@ from .telemetry import event, failure_reason
 CRAWL_LIST = "https://index.commoncrawl.org/collinfo.json"
 # The URL index server times out under load, so the harvest reads the index files it serves from.
 INDEX_FILES = "https://data.commoncrawl.org/cc-index/collections/{}/indexes/"
-INDEX_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
+# Web Data Commons extracts schema.org data from one Common Crawl a year and lists the domains per class.
+WDC_DOMAINS = ("https://data.dws.informatik.uni-mannheim.de/structureddata/{}/quads/classspecific/JobPosting/"
+               "JobPosting_domain_stats.csv")
+WDC_PREFIX = "WDC-"
+# Job sites the crawler never reads, under any country domain.
+OUT_OF_SCOPE_SITES = frozenset({"linkedin", "indeed", "glassdoor"})
 INDEX_REQUEST_DELAY_SECONDS = 1
 INDEX_RETRY_SECONDS = (10, 30, 90, 270)
 INDEX_TIMEOUT_SECONDS = 300
 VALIDATION_CONCURRENCY = 4  # per ATS kind
+SITE_VALIDATION_CONCURRENCY = 16  # JobPosting sites, each on its own host
 HARVEST_CHECK_SECONDS = 6 * 60 * 60
 _next_check = 0.0
 
@@ -41,7 +52,7 @@ def _read(url, parse, *, headers=(), stream=False):
     """Read and parse one index file. A reply cut short or answered 5xx is read again."""
     for retry in (*INDEX_RETRY_SECONDS, None):
         sleep(INDEX_REQUEST_DELAY_SECONDS)
-        request = Request(url, headers={"User-Agent": INDEX_USER_AGENT, **dict(headers)})
+        request = Request(url, headers={"User-Agent": source_http.USER_AGENT, **dict(headers)})
         try:
             if stream:
                 with source_http.OPENER.open(request, timeout=INDEX_TIMEOUT_SECONDS) as response:
@@ -114,22 +125,49 @@ def candidate_board(url):
     return {"kind": kind, "url": board_url, "name": lead[0]["name"] if lead else urlsplit(url).path.strip("/")}
 
 
+def wdc_domains(release):
+    """The domains a Web Data Commons release found publishing JobPosting markup."""
+    def domains(body):
+        rows = csv.reader(io.StringIO(body.decode("utf-8")), delimiter="\t")
+        next(rows, None)
+        return [row[0].strip().lower() for row in rows if row and row[0].strip()]
+    return _read(WDC_DOMAINS.format(release), domains)
+
+
+def site_candidate(host):
+    """A host to look for JobPosting sitemaps on, unless an adapter or an out-of-scope site owns it."""
+    url = public_url(f"https://{host}")
+    if not url or any(host == domain or host.endswith("." + domain) for domain in harvest_domains()):
+        return None
+    domain = registrable_domain(url)
+    if not domain or domain.split(".")[0] in OUT_OF_SCOPE_SITES:  # A public suffix alone is no site.
+        return None
+    return {"kind": "jsonld", "url": url.rstrip("/"), "name": host}
+
+
 def _outcome(error):
     if error is None:
         return "validated"
     if isinstance(error, HTTPError) and error.code in (404, 410):
         return "not_found"
+    if isinstance(error, jsonld.SiteBlocked):
+        return "blocked"
     if isinstance(error, ValueError):
         return "invalid"
     return "failed"  # Transient: not recorded, so the next harvest reads the board again.
 
 
 def _validate(board):
-    index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
+    source_http.request_slot.set(index_crawl.host_slot)
+    if board["kind"] == "jsonld":
+        # A site is validated by finding its job sitemaps, which become its sources.
+        board["sources"] = jsonld.discover(board["name"])
+    else:
+        index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
 
 
-def harvest(crawl):
-    """Find boards in one crawl, validate the unknown ones with one read each, and return counts per kind."""
+def _ats_boards(crawl):
+    """Boards on the supported ATS hosts one crawl captured, and the Workday sites tenants list."""
     boards, host_urls = {}, {}
     for url in captured_urls(crawl, harvest_domains()):
         # One URL per host is enough for tenant_sites, which keeps only Workday hosts, including landing pages.
@@ -145,14 +183,32 @@ def harvest(crawl):
         for url in sites:
             listed.add(url)
             boards.setdefault(url, {"kind": "workday", "url": url, "name": host.split(".")[0]})
+    # Postings that harvested boards publish on employers' own careers hosts point at sites to look at.
+    with db(control=True) as conn:
+        hosts = [row["host"] for row in index_store.posting_hosts(conn) if not ats_lead(row["url"])]
+    return boards, listed, hosts
+
+
+def harvest(crawl):
+    """Find boards and sites in one crawl, validate the unknown ones with one read each, and return counts per kind.
+
+    A Web Data Commons release, named WDC-YYYY-12, is harvested for JobPosting sites only."""
+    if crawl.startswith(WDC_PREFIX):
+        boards, listed, hosts = {}, set(), wdc_domains(crawl.removeprefix(WDC_PREFIX))
+    else:
+        boards, listed, hosts = _ats_boards(crawl)
+    for host in hosts:
+        if site := site_candidate(host):
+            boards.setdefault(site["url"], site)
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, crawl)
+    known_hosts = {urlsplit(url).hostname.removeprefix("www.") for url in known}
     report = defaultdict(Counter)
     pending = []
     for board in boards.values():
         counts = report[board["kind"]]
         counts["candidates"] += 1
-        if board["url"] in known:
+        if board["url"] in known or (board["kind"] == "jsonld" and board["name"].removeprefix("www.") in known_hosts):
             counts["known"] += 1
         elif board["url"] in rejected:
             counts["rejected_earlier"] += 1
@@ -165,9 +221,16 @@ def harvest(crawl):
             pending.append(board)
     event("index_harvest_validating", crawl=crawl, candidates=len(boards), reads=len(pending))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
-    pools = defaultdict(lambda: ThreadPoolExecutor(max_workers=VALIDATION_CONCURRENCY))
+    pools = {}
+
+    def pool(kind):
+        if kind not in pools:
+            workers = SITE_VALIDATION_CONCURRENCY if kind == "jsonld" else VALIDATION_CONCURRENCY
+            pools[kind] = ThreadPoolExecutor(max_workers=workers)
+        return pools[kind]
+
     try:
-        reads = {pools[board["kind"]].submit(copy_context().run, _validate, board): board for board in pending}
+        reads = {pool(board["kind"]).submit(copy_context().run, _validate, board): board for board in pending}
         for read in as_completed(reads):
             check_worker_stopping()
             board, outcome = reads[read], _outcome(read.exception())
@@ -176,10 +239,10 @@ def harvest(crawl):
             with db(control=True) as conn:
                 counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
     finally:
-        for pool in pools.values():
-            pool.shutdown(wait=False, cancel_futures=True)
-        for pool in pools.values():
-            pool.shutdown()
+        for executor in pools.values():
+            executor.shutdown(wait=False, cancel_futures=True)
+        for executor in pools.values():
+            executor.shutdown()
     return {kind: dict(counts) for kind, counts in sorted(report.items())}
 
 
@@ -208,28 +271,45 @@ def newest_crawl():
     return _read(CRAWL_LIST, json.loads)[0]["id"]
 
 
+def newest_wdc_release():
+    """Web Data Commons names each yearly release for its December crawl."""
+    for year in range(datetime.now(UTC).year, 2023, -1):
+        try:
+            _read(WDC_DOMAINS.format(f"{year}-12"), len, headers={"Range": "bytes=0-0"})
+        except HTTPError as error:
+            if error.code in (403, 404):  # The server answers 403 for a release it has not published.
+                continue
+            raise
+        return f"{WDC_PREFIX}{year}-12"
+    raise ValueError("No Web Data Commons release lists JobPosting domains")
+
+
 def harvest_tick():
-    """Harvest the newest crawl once. The worker calls this every few seconds, so it checks a few times a day."""
+    """Harvest the newest crawl and Web Data Commons release once each. The worker calls this every few seconds,
+    so it checks a few times a day."""
     global _next_check
     if monotonic() < _next_check:
         return
     _next_check = monotonic() + HARVEST_CHECK_SECONDS
-    try:
-        run_harvest(newest_crawl())
-    except CancelledError:
-        return  # A stopped worker's harvest is taken over once its heartbeat is stale.
-    except Exception as exc:
-        event("index_harvest_failed", level="error", reason=failure_reason(exc))
+    for newest in (newest_crawl, newest_wdc_release):
+        try:
+            run_harvest(newest())
+        except CancelledError:
+            return  # A stopped worker's harvest is taken over once its heartbeat is stale.
+        except Exception as exc:
+            event("index_harvest_failed", level="error", reason=failure_reason(exc))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--crawl", help="Common Crawl crawl ID, such as CC-MAIN-2026-47. Defaults to the newest.")
+    parser.add_argument("--crawl", help="Common Crawl crawl ID, such as CC-MAIN-2026-47, or Web Data Commons release, "
+                                        "such as WDC-2024-12. Defaults to the newest crawl.")
     crawl = parser.parse_args().crawl or newest_crawl()
     report = run_harvest(crawl)
     if report is None:
         raise SystemExit(f"{crawl} is already harvested or a harvest of it is running.")
-    columns = ("candidates", "known", "rejected_earlier", "validated", "new", "not_found", "invalid", "failed")
+    columns = ("candidates", "known", "rejected_earlier", "validated", "new", "not_found", "blocked", "invalid",
+               "failed")
     print(f"{crawl}\n{'kind':<16}" + "".join(f"{column:>18}" for column in columns))
     for kind, counts in report.items():
         print(f"{kind:<16}" + "".join(f"{counts.get(column, 0):>18}" for column in columns))

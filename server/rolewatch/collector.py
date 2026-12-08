@@ -118,14 +118,21 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
         reused = {}
-        if known_postings:
-            unread = []
+        if known_postings or adapter.new_detail_limit is not None:
+            known_postings = known_postings or {}
+            unread, new = [], 0
             for target in targets:
                 key = posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
-                if key in known_postings and not refresh(key):
-                    reused[key] = known_postings[key]
-                else:
-                    unread.append(target)
+                if key in known_postings:
+                    if not refresh(key):
+                        reused[key] = known_postings[key]
+                        continue
+                elif adapter.new_detail_limit is not None:
+                    # The rest are new to the index, so leaving them for the next crawl closes nothing.
+                    if new == adapter.new_detail_limit:
+                        continue
+                    new += 1
+                unread.append(target)
             targets = unread
         rows, error = [], None
         missing_schema = {}
