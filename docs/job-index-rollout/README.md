@@ -127,6 +127,7 @@ Per-user search finds openings at companies nobody listed in advance, because it
 | Item | Needed before | Detail |
 |---|---|---|
 | Daily budget for the source discovery agent | idx-4a | Decided 2026-12-07: \$50 a day to start, to be replaced by idx-7's numbers. |
+| Index storage strategy | Revisit 2026-12-29 | Pinned 2026-12-08: coverage is not capped to save disk. On 2026-12-08 the database was 2.7 GB on a 20 GB Railway Pro volume. An opening costs about 6.8 KB on disk, or about 4 KB once PR 369's leaner posting storage is live, and closed openings are kept. At \$50 a day, source discovery could add up to about 3,500 sources and 105k openings a day, about 0.4 GB, so about six weeks of headroom. Options: drop the stored text of openings closed past a retention window and keep their compact facts and IDs; move posting bodies to another storage type, such as object storage; or grow the volume (Pro resizes live up to 1 TB at \$0.15 per GB-month). |
 | Remove per-user discovery at cutover | idx-6 | Recommended: remove it entirely, per the one-owner rule. The alternative is a smaller on-demand deep search. |
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |
