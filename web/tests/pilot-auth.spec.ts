@@ -357,12 +357,20 @@ test('signed-out visitors can retry feedback from Contact and admins receive it 
 
   await signIn(page);
   await page.goto('/admin');
-  const feedbackLink = page.getByRole('link', { name: /^User feedback [1-9]\d*\+?$/ });
+  const feedbackLink = page.getByRole('link', { name: /^User feedback [1-9]\d* new$/ });
   await expect(feedbackLink).toBeVisible();
   await expect(page.getByText(message, { exact: true })).toHaveCount(0);
   await feedbackLink.click();
   await expect(page).toHaveURL('/admin/feedback');
   await expect(page.getByText(message, { exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Back to Admin' }).click();
+  await expect(page.getByRole('link', { name: 'User feedback 0', exact: true })).toBeVisible();
 });
 
 test('feedback distinguishes a failed refresh from an empty inbox', async ({ page }) => {
@@ -373,7 +381,7 @@ test('feedback distinguishes a failed refresh from an empty inbox', async ({ pag
   await page.route('**/api/admin/product-feedback', (route) =>
     unavailable
       ? route.fulfill({ status: 503, json: {} })
-      : route.fulfill({ json: { entries: [], next_before: null } }),
+      : route.fulfill({ json: { entries: [], next_before: null, new_count: 0 } }),
   );
   await page.goto('/admin');
   const emptyLink = page.getByRole('link', { name: 'User feedback 0', exact: true });
@@ -399,6 +407,9 @@ test('retrying a feedback refresh loads the latest messages', async ({ page }) =
   await signIn(page);
   let latestMessage = 'Previously received';
   let failLatest = false;
+  await page.route('**/api/admin/product-feedback/seen', (route) =>
+    route.fulfill({ json: { new_count: 0 } }),
+  );
   await page.route('**/api/admin/product-feedback*', async (route) => {
     const older = new URL(route.request().url()).searchParams.has('before');
     if (failLatest && !older) return route.fulfill({ status: 503, json: {} });
@@ -413,11 +424,12 @@ test('retrying a feedback refresh loads the latest messages', async ({ page }) =
               received_at,
             })),
         next_before: older ? null : 2,
+        new_count: 26,
       },
     });
   });
   await page.goto('/admin');
-  await page.getByRole('link', { name: 'User feedback 25+', exact: true }).click();
+  await page.getByRole('link', { name: 'User feedback 26 new', exact: true }).click();
   await expect(page.getByText(latestMessage, { exact: true })).toBeVisible();
   failLatest = true;
   await page.reload();

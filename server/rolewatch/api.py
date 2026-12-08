@@ -893,6 +893,8 @@ class ProductFeedback(BaseModel):
 @app.post("/internal/product-feedback", status_code=201)
 def submit_product_feedback(feedback: ProductFeedback):
     with db(control=True) as conn:
+        # The seen marker relies on feedback IDs being committed in order.
+        conn.execute("LOCK TABLE rolewatch_control.product_feedback IN SHARE ROW EXCLUSIVE MODE")
         conn.execute("""
             INSERT INTO rolewatch_control.product_feedback (submission_id, message) VALUES (%s, %s)
             ON CONFLICT (submission_id) DO NOTHING
@@ -901,13 +903,42 @@ def submit_product_feedback(feedback: ProductFeedback):
 
 
 @app.get("/api/admin/product-feedback", dependencies=[Depends(require_admin)])
-def admin_product_feedback(before: int = Query(default=2**63 - 1, gt=0, le=2**63 - 1)):
-    with db(control=True) as conn:
+def admin_product_feedback(request: Request, before: int = Query(default=2**63 - 1, gt=0, le=2**63 - 1)):
+    with db(control=True, read_snapshot=True) as conn:
         entries = conn.execute("""
             SELECT id, message, received_at FROM rolewatch_control.product_feedback
             WHERE id < %s ORDER BY id DESC LIMIT 26
         """, (before,)).fetchall()
-    return {"entries": entries[:25], "next_before": entries[24]["id"] if len(entries) > 25 else None}
+        new_count = _new_feedback_count(conn, request.state.auth_subject)
+    return {"entries": entries[:25], "next_before": entries[24]["id"] if len(entries) > 25 else None,
+            "new_count": new_count}
+
+
+def _new_feedback_count(conn, subject):
+    return conn.execute("""
+        SELECT count(*) AS total FROM rolewatch_control.product_feedback
+        WHERE id > (SELECT product_feedback_seen_id FROM rolewatch_control.workspaces WHERE auth_subject = %s)
+    """, (subject,)).fetchone()["total"]
+
+
+class ProductFeedbackSeen(BaseModel):
+    through_id: Annotated[int, Field(gt=0, le=2**63 - 1)]
+
+
+@app.put("/api/admin/product-feedback/seen", dependencies=[Depends(require_admin)])
+def mark_product_feedback_seen(request: Request, seen: ProductFeedbackSeen):
+    subject = request.state.auth_subject
+    with db(control=True) as conn:
+        updated = conn.execute("""
+            UPDATE rolewatch_control.workspaces
+            SET product_feedback_seen_id = GREATEST(product_feedback_seen_id, %(through_id)s)
+            WHERE auth_subject = %(subject)s AND EXISTS (
+                SELECT 1 FROM rolewatch_control.product_feedback WHERE id = %(through_id)s
+            )
+        """, {"through_id": seen.through_id, "subject": subject})
+        if not updated.rowcount:
+            raise HTTPException(404, "Feedback message not found.")
+        return {"new_count": _new_feedback_count(conn, subject)}
 
 
 class WorkspaceInvitationRequest(BaseModel):

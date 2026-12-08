@@ -2,6 +2,8 @@ import type { Messages } from './locale';
 
 export const adminMessages = {
   'User feedback': ['Feedback de usuários', 'Comentarios de usuarios'],
+  '1 new': ['1 nova', '1 nuevo'],
+  '{count} new': ['{count} novas', '{count} nuevos'],
   'Back to Admin': ['Voltar para Administração', 'Volver a Administración'],
   'Loading feedback…': ['Carregando feedback…', 'Cargando comentarios…'],
   'Couldn’t load product feedback.': [

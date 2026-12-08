@@ -42,6 +42,8 @@ const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const sessions = new Map();
 const productFeedback = new Map();
+let productFeedbackSeenId = 0;
+const newFeedbackCount = () => productFeedback.size - productFeedbackSeenId;
 const workspaceOwners = new Set([user.id]);
 const invitations = new Map();
 const requests = new Map();
@@ -307,10 +309,27 @@ createServer(async (request, response) => {
     return response.end(JSON.stringify({ ok: true, open_signup_completed }));
   }
   if (authenticated?.id === user.id) {
-    if (request.method === 'GET' && request.url === '/api/admin/product-feedback') {
+    if (request.method === 'GET' && url.pathname === '/api/admin/product-feedback') {
+      const before = Number(url.searchParams.get('before') ?? Infinity);
+      const entries = [...productFeedback.values()]
+        .filter(({ id }) => id < before)
+        .slice(-26)
+        .reverse();
       return response.end(
-        JSON.stringify({ entries: [...productFeedback.values()].reverse(), next_before: null }),
+        JSON.stringify({
+          entries: entries.slice(0, 25),
+          next_before: entries.length > 25 ? entries[24].id : null,
+          new_count: newFeedbackCount(),
+        }),
       );
+    }
+    if (request.method === 'PUT' && request.url === '/api/admin/product-feedback/seen') {
+      const { through_id } = await json(request);
+      if (!Number.isInteger(through_id) || through_id < 1 || through_id > productFeedback.size) {
+        return response.writeHead(404).end('{}');
+      }
+      productFeedbackSeenId = Math.max(productFeedbackSeenId, through_id);
+      return response.end(JSON.stringify({ new_count: newFeedbackCount() }));
     }
     if (request.method === 'GET' && request.url === '/api/session/access') {
       return response.end(JSON.stringify({ is_admin: true }));
