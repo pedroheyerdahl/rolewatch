@@ -85,10 +85,10 @@ def read_changes(run, source):
     source_http.request_slot.set(host_slot)
     started, error = monotonic(), None
     totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, leads=0, new_sources=0)
-    listed = set()
+    read = {}
     try:
         for postings, removed, through in collect_changes(source, source["last_complete_read"]):
-            batch = index_store.record_changes(run, source, postings, removed, through, listed)
+            batch = index_store.record_changes(run, source, postings, removed, through, read)
             totals.update(batch)
             if batch["held_for_review"]:
                 break
@@ -97,6 +97,8 @@ def read_changes(run, source):
     except Exception as exc:
         error = f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}"
         event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
+    # Overlapping windows can carry an ad twice, so count each opening the read saved once.
+    totals["seen"] = len(read.get("saved", ()))
     return index_store.record_change_step(run, source, totals, error=error,
                                           duration_ms=round((monotonic() - started) * 1000))
 

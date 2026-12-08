@@ -5,7 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
-from .boards import FEEDS, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
+from .boards import FEEDS, ats_identity_key, ats_lead, is_jobgether_repost_board, posting_key, validate_source
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
 
@@ -242,26 +242,30 @@ def _listed(conn, source_id, keys=None):
     """, (source_id, identities, identities)).fetchall()]
 
 
-def _lead_board(conn, kind, posting):
-    """The employer board a feed item links to, registered when new, and whether it is new. The item is then a lead
-    that the board publishes, unless the index has stopped reading that board."""
+def _feed_lead(kind, posting):
+    """The supported employer board a feed item links to, and the requisition there."""
     lead = ats_lead(posting.get("application_url") or "") if kind in FEEDS else None
-    if not lead or is_jobgether_repost_board(lead[0]["url"]):
-        return None
-    board = lead[0]
-    new = register_source(conn, board["kind"], board["url"], board["name"], "feed")
-    active = new or conn.execute("SELECT state='active' AS active FROM rolewatch_index.sources WHERE url=%s",
-                                 (board["url"],)).fetchone()["active"]
-    return (board, new) if active else None
+    return None if not lead or is_jobgether_repost_board(lead[0]["url"]) else lead
+
+
+def _listed_elsewhere(conn, source_id, key):
+    return conn.execute("""SELECT 1 FROM rolewatch_index.openings o
+                           JOIN rolewatch_index.opening_sources os ON os.opening_id=o.id AND os.present
+                           WHERE o.state='open' AND os.source_id<>%s AND o.identity_keys && %s LIMIT 1""",
+                        (source_id, [key])).fetchone() is not None
 
 
 def _save_postings(conn, source, postings):
     present, counts = set(), Counter(new_openings=0, new_versions=0, leads=0, new_sources=0)
     for posting in postings:
-        if lead := _lead_board(conn, source["kind"], posting):
-            counts["leads"] += 1
-            counts["new_sources"] += lead[1]
-            continue
+        if lead := _feed_lead(source["kind"], posting):
+            board, requisition = lead
+            counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
+            # The employer's board publishes the opening once the index holds it from there. Until then the feed
+            # item stands for it, and the board's read merges into it through the requisition they share.
+            if _listed_elsewhere(conn, source["id"], ats_identity_key(posting_key(board["kind"], board["url"], requisition))):
+                counts["leads"] += 1
+                continue
         opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
         present.add(opening_id)
         counts["new_openings"] += opened
@@ -301,21 +305,23 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
     return {**step, "held_for_review": closed is None}
 
 
-def record_changes(run, source, postings, removed_keys, through, listed):
+def record_changes(run, source, postings, removed_keys, through, read):
     """Save one batch of a change feed in its own transaction. Close the ads it reports removed, or, at the end of
-    a whole listing (removed_keys None), the ads that listing left out. listed holds the openings the listing's
-    earlier batches saved, and gains this batch's. A batch that reads through a time advances the source to it,
-    unless its closures were held for review."""
+    a whole listing (removed_keys None), the ads that listing left out. read carries this read across its batches:
+    the openings listed before it began, and the openings it saved. A batch that reads through a time advances the
+    source to it, unless its closures were held for review."""
     with db(control=True) as conn:
-        # Count before this batch's new openings are linked, so they cannot dilute the closure share.
+        # Count before this read's new openings are linked, so they cannot dilute the closure share.
         linked = _listed(conn, source["id"])
+        before = read.setdefault("linked", linked)
         present, counts = _save_postings(conn, source, postings)
-        listed |= present
+        read.setdefault("saved", set()).update(present)
         if removed_keys is None:
-            gone = [opening for opening in linked if opening not in listed] if through is not None else []
+            gone = [opening for opening in before if opening not in read["saved"]] if through is not None else []
+            closed = _close(conn, source["id"], gone, len(before))
         else:
             gone = _listed(conn, source["id"], removed_keys) if removed_keys else []
-        closed = _close(conn, source["id"], gone, len(linked))
+            closed = _close(conn, source["id"], gone, len(linked))
         if through is not None and closed is not None:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,
                                 last_yield=%s,updated_at=now() WHERE id=%s""",

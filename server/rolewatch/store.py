@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
+from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
@@ -336,7 +336,8 @@ def identity_keys(posting):
     company = " ".join(posting.get("company", "").casefold().split())
     title = " ".join(posting.get("title", "").casefold().split())
     keys = set()
-    web = posting.get("key", "").startswith("web:")
+    # A web page or a feed ad can share one employer application link across many openings.
+    shared_links = posting.get("key", "").partition(":")[0] in ("web", *FEEDS)
     for field in ("url", "application_url"):
         url = posting.get(field)
         if not url:
@@ -347,7 +348,7 @@ def identity_keys(posting):
             path = parts.path.rstrip("/")
             shortlink = workable_shortlink_path(parts)
             # Employer pages may link every opening to the same application form.
-            if web and field == "application_url" and not (lead or shortlink):
+            if shared_links and field == "application_url" and not (lead or shortlink):
                 continue
             uuid_path = path.removesuffix("/application").rstrip("/")
             uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", uuid_path, re.I)

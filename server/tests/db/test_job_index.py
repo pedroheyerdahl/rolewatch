@@ -14,6 +14,7 @@ from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
 SLOT = datetime(2026, 12, 7, 5, tzinfo=UTC)
+ACME_JOB = "https://job-boards.greenhouse.io/acme/jobs/"
 # Saved before the suite's conftest stubs it out, so no other crawl test reads a feed over the network.
 register_feeds = index_store.register_feeds
 
@@ -323,6 +324,8 @@ def jobstream(boards, monkeypatch):
 
     linked, other, unlinked = json.loads(
         (Path(__file__).parents[1] / "fixtures" / "employment_services.json").read_text())["jobtech"]["window"][:3]
+    # The linked ad applies on Acme's board, which the boards fixture serves.
+    linked = {**linked, "application_details": {**linked["application_details"], "url": f"{ACME_JOB}7"}}
     state = SimpleNamespace(linked=linked, other=other, unlinked=unlinked,
                             snapshot=json.dumps([linked, other, unlinked]).encode(), window=[])
     boards_fetch = source_http.fetch_json
@@ -351,28 +354,37 @@ def feed_source():
     return source
 
 
-def test_a_change_feed_first_reads_its_snapshot_and_an_ad_linking_an_employer_board_is_a_lead(jobstream):
+def test_a_change_feed_first_reads_its_snapshot_into_openings_and_registers_the_boards_its_ads_link(jobstream):
     from rolewatch.boards import ats_lead
     from rolewatch.boards.common import plain
 
+    jobstream.linked["application_details"]["url"] = "https://forenadecare.teamtailor.com/jobs/8848190-personlig"
+    jobstream.snapshot = json.dumps([jobstream.linked, jobstream.other, jobstream.unlinked]).encode()
     crawl()
-    assert openings() == {plain(jobstream.other["headline"]): "open", plain(jobstream.unlinked["headline"]): "open"}
+    assert openings() == {plain(ad["headline"]): "open" for ad in (jobstream.linked, jobstream.other, jobstream.unlinked)}
     board = ats_lead(jobstream.linked["application_details"]["url"])[0]
-    assert index_rows("SELECT kind,url,origin,state FROM rolewatch_index.sources WHERE kind=%s", board["kind"]) == [
-        {"kind": board["kind"], "url": board["url"], "origin": "feed", "state": "active"}]
-    assert feed_source()["last_complete_read"] is not None and feed_source()["last_yield"] == 2
+    assert index_rows("SELECT kind,url,origin FROM rolewatch_index.sources WHERE kind=%s", board["kind"]) == [
+        {"kind": board["kind"], "url": board["url"], "origin": "feed"}]
+    assert feed_source()["last_complete_read"] is not None and feed_source()["last_yield"] == 3
 
 
-def test_an_ad_linking_a_board_the_index_no_longer_reads_stays_a_feed_opening(jobstream):
-    from rolewatch.boards import ats_lead
+def test_an_ad_stands_for_its_employer_posting_until_the_board_lists_it_and_then_the_board_publishes_it(jobstream,
+                                                                                                         boards):
     from rolewatch.boards.common import plain
 
-    board = ats_lead(jobstream.linked["application_details"]["url"])[0]
-    with store.db(control=True) as conn:
-        index_store.register_source(conn, board["kind"], board["url"], board["name"], "workspace")
-        conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE url=%s", (board["url"],))
     crawl()
     assert openings()[plain(jobstream.linked["headline"])] == "open"
+    # Acme's board lists the requisition, so its read merges into the ad's opening.
+    boards.rows[BOARD] = [listing(7, absolute_url=f"{ACME_JOB}7")]
+    crawl(12)
+    assert openings() == {"Engineer 7": "open", plain(jobstream.other["headline"]): "open",
+                          plain(jobstream.unlinked["headline"]): "open"}
+    # A later change to the ad leaves the board's posting in place, and its removal leaves the opening open.
+    jobstream.window = [{**jobstream.linked, "headline": "Changed on the feed"}]
+    crawl(24)
+    jobstream.window = [{"id": jobstream.linked["id"], "removed": True}]
+    crawl(36)
+    assert openings()["Engineer 7"] == "open"
 
 
 def test_a_change_feed_window_applies_changes_and_closes_the_ads_it_removes(jobstream):
@@ -382,8 +394,9 @@ def test_a_change_feed_window_applies_changes_and_closes_the_ads_it_removes(jobs
     snapshot_read = feed_source()["last_complete_read"]
     jobstream.window = [{**jobstream.unlinked, "headline": "Renamed"}, {"id": jobstream.other["id"], "removed": True}]
     crawl(12)
-    assert openings() == {plain(jobstream.other["headline"]): "closed", "Renamed": "open"}
-    assert feed_source()["last_complete_read"] > snapshot_read and feed_source()["last_yield"] == 1
+    assert openings() == {plain(jobstream.linked["headline"]): "open", plain(jobstream.other["headline"]): "closed",
+                          "Renamed": "open"}
+    assert feed_source()["last_complete_read"] > snapshot_read and feed_source()["last_yield"] == 2
 
 
 def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream):
@@ -412,7 +425,8 @@ def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved
     assert set(openings().values()) == {"open"} and feed_source()["last_complete_read"] is None
     jobstream.snapshot = json.dumps([jobstream.linked, jobstream.unlinked]).encode()
     crawl(12)
-    assert openings() == {plain(jobstream.other["headline"]): "closed", plain(jobstream.unlinked["headline"]): "open"}
+    assert openings() == {plain(jobstream.linked["headline"]): "open", plain(jobstream.other["headline"]): "closed",
+                          plain(jobstream.unlinked["headline"]): "open"}
     assert feed_source()["last_complete_read"] is not None
 
 

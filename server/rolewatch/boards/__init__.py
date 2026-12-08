@@ -92,7 +92,10 @@ def _detail_board_lead(parts, path):
     for kind, adapter in ADAPTERS.items():
         if lead := match_opening(adapter, parts, path):
             name, endpoint, requisition = lead
-            return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
+            try:
+                return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
+            except ValueError:
+                return None  # A link shaped like a posting whose board is not a valid endpoint is no lead.
     return None
 
 
@@ -267,10 +270,12 @@ def structured_source_facts(kind, raw):
             add("employment", f"{field}.label", label)
         add("pay", "salary_description", raw.get("salary_description"))
     elif kind == "forem":
-        nuts = raw.get("lieuxtravailregionnuts") or [None]
+        # The country is the two-letter NUTS code among the regions.
+        country = next((code for code in raw.get("lieuxtravailregionnuts") or []
+                        if isinstance(code, str) and len(code) == 2), None)
         towns = forem.localities(raw)
         for index, label in enumerate(towns or forem.places(raw)):
-            place("worksites", f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, nuts[0])
+            place("worksites", f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, country)
         add("employment", "typecontrat", raw.get("typecontrat"))
         add("employment", "regimetravail", raw.get("regimetravail"))
     elif isinstance(job := raw.get("jobPosting"), dict):
