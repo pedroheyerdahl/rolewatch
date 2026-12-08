@@ -6,6 +6,7 @@ from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import timedelta
 from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import Literal
 
 from langchain_core.exceptions import ModelRefusalError
@@ -19,10 +20,13 @@ from .store import bind_workspace, db, text_key
 from .telemetry import event, failure_reason
 
 DEDUP_MODEL = OPENAI_MODEL
+# Rollback: False stops every similarity and model merge. New openings stay unchecked until it is True again.
+DEDUP_MERGES = True
+# Model calls one crawl's dedup makes at most. The openings left wait for the next crawl.
+DEDUP_MODEL_CALLS_PER_CRAWL = 400
 # A pair with matching normalized titles and places whose descriptions overlap at least DEDUP_SAME merges. One word can
 # carry the shift or level, so only identical text merges without the model. A pair whose shorter description shares
 # less than DEDUP_DIFFERENT of its text with the other stays separate. The model decides the rest.
-# Raising both above 1 stops similarity and model merges.
 DEDUP_SAME = 1.0
 DEDUP_DIFFERENT = 0.5
 # A candidate's normalized title must be at least this similar to the new opening's.
@@ -60,11 +64,13 @@ class DedupVerdict(BaseModel):
 
 
 def _places(location, *, every_part=False):
-    """A posting's places, each a comma-separated location whose first part is the most specific."""
+    """A posting's places, each a comma-separated location whose first part is the most specific. A posting that
+    names no place has none, so it can match any place."""
     return {text_key(part) for listed in (location or "").split("|")
-            for part in (listed.split(",") if every_part else listed.split(",")[:1])} - {""}
+            for part in (listed.split(",") if every_part else listed.split(",")[:1])} - {"", "not disclosed"}
 
 
+@lru_cache(maxsize=4096)
 def _shingles(text):
     text = text_key(text)
     return {text[index:index + SHINGLE_CHARS] for index in range(max(1, len(text) - SHINGLE_CHARS + 1))} - {""}
@@ -78,15 +84,21 @@ def title_similarity(first, second):
     return matcher.ratio()
 
 
+def may_repeat(first, second):
+    """The checks that need only titles and boards: similar titles, and no board listing both at once."""
+    return (title_similarity(first["title"], second["title"]) >= DEDUP_TITLE_FLOOR
+            and not set(first.get("sources") or ()) & set(second.get("sources") or ()))
+
+
 def candidate(first, second):
-    """Whether a pair can be one opening: similar titles, a shared place, and no board listing both at once."""
+    """Whether a pair can be one opening: may_repeat, a shared place when both name one, and no conflict between the
+    work modes (remote, hybrid, onsite) both boards state."""
     first_places, second_places = _places(first.get("location")), _places(second.get("location"))
     modes = {"remote", "hybrid", "onsite"}
     first_mode, second_mode = first.get("workplace"), second.get("workplace")
     return (not (first_mode in modes and second_mode in modes and first_mode != second_mode)
-            and title_similarity(first["title"], second["title"]) >= DEDUP_TITLE_FLOOR
             and not (first_places and second_places and not first_places & second_places)
-            and not set(first.get("sources") or ()) & set(second.get("sources") or ()))
+            and may_repeat(first, second))
 
 
 def similarity(first, second):
@@ -131,8 +143,15 @@ def similarity_verdict(scores):
     return None
 
 
-def decide(first, second, scores=None):
-    """Return the verdict for a pair and the evidence it rests on. Only same merges."""
+class ModelCallsSpent(Exception):
+    """This crawl's dedup reached DEDUP_MODEL_CALLS_PER_CRAWL."""
+
+
+def decide(first, second, scores=None, totals=None):
+    """Return the verdict for a pair and the evidence it rests on. Only same merges.
+
+    With totals, a pair that needs the model counts its call, and raises ModelCallsSpent once the crawl's calls are
+    spent, before the call."""
     if not candidate(first, second):
         return "different", {"method": "candidate"}
     scores = scores or similarity(first, second)
@@ -140,6 +159,10 @@ def decide(first, second, scores=None):
         return verdict, {"method": "similarity", **scores}
     if not model_configured():
         return "unclear", {"method": "model_unavailable", **scores}
+    if totals is not None:
+        if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_CRAWL:
+            raise ModelCallsSpent
+        totals["dedup_model_calls"] += 1
     return model_verdict(first, second), {"method": "model", **scores}
 
 
@@ -153,19 +176,21 @@ def ranked_candidates(new, older):
 
 
 def employer_postings(conn, openings):
-    """Current postings by opening id, with the sources that list each one now."""
+    """The fields dedup compares from each opening's current posting, by opening id, with the sources that list it."""
     postings = index_store.current_postings(conn, [row["id"] for row in openings])
     return {row["id"]: {**postings[row["id"]], "opening_id": row["id"], "sources": row["sources"]}
             for row in openings}
 
 
-def _repeated_opening(new, older_rows, totals):
-    """Return the older opening a new one repeats, and the evidence, or None."""
-    with db(control=True) as conn:
-        postings = employer_postings(conn, [new, *older_rows])
+def _repeated_opening(new, older_rows, postings, totals):
+    """Return the older opening a new one repeats, and the evidence, or None.
+
+    postings caches the employer's postings for this run, so each loads once however many new openings meet it."""
+    if missing := [row for row in (new, *older_rows) if row["id"] not in postings]:
+        with db(control=True) as conn:
+            postings.update(employer_postings(conn, missing))
     for scores, posting in ranked_candidates(postings[new["id"]], [postings[row["id"]] for row in older_rows]):
-        verdict, evidence = decide(postings[new["id"]], posting, scores)
-        totals["dedup_model_calls"] += evidence["method"] == "model"
+        verdict, evidence = decide(postings[new["id"]], posting, scores, totals)
         if verdict == "same":
             return posting["opening_id"], evidence
     return None
@@ -174,17 +199,15 @@ def _repeated_opening(new, older_rows, totals):
 def _dedup_employer(employer, check_claim, totals):
     with db(control=True) as conn:
         openings = index_store.employer_openings(conn, employer, timedelta(days=DEDUP_CLOSED_DAYS))
-    rows, checked = {row["id"]: row for row in openings}, []
+    rows, checked, postings = {row["id"]: row for row in openings}, [], {}
     try:
         for new in [row for row in openings if row["pending"]]:
             # Openings are compared in id order, so each one meets only openings already compared.
             # Cheap checks first, so postings load only for openings that could be candidates.
-            older_rows = [row for row in rows.values() if row["id"] < new["id"]
-                          and not set(row["sources"]) & set(new["sources"])
-                          and title_similarity(new["title"], row["title"]) >= DEDUP_TITLE_FLOOR]
+            older_rows = [row for row in rows.values() if row["id"] < new["id"] and may_repeat(new, row)]
             try:
-                repeat = _repeated_opening(new, older_rows, totals) if older_rows else None
-            except (CancelledError, PaidUsageLimit):
+                repeat = _repeated_opening(new, older_rows, postings, totals) if older_rows else None
+            except (CancelledError, PaidUsageLimit, ModelCallsSpent):
                 raise
             except Exception as error:
                 # This opening waits for the next crawl, and the employer's later openings are still compared.
@@ -197,6 +220,7 @@ def _dedup_employer(employer, check_claim, totals):
                         # The older opening now carries the merged boards, so a later opening they list is no repeat.
                         rows[repeat[0]]["sources"] = sorted({*rows[repeat[0]]["sources"], *new["sources"]})
                         del rows[new["id"]]
+                        postings.pop(repeat[0], None)  # Its current posting can now be the merged one.
                         totals["dedup_merged"] += 1
             checked.append(new["id"])
     finally:
@@ -208,6 +232,8 @@ def _dedup_employer(employer, check_claim, totals):
 def dedup_new_openings(check_claim):
     """Compare each new opening with its employer's older openings and merge repeats. Returns crawl totals."""
     totals = Counter(dedup_checked=0, dedup_merged=0, dedup_model_calls=0)
+    if not DEDUP_MERGES:
+        return dict(totals)
     with db(control=True) as conn:
         employers = index_store.dedup_pending_employers(conn)
     with bind_workspace(INDEX_WORKSPACE_ID):
@@ -220,6 +246,9 @@ def dedup_new_openings(check_claim):
             # Unchecked openings wait for the next crawl.
             except PaidUsageLimit as error:
                 event("index_dedup_deferred", level="warn", reason=error.reason)
+                break
+            except ModelCallsSpent:
+                event("index_dedup_deferred", level="warn", reason="crawl_model_calls")
                 break
             except Exception as error:
                 event("index_dedup_failed", level="warn", reason=failure_reason(error))

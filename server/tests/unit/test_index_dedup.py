@@ -2,7 +2,6 @@ import pytest
 from langchain_core.exceptions import ModelRefusalError
 
 from rolewatch import index_dedup
-from rolewatch.evals.targets import index_dedup as panel
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
@@ -126,16 +125,23 @@ def test_the_model_sees_the_named_number_of_description_characters(monkeypatch):
                                 "location": "Berlin, Germany", "description": TEXT[:40]}
     assert payload["second"]["location"] == ""
 
-@pytest.mark.parametrize("first,second,expected", [
-    ("remote", "onsite", "different"),
-    ("hybrid", "remote", "different"),
-    (None, "onsite", "same"),
-    ("unknown", "remote", "same"),
-])
-def test_explicit_workplace_conflicts_block_identical_postings(model, first, second, expected):
-    calls = model("same")
-    left = {**posting(), "workplace": first}
-    right = {**posting(sources=(2,)), "workplace": second}
-    case = {"input": {"first": left, "second": right}, "expected": expected}
-    assert panel.score(case, panel.run(case))["failed_checks"] == []
-    assert calls == []
+@pytest.mark.parametrize("first, second, can_repeat", [
+    ({"workplace": "remote"}, {"workplace": "onsite"}, False),
+    ({"workplace": "hybrid"}, {"workplace": "remote"}, False),
+    ({"workplace": None}, {"workplace": "onsite"}, True),
+    ({"workplace": "unknown"}, {"workplace": "remote"}, True),
+    ({"location": "Not disclosed"}, {}, True),
+], ids=["remote and onsite", "hybrid and remote", "one mode unstated", "unknown mode", "one place undisclosed"])
+def test_only_work_modes_and_places_both_boards_state_can_conflict(first, second, can_repeat):
+    assert index_dedup.candidate({**posting(), **first}, {**posting(sources=(2,)), **second}) is can_repeat
+
+
+def test_a_crawl_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
+    calls = model("different")
+    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_CRAWL", 1)
+    totals = {"dedup_model_calls": 0}
+    pair = posting(title="Sr. Backend Engineer"), posting(sources=(2,))
+    assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"
+    with pytest.raises(index_dedup.ModelCallsSpent):
+        index_dedup.decide(*pair, totals=totals)
+    assert (len(calls), totals["dedup_model_calls"]) == (1, 1)

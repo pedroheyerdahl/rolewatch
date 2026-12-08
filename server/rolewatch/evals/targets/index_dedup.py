@@ -83,8 +83,9 @@ def build(per_band, seed=0):
             # One pair per employer and band keeps the sample from leaning on the largest employers.
             found = {}
             for index, new in enumerate(openings):
+                # Same-board pairs are sampled too, so boards are left out of the check.
                 older = [postings[row["id"]] for row in openings[:index]
-                         if index_dedup.title_similarity(new["title"], row["title"]) >= index_dedup.DEDUP_TITLE_FLOOR]
+                         if index_dedup.may_repeat({"title": new["title"]}, {"title": row["title"]})]
                 for scores, posting in index_dedup.ranked_candidates(postings[new["id"]], older):
                     kind = "same_board" if boards[new["id"]] & boards[posting["opening_id"]] else "cross_board"
                     found.setdefault(BANDS[index_dedup.similarity_verdict(scores)],

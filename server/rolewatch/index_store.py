@@ -339,8 +339,6 @@ def posting_hosts(conn):
     """).fetchall()
 
 
-
-
 def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None, gone=(), without_posting=()):
     """Save one source read of a crawl and its step in one transaction.
 
@@ -514,10 +512,11 @@ def unmerge_opening(conn, opening_id):
 
 
 def dedup_pending_employers(conn):
-    """Employer keys with openings the dedup step has not compared yet."""
+    """Employer keys with openings the dedup step has not compared yet, the longest waiting first, so a run cut short
+    by a spending limit leaves the newest for the next crawl instead of the same employers every time."""
     return [row["employer"] for row in conn.execute(f"""
-        SELECT DISTINCT {COMPANY_NAME_KEY_SQL.format('employer')} AS employer FROM rolewatch_index.openings
-        WHERE dedup_checked_at IS NULL AND state<>'merged' ORDER BY 1""")]
+        SELECT {COMPANY_NAME_KEY_SQL.format('employer')} AS employer FROM rolewatch_index.openings
+        WHERE dedup_checked_at IS NULL AND state<>'merged' GROUP BY 1 ORDER BY min(id)""")]
 
 
 def employer_openings(conn, employer, closed_within):
@@ -533,8 +532,12 @@ def employer_openings(conn, employer, closed_within):
 
 
 def current_postings(conn, opening_ids):
+    """The fields dedup compares from each opening's current posting."""
     return {row["opening_id"]: row["posting"] for row in conn.execute("""
-        SELECT v.opening_id,v.posting FROM rolewatch_index.openings o
+        SELECT v.opening_id,jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
+            'location',v.posting->'location','description',v.posting->'description',
+            'workplace',v.posting->'workplace') AS posting
+        FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
         WHERE o.id=ANY(%s)""", (list(opening_ids),))}
 

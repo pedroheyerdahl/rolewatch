@@ -219,6 +219,28 @@ def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_p
     assert rows == [{"employer": "failing", "state": "paused"}, {"employer": "registered", "state": "active"}]
 
 
+def test_dedup_migration_records_each_listed_postings_opening_and_latest_presence(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 18])
+        store.migrate()
+    with store.db(control=True) as conn:
+        source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                                 VALUES ('greenhouse',%s,'Acme','workspace') RETURNING id""", (BOARD,)).fetchone()["id"]
+        for number, present in ((1, True), (2, False)):
+            opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                      VALUES (%s,'Engineer','Acme','v2') RETURNING id""",
+                                   ([f"k{number}"],)).fetchone()["id"]
+            for version in ("v1", "v2"):
+                conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
+                                VALUES (%s,%s,%s,%s)""", (opening, version, Jsonb({"key": f"custom:{number}"}), source))
+            conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,present)
+                            VALUES (%s,%s,%s)""", (opening, source, present))
+    store.migrate()
+    assert index_rows("SELECT posting_key,version,present FROM rolewatch_index.posting_presence ORDER BY 1") == [
+        {"posting_key": "custom:1", "version": "v2", "present": True},
+        {"posting_key": "custom:2", "version": "v2", "present": False}]
+
+
 ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
 
 
@@ -355,10 +377,10 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_
         for number, role in roles.items()]
     compare = index_dedup._repeated_opening
 
-    def fail_data_engineer(new, older_rows, totals):
+    def fail_data_engineer(new, *args):
         if new["title"] == "Data Engineer":
             raise ValueError("invalid reply")
-        return compare(new, older_rows, totals)
+        return compare(new, *args)
 
     monkeypatch.setattr(index_dedup, "_repeated_opening", fail_data_engineer)
     crawl(12)
@@ -478,6 +500,11 @@ def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index
         ["custom:1"], ["custom:2"], ["custom:3"]]
 
 
+LINKS = """SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
+                                WHERE opening_id=o.id AND present ORDER BY 1) AS sources
+           FROM rolewatch_index.openings o"""
+
+
 def claim(slot):
     with store.db(control=True) as conn:
         index_store.queue_crawl(conn, slot)
@@ -495,13 +522,41 @@ def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     bridge = index_posting(6, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
     index_store.record_source_read(claim(SLOT + timedelta(hours=12)), {"id": sources[BOARD]},
                                    [index_posting(5, url=index_posting(2)["url"]), bridge], complete=True)
-    links = index_rows("""SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
-                                                WHERE opening_id=o.id AND present ORDER BY 1) AS sources
-                          FROM rolewatch_index.openings o ORDER BY o.id""")
-    assert links == [{"state": "open", "sources": sorted(sources.values())}, {"state": "merged", "sources": []}]
+    assert index_rows(f"{LINKS} ORDER BY o.id") == [{"state": "open", "sources": sorted(sources.values())}, {"state": "merged", "sources": []}]
     merged, = index_rows("SELECT id FROM rolewatch_index.openings WHERE state='merged'")
     with store.db(control=True) as conn:
         assert index_store.unmerge_opening(conn, merged["id"])
+    # Each board's postings return to their own opening.
+    assert index_rows(f"{LINKS} ORDER BY o.id") == [{"state": "open", "sources": [sources[BOARD]]},
+                                                    {"state": "open", "sources": sorted(sources.values())}]
+
+
+def test_a_posting_confirmed_gone_closes_even_when_the_read_is_held_or_partial(boards):
+    sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    board = {"id": sources[BOARD]}
+    run = claim(SLOT)
+    index_store.record_source_read(run, board, [index_posting(n) for n in (1, 2, 3)], complete=True)
+    index_store.record_source_read(run, {"id": sources[OTHER_BOARD]}, [index_posting(4)], complete=True)
+    opening = {row["posting_key"]: row["opening_id"] for row in index_rows(
+        "SELECT posting_key,opening_id FROM rolewatch_index.posting_presence")}
+    with store.db(control=True) as conn:
+        assert index_store.merge_openings(conn, opening["custom:4"], opening["custom:3"], "model", {})
+        index_store.finish_crawl(conn, run, "complete")
+    # A read listing nothing is held, but the two postings whose pages are gone still close. The merged opening
+    # stays open, since the other board still lists it.
+    run = claim(SLOT + timedelta(hours=12))
+    step = index_store.record_source_read(run, board, [], complete=True, gone=["custom:2", "custom:3"])
+    assert (step["held_for_review"], step["closed"]) == (True, 1)
+    with store.db(control=True) as conn:
+        index_store.finish_crawl(conn, run, "complete")
+
+    def states():
+        return [row["state"] for row in index_rows("SELECT state FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id",
+                                                   [opening[f"custom:{n}"] for n in (1, 2, 3)])]
+    assert states() == ["open", "closed", "open"]
+    # A partial read closes a posting confirmed gone too.
+    index_store.record_source_read(claim(SLOT + timedelta(hours=24)), board, [], complete=False, gone=["custom:1"])
+    assert states() == ["closed", "closed", "open"]
 
 
 def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
