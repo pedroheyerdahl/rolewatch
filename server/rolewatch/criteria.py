@@ -15,6 +15,7 @@ EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "int
 WorkArrangement = Literal["remote", "hybrid", "onsite"]
 WORK_ARRANGEMENTS = get_args(WorkArrangement)
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
+PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
 # Preserve the shape of saved assessment versions and recorded model requests.
@@ -34,9 +35,30 @@ STAGE_FIELDS = {
         "salary_minimum", "salary_target", "pay_currency", "languages", "missing_skills",
     ),
 }
-CODE_ONLY = {
-    "preferred_employers": "preferred.search_companies",
-    "pay_period": "web/components/pay-preferences.tsx:PayPreferences",
+# Each saved setting: the eligibility.py rule that checks it, or the step outside the funnel that owns it,
+# and the PostingFacts fields it is compared with.
+NON_FUNNEL_OWNERS = ("title_triage", "discovery", "fit", "ranking")
+SETTING_FACTS = {
+    "blocked_employers": ("blocked_employers", ("employer",)),
+    "excluded_posting_languages": ("excluded_posting_languages", ("language",)),
+    "employment_types": ("employment_types", ("employment_types",)),
+    "salary_minimum": ("salary_minimum", ("pay",)),
+    "pay_currency": ("salary_minimum", ("pay",)),
+    "pay_period": ("salary_minimum", ("pay",)),
+    "work_arrangements": ("work_arrangements", ("work_options", "application_requirements")),
+    "residence": ("residence", ("work_options", "application_requirements")),
+    "authorized": ("authorized", ("work_options", "application_requirements")),
+    "exclude_local_payroll": ("exclude_local_payroll", ("local_payroll_only",)),
+    "employer_locations": ("employer_locations", ("employer_hq_country",)),
+    # The profile names languages without levels, so a contradiction can only come from its facts, which fit reads.
+    "languages": ("fit", ("required_languages",)),
+    "avoid_required_duties": ("fit", ("mandatory_duties",)),
+    "missing_skills": ("fit", ("required_skills", "preferred_skills")),
+    "skills": ("fit", ("primary_work", "required_skills", "preferred_skills")),
+    "avoid": ("fit", ("primary_work",)),
+    "target_levels": ("ranking", ("role_level",)),
+    "titles": ("title_triage", ()),
+    "preferred_employers": ("discovery", ("employer",)),
 }
 TITLE_REVIEW_RULES = (
     "Use the target responsibilities and skills to recognize related work and alternate titles. "
@@ -86,7 +108,7 @@ class SearchCriteria(BaseModel):
     employer_locations: list[str] = Field(default_factory=list)
     employment_types: list[EmploymentType] = Field(default_factory=list)
     work_arrangements: list[WorkArrangement] = Field(default_factory=list, max_length=3)
-    excluded_posting_languages: list[Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]] = Field(default_factory=list)
+    excluded_posting_languages: list[PostingLanguage] = Field(default_factory=list)
     exclude_local_payroll: bool = False
     salary_minimum: int | None = Field(default=None, gt=0, le=MAX_PAY_AMOUNT)
     pay_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")

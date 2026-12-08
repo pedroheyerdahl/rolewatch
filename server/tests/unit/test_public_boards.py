@@ -1,5 +1,5 @@
 import json
-from collections import deque
+from collections import defaultdict, deque
 from concurrent.futures import CancelledError
 from html import escape
 from io import BytesIO
@@ -42,8 +42,8 @@ def workday_http(monkeypatch):
     monkeypatch.setattr(workday, "monotonic", lambda: now[0])
     monkeypatch.setattr(source_http, "time", lambda: 0)
     monkeypatch.setattr(workday, "sleep", advance)
-    monkeypatch.setattr(workday, "_workday_ready_at", 0.0)
-    monkeypatch.setattr(source_http, "PROXY_OPENER", None)
+    monkeypatch.setattr(workday, "_workday_ready_at", defaultdict(float))
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())
     return responses, calls, advance
 
 
@@ -154,8 +154,9 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
     assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
-        "reason": "rate_limited", "run_id": "test-run", "workspace_id": "test-workspace",
-    }] * 2
+        "reason": "rate_limited", "host": calls[index][0], "run_id": "test-run",
+        "workspace_id": "test-workspace",
+    } for index in (0, 5)]
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
@@ -713,10 +714,17 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
 
         monkeypatch.setattr(application, "fetch", fetch)
 
-    source = application.application_source(application.application_target(posting))
+    target = application.application_target(posting)
+    source = application.application_source(target)
     assert source["kind"] == "application_form"
     assert AUTHORIZATION_QUESTION in source["text"]
     assert "citizen" not in source["text"] and "your name" not in source["text"]
+    # Labeling form facts keeps the optional questions that screening skips, and still drops hidden ones.
+    url, questions = application.application_questions(target)
+    assert url == source["url"]
+    assert ({"text": "Are you a US citizen?", "required": False, "options": []} in questions) == (
+        host != "jobs.ashbyhq.com")
+    assert not any("citizenship" in question["text"] for question in questions)
     if host != "jobs.ashbyhq.com":
         assert "Require sponsorship" in source["text"]
     if host == "job-boards.greenhouse.io":
@@ -806,7 +814,7 @@ def enterprise_http(monkeypatch):
         return BytesIO(response.encode() if isinstance(response, str) else json.dumps(response).encode())
 
     monkeypatch.setattr(source_http.OPENER, "open", open_request)
-    monkeypatch.setattr(source_http, "PROXY_OPENER", None)
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())
     return routes, requests
 
 
@@ -959,9 +967,35 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
 
     assert set(source_http.PROXIED_DOMAINS) == {domain for kind in ENTERPRISE_KINDS
                                                 for domain in ADAPTERS[kind].search_domains}
-    proxy = object()
-    monkeypatch.setattr(source_http, "PROXY_OPENER", proxy)
-    assert source_http.opener("https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs") is proxy
-    assert source_http.opener("https://jpmc.fa.oraclecloud.com/hcmRestApi/x") is proxy
+    proxies = (object(), object())
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", proxies)
+    workday_url = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    assert source_http.opener(workday_url) in proxies
+    # Every request to a host leaves through the same proxy.
+    assert source_http.opener(workday_url) is source_http.opener("https://acme.wd1.myworkdayjobs.com/robots.txt")
+    assert source_http.opener("https://jpmc.fa.oraclecloud.com/hcmRestApi/x") in proxies
     assert source_http.opener("https://boards-api.greenhouse.io/v1/boards/acme/jobs") is source_http.OPENER
     assert source_http.opener("https://notoraclecloud.com/") is source_http.OPENER
+    lanes = {source_http.egress_lane(f"https://t{n}.wd1.myworkdayjobs.com/") for n in range(20)}
+    assert lanes == {0, 1}
+
+
+def test_egress_proxy_accepts_urls_and_webshare_list_lines():
+    assert source_http.proxy_url("http://u:p@1.2.3.4:6000") == "http://u:p@1.2.3.4:6000"
+    assert source_http.proxy_url("1.2.3.4:6000:u:p:x") == "http://u:p:x@1.2.3.4:6000"
+
+
+def test_workday_cooldown_on_one_proxy_does_not_hold_tenants_on_another(workday_http, monkeypatch):
+    from types import SimpleNamespace
+
+    responses, calls, _ = workday_http
+    proxy = SimpleNamespace(open=source_http.OPENER.open)
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", (proxy, proxy))
+    hosts = {source_http.egress_lane(f"https://t{n}.wd1.myworkdayjobs.com/"): f"t{n}.wd1.myworkdayjobs.com"
+             for n in range(20)}
+    responses.extend([{"Retry-After": "60"}, b"{}"])
+
+    with pytest.raises(workday.WorkdayRateLimited):
+        workday.fetch_json(f"https://{hosts[0]}/wday/cxs/t/Careers/jobs")
+    assert workday.fetch_json(f"https://{hosts[1]}/wday/cxs/t/Careers/jobs") == {}
+    assert calls[1][2] == calls[0][2]  # The other proxy's tenant did not wait out the cooldown.
