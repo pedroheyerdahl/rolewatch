@@ -83,13 +83,12 @@ Places where two prompts that may be open at once touch the same file:
 
 1. Each prompt is its own pull request against `main`, from a branch named for the prompt, such as `index-1-foundation`. Titles start with the prompt's ID and a hyphen, such as `idx-2a - Harvest ATS boards from Common Crawl`.
 2. Pull requests that are open at once merge in any order. Whichever merges second rebases onto `main` and renumbers its migration.
-3. Start a prompt when everything in its **Starts after** row has merged.
 
 ## Coverage gate
 
 Per-user search finds openings at companies nobody listed in advance, because it searches the open web for each brief. The index must do at least as well before it replaces that search. The first scorecard, on 2026-12-08, shows where it stands: the index held 65% of what per-user search found in 30 days (about 90% on Greenhouse and Ashby, 5% on Workday) and 1.3% of a worldwide licensed sample. 98% of those licensed misses were at employers the index had never read. The gap is finding companies, so idx-4a is the coverage priority.
 
-1. **Every week**, the scheduled task "Weekly job index coverage gate" (Mondays, 08:58 São Paulo time) reads the stored scorecards and reports to the owner. It needs no code and runs from 2026-12-14, before any prompt here merges. The week's scorecard is the last `user_finds` scorecard the worker stored that week, which covers the 30 days before it, with recall by source kind, plus the latest Adzuna audit. The licensed sample is refreshed when vendor credits allow, not weekly. The report names the week's change and the employers behind the largest misses.
+1. **Every week**, the scheduled task "Weekly job index coverage gate" (Mondays, 08:58 São Paulo time) reads the stored scorecards and reports to the owner. It needs no code and runs from 2026-12-14. The week's scorecard is the last `user_finds` scorecard the worker stored that week, which covers the 30 days before it, with recall by source kind, plus the latest Adzuna audit. The licensed sample is refreshed when vendor credits allow, not weekly. The report names the week's change and the employers behind the largest misses.
 2. **Per-user search is not replaced until the index matches or beats it.** [idx-6](idx-6-cutover.md) owns the figures: its coverage gate counts consecutive weekly scorecards, and its yield gate compares what each path puts in the inbox. A week counts only once `user_finds` scores a reference as found only when the index held it open around the time per-user search found it, which idx-4a adds. Until both gates hold, per-user search keeps running in production as it is today.
 
 ## What every prompt assumes

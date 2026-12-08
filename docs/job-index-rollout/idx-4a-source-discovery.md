@@ -52,7 +52,6 @@ The `source_discovery` scorecard at three daily budgets (the owner's figure, hal
 
 **Before merge**
 
-- The starting daily budget is \$50, set by the owner on 2026-12-07. Nothing to decide.
 - Give the agent evaluation keys for OpenAI, Exa, and any aggregator API used.
 
 **After merge**

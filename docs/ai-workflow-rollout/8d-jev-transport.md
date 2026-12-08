@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `8d - ` |
 | Batch | 8 |
-| Starts after | 8b is merged, and only if 8b kept a Jev engine for at least one stage. If it kept none, this prompt is dropped and 9 removes `jev.py` once nothing else uses it. |
+| Starts after | 8b is merged, and only if 8b kept a Jev engine for at least one stage. If it kept none, this prompt is dropped. |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
 | Paid runs | Paired runs, capped at \$2 |
 | Needs the owner | The gate decision |

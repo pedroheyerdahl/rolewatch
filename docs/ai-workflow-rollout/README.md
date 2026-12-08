@@ -72,9 +72,8 @@ The [job index rollout](../job-index-rollout/README.md) replaces per-user discov
 1. **Each prompt is its own pull request against `main`.** The pull requests in a batch are siblings. None is based on another, so no stacked branches are needed.
 2. **Merge a batch in letter order.** After each merge, the next pull request rebases onto `main` before it merges.
 3. **A batch is finished when every pull request in it is merged or closed.** An experiment that the gate rejects keeps the default and records its result. It does not hold up the batch.
-4. **Start a prompt when everything in its Starts after row has merged.**
-5. **The `screening-eval-iteration` branch does not merge.** It changes Luna prompts and policy without a scorecard, re-screens visible inbox jobs on a route switch, and its benchmark does not run the route it ships. Prompt 3a rebuilds its Jev route on `main`, and the branch's open pull request is closed when 3a merges.
-6. **Hosted keeps the current route until block 7 merges.** Batches 5 and 6 add code that nothing in screening calls.
+4. **The `screening-eval-iteration` branch does not merge.** It changes Luna prompts and policy without a scorecard, re-screens visible inbox jobs on a route switch, and its benchmark does not run the route it ships. Prompt 3a rebuilds its Jev route on `main`, and the branch's open pull request is closed when 3a merges.
+5. **Hosted keeps the current route until block 7 merges.** Batches 5 and 6 add code that nothing in screening calls.
 
 Rebases inside a batch are small, because prompts in a batch are scoped to different code. The places where two prompts in one batch touch the same file are:
 
