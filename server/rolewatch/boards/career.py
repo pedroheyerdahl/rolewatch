@@ -21,6 +21,10 @@ class MissingPostingSchema(ValueError):
     pass
 
 
+class PageWithoutPosting(ValueError):
+    """A page that answers but publishes no one complete posting: not proof that a posting it held is gone."""
+
+
 def teamtailor_board_host(host):
     return _KEYRUS_BOARD_HOST if host == _KEYRUS_CAREERS_HOST else host
 

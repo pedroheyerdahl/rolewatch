@@ -168,7 +168,7 @@ For manual testing with the WorkOS fixture, sign in with `pilot@example.test` an
 
 ```sh
 cd web
-npx playwright install chromium
+npx playwright install chromium firefox webkit
 ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
 

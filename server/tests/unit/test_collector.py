@@ -254,7 +254,7 @@ def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
 
     monkeypatch.setattr(index_crawl, "monotonic", lambda: clock[0])
     monkeypatch.setattr(index_crawl, "sleep", sleep)
-    monkeypatch.setattr(index_crawl, "_host_ready_at", index_crawl.defaultdict(float))
+    monkeypatch.setattr(index_crawl, "_host_ready_at", {})
     url = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
     with pytest.raises(HTTPError), index_crawl.host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)

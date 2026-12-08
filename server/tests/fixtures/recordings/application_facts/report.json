@@ -1,0 +1,6785 @@
+{
+  "header": {
+    "target": "application_facts",
+    "revision": "df44cc14573909bcb01dac04ca6e9736028c2c6b",
+    "dataset": "tests/fixtures/posting_facts_eval.json",
+    "dataset_version": "posting-facts-eval-v1",
+    "dataset_digest": "2d6c52f7c1e1e5dfeecf029f3d218fdb61d520d08d3bb8714a4bf3390f3bf0cb",
+    "split": [
+      "challenge"
+    ],
+    "mode": "replay",
+    "route": "application_facts",
+    "policy": null,
+    "models": {
+      "application_requirements": [
+        "openai:gpt-6-luna"
+      ]
+    },
+    "overrides": {},
+    "step_digests": {
+      "application_requirements": "7b4f245297ddd3ba739121be1be7348182c14e1b14610a626975ede4ef93e567"
+    },
+    "providers": [
+      "openai"
+    ],
+    "pricing_date": "2026-12-06",
+    "budget": {
+      "max_usd": null,
+      "max_calls": null
+    },
+    "repeat": 3,
+    "shared_replies": false,
+    "thresholds": {
+      "primary_gain_per_100": 1,
+      "cost_gain_fraction": 0.1,
+      "p95_gain_fraction": 0.1,
+      "overall_p95_ratio": 1.1,
+      "retained_p95_ratio": 1.1
+    },
+    "assembly": "frozen_brief"
+  },
+  "panel": {
+    "version": "posting-facts-eval-v1",
+    "digest": "2d6c52f7c1e1e5dfeecf029f3d218fdb61d520d08d3bb8714a4bf3390f3bf0cb"
+  },
+  "items": [
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[1]",
+          "residency",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "aea0ccdee3996edc554cbc1188434207d151bedd9824973ebcd1e8c536a9443a",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[1]",
+            "residency",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "incident-lever-remote-form",
+      "split": "challenge",
+      "id": "incident-lever-remote-us-residence-form#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000355,
+          "latency_ms": 8500.785763000295,
+          "input_tokens": 1000,
+          "output_tokens": 510
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1000,
+        "output_tokens": 510
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.000355,
+      "latency_ms": 8500.785763000295,
+      "elapsed_ms": 2.14
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5cc6307e4bc1480c0de2321eb633131b066d3fae1d12cda729a03ef61298ad2f",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "incident-lever-remote-form",
+      "split": "challenge",
+      "id": "incident-lever-remote-form-without-location-questions#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001237,
+          "latency_ms": 3186.9773049998003,
+          "input_tokens": 947,
+          "output_tokens": 58
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 947,
+        "output_tokens": 58
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001237,
+      "latency_ms": 3186.9773049998003,
+      "elapsed_ms": 1.115
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ],
+        [
+          "questions[1]",
+          "residency",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "onsite_attendance",
+          null
+        ],
+        [
+          "questions[2]",
+          "relocation",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "21b2a8121dbcfa6f1764d77150bcb664680b73db0a563db8993c48c446a45800",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ],
+          [
+            "questions[1]",
+            "residency",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "onsite_attendance",
+            null
+          ],
+          [
+            "questions[2]",
+            "relocation",
+            null
+          ]
+        ]
+      },
+      "group": "incident-greenhouse-worksites",
+      "split": "challenge",
+      "id": "incident-greenhouse-worksites-attendance-form#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0003818,
+          "latency_ms": 9076.788127999862,
+          "input_tokens": 1013,
+          "output_tokens": 561
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1013,
+        "output_tokens": 561
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0003818,
+      "latency_ms": 9076.788127999862,
+      "elapsed_ms": 6.666
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "relocation",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5ffbb29c505c3f1e9905523f0e6a33d7b1addc69a936d27c8b5c97bd22bc1bb8",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "relocation",
+            null
+          ]
+        ]
+      },
+      "group": "incident-greenhouse-worksites",
+      "split": "challenge",
+      "id": "incident-greenhouse-worksites-remote-latam-relocation-only#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001452,
+          "latency_ms": 3675.9863219999716,
+          "input_tokens": 922,
+          "output_tokens": 106
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 922,
+        "output_tokens": 106
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001452,
+      "latency_ms": 3675.9863219999716,
+      "elapsed_ms": 2.173
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read_failed",
+      "state": "unread",
+      "cause": "read_failed",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9b8924b0a8c9dbad371d6714f56309955d5034de4c69df8db8975982b157ba7b",
+      "expected": {
+        "state": "unread",
+        "cause": "read_failed",
+        "requirements": []
+      },
+      "group": "incident-greenhouse-location-label",
+      "split": "challenge",
+      "id": "incident-greenhouse-hybrid-location-label#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.189
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read_failed",
+      "state": "unread",
+      "cause": "read_failed",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9b8924b0a8c9dbad371d6714f56309955d5034de4c69df8db8975982b157ba7b",
+      "expected": {
+        "state": "unread",
+        "cause": "read_failed",
+        "requirements": []
+      },
+      "group": "incident-greenhouse-location-label",
+      "split": "challenge",
+      "id": "incident-greenhouse-remote-location-label#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.164
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-role-type",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-flag-hybrid-role-type#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.063
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-role-type",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-flag-home-role-type#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.143
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-remote-city",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-city-no-hiring-area#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.102
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-remote-city",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-city-residence-in-description#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.06
+    },
+    {
+      "board_kind": "workday",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-workday-remote-location",
+      "split": "challenge",
+      "id": "incident-workday-us-remote-location#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.058
+    },
+    {
+      "board_kind": "workday",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-workday-remote-location",
+      "split": "challenge",
+      "id": "incident-workday-remote-location-without-country#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.056
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[1]",
+          "work_authorization",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "e1cb77833db444a0502f68651beebfeee3ccea482ba4ab2cea469436996393af",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[1]",
+            "work_authorization",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "kept-ashby-authorization-form",
+      "split": "challenge",
+      "id": "kept-ashby-remote-us-authorization-form#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002153,
+          "latency_ms": 4034.0789520000726,
+          "input_tokens": 963,
+          "output_tokens": 238
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 963,
+        "output_tokens": 238
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0002153,
+      "latency_ms": 4034.0789520000726,
+      "elapsed_ms": 2.391
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f640fde8b0b7dc3ebfd57000308964561e3af3546e9970204da57ffb5f5f73ca",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "kept-greenhouse-country-requisition",
+      "split": "challenge",
+      "id": "kept-greenhouse-remote-requisition-for-another-country#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001499,
+          "latency_ms": 2844.9488539999948,
+          "input_tokens": 959,
+          "output_tokens": 108
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 959,
+        "output_tokens": 108
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001499,
+      "latency_ms": 2844.9488539999948,
+      "elapsed_ms": 2.266
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f640fde8b0b7dc3ebfd57000308964561e3af3546e9970204da57ffb5f5f73ca",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "kept-greenhouse-country-requisition",
+      "split": "challenge",
+      "id": "kept-greenhouse-remote-requisition-for-brazil#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001409,
+          "latency_ms": 2502.195991000008,
+          "input_tokens": 959,
+          "output_tokens": 90
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 959,
+        "output_tokens": 90
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001409,
+      "latency_ms": 2502.195991000008,
+      "elapsed_ms": 5.871
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          null
+        ],
+        [
+          "questions[1]",
+          "work_authorization",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1bec96a97dfd4351af24b7374074d80095c6cc1db4262224b3ccf43554d7f298",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            null
+          ],
+          [
+            "questions[1]",
+            "work_authorization",
+            null
+          ]
+        ]
+      },
+      "group": "kept-ashby-remote-country",
+      "split": "challenge",
+      "id": "kept-ashby-remote-country-brazil#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001816,
+          "latency_ms": 3166.7443299998013,
+          "input_tokens": 956,
+          "output_tokens": 172
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 956,
+        "output_tokens": 172
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001816,
+      "latency_ms": 3166.7443299998013,
+      "elapsed_ms": 2.071
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          null
+        ],
+        [
+          "questions[1]",
+          "work_authorization",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1bec96a97dfd4351af24b7374074d80095c6cc1db4262224b3ccf43554d7f298",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            null
+          ],
+          [
+            "questions[1]",
+            "work_authorization",
+            null
+          ]
+        ]
+      },
+      "group": "kept-ashby-remote-country",
+      "split": "challenge",
+      "id": "kept-ashby-remote-country-mexico#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001801,
+          "latency_ms": 3317.578693000087,
+          "input_tokens": 956,
+          "output_tokens": 169
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 956,
+        "output_tokens": 169
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001801,
+      "latency_ms": 3317.578693000087,
+      "elapsed_ms": 2.503
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4780568b1836d592bb88bbcebcec9aa27ec71baad99c9d4e775f1eea79f3f2eb",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-blocked-employer",
+      "split": "challenge",
+      "id": "rule-blocked-employer#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001069,
+          "latency_ms": 2229.3369049998546,
+          "input_tokens": 884,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001069,
+      "latency_ms": 2229.3369049998546,
+      "elapsed_ms": 8.628
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-posting-language",
+      "split": "challenge",
+      "id": "rule-posting-language-pt#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.075
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-posting-language",
+      "split": "challenge",
+      "id": "rule-posting-language-en#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.06
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "303d28a18f8c2d4b64d7e6f76cd9c01af0602dc792cb596c1edcff946b90131e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employment-type",
+      "split": "challenge",
+      "id": "rule-employment-type-internship#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 1540.9331969999585,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 1540.9331969999585,
+      "elapsed_ms": 3.942
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5e59f51e0ef6f2ee2a99b6a7f5d8072e67e730802a7ccc5c9cf22dbe2b420285",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employment-type",
+      "split": "challenge",
+      "id": "rule-employment-type-unstated#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2183.3913680002297,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2183.3913680002297,
+      "elapsed_ms": 8.174
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-below-minimum-for-all-markets#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 1856.5739109999413,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 1856.5739109999413,
+      "elapsed_ms": 2.388
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-below-minimum-for-another-market#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001058,
+          "latency_ms": 1453.0069540001023,
+          "input_tokens": 883,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001058,
+      "latency_ms": 1453.0069540001023,
+      "elapsed_ms": 4.472
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-ambiguous-range#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 2638.3807610000076,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 2638.3807610000076,
+      "elapsed_ms": 1.034
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1fb1d42eb595b862cffc5556a9d36f452243e2522ffa34a3f3ff2bf8a4aa538e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-description",
+      "split": "challenge",
+      "id": "rule-work-arrangement-onsite-worksites#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 2519.7455090001313,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 2519.7455090001313,
+      "elapsed_ms": 5.775
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1fb1d42eb595b862cffc5556a9d36f452243e2522ffa34a3f3ff2bf8a4aa538e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-description",
+      "split": "challenge",
+      "id": "rule-work-arrangement-remote-first#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2689.1218189998654,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2689.1218189998654,
+      "elapsed_ms": 6.823
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "onsite_attendance",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c6d88cc6542abfe6eecacea8a2cd00b522f39755e9ec97c9a9d12f71b5e75577",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "onsite_attendance",
+            null
+          ]
+        ]
+      },
+      "group": "rule-work-arrangement-form",
+      "split": "challenge",
+      "id": "rule-work-arrangement-form-requires-listed-location#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001494,
+          "latency_ms": 2448.0496589999348,
+          "input_tokens": 899,
+          "output_tokens": 119
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 899,
+        "output_tokens": 119
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001494,
+      "latency_ms": 2448.0496589999348,
+      "elapsed_ms": 2.099
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "10e46393ff216fe5110ef353351060426c20ad715d39f4ef79100e2eeaa491c4",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-form",
+      "split": "challenge",
+      "id": "rule-work-arrangement-form-asks-for-preferred-office#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001108,
+          "latency_ms": 2787.4900810002146,
+          "input_tokens": 888,
+          "output_tokens": 44
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 888,
+        "output_tokens": 44
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001108,
+      "latency_ms": 2787.4900810002146,
+      "elapsed_ms": 3.259
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-applicant-countries",
+      "split": "challenge",
+      "id": "rule-residence-applicant-countries-without-residence#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.102
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-applicant-countries",
+      "split": "challenge",
+      "id": "rule-residence-applicant-countries-with-residence#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.06
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-outside#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 2315.5094659996394,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 2315.5094659996394,
+      "elapsed_ms": 5.677
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-inside#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 3208.758192000005,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 3208.758192000005,
+      "elapsed_ms": 3.628
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-overlap-only#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 2225.477488999786,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 2225.477488999786,
+      "elapsed_ms": 4.651
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-disagreement",
+      "split": "challenge",
+      "id": "rule-residence-board-and-description-description-silent#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.083
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-disagreement",
+      "split": "challenge",
+      "id": "rule-residence-board-and-description-description-offers-residence#1",
+      "repeat": 1,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.072
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4f67e26d46a445658062b0a9e9fd76051bb008f44d0dd052033d901729586511",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-authorization-implied-area",
+      "split": "challenge",
+      "id": "rule-authorization-visa-question-form-only#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001565,
+          "latency_ms": 3017.376327999955,
+          "input_tokens": 895,
+          "output_tokens": 134
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 895,
+        "output_tokens": 134
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001565,
+      "latency_ms": 3017.376327999955,
+      "elapsed_ms": 4.595
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4f67e26d46a445658062b0a9e9fd76051bb008f44d0dd052033d901729586511",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-authorization-implied-area",
+      "split": "challenge",
+      "id": "rule-authorization-visa-question-description-states-residence#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001595,
+          "latency_ms": 3994.8099630000797,
+          "input_tokens": 895,
+          "output_tokens": 140
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 895,
+        "output_tokens": 140
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001595,
+      "latency_ms": 3994.8099630000797,
+      "elapsed_ms": 9.816
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "citizenship",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c6105fd1594a8105773460dae1b04ea8dbd905ebab9951cba9af15c6b2ce1192",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "citizenship",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-citizenship",
+      "split": "challenge",
+      "id": "rule-citizenship-question#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001358,
+          "latency_ms": 3655.0726309997117,
+          "input_tokens": 898,
+          "output_tokens": 92
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 898,
+        "output_tokens": 92
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001358,
+      "latency_ms": 3655.0726309997117,
+      "elapsed_ms": 4.051
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f10bbadf85cce0cdc0239201f276f6cee680093843de77b67d54d058b213e802",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-sponsorship-declined",
+      "split": "challenge",
+      "id": "rule-sponsorship-declined-in-description#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 7978.068900999915,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 7978.068900999915,
+      "elapsed_ms": 4.268
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "residency",
+          "DE"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "49edc1bdcea909fdfc3d71e9b0fe37547a5ee48b003cd9642c0cfe73608a1c71",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "residency",
+            "DE"
+          ]
+        ]
+      },
+      "group": "rule-residency-question",
+      "split": "challenge",
+      "id": "rule-residency-question-requires-country#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001405,
+          "latency_ms": 3550.1045469995915,
+          "input_tokens": 890,
+          "output_tokens": 103
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 890,
+        "output_tokens": 103
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001405,
+      "latency_ms": 3550.1045469995915,
+      "elapsed_ms": 3.958
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "d5e29852ccda0f12fcb319ac2c102613ea4d03dddd3fa31b666afae93a3bcaed",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residency-question",
+      "split": "challenge",
+      "id": "rule-residency-question-asks-country#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001095,
+          "latency_ms": 2992.3622249998516,
+          "input_tokens": 885,
+          "output_tokens": 42
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 885,
+        "output_tokens": 42
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001095,
+      "latency_ms": 2992.3622249998516,
+      "elapsed_ms": 3.585
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "725aa6abb1cced6aedd9c265bf2d2d7189353e70d1acbcff618fc8ede61f3055",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-local-payroll",
+      "split": "challenge",
+      "id": "rule-local-payroll-required#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001064,
+          "latency_ms": 3001.868937999916,
+          "input_tokens": 884,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001064,
+      "latency_ms": 3001.868937999916,
+      "elapsed_ms": 4.863
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "725aa6abb1cced6aedd9c265bf2d2d7189353e70d1acbcff618fc8ede61f3055",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-local-payroll",
+      "split": "challenge",
+      "id": "rule-local-payroll-contractor-route#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001069,
+          "latency_ms": 3708.473717999823,
+          "input_tokens": 884,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001069,
+      "latency_ms": 3708.473717999823,
+      "elapsed_ms": 4.914
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "bedb873880b992798f62318816fe844d099197d4929bc6dc37f85f171ee28174",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employer-hq",
+      "split": "challenge",
+      "id": "rule-employer-hq-outside-regions#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.94e-05,
+          "latency_ms": 3590.308169999844,
+          "input_tokens": 884,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.94e-05,
+      "latency_ms": 3590.308169999844,
+      "elapsed_ms": 5.607
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "bedb873880b992798f62318816fe844d099197d4929bc6dc37f85f171ee28174",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employer-hq",
+      "split": "challenge",
+      "id": "rule-employer-hq-research-deferred#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.94e-05,
+          "latency_ms": 3045.978987000126,
+          "input_tokens": 884,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.94e-05,
+      "latency_ms": 3045.978987000126,
+      "elapsed_ms": 5.934
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c6347ec2ded697412ec64987902139bdf5a33df972cf195b4c52c99621a2392",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-declined-duty",
+      "split": "challenge",
+      "id": "rule-declined-duty-mandatory#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 4136.972556999808,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 4136.972556999808,
+      "elapsed_ms": 2.19
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c6347ec2ded697412ec64987902139bdf5a33df972cf195b4c52c99621a2392",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-declined-duty",
+      "split": "challenge",
+      "id": "rule-declined-duty-optional#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001067,
+          "latency_ms": 3773.756314000366,
+          "input_tokens": 882,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001067,
+      "latency_ms": 3773.756314000366,
+      "elapsed_ms": 10.138
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c8be8ccd069c68967c56bac8cae1ac150d866679d76a792a2d9c049a9c0d10d",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-missing-skill",
+      "split": "challenge",
+      "id": "rule-missing-skill-required#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.93e-05,
+          "latency_ms": 3733.132769000349,
+          "input_tokens": 883,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.93e-05,
+      "latency_ms": 3733.132769000349,
+      "elapsed_ms": 5.057
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c8be8ccd069c68967c56bac8cae1ac150d866679d76a792a2d9c049a9c0d10d",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-missing-skill",
+      "split": "challenge",
+      "id": "rule-missing-skill-preferred#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.93e-05,
+          "latency_ms": 3969.488509999792,
+          "input_tokens": 883,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.93e-05,
+      "latency_ms": 3969.488509999792,
+      "elapsed_ms": 2.929
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c1706eb845b87a39419e8044af60e017cb7731222bb380f00e963d155cb8d80a",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-primary-work",
+      "split": "challenge",
+      "id": "rule-primary-work-other-work#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 3175.1020869996864,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 3175.1020869996864,
+      "elapsed_ms": 3.785
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c1706eb845b87a39419e8044af60e017cb7731222bb380f00e963d155cb8d80a",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-primary-work",
+      "split": "challenge",
+      "id": "rule-primary-work-mixed-work#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 3768.7087780000184,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 3768.7087780000184,
+      "elapsed_ms": 3.951
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "b724addc97be6c9803fc2183c99faf39c7c13a6c702c26025d3a3d786d9240e3",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-required-language",
+      "split": "challenge",
+      "id": "rule-required-language-fluent#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 3375.7875129999775,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 3375.7875129999775,
+      "elapsed_ms": 6.71
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "b724addc97be6c9803fc2183c99faf39c7c13a6c702c26025d3a3d786d9240e3",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-required-language",
+      "split": "challenge",
+      "id": "rule-required-language-no-level#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 3370.2313489998232,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 3370.2313489998232,
+      "elapsed_ms": 4.304
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "917f0129a80e4b033e81a19f2ede06c9ae8ff56e475b4349e8ad2e2064a828fd",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-ranking-only",
+      "split": "challenge",
+      "id": "rule-ranking-only-settings#1",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 2713.0250469999737,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 2713.0250469999737,
+      "elapsed_ms": 8.855
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[1]",
+          "residency",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "aea0ccdee3996edc554cbc1188434207d151bedd9824973ebcd1e8c536a9443a",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[1]",
+            "residency",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "incident-lever-remote-form",
+      "split": "challenge",
+      "id": "incident-lever-remote-us-residence-form#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0005065,
+          "latency_ms": 11303.894120999757,
+          "input_tokens": 1000,
+          "output_tokens": 813
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1000,
+        "output_tokens": 813
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0005065,
+      "latency_ms": 11303.894120999757,
+      "elapsed_ms": 4.102
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5cc6307e4bc1480c0de2321eb633131b066d3fae1d12cda729a03ef61298ad2f",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "incident-lever-remote-form",
+      "split": "challenge",
+      "id": "incident-lever-remote-form-without-location-questions#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001232,
+          "latency_ms": 3285.383174999879,
+          "input_tokens": 947,
+          "output_tokens": 57
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 947,
+        "output_tokens": 57
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001232,
+      "latency_ms": 3285.383174999879,
+      "elapsed_ms": 4.129
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ],
+        [
+          "questions[1]",
+          "residency",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "onsite_attendance",
+          null
+        ],
+        [
+          "questions[2]",
+          "relocation",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "21b2a8121dbcfa6f1764d77150bcb664680b73db0a563db8993c48c446a45800",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ],
+          [
+            "questions[1]",
+            "residency",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "onsite_attendance",
+            null
+          ],
+          [
+            "questions[2]",
+            "relocation",
+            null
+          ]
+        ]
+      },
+      "group": "incident-greenhouse-worksites",
+      "split": "challenge",
+      "id": "incident-greenhouse-worksites-attendance-form#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0003048,
+          "latency_ms": 7080.614401000275,
+          "input_tokens": 1013,
+          "output_tokens": 407
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1013,
+        "output_tokens": 407
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0003048,
+      "latency_ms": 7080.614401000275,
+      "elapsed_ms": 7.318
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "relocation",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5ffbb29c505c3f1e9905523f0e6a33d7b1addc69a936d27c8b5c97bd22bc1bb8",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "relocation",
+            null
+          ]
+        ]
+      },
+      "group": "incident-greenhouse-worksites",
+      "split": "challenge",
+      "id": "incident-greenhouse-worksites-remote-latam-relocation-only#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001442,
+          "latency_ms": 3616.3953629998105,
+          "input_tokens": 922,
+          "output_tokens": 104
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 922,
+        "output_tokens": 104
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001442,
+      "latency_ms": 3616.3953629998105,
+      "elapsed_ms": 4.521
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read_failed",
+      "state": "unread",
+      "cause": "read_failed",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9b8924b0a8c9dbad371d6714f56309955d5034de4c69df8db8975982b157ba7b",
+      "expected": {
+        "state": "unread",
+        "cause": "read_failed",
+        "requirements": []
+      },
+      "group": "incident-greenhouse-location-label",
+      "split": "challenge",
+      "id": "incident-greenhouse-hybrid-location-label#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.073
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read_failed",
+      "state": "unread",
+      "cause": "read_failed",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9b8924b0a8c9dbad371d6714f56309955d5034de4c69df8db8975982b157ba7b",
+      "expected": {
+        "state": "unread",
+        "cause": "read_failed",
+        "requirements": []
+      },
+      "group": "incident-greenhouse-location-label",
+      "split": "challenge",
+      "id": "incident-greenhouse-remote-location-label#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.064
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-role-type",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-flag-hybrid-role-type#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.059
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-role-type",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-flag-home-role-type#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.055
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-remote-city",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-city-no-hiring-area#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.053
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-remote-city",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-city-residence-in-description#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.053
+    },
+    {
+      "board_kind": "workday",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-workday-remote-location",
+      "split": "challenge",
+      "id": "incident-workday-us-remote-location#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.053
+    },
+    {
+      "board_kind": "workday",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-workday-remote-location",
+      "split": "challenge",
+      "id": "incident-workday-remote-location-without-country#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.052
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[1]",
+          "work_authorization",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "e1cb77833db444a0502f68651beebfeee3ccea482ba4ab2cea469436996393af",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[1]",
+            "work_authorization",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "kept-ashby-authorization-form",
+      "split": "challenge",
+      "id": "kept-ashby-remote-us-authorization-form#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002273,
+          "latency_ms": 4444.627031999971,
+          "input_tokens": 963,
+          "output_tokens": 262
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 963,
+        "output_tokens": 262
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0002273,
+      "latency_ms": 4444.627031999971,
+      "elapsed_ms": 4.962
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f640fde8b0b7dc3ebfd57000308964561e3af3546e9970204da57ffb5f5f73ca",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "kept-greenhouse-country-requisition",
+      "split": "challenge",
+      "id": "kept-greenhouse-remote-requisition-for-another-country#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001379,
+          "latency_ms": 2506.993872000294,
+          "input_tokens": 959,
+          "output_tokens": 84
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 959,
+        "output_tokens": 84
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001379,
+      "latency_ms": 2506.993872000294,
+      "elapsed_ms": 8.754
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f640fde8b0b7dc3ebfd57000308964561e3af3546e9970204da57ffb5f5f73ca",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "kept-greenhouse-country-requisition",
+      "split": "challenge",
+      "id": "kept-greenhouse-remote-requisition-for-brazil#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001449,
+          "latency_ms": 2951.273847000266,
+          "input_tokens": 959,
+          "output_tokens": 98
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 959,
+        "output_tokens": 98
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001449,
+      "latency_ms": 2951.273847000266,
+      "elapsed_ms": 3.803
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          null
+        ],
+        [
+          "questions[1]",
+          "work_authorization",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1bec96a97dfd4351af24b7374074d80095c6cc1db4262224b3ccf43554d7f298",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            null
+          ],
+          [
+            "questions[1]",
+            "work_authorization",
+            null
+          ]
+        ]
+      },
+      "group": "kept-ashby-remote-country",
+      "split": "challenge",
+      "id": "kept-ashby-remote-country-brazil#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001751,
+          "latency_ms": 2919.4413929999428,
+          "input_tokens": 956,
+          "output_tokens": 159
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 956,
+        "output_tokens": 159
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001751,
+      "latency_ms": 2919.4413929999428,
+      "elapsed_ms": 3.587
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          null
+        ],
+        [
+          "questions[1]",
+          "work_authorization",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1bec96a97dfd4351af24b7374074d80095c6cc1db4262224b3ccf43554d7f298",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            null
+          ],
+          [
+            "questions[1]",
+            "work_authorization",
+            null
+          ]
+        ]
+      },
+      "group": "kept-ashby-remote-country",
+      "split": "challenge",
+      "id": "kept-ashby-remote-country-mexico#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001831,
+          "latency_ms": 3279.95306899993,
+          "input_tokens": 956,
+          "output_tokens": 175
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 956,
+        "output_tokens": 175
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001831,
+      "latency_ms": 3279.95306899993,
+      "elapsed_ms": 6.748
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4780568b1836d592bb88bbcebcec9aa27ec71baad99c9d4e775f1eea79f3f2eb",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-blocked-employer",
+      "split": "challenge",
+      "id": "rule-blocked-employer#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001059,
+          "latency_ms": 3855.2634339998804,
+          "input_tokens": 884,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001059,
+      "latency_ms": 3855.2634339998804,
+      "elapsed_ms": 6.344
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-posting-language",
+      "split": "challenge",
+      "id": "rule-posting-language-pt#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.076
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-posting-language",
+      "split": "challenge",
+      "id": "rule-posting-language-en#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.057
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "303d28a18f8c2d4b64d7e6f76cd9c01af0602dc792cb596c1edcff946b90131e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employment-type",
+      "split": "challenge",
+      "id": "rule-employment-type-internship#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001067,
+          "latency_ms": 1943.1300309997823,
+          "input_tokens": 882,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001067,
+      "latency_ms": 1943.1300309997823,
+      "elapsed_ms": 1.394
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5e59f51e0ef6f2ee2a99b6a7f5d8072e67e730802a7ccc5c9cf22dbe2b420285",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employment-type",
+      "split": "challenge",
+      "id": "rule-employment-type-unstated#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 1885.516185999677,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 1885.516185999677,
+      "elapsed_ms": 6.39
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-below-minimum-for-all-markets#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 2245.0326630000745,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 2245.0326630000745,
+      "elapsed_ms": 9.289
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-below-minimum-for-another-market#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.93e-05,
+          "latency_ms": 2199.8050560000593,
+          "input_tokens": 883,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.93e-05,
+      "latency_ms": 2199.8050560000593,
+      "elapsed_ms": 4.608
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-ambiguous-range#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 2420.7581320001736,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 2420.7581320001736,
+      "elapsed_ms": 1.281
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1fb1d42eb595b862cffc5556a9d36f452243e2522ffa34a3f3ff2bf8a4aa538e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-description",
+      "split": "challenge",
+      "id": "rule-work-arrangement-onsite-worksites#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001067,
+          "latency_ms": 4064.6446609998748,
+          "input_tokens": 882,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001067,
+      "latency_ms": 4064.6446609998748,
+      "elapsed_ms": 3.961
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1fb1d42eb595b862cffc5556a9d36f452243e2522ffa34a3f3ff2bf8a4aa538e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-description",
+      "split": "challenge",
+      "id": "rule-work-arrangement-remote-first#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2538.131099000111,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2538.131099000111,
+      "elapsed_ms": 7.62
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "onsite_attendance",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c6d88cc6542abfe6eecacea8a2cd00b522f39755e9ec97c9a9d12f71b5e75577",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "onsite_attendance",
+            null
+          ]
+        ]
+      },
+      "group": "rule-work-arrangement-form",
+      "split": "challenge",
+      "id": "rule-work-arrangement-form-requires-listed-location#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001364,
+          "latency_ms": 2579.344785000103,
+          "input_tokens": 899,
+          "output_tokens": 93
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 899,
+        "output_tokens": 93
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001364,
+      "latency_ms": 2579.344785000103,
+      "elapsed_ms": 4.356
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "10e46393ff216fe5110ef353351060426c20ad715d39f4ef79100e2eeaa491c4",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-form",
+      "split": "challenge",
+      "id": "rule-work-arrangement-form-asks-for-preferred-office#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001098,
+          "latency_ms": 2461.2670960000287,
+          "input_tokens": 888,
+          "output_tokens": 42
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 888,
+        "output_tokens": 42
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001098,
+      "latency_ms": 2461.2670960000287,
+      "elapsed_ms": 3.674
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-applicant-countries",
+      "split": "challenge",
+      "id": "rule-residence-applicant-countries-without-residence#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.073
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-applicant-countries",
+      "split": "challenge",
+      "id": "rule-residence-applicant-countries-with-residence#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.088
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-outside#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 1530.2101970000876,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 1530.2101970000876,
+      "elapsed_ms": 5.064
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-inside#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 1484.4335699999647,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 1484.4335699999647,
+      "elapsed_ms": 5.296
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-overlap-only#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001067,
+          "latency_ms": 1700.134835999961,
+          "input_tokens": 882,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001067,
+      "latency_ms": 1700.134835999961,
+      "elapsed_ms": 13.143
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-disagreement",
+      "split": "challenge",
+      "id": "rule-residence-board-and-description-description-silent#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.18
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-disagreement",
+      "split": "challenge",
+      "id": "rule-residence-board-and-description-description-offers-residence#2",
+      "repeat": 2,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.097
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4f67e26d46a445658062b0a9e9fd76051bb008f44d0dd052033d901729586511",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-authorization-implied-area",
+      "split": "challenge",
+      "id": "rule-authorization-visa-question-form-only#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000158,
+          "latency_ms": 2810.308860999612,
+          "input_tokens": 895,
+          "output_tokens": 137
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 895,
+        "output_tokens": 137
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.000158,
+      "latency_ms": 2810.308860999612,
+      "elapsed_ms": 3.72
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4f67e26d46a445658062b0a9e9fd76051bb008f44d0dd052033d901729586511",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-authorization-implied-area",
+      "split": "challenge",
+      "id": "rule-authorization-visa-question-description-states-residence#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001585,
+          "latency_ms": 3039.945887000158,
+          "input_tokens": 895,
+          "output_tokens": 138
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 895,
+        "output_tokens": 138
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001585,
+      "latency_ms": 3039.945887000158,
+      "elapsed_ms": 6.013
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "citizenship",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c6105fd1594a8105773460dae1b04ea8dbd905ebab9951cba9af15c6b2ce1192",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "citizenship",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-citizenship",
+      "split": "challenge",
+      "id": "rule-citizenship-question#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001473,
+          "latency_ms": 3037.5667560001602,
+          "input_tokens": 898,
+          "output_tokens": 115
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 898,
+        "output_tokens": 115
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001473,
+      "latency_ms": 3037.5667560001602,
+      "elapsed_ms": 7.566
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f10bbadf85cce0cdc0239201f276f6cee680093843de77b67d54d058b213e802",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-sponsorship-declined",
+      "split": "challenge",
+      "id": "rule-sponsorship-declined-in-description#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 1324.9522510000133,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 1324.9522510000133,
+      "elapsed_ms": 15.801
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "residency",
+          "DE"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "49edc1bdcea909fdfc3d71e9b0fe37547a5ee48b003cd9642c0cfe73608a1c71",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "residency",
+            "DE"
+          ]
+        ]
+      },
+      "group": "rule-residency-question",
+      "split": "challenge",
+      "id": "rule-residency-question-requires-country#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001385,
+          "latency_ms": 2909.463312999833,
+          "input_tokens": 890,
+          "output_tokens": 99
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 890,
+        "output_tokens": 99
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001385,
+      "latency_ms": 2909.463312999833,
+      "elapsed_ms": 6.979
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "d5e29852ccda0f12fcb319ac2c102613ea4d03dddd3fa31b666afae93a3bcaed",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residency-question",
+      "split": "challenge",
+      "id": "rule-residency-question-asks-country#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001085,
+          "latency_ms": 2244.1429969999263,
+          "input_tokens": 885,
+          "output_tokens": 40
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 885,
+        "output_tokens": 40
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001085,
+      "latency_ms": 2244.1429969999263,
+      "elapsed_ms": 2.639
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "725aa6abb1cced6aedd9c265bf2d2d7189353e70d1acbcff618fc8ede61f3055",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-local-payroll",
+      "split": "challenge",
+      "id": "rule-local-payroll-required#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001059,
+          "latency_ms": 2027.9951430002257,
+          "input_tokens": 884,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001059,
+      "latency_ms": 2027.9951430002257,
+      "elapsed_ms": 6.699
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "725aa6abb1cced6aedd9c265bf2d2d7189353e70d1acbcff618fc8ede61f3055",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-local-payroll",
+      "split": "challenge",
+      "id": "rule-local-payroll-contractor-route#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001064,
+          "latency_ms": 1823.98936699974,
+          "input_tokens": 884,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001064,
+      "latency_ms": 1823.98936699974,
+      "elapsed_ms": 3.054
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "bedb873880b992798f62318816fe844d099197d4929bc6dc37f85f171ee28174",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employer-hq",
+      "split": "challenge",
+      "id": "rule-employer-hq-outside-regions#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001074,
+          "latency_ms": 1769.611815999724,
+          "input_tokens": 884,
+          "output_tokens": 38
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 38
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001074,
+      "latency_ms": 1769.611815999724,
+      "elapsed_ms": 7.426
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "bedb873880b992798f62318816fe844d099197d4929bc6dc37f85f171ee28174",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employer-hq",
+      "split": "challenge",
+      "id": "rule-employer-hq-research-deferred#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001074,
+          "latency_ms": 1400.0383489997148,
+          "input_tokens": 884,
+          "output_tokens": 38
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 38
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001074,
+      "latency_ms": 1400.0383489997148,
+      "elapsed_ms": 1.068
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c6347ec2ded697412ec64987902139bdf5a33df972cf195b4c52c99621a2392",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-declined-duty",
+      "split": "challenge",
+      "id": "rule-declined-duty-mandatory#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 1742.9824820001159,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 1742.9824820001159,
+      "elapsed_ms": 5.971
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c6347ec2ded697412ec64987902139bdf5a33df972cf195b4c52c99621a2392",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-declined-duty",
+      "split": "challenge",
+      "id": "rule-declined-duty-optional#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 1688.7692989998868,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 1688.7692989998868,
+      "elapsed_ms": 2.409
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c8be8ccd069c68967c56bac8cae1ac150d866679d76a792a2d9c049a9c0d10d",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-missing-skill",
+      "split": "challenge",
+      "id": "rule-missing-skill-required#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 1847.9923849999977,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 1847.9923849999977,
+      "elapsed_ms": 7.257
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c8be8ccd069c68967c56bac8cae1ac150d866679d76a792a2d9c049a9c0d10d",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-missing-skill",
+      "split": "challenge",
+      "id": "rule-missing-skill-preferred#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 1286.0482650003178,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 1286.0482650003178,
+      "elapsed_ms": 3.588
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c1706eb845b87a39419e8044af60e017cb7731222bb380f00e963d155cb8d80a",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-primary-work",
+      "split": "challenge",
+      "id": "rule-primary-work-other-work#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 1341.0848960002113,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 1341.0848960002113,
+      "elapsed_ms": 6.397
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c1706eb845b87a39419e8044af60e017cb7731222bb380f00e963d155cb8d80a",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-primary-work",
+      "split": "challenge",
+      "id": "rule-primary-work-mixed-work#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 1286.0880749999524,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 1286.0880749999524,
+      "elapsed_ms": 6.398
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "b724addc97be6c9803fc2183c99faf39c7c13a6c702c26025d3a3d786d9240e3",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-required-language",
+      "split": "challenge",
+      "id": "rule-required-language-fluent#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001073,
+          "latency_ms": 1329.0701010000703,
+          "input_tokens": 883,
+          "output_tokens": 38
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 38
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001073,
+      "latency_ms": 1329.0701010000703,
+      "elapsed_ms": 1.4
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "b724addc97be6c9803fc2183c99faf39c7c13a6c702c26025d3a3d786d9240e3",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-required-language",
+      "split": "challenge",
+      "id": "rule-required-language-no-level#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 1452.2015719999217,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 1452.2015719999217,
+      "elapsed_ms": 5.04
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "917f0129a80e4b033e81a19f2ede06c9ae8ff56e475b4349e8ad2e2064a828fd",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-ranking-only",
+      "split": "challenge",
+      "id": "rule-ranking-only-settings#2",
+      "repeat": 2,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 1519.2799660003402,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 1519.2799660003402,
+      "elapsed_ms": 6.34
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[1]",
+          "residency",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "aea0ccdee3996edc554cbc1188434207d151bedd9824973ebcd1e8c536a9443a",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[1]",
+            "residency",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "incident-lever-remote-form",
+      "split": "challenge",
+      "id": "incident-lever-remote-us-residence-form#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000296,
+          "latency_ms": 5153.210753000167,
+          "input_tokens": 1000,
+          "output_tokens": 392
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1000,
+        "output_tokens": 392
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.000296,
+      "latency_ms": 5153.210753000167,
+      "elapsed_ms": 3.705
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5cc6307e4bc1480c0de2321eb633131b066d3fae1d12cda729a03ef61298ad2f",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "incident-lever-remote-form",
+      "split": "challenge",
+      "id": "incident-lever-remote-form-without-location-questions#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001222,
+          "latency_ms": 1680.78942000011,
+          "input_tokens": 947,
+          "output_tokens": 55
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 947,
+        "output_tokens": 55
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001222,
+      "latency_ms": 1680.78942000011,
+      "elapsed_ms": 7.334
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ],
+        [
+          "questions[1]",
+          "residency",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "onsite_attendance",
+          null
+        ],
+        [
+          "questions[2]",
+          "relocation",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "21b2a8121dbcfa6f1764d77150bcb664680b73db0a563db8993c48c446a45800",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ],
+          [
+            "questions[1]",
+            "residency",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "onsite_attendance",
+            null
+          ],
+          [
+            "questions[2]",
+            "relocation",
+            null
+          ]
+        ]
+      },
+      "group": "incident-greenhouse-worksites",
+      "split": "challenge",
+      "id": "incident-greenhouse-worksites-attendance-form#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0003413,
+          "latency_ms": 5510.7528829998955,
+          "input_tokens": 1013,
+          "output_tokens": 480
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1013,
+        "output_tokens": 480
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0003413,
+      "latency_ms": 5510.7528829998955,
+      "elapsed_ms": 4.946
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "relocation",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5ffbb29c505c3f1e9905523f0e6a33d7b1addc69a936d27c8b5c97bd22bc1bb8",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "relocation",
+            null
+          ]
+        ]
+      },
+      "group": "incident-greenhouse-worksites",
+      "split": "challenge",
+      "id": "incident-greenhouse-worksites-remote-latam-relocation-only#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001592,
+          "latency_ms": 2884.409583999968,
+          "input_tokens": 922,
+          "output_tokens": 134
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 922,
+        "output_tokens": 134
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001592,
+      "latency_ms": 2884.409583999968,
+      "elapsed_ms": 6.617
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read_failed",
+      "state": "unread",
+      "cause": "read_failed",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9b8924b0a8c9dbad371d6714f56309955d5034de4c69df8db8975982b157ba7b",
+      "expected": {
+        "state": "unread",
+        "cause": "read_failed",
+        "requirements": []
+      },
+      "group": "incident-greenhouse-location-label",
+      "split": "challenge",
+      "id": "incident-greenhouse-hybrid-location-label#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.119
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read_failed",
+      "state": "unread",
+      "cause": "read_failed",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9b8924b0a8c9dbad371d6714f56309955d5034de4c69df8db8975982b157ba7b",
+      "expected": {
+        "state": "unread",
+        "cause": "read_failed",
+        "requirements": []
+      },
+      "group": "incident-greenhouse-location-label",
+      "split": "challenge",
+      "id": "incident-greenhouse-remote-location-label#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.087
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-role-type",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-flag-hybrid-role-type#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.123
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-role-type",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-flag-home-role-type#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.08
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-remote-city",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-city-no-hiring-area#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.085
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-smartrecruiters-remote-city",
+      "split": "challenge",
+      "id": "incident-smartrecruiters-remote-city-residence-in-description#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.075
+    },
+    {
+      "board_kind": "workday",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-workday-remote-location",
+      "split": "challenge",
+      "id": "incident-workday-us-remote-location#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.093
+    },
+    {
+      "board_kind": "workday",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "incident-workday-remote-location",
+      "split": "challenge",
+      "id": "incident-workday-remote-location-without-country#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.078
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[1]",
+          "work_authorization",
+          "US"
+        ],
+        [
+          "questions[2]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "e1cb77833db444a0502f68651beebfeee3ccea482ba4ab2cea469436996393af",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[1]",
+            "work_authorization",
+            "US"
+          ],
+          [
+            "questions[2]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "kept-ashby-authorization-form",
+      "split": "challenge",
+      "id": "kept-ashby-remote-us-authorization-form#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002203,
+          "latency_ms": 3827.138164000189,
+          "input_tokens": 963,
+          "output_tokens": 248
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 963,
+        "output_tokens": 248
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0002203,
+      "latency_ms": 3827.138164000189,
+      "elapsed_ms": 5.75
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f640fde8b0b7dc3ebfd57000308964561e3af3546e9970204da57ffb5f5f73ca",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "kept-greenhouse-country-requisition",
+      "split": "challenge",
+      "id": "kept-greenhouse-remote-requisition-for-another-country#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001394,
+          "latency_ms": 2270.6729229998928,
+          "input_tokens": 959,
+          "output_tokens": 87
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 959,
+        "output_tokens": 87
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001394,
+      "latency_ms": 2270.6729229998928,
+      "elapsed_ms": 6.584
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f640fde8b0b7dc3ebfd57000308964561e3af3546e9970204da57ffb5f5f73ca",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "kept-greenhouse-country-requisition",
+      "split": "challenge",
+      "id": "kept-greenhouse-remote-requisition-for-brazil#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001469,
+          "latency_ms": 1663.3506429998306,
+          "input_tokens": 959,
+          "output_tokens": 102
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 959,
+        "output_tokens": 102
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001469,
+      "latency_ms": 1663.3506429998306,
+      "elapsed_ms": 3.998
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          null
+        ],
+        [
+          "questions[1]",
+          "work_authorization",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1bec96a97dfd4351af24b7374074d80095c6cc1db4262224b3ccf43554d7f298",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            null
+          ],
+          [
+            "questions[1]",
+            "work_authorization",
+            null
+          ]
+        ]
+      },
+      "group": "kept-ashby-remote-country",
+      "split": "challenge",
+      "id": "kept-ashby-remote-country-brazil#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001806,
+          "latency_ms": 2335.9673039999507,
+          "input_tokens": 956,
+          "output_tokens": 170
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 956,
+        "output_tokens": 170
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001806,
+      "latency_ms": 2335.9673039999507,
+      "elapsed_ms": 4.894
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          null
+        ],
+        [
+          "questions[1]",
+          "work_authorization",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1bec96a97dfd4351af24b7374074d80095c6cc1db4262224b3ccf43554d7f298",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            null
+          ],
+          [
+            "questions[1]",
+            "work_authorization",
+            null
+          ]
+        ]
+      },
+      "group": "kept-ashby-remote-country",
+      "split": "challenge",
+      "id": "kept-ashby-remote-country-mexico#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001751,
+          "latency_ms": 2163.498075999996,
+          "input_tokens": 956,
+          "output_tokens": 159
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 956,
+        "output_tokens": 159
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001751,
+      "latency_ms": 2163.498075999996,
+      "elapsed_ms": 7.974
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4780568b1836d592bb88bbcebcec9aa27ec71baad99c9d4e775f1eea79f3f2eb",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-blocked-employer",
+      "split": "challenge",
+      "id": "rule-blocked-employer#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.94e-05,
+          "latency_ms": 1389.2474270001003,
+          "input_tokens": 884,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.94e-05,
+      "latency_ms": 1389.2474270001003,
+      "elapsed_ms": 3.654
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-posting-language",
+      "split": "challenge",
+      "id": "rule-posting-language-pt#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.091
+    },
+    {
+      "board_kind": "smartrecruiters",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-posting-language",
+      "split": "challenge",
+      "id": "rule-posting-language-en#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.096
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "303d28a18f8c2d4b64d7e6f76cd9c01af0602dc792cb596c1edcff946b90131e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employment-type",
+      "split": "challenge",
+      "id": "rule-employment-type-internship#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 1491.2107850000211,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 1491.2107850000211,
+      "elapsed_ms": 4.145
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5e59f51e0ef6f2ee2a99b6a7f5d8072e67e730802a7ccc5c9cf22dbe2b420285",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employment-type",
+      "split": "challenge",
+      "id": "rule-employment-type-unstated#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2614.349607999884,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2614.349607999884,
+      "elapsed_ms": 2.0
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-below-minimum-for-all-markets#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 2640.7022909997977,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 2640.7022909997977,
+      "elapsed_ms": 4.141
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-below-minimum-for-another-market#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 3600.678260999757,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 3600.678260999757,
+      "elapsed_ms": 5.29
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "3302d868d4fe4338de9b7803482f1cb9ba82bbef159b80e6a05ba01eb9b33590",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-pay",
+      "split": "challenge",
+      "id": "rule-pay-ambiguous-range#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 3159.213094000279,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 3159.213094000279,
+      "elapsed_ms": 3.009
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1fb1d42eb595b862cffc5556a9d36f452243e2522ffa34a3f3ff2bf8a4aa538e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-description",
+      "split": "challenge",
+      "id": "rule-work-arrangement-onsite-worksites#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2036.6965949997393,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2036.6965949997393,
+      "elapsed_ms": 7.842
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1fb1d42eb595b862cffc5556a9d36f452243e2522ffa34a3f3ff2bf8a4aa538e",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-description",
+      "split": "challenge",
+      "id": "rule-work-arrangement-remote-first#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001102,
+          "latency_ms": 2343.7791850001304,
+          "input_tokens": 882,
+          "output_tokens": 44
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 44
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001102,
+      "latency_ms": 2343.7791850001304,
+      "elapsed_ms": 3.603
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "onsite_attendance",
+          null
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c6d88cc6542abfe6eecacea8a2cd00b522f39755e9ec97c9a9d12f71b5e75577",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "onsite_attendance",
+            null
+          ]
+        ]
+      },
+      "group": "rule-work-arrangement-form",
+      "split": "challenge",
+      "id": "rule-work-arrangement-form-requires-listed-location#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001414,
+          "latency_ms": 2743.5581300001104,
+          "input_tokens": 899,
+          "output_tokens": 103
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 899,
+        "output_tokens": 103
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001414,
+      "latency_ms": 2743.5581300001104,
+      "elapsed_ms": 4.642
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "10e46393ff216fe5110ef353351060426c20ad715d39f4ef79100e2eeaa491c4",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-work-arrangement-form",
+      "split": "challenge",
+      "id": "rule-work-arrangement-form-asks-for-preferred-office#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001093,
+          "latency_ms": 2934.0282719999777,
+          "input_tokens": 888,
+          "output_tokens": 41
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 888,
+        "output_tokens": 41
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001093,
+      "latency_ms": 2934.0282719999777,
+      "elapsed_ms": 2.438
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-applicant-countries",
+      "split": "challenge",
+      "id": "rule-residence-applicant-countries-without-residence#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.103
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-applicant-countries",
+      "split": "challenge",
+      "id": "rule-residence-applicant-countries-with-residence#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.061
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-outside#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 3518.05610800011,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 3518.05610800011,
+      "elapsed_ms": 6.475
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-inside#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 2427.8095259996917,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 2427.8095259996917,
+      "elapsed_ms": 3.453
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "95f86035c6c24c0eb2fb516525ee6e85cef4d1c8d8be3cb09d4636e0f53191f9",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residence-time-zone",
+      "split": "challenge",
+      "id": "rule-residence-time-zone-overlap-only#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2022.1042260000104,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2022.1042260000104,
+      "elapsed_ms": 3.418
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-disagreement",
+      "split": "challenge",
+      "id": "rule-residence-board-and-description-description-silent#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.08
+    },
+    {
+      "board_kind": "job_posting",
+      "form_state": "no_reader",
+      "state": "unread",
+      "cause": "no_reader",
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f5540b08ea5066753c607da19e1e6d60c35da9de032600065f4d37b32a3574c2",
+      "expected": {
+        "state": "unread",
+        "cause": "no_reader",
+        "requirements": []
+      },
+      "group": "rule-residence-disagreement",
+      "split": "challenge",
+      "id": "rule-residence-board-and-description-description-offers-residence#3",
+      "repeat": 3,
+      "calls": [],
+      "usage": {
+        "model_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "path": "no provider call",
+      "cost_usd": 0.0,
+      "latency_ms": 0.0,
+      "elapsed_ms": 0.061
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4f67e26d46a445658062b0a9e9fd76051bb008f44d0dd052033d901729586511",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-authorization-implied-area",
+      "split": "challenge",
+      "id": "rule-authorization-visa-question-form-only#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001645,
+          "latency_ms": 3155.9384860001956,
+          "input_tokens": 895,
+          "output_tokens": 150
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 895,
+        "output_tokens": 150
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001645,
+      "latency_ms": 3155.9384860001956,
+      "elapsed_ms": 8.663
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "work_authorization",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "4f67e26d46a445658062b0a9e9fd76051bb008f44d0dd052033d901729586511",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "work_authorization",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-authorization-implied-area",
+      "split": "challenge",
+      "id": "rule-authorization-visa-question-description-states-residence#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001965,
+          "latency_ms": 3366.870927999571,
+          "input_tokens": 895,
+          "output_tokens": 214
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 895,
+        "output_tokens": 214
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001965,
+      "latency_ms": 3366.870927999571,
+      "elapsed_ms": 6.567
+    },
+    {
+      "board_kind": "greenhouse",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "citizenship",
+          "US"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c6105fd1594a8105773460dae1b04ea8dbd905ebab9951cba9af15c6b2ce1192",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "citizenship",
+            "US"
+          ]
+        ]
+      },
+      "group": "rule-citizenship",
+      "split": "challenge",
+      "id": "rule-citizenship-question#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001388,
+          "latency_ms": 2947.550417000002,
+          "input_tokens": 898,
+          "output_tokens": 98
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 898,
+        "output_tokens": 98
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001388,
+      "latency_ms": 2947.550417000002,
+      "elapsed_ms": 3.44
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "f10bbadf85cce0cdc0239201f276f6cee680093843de77b67d54d058b213e802",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-sponsorship-declined",
+      "split": "challenge",
+      "id": "rule-sponsorship-declined-in-description#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 2331.0174079997523,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 2331.0174079997523,
+      "elapsed_ms": 1.194
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "stated",
+      "cause": null,
+      "requirements": [
+        [
+          "questions[0]",
+          "residency",
+          "DE"
+        ]
+      ],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "49edc1bdcea909fdfc3d71e9b0fe37547a5ee48b003cd9642c0cfe73608a1c71",
+      "expected": {
+        "state": "stated",
+        "cause": null,
+        "requirements": [
+          [
+            "questions[0]",
+            "residency",
+            "DE"
+          ]
+        ]
+      },
+      "group": "rule-residency-question",
+      "split": "challenge",
+      "id": "rule-residency-question-requires-country#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001395,
+          "latency_ms": 3385.819375999745,
+          "input_tokens": 890,
+          "output_tokens": 101
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 890,
+        "output_tokens": 101
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001395,
+      "latency_ms": 3385.819375999745,
+      "elapsed_ms": 6.785
+    },
+    {
+      "board_kind": "ashby",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "d5e29852ccda0f12fcb319ac2c102613ea4d03dddd3fa31b666afae93a3bcaed",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-residency-question",
+      "split": "challenge",
+      "id": "rule-residency-question-asks-country#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001075,
+          "latency_ms": 2008.0562570001348,
+          "input_tokens": 885,
+          "output_tokens": 38
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 885,
+        "output_tokens": 38
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001075,
+      "latency_ms": 2008.0562570001348,
+      "elapsed_ms": 1.202
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "725aa6abb1cced6aedd9c265bf2d2d7189353e70d1acbcff618fc8ede61f3055",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-local-payroll",
+      "split": "challenge",
+      "id": "rule-local-payroll-required#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001064,
+          "latency_ms": 2194.277091999993,
+          "input_tokens": 884,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001064,
+      "latency_ms": 2194.277091999993,
+      "elapsed_ms": 10.696
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "725aa6abb1cced6aedd9c265bf2d2d7189353e70d1acbcff618fc8ede61f3055",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-local-payroll",
+      "split": "challenge",
+      "id": "rule-local-payroll-contractor-route#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001064,
+          "latency_ms": 2422.1102540000174,
+          "input_tokens": 884,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001064,
+      "latency_ms": 2422.1102540000174,
+      "elapsed_ms": 2.492
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "bedb873880b992798f62318816fe844d099197d4929bc6dc37f85f171ee28174",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employer-hq",
+      "split": "challenge",
+      "id": "rule-employer-hq-outside-regions#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001079,
+          "latency_ms": 2269.621738999831,
+          "input_tokens": 884,
+          "output_tokens": 39
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 39
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001079,
+      "latency_ms": 2269.621738999831,
+      "elapsed_ms": 3.841
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "bedb873880b992798f62318816fe844d099197d4929bc6dc37f85f171ee28174",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-employer-hq",
+      "split": "challenge",
+      "id": "rule-employer-hq-research-deferred#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001069,
+          "latency_ms": 2203.9442340001187,
+          "input_tokens": 884,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 884,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001069,
+      "latency_ms": 2203.9442340001187,
+      "elapsed_ms": 3.588
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c6347ec2ded697412ec64987902139bdf5a33df972cf195b4c52c99621a2392",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-declined-duty",
+      "split": "challenge",
+      "id": "rule-declined-duty-mandatory#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001057,
+          "latency_ms": 1806.8120509997243,
+          "input_tokens": 882,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001057,
+      "latency_ms": 1806.8120509997243,
+      "elapsed_ms": 3.54
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c6347ec2ded697412ec64987902139bdf5a33df972cf195b4c52c99621a2392",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-declined-duty",
+      "split": "challenge",
+      "id": "rule-declined-duty-optional#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001062,
+          "latency_ms": 2272.3832239998956,
+          "input_tokens": 882,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 882,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001062,
+      "latency_ms": 2272.3832239998956,
+      "elapsed_ms": 3.508
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c8be8ccd069c68967c56bac8cae1ac150d866679d76a792a2d9c049a9c0d10d",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-missing-skill",
+      "split": "challenge",
+      "id": "rule-missing-skill-required#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.93e-05,
+          "latency_ms": 2376.3937449998593,
+          "input_tokens": 883,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.93e-05,
+      "latency_ms": 2376.3937449998593,
+      "elapsed_ms": 4.706
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0c8be8ccd069c68967c56bac8cae1ac150d866679d76a792a2d9c049a9c0d10d",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-missing-skill",
+      "split": "challenge",
+      "id": "rule-missing-skill-preferred#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 2271.13242500036,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 2271.13242500036,
+      "elapsed_ms": 6.097
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c1706eb845b87a39419e8044af60e017cb7731222bb380f00e963d155cb8d80a",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-primary-work",
+      "split": "challenge",
+      "id": "rule-primary-work-other-work#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001063,
+          "latency_ms": 2099.8933730002136,
+          "input_tokens": 883,
+          "output_tokens": 36
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 36
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001063,
+      "latency_ms": 2099.8933730002136,
+      "elapsed_ms": 3.784
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "c1706eb845b87a39419e8044af60e017cb7731222bb380f00e963d155cb8d80a",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-primary-work",
+      "split": "challenge",
+      "id": "rule-primary-work-mixed-work#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 9.93e-05,
+          "latency_ms": 2208.37799300034,
+          "input_tokens": 883,
+          "output_tokens": 22
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 22
+      },
+      "path": "application_requirements",
+      "cost_usd": 9.93e-05,
+      "latency_ms": 2208.37799300034,
+      "elapsed_ms": 5.107
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "b724addc97be6c9803fc2183c99faf39c7c13a6c702c26025d3a3d786d9240e3",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-required-language",
+      "split": "challenge",
+      "id": "rule-required-language-fluent#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 2040.6111499996769,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 2040.6111499996769,
+      "elapsed_ms": 3.665
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "b724addc97be6c9803fc2183c99faf39c7c13a6c702c26025d3a3d786d9240e3",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-required-language",
+      "split": "challenge",
+      "id": "rule-required-language-no-level#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001068,
+          "latency_ms": 2622.6155300000755,
+          "input_tokens": 883,
+          "output_tokens": 37
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 37
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001068,
+      "latency_ms": 2622.6155300000755,
+      "elapsed_ms": 1.908
+    },
+    {
+      "board_kind": "lever",
+      "form_state": "read",
+      "state": "unstated",
+      "cause": null,
+      "requirements": [],
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "917f0129a80e4b033e81a19f2ede06c9ae8ff56e475b4349e8ad2e2064a828fd",
+      "expected": {
+        "state": "unstated",
+        "cause": null,
+        "requirements": []
+      },
+      "group": "rule-ranking-only",
+      "split": "challenge",
+      "id": "rule-ranking-only-settings#3",
+      "repeat": 3,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "application_requirements",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001058,
+          "latency_ms": 2005.0042630000462,
+          "input_tokens": 883,
+          "output_tokens": 35
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 883,
+        "output_tokens": 35
+      },
+      "path": "application_requirements",
+      "cost_usd": 0.0001058,
+      "latency_ms": 2005.0042630000462,
+      "elapsed_ms": 1.792
+    }
+  ],
+  "quality": {
+    "checks": {
+      "missed_requirement": 0,
+      "invented_requirement": 0,
+      "wrong_country": 0,
+      "wrong_state": 0
+    },
+    "forms_by_board_kind": {
+      "ashby": {
+        "read": 7,
+        "no_reader": 0,
+        "read_failed": 0
+      },
+      "greenhouse": {
+        "read": 7,
+        "no_reader": 0,
+        "read_failed": 2
+      },
+      "job_posting": {
+        "read": 0,
+        "no_reader": 4,
+        "read_failed": 0
+      },
+      "lever": {
+        "read": 27,
+        "no_reader": 0,
+        "read_failed": 0
+      },
+      "smartrecruiters": {
+        "read": 0,
+        "no_reader": 6,
+        "read_failed": 0
+      },
+      "workday": {
+        "read": 0,
+        "no_reader": 2,
+        "read_failed": 0
+      }
+    },
+    "unstable_cases": [],
+    "failures": {},
+    "primary_errors": 0,
+    "primary_denominator": 165,
+    "secondary_errors": 0,
+    "secondary_denominator": 165,
+    "groups": 29
+  },
+  "coverage": {
+    "attempted": 165,
+    "completed": 165,
+    "comparable": 165,
+    "total": 165,
+    "by_status": {
+      "ok": 165
+    },
+    "by_error": {}
+  },
+  "cost": {
+    "usd": 0.0164415,
+    "usd_per_item": 9.964545454545455e-05,
+    "usd_per_1000_items": 0.09964545454545455,
+    "estimated_spend_usd": 0.0,
+    "unreported_live_cost_upper_bound_usd": 0.0,
+    "live_calls": 0,
+    "by_provider": {
+      "openai": {
+        "calls": 123,
+        "usd": 0.0164415,
+        "unpriced_calls": 0,
+        "basis": "usage estimate"
+      }
+    },
+    "by_step": {
+      "application_requirements": {
+        "calls": 123,
+        "usd": 0.0164415,
+        "unpriced_calls": 0
+      }
+    }
+  },
+  "latency": {
+    "item": {
+      "count": 165,
+      "p50_ms": 2229.3369049998546,
+      "p95_ms": 4136.972556999808
+    },
+    "by_step": {
+      "application_requirements": {
+        "count": 123,
+        "p50_ms": 2579.344785000103,
+        "p95_ms": 5153.210753000167
+      }
+    },
+    "by_path": {
+      "application_requirements": {
+        "count": 123,
+        "p50_ms": 2579.344785000103,
+        "p95_ms": 5153.210753000167
+      },
+      "no provider call": {
+        "count": 42,
+        "p50_ms": 0.0,
+        "p95_ms": 0.0
+      }
+    },
+    "wall_clock": {
+      "count": 165,
+      "p50_ms": 3.665,
+      "p95_ms": 8.663
+    }
+  },
+  "downstream": {
+    "outcomes": {},
+    "forwarded": 0,
+    "cost_usd": null
+  }
+}

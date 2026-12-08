@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseOption } from './choose-option';
 import { emptyMetadata } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
@@ -45,8 +46,8 @@ test('explores application flows and volume after changing the date range', asyn
   await report.click();
   await expect(report).toHaveAttribute('aria-current', 'page');
   const range = page.getByRole('combobox', { name: 'Application date range' });
-  await expect(range.locator('..')).toContainText('2 applications have no recorded date.');
-  await range.selectOption('30');
+  await expect(page.getByText('2 applications have no recorded date.')).toBeVisible();
+  await chooseOption(range, 'Last 30 days');
   const flow = page.getByRole('region', { name: 'Application flow' });
   const rejected = flow.getByRole('button', { name: 'Rejected, 1 application' });
   await rejected.click();
@@ -66,10 +67,10 @@ test('explores application flows and volume after changing the date range', asyn
   await expect(count).toHaveText('0');
   await chart.press('ArrowRight');
   await expect(count).toHaveText('1');
-  await range.selectOption('all');
-  await expect(range.locator('..')).toContainText(
-    'Undated applications are excluded from the volume chart.',
-  );
+  await chooseOption(range, 'All time');
+  await expect(
+    page.getByText('Undated applications are excluded from the volume chart.'),
+  ).toBeVisible();
   await expect(volume.getByText('Dec 2', { exact: true })).toBeVisible();
   await volume.locator('.stats-volume-bar').last().hover();
   await expect(count).toHaveText('1');
@@ -138,12 +139,12 @@ test('retains verified skills after a batch error and continues on retry', async
   await page.getByRole('button', { name: 'Analyze skills' }).click();
   const range = page.getByRole('combobox', { name: 'Application date range' });
   try {
-    await range.selectOption('30');
+    await chooseOption(range, 'Last 30 days');
     await expect(page.getByText('No applications in this period.')).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Analyzing skills (Last 90 days)…' }),
     ).toBeDisabled();
-    await range.selectOption('all');
+    await chooseOption(range, 'All time');
     await expect.poll(() => allTimeReads).toBe(1);
     firstBatch.resolve();
     await expect(page.getByText('2 of 3 applied postings analyzed')).toBeVisible();
@@ -151,7 +152,7 @@ test('retains verified skills after a batch error and continues on retry', async
     firstBatch.resolve();
     staleReport.resolve();
   }
-  await range.selectOption('90');
+  await chooseOption(range, 'Last 90 days');
   const skillsPanel = page.getByRole('region', { name: 'Skills for your target roles' });
   await expect(skillsPanel.getByRole('alert')).toContainText(
     'Some posting evidence could not be verified.',

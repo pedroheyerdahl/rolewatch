@@ -38,6 +38,13 @@
 .preferences-pay {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
 }
+.preferences-countries {
+  position: relative;
+}
+.preferences-countries > input[name='residence'] {
+  inset-block-end: 0;
+  inset-inline-start: 0;
+}
 .preferences-tag-grid {
   grid-template-columns: 1fr;
   gap: 28px;
@@ -194,10 +201,6 @@
 }
 .add-input input {
   width: 100%;
-}
-.preferences-group select {
-  max-width: 100%;
-  min-width: 0;
 }
 .location-picker {
   border: 1px solid var(--line);
@@ -430,10 +433,6 @@
 .schedule label {
   max-width: 350px;
   margin-top: 10px;
-}
-.schedule select {
-  min-width: 0;
-  max-width: 100%;
 }
 .schedule-zone {
   display: grid;

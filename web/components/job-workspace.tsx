@@ -17,6 +17,7 @@ import {
 } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
+import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
 import type {
   SearchPreferencesData,
@@ -816,50 +817,40 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   searchable
                   onChange={(values) => changeFilter('place', values)}
                 />
-                <label className="filter-field">
-                  {t('Work eligibility')}
-                  <select
-                    aria-label={t('Work eligibility')}
-                    value={eligibility}
-                    onChange={(e) =>
-                      changeFilter('eligibility', e.target.value ? [e.target.value] : [])
-                    }
-                  >
-                    <option value="">{t('Any eligibility')}</option>
-                    <option value="eligible">{t('Eligible location')}</option>
-                    <option value="unknown">{t('Unclear location')}</option>
-                    <option value="excluded">{t('Location excluded')}</option>
-                  </select>
-                </label>
-                <label className="filter-field">
-                  {t('Pay disclosure')}
-                  <select
-                    aria-label={t('Pay disclosure')}
-                    value={pay}
-                    onChange={(e) => changeFilter('pay', e.target.value ? [e.target.value] : [])}
-                  >
-                    <option value="">{t('Any pay')}</option>
-                    <option value="published">{t('Published pay')}</option>
-                    <option value="undisclosed">{t('Undisclosed pay')}</option>
-                  </select>
-                </label>
-                <label className="filter-field">
-                  {t('Date')}
-                  <select
-                    aria-label={t('Date')}
-                    value={days}
-                    onChange={(event) =>
-                      changeFilter(
-                        'days',
-                        event.currentTarget.value ? [event.currentTarget.value] : [],
-                      )
-                    }
-                  >
-                    <option value="">{t('Any date')}</option>
-                    <option value="7">{t('Last 7 days')}</option>
-                    <option value="30">{t('Last 30 days')}</option>
-                  </select>
-                </label>
+                <WorkspaceSelect
+                  className="filter-field"
+                  label={t('Work eligibility')}
+                  value={eligibility}
+                  onChange={(value) => changeFilter('eligibility', value ? [value] : [])}
+                  options={[
+                    { value: '', label: t('Any eligibility') },
+                    { value: 'eligible', label: t('Eligible location') },
+                    { value: 'unknown', label: t('Unclear location') },
+                    { value: 'excluded', label: t('Location excluded') },
+                  ]}
+                />
+                <WorkspaceSelect
+                  className="filter-field"
+                  label={t('Pay disclosure')}
+                  value={pay}
+                  onChange={(value) => changeFilter('pay', value ? [value] : [])}
+                  options={[
+                    { value: '', label: t('Any pay') },
+                    { value: 'published', label: t('Published pay') },
+                    { value: 'undisclosed', label: t('Undisclosed pay') },
+                  ]}
+                />
+                <WorkspaceSelect
+                  className="filter-field"
+                  label={t('Date')}
+                  value={days}
+                  onChange={(value) => changeFilter('days', value ? [value] : [])}
+                  options={[
+                    { value: '', label: t('Any date') },
+                    { value: '7', label: t('Last 7 days') },
+                    { value: '30', label: t('Last 30 days') },
+                  ]}
+                />
               </div>
             </Popup>
             {filtered && (
@@ -882,13 +873,15 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   : t('Loading roles…')}
             </span>
             {inInbox && (
-              <label>
-                {t('Sort')}{' '}
-                <select value={sort} onChange={(e) => changeFilter('sort', [e.target.value])}>
-                  <option value="recommended">{t('Recommended')}</option>
-                  <option value="newest">{t('Recent')}</option>
-                </select>
-              </label>
+              <WorkspaceSelect
+                label={t('Sort')}
+                value={sort}
+                onChange={(value) => changeFilter('sort', [value])}
+                options={[
+                  { value: 'recommended', label: t('Recommended') },
+                  { value: 'newest', label: t('Recent') },
+                ]}
+              />
             )}
             {(queue === 'screened_out' || queue === 'skipped') && (
               <Link href="/feedback">{t('Screening feedback')}</Link>

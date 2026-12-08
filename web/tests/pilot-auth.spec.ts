@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { chooseOption } from './choose-option';
 
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
@@ -813,6 +814,18 @@ test('the auth start route rejects other providers', async ({ request }) => {
   expect(response.status()).toBe(404);
 });
 
+test('filters Admin workspaces by status', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/admin');
+  const status = page.getByRole('combobox', { name: 'Status', exact: true });
+  await chooseOption(status, 'Blocked');
+  await expect(page.getByText('No workspaces match.')).toBeVisible();
+  await chooseOption(status, 'All');
+  await expect(
+    page.getByRole('table', { name: 'Workspace activity and provider usage' }),
+  ).toBeVisible();
+});
+
 test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {
   await signIn(page);
   const workspaces = '**/api/admin/workspaces';
@@ -828,6 +841,28 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(page).toHaveURL('/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Admin', exact: true })).toBeVisible();
   const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
+  await test.step('shows job counts and fits a saved admin note', async () => {
+    const account = usage.getByRole('row', { name: /pilot@example\.test/ });
+    for (const [label, count] of [
+      ['Post opened', '17'],
+      ['Applied', '7'],
+      ['Skipped', '4'],
+    ]) {
+      await expect(account.locator(`td[data-label="${label}"]`)).toHaveText(count);
+    }
+    await expect(account.getByText('Active', { exact: true })).toHaveCount(0);
+    await account.getByRole('button', { name: 'pilot@example.test' }).click();
+    const note = usage.locator('dd').filter({ hasText: 'https://support.example.test/case/' });
+    const overflow = await note.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNode(element.firstChild!);
+      return (
+        range.getBoundingClientRect().right -
+        element.closest('.pilot-admin-table')!.getBoundingClientRect().right
+      );
+    });
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
   const period = usage.getByText(
     'Call counts are lifetime. OpenAI spend covers usage since tracking began.',
   );
@@ -840,7 +875,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     usage.getByRole('cell', { name: '127 calls $0.70 estimated', exact: true }),
   ).toBeVisible();
   await expect(
-    usage.getByRole('cell', { name: '73 calls $0.77 estimated', exact: true }),
+    usage.getByRole('cell', { name: '73 calls $1,234.56 estimated', exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
@@ -862,6 +897,18 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await page.unroute(workspaces);
   await page.reload();
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
+
+  await test.step('fits the Exa column in Spanish at a narrow desktop width', async () => {
+    await page.setViewportSize({ width: 1096, height: 880 });
+    await page.context().addCookies([{ name: 'rolewatch-locale', value: 'es', url: page.url() }]);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    const frame = page.locator('.pilot-admin-table');
+    await expect(frame.locator('td[data-label="Exa"]').first()).toBeVisible();
+    await expect
+      .poll(() => frame.evaluate((element) => element.scrollWidth - element.clientWidth))
+      .toBe(0);
+  });
 });
 
 async function submitInviteRequest(page: Page, email: string) {

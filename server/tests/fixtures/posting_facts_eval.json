@@ -1440,13 +1440,13 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"kind": "work_authorization", "country": "BR"},
+              "value": {"kind": "work_authorization", "country": null},
               "source": "application_form",
               "ref": "questions[0]",
               "quote": "legally authorized to work in the country where this role is located"
             },
             {
-              "value": {"kind": "work_authorization", "country": "BR"},
+              "value": {"kind": "work_authorization", "country": null},
               "source": "application_form",
               "ref": "questions[1]",
               "quote": "require visa sponsorship to work in the country where this role is located"
@@ -1534,13 +1534,13 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"kind": "work_authorization", "country": "MX"},
+              "value": {"kind": "work_authorization", "country": null},
               "source": "application_form",
               "ref": "questions[0]",
               "quote": "legally authorized to work in the country where this role is located"
             },
             {
-              "value": {"kind": "work_authorization", "country": "MX"},
+              "value": {"kind": "work_authorization", "country": null},
               "source": "application_form",
               "ref": "questions[1]",
               "quote": "require visa sponsorship to work in the country where this role is located"

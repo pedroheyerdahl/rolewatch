@@ -74,6 +74,10 @@ STEPS = {
         "jev.POSTING_TARGET_INSTRUCTIONS", "jev.MODEL", "jev.TITLE_CONFIDENCE_CUTOFF",
         "jev.DESCRIPTION_TARGET_FLOOR", "jev.TIMEOUT",
     ),
+    "application_requirements": (
+        "application_facts.PROMPT", "application_facts.FormRequirements", "application_facts.MODEL",
+        "application_facts.ENGINE", "application_facts.VISA_COUNTRIES",
+    ),
     "early_exclusion": (
         "graph.SCREENING_RULES", "graph.REQUIREMENT_RULES", "graph.WORK_OPTIONS_RULES",
         "jev.SCREENING_QUESTION_TEMPLATES", "jev.POSTING_WORK_CHOICES", "jev.MODEL",

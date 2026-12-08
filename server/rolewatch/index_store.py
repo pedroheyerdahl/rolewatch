@@ -311,20 +311,17 @@ def _record_pages_without_posting(conn, source_id, keys, posting_keys):
                  (source_id, posting_keys, PAGE_WITHOUT_POSTING_RETENTION))
 
 
-def save_leads(conn, source_id, postings):
-    """Save an aggregator's ads as leads to their employers' postings, and drop the ones long unlisted.
-
-    A lead keeps its first sighting. A lead whose ad is unchanged keeps its stored posting, so a read rewrites
-    only its sighting."""
+def save_leads(conn, source_id, postings, gone=()):
+    """Save an aggregator's ads as leads to their employers' postings, and drop the ones gone or long unlisted.
+    A lead keeps its first sighting."""
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting) VALUES (%s,%s,%s,%s,%s,%s)
         ON CONFLICT (source_id,key) DO UPDATE SET url=EXCLUDED.url,employer=EXCLUDED.employer,title=EXCLUDED.title,
-            posting=CASE WHEN leads.posting=EXCLUDED.posting THEN leads.posting ELSE EXCLUDED.posting END,
-            last_seen=now()
+            posting=EXCLUDED.posting,last_seen=now()
     """, [(source_id, posting["key"], posting["url"], posting["company"], posting["title"], Jsonb(posting))
           for posting in postings])
-    conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND last_seen<now()-%s",
-                 (source_id, LEAD_RETENTION))
+    conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
+                 (source_id, LEAD_RETENTION, list(gone)))
 
 
 def posting_hosts(conn):
@@ -348,7 +345,9 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
         new_openings, new_versions, closed, held = 0, 0, 0, False
         keys = [posting["key"] for posting in postings]
         if source.get("aggregator"):
-            save_leads(conn, source["id"], postings)
+            save_leads(conn, source["id"], postings, gone)
+            # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
+            without_posting = {*without_posting, *gone}
             seen = len(postings)
         else:
             listed = [row["posting_key"] for row in conn.execute("""
@@ -408,8 +407,8 @@ def last_coverage_scorecard(conn, sample):
 
 def merge_openings(conn, opening_id, into_id, method, evidence):
     """Move a newer opening's postings, sources, and identity keys to an older opening. Returns whether it merged."""
-    rows = conn.execute("""SELECT id,state,identity_keys FROM rolewatch_index.openings WHERE id IN (%s,%s)
-                           ORDER BY id FOR UPDATE""", (opening_id, into_id)).fetchall()
+    rows = conn.execute("""SELECT id,state,identity_keys,published_at FROM rolewatch_index.openings
+                           WHERE id IN (%s,%s) ORDER BY id FOR UPDATE""", (opening_id, into_id)).fetchall()
     if len(rows) != 2 or opening_id <= into_id or any(row["state"] == "merged" for row in rows):
         return False
     into, opening = rows
@@ -438,10 +437,11 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
                         dedup_checked_at=COALESCE(dedup_checked_at,now()) WHERE id=%s""", (into_id, opening_id))
     _refresh_openings(conn, [into_id])
     conn.execute("""INSERT INTO rolewatch_index.opening_merges
-                        (opening_id,into_id,method,evidence,keys_added,posting_keys)
-                    VALUES (%s,%s,%s,%s,%s,%s)""",
+                        (opening_id,into_id,method,evidence,keys_added,posting_keys,into_published_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                  (opening_id, into_id, method, Jsonb(evidence),
-                  sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys))
+                  sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys,
+                  into["published_at"]))
     return True
 
 
@@ -500,9 +500,9 @@ def unmerge_opening(conn, opening_id):
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
     kept = {key for row in conn.execute("SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s",
                                         (into_id,)) for key in _posting_keys(row["posting"])}
-    conn.execute("""UPDATE rolewatch_index.openings SET identity_keys=ARRAY(
+    conn.execute("""UPDATE rolewatch_index.openings SET published_at=%s,identity_keys=ARRAY(
                         SELECT unnest(identity_keys) EXCEPT SELECT unnest(%s::text[]) ORDER BY 1) WHERE id=%s""",
-                 (sorted((set(merge["keys_added"]) | returned) - kept), into_id))
+                 (merge["into_published_at"], sorted((set(merge["keys_added"]) | returned) - kept), into_id))
     conn.execute("""UPDATE rolewatch_index.openings SET merged_into=NULL,
                         identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1)
                     WHERE id=%s""", (sorted(returned), opening_id))
