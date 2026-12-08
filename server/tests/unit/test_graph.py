@@ -70,16 +70,29 @@ def screen(posting, profile=REMOTE, **attempt):
 
 
 def test_a_board_conflict_excludes_with_no_model_call(model, reads):
-    output = screen(opening({"workplaceType": "onsite", "categories": {"location": "Toronto, Canada"}}))
-    result = output["result"]
+    pay = {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}}
+    result = screen(opening(pay))["result"]
     assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
-        "excluded", "work_arrangements", "board_facts")
-    assert result["location_scope"] == "excluded"
-    assert result["remote_evidence"]["quote"] == "onsite\nToronto, Canada"
+        "excluded", "salary_minimum", "board_facts")
     assert (result["model_calls"], reads["description"], model.calls) == (0, 0, [])
 
 
-def test_the_form_decides_residence_before_the_description_is_read(monkeypatch, model, reads):
+@pytest.mark.parametrize(("offered", "outcome"), [(None, "excluded"), ("remote", "strong")])
+def test_a_board_location_conflict_stands_only_when_the_description_offers_no_other_option(model, reads, offered,
+                                                                                           outcome):
+    """A board that lists only an on-site office excludes a remote search, unless the description offers remote."""
+    if offered:
+        reads["facts"] = PostingFacts.model_validate({"work_options": claim(
+            {"mode": "remote", "hiring_area": ["BR"]}, "Fully remote work from Brazil is also open.")})
+    result = screen(opening({"workplaceType": "onsite", "categories": {"location": "Toronto, Canada"}}))["result"]
+    assert (result["outcome"], reads["description"]) == (outcome, 1)
+    if outcome == "excluded":
+        assert (result["screening_criterion"], result["screening_stage"]) == ("work_arrangements", "board_facts")
+        assert result["remote_evidence"]["quote"] == "onsite\nToronto, Canada"
+        assert model.calls == []
+
+
+def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, reads):
     question = "Do you currently reside in the USA?"
     form = Form(state="read", questions=[{"id": "q1", "label": question, "required": True, "options": ["Yes", "No"]}])
     monkeypatch.setattr(application_facts, "application_facts", lambda _form: PostingFacts.model_validate(
@@ -89,7 +102,8 @@ def test_the_form_decides_residence_before_the_description_is_read(monkeypatch, 
     assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
         "excluded", "residence", "application_facts")
     assert result["evidence"] == [{"quote": question, "fact_ids": [], "source_url": "https://example.test/jobs/1"}]
-    assert (result["model_calls"], reads["description"], model.calls) == (1, 0, [])
+    # The description is read before a location exclusion stands, and the fit step never runs.
+    assert (result["model_calls"], reads["description"], model.calls) == (2, 1, [])
 
 
 def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
@@ -180,11 +194,13 @@ def test_profile_question_requires_a_grounded_unanswered_requirement(grounded, a
         evidence=[{"quote": duty, "fact_ids": ["context"]}], central_duty=duty,
         profile_question={"experience": experience, "quote": requirement if grounded else "Invented requirement"}))
     card = graph.grounded_fit(reply, f"{duty}\n{requirement}", facts)
-    assert card["outcome"] == "needs_review"
     if grounded and not already_answered:
+        assert card["outcome"] == "needs_review"
         assert card["profile_question"] == {
             "experience": experience, "quote": requirement, "fact_id": graph.experience_fact_id(experience)}
     else:
+        # Needs review is kept for a question the candidate can answer.
+        assert card["outcome"] == "plausible"
         assert "profile_question" not in card
 
 
@@ -201,12 +217,15 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     assert (other["outcome"], other["screening_criterion"]) == ("excluded", "skills")
     assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
     assert assess(primary_work="other", outcome="excluded", requirements_fit="conflict") == other
-    assert assess(primary_work="other", central_duty="Invented duty")["outcome"] == "needs_review"
-    assert assess(primary_work="unclear")["outcome"] == "needs_review"
-    assert assess(evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"
+    # An opening the step cannot place outside the brief is shown, never flagged for review.
+    assert assess(primary_work="other", central_duty="Invented duty")["outcome"] == "plausible"
+    assert assess(primary_work="unclear", outcome="strong")["outcome"] == "plausible"
+    assert assess(outcome="excluded")["outcome"] == "plausible"
+    assert assess(outcome="strong", evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "plausible"
     ungrounded = assess(evidence=[{"quote": "Invented reason", "fact_ids": ["context"]}])
     assert (ungrounded["outcome"], ungrounded["requirements_fit"], ungrounded["evidence"]) == (
-        "needs_review", "unknown", [])
+        "plausible", "unknown", [])
+    assert "The assessment could not verify evidence of fit with your experience." in ungrounded["uncertainties"]
 
 
 def test_fit_evidence_matches_across_case_and_whitespace_and_drops_bad_citations():

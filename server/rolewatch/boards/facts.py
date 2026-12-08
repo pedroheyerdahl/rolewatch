@@ -200,6 +200,8 @@ class Entry:
     sites: list[str] = field(default_factory=list)
     # The countries its worksites are in, when the label or the board says.
     reached: list[str] = field(default_factory=list)
+    # A place whose country neither the label nor the board states.
+    unplaced: bool = False
 
 
 def trimmed(value):
@@ -266,6 +268,7 @@ def entries(location, labelled):
             entry.areas += [area] if area else []
             entry.sites += [site] if site else []
             entry.reached += reached
+            entry.unplaced = entry.unplaced or not (area or reached)
             if grounded:
                 entry.cites = [*entry.cites, location.country_field]
     return found
@@ -273,8 +276,11 @@ def entries(location, labelled):
 
 def option(mode, entries_, cites=(), areas=None):
     hiring = [area for entry in entries_ for area in entry.areas] + list(areas or ())
-    # An option that states a hiring area is hirable in every country it names a worksite in, too.
-    hiring += [country for entry in entries_ for country in entry.reached] if hiring else []
+    reached = [country for entry in entries_ for country in entry.reached]
+    # An option that states a hiring area is hirable in every country it names a worksite in, too. A remote option
+    # listed only at places in known countries, such as `Remote - Mexico City`, hires in those countries.
+    if hiring or mode == "remote" and reached and not any(entry.bare or entry.unplaced for entry in entries_):
+        hiring += reached
     sites = [site for entry in entries_ for site in entry.sites]
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
                   "worksites": list(dict.fromkeys(sites))},

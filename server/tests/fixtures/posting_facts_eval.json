@@ -853,15 +853,15 @@
             "name": "Data Engineer",
             "language": {"code": "en"},
             "location": {
-              "city": "Kuala Lumpur",
-              "country": "my",
+              "city": "Curitiba",
+              "country": "br",
               "remote": true,
               "hybrid": false,
-              "fullLocation": "Mid Valley City, Kuala Lumpur, Malaysia"
+              "fullLocation": "Batel, Curitiba, Brazil"
             },
             "customField": [
               {"fieldLabel": "Role Type", "valueLabel": "Home"},
-              {"fieldLabel": "Country/Region", "valueLabel": "Malaysia"}
+              {"fieldLabel": "Country/Region", "valueLabel": "Brazil"}
             ],
             "typeOfEmployment": {"label": "Full-time"}
           }
@@ -877,14 +877,14 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": null,
-                "worksites": ["Mid Valley City, Kuala Lumpur, Malaysia"],
+                "hiring_area": ["BR"],
+                "worksites": ["Batel, Curitiba, Brazil"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
               "ref": "customField[0].valueLabel, location.fullLocation, location.country",
-              "quote": "Home\nMid Valley City, Kuala Lumpur, Malaysia\nmy"
+              "quote": "Home\nBatel, Curitiba, Brazil\nbr"
             },
             {
               "value": {
@@ -918,13 +918,7 @@
           ]
         }
       },
-      "expected": [
-        {
-          "profile": "remote-br",
-          "outcome": "visible",
-          "unknowns": [{"setting": "residence", "reason": "no_reader"}]
-        }
-      ]
+      "expected": [{"profile": "remote-br", "outcome": "visible"}]
     },
     {
       "id": "incident-smartrecruiters-remote-city-no-hiring-area",
@@ -962,7 +956,7 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": null,
+                "hiring_area": ["MX"],
                 "worksites": ["Mexico City, Mexico"],
                 "attendance": null,
                 "located_utc_range": null
@@ -991,16 +985,10 @@
           ]
         }
       },
-      "expected": [
-        {
-          "profile": "remote-br",
-          "outcome": "visible",
-          "unknowns": [{"setting": "residence", "reason": "no_reader"}]
-        }
-      ]
+      "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "board"}]
     },
     {
-      "id": "incident-smartrecruiters-remote-city-residence-in-description",
+      "id": "incident-smartrecruiters-remote-city-in-residence-country",
       "group": "incident-smartrecruiters-remote-city",
       "split": "challenge",
       "rule": "residence",
@@ -1014,17 +1002,17 @@
             "name": "Senior Systems Engineer I",
             "language": {"code": "en"},
             "location": {
-              "city": "Mexico City",
-              "country": "mx",
+              "city": "São Paulo",
+              "country": "br",
               "remote": true,
               "hybrid": false,
-              "fullLocation": "Mexico City, Mexico"
+              "fullLocation": "São Paulo, Brazil"
             },
-            "customField": [{"fieldLabel": "Country/Region", "valueLabel": "Mexico"}],
+            "customField": [{"fieldLabel": "Country/Region", "valueLabel": "Brazil"}],
             "typeOfEmployment": {"label": "Full-time"}
           }
         },
-        "description": "Audiencia Media measures audiences across every screen.\nAs a Senior Systems Engineer you automate high-volume IT requests, build internal AI assistants, and own enterprise AI search and its integrations.\nYou collaborate across global time zones and work directly with external vendors.\nThis position is open only to candidates residing in Mexico.",
+        "description": "Audiencia Media measures audiences across every screen.\nAs a Senior Systems Engineer you automate high-volume IT requests, build internal AI assistants, and own enterprise AI search and its integrations.\nYou collaborate across global time zones and work directly with external vendors.",
         "application": {"state": "unread", "cause": "no_reader"},
         "research": {"state": "unread", "cause": "not_run"}
       },
@@ -1035,40 +1023,18 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": null,
-                "worksites": ["Mexico City, Mexico"],
+                "hiring_area": ["BR"],
+                "worksites": ["São Paulo, Brazil"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
               "ref": "location.remote, location.fullLocation, location.country",
-              "quote": "true\nMexico City, Mexico\nmx"
-            },
-            {
-              "value": {
-                "mode": "remote",
-                "hiring_area": ["MX"],
-                "worksites": [],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "description",
-              "ref": "description",
-              "quote": "open only to candidates residing in Mexico"
+              "quote": "true\nSão Paulo, Brazil\nbr"
             }
           ]
         },
-        "application_requirements": {
-          "state": "stated",
-          "claims": [
-            {
-              "value": {"kind": "residency", "country": "MX"},
-              "source": "description",
-              "ref": "description",
-              "quote": "open only to candidates residing in Mexico"
-            }
-          ]
-        },
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"},
         "employer": {
           "state": "stated",
           "claims": [
@@ -1086,7 +1052,7 @@
           ]
         }
       },
-      "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "description"}]
+      "expected": [{"profile": "remote-br", "outcome": "visible"}]
     },
     {
       "id": "incident-workday-us-remote-location",
@@ -1858,7 +1824,7 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": null,
+                "hiring_area": ["BR"],
                 "worksites": ["São Paulo, Brazil"],
                 "attendance": null,
                 "located_utc_range": null
@@ -1942,7 +1908,7 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": null,
+                "hiring_area": ["BR"],
                 "worksites": ["São Paulo, Brazil"],
                 "attendance": null,
                 "located_utc_range": null

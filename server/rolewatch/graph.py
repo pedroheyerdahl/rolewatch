@@ -123,6 +123,9 @@ STAGES = {
 STAGE_ORDER = tuple(STAGES)
 # The fit step reads the role level and pay that ranking and the card show, so description facts run before it.
 FIT_INPUT_STAGE = "description_facts"
+# The stage that reads each kind of source, which names where an exclusion's evidence came from.
+SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
+                 "description": "description_facts", "research": "research_facts"}
 LOCATION_RULES = ("work_arrangements", "residence", "authorized")
 EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
@@ -164,9 +167,13 @@ def facts_of(state) -> PostingFacts:
 
 
 def next_stage(state, result: Check):
-    if result.outcome == "excluded":
-        return "publish"
     stages = state.get("stages", {})
+    if result.outcome == "excluded":
+        # A description can offer another option or a broader hiring area than the board or the form, and an option
+        # is ruled out only when every source rules it out. So a location exclusion waits for the description.
+        if result.criterion in LOCATION_RULES and FIT_INPUT_STAGE not in stages:
+            return FIT_INPUT_STAGE
+        return "publish"
     for name in STAGE_ORDER:
         if name in stages:
             continue
@@ -357,7 +364,7 @@ def apply_primary_work(card, classification, quote, description):
     duty = matching_posting_quote(quote, description)
     if classification != "unclear" and not duty:
         classification = "unclear"
-        card = {**card, "outcome": "needs_review", "reason": "The assessment could not verify the quoted main responsibility."}
+        card = {**card, "uncertainties": [*card["uncertainties"], "The assessment could not verify the quoted main responsibility."]}
     elif classification == "other":
         card = {**result("excluded", "The primary responsibility is outside the work the search criteria target.",
                          [dict(quote=duty, fact_ids=[])]), "exclusion_basis": "criteria", "screening_criterion": "skills"}
@@ -365,6 +372,8 @@ def apply_primary_work(card, classification, quote, description):
 
 
 def grounded_fit(assessment: FitAssessment, description: str, facts: list[dict]) -> dict:
+    """The fit card. Work outside the brief is excluded. Any other opening is shown as strong or plausible: needs
+    review is kept for one experience question only the candidate can answer. Where the role hires is `check`'s."""
     known_fact_ids = {fact["id"] for fact in facts}
     evidence = []
     for item in assessment.evidence:
@@ -377,21 +386,24 @@ def grounded_fit(assessment: FitAssessment, description: str, facts: list[dict])
     primary_work, central_duty = card["primary_work"], card["central_duty"]
     has_profile_evidence = any(e["fact_ids"] for e in card["evidence"])
     if card["outcome"] == "excluded" and primary_work != "other":
-        card = result("needs_review", "The posting does not establish a reason to exclude this opening.",
-                      uncertainties=["Confirm that the opening meets your search requirements."])
-    if card["outcome"] in ("strong", "plausible") and not has_profile_evidence:
-        card.update(outcome="needs_review", reason="The assessment could not verify evidence of fit with your experience.")
+        card = result("plausible", "The posting does not establish a reason to exclude this opening.",
+                      card["evidence"], card["uncertainties"])
     if card["outcome"] != "excluded":
+        question = assessment.profile_question
+        quote = question and matching_posting_quote(question.quote, description)
+        fact_id = question and experience_fact_id(question.experience)
+        if (card["outcome"] == "needs_review" and primary_work == "target" and has_profile_evidence and quote
+                and assessment.requirements_fit == "unknown" and fact_id not in known_fact_ids):
+            card["profile_question"] = {"experience": question.experience, "quote": quote, "fact_id": fact_id}
+        elif card["outcome"] == "needs_review" or primary_work == "unclear" or not has_profile_evidence:
+            # Strong needs target work and a cited profile fact.
+            card["outcome"] = "plausible"
+        if not has_profile_evidence:
+            card["uncertainties"] = list(dict.fromkeys(
+                [*card["uncertainties"], "The assessment could not verify evidence of fit with your experience."]))
         if primary_work == "unclear":
-            card["outcome"] = "needs_review"
             card["uncertainties"] = list(dict.fromkeys(
                 [*card["uncertainties"], "The opening’s primary responsibility is unclear."]))
-        elif prompt := assessment.profile_question:
-            quote = matching_posting_quote(prompt.quote, description)
-            fact_id = experience_fact_id(prompt.experience)
-            if (assessment.outcome == "needs_review" and has_profile_evidence and quote
-                    and assessment.requirements_fit == "unknown" and fact_id not in known_fact_ids):
-                card["profile_question"] = {"experience": prompt.experience, "quote": quote, "fact_id": fact_id}
     requirements = assessment.requirements_fit
     if requirements == "conflict" or (requirements in ("met", "gaps") and not has_profile_evidence):
         requirements = "unknown"
@@ -523,7 +535,7 @@ def assess_fit(envelope, facts):
     posting, profile = envelope["posting"], envelope["profile"]
     criteria, languages, missing_skills = fit_brief(profile)
     if not facts and not languages and not criteria["skills"]:
-        return result("needs_review", "There is no saved profile experience to assess.",
+        return result("plausible", "There is no saved profile experience to assess.",
                       uncertainties=["Compare the opening’s requirements with your experience."]), None, 0
     fact_ids = {}
     for fact in facts:
@@ -633,7 +645,9 @@ def card(state, work) -> dict:
     if work is None:
         evidence = cited(result_of_check.evidence, posting)
         decision = {**result("excluded", EXCLUSION_REASONS[criterion], evidence), "exclusion_basis": "criteria",
-                    "screening_criterion": criterion, "screening_stage": [*stages][-1]}
+                    "screening_criterion": criterion,
+                    "screening_stage": SOURCE_STAGES[result_of_check.evidence[0].source] if result_of_check.evidence
+                    else [*stages][-1]}
     else:
         decision = {**work, "screening_stage": "fit"}
     location = (
@@ -703,6 +717,9 @@ or unclear before weighing the candidate's qualifications.
 Use supplied posting and profile facts only. Copy evidence exactly and contiguously from the
 description and cite only supplied profile fact IDs.
 Each work-history responsibility_fact_ids entry refers to the corresponding text in profile_facts.
+Classify primary_work as other when the opening is a different occupation or function from the work the brief
+seeks, such as recruiting, sales, or customer support for a brief about building data or AI systems.
+Use the title as evidence of the occupation and the duties to confirm it. Use excluded only with primary_work other.
 Use strong when the primary work matches and the profile supports the role clearly.
 Use plausible when the work matches and the profile supports a credible fit with
 ordinary gaps or uncertainty. Both need a relevant profile fact and an exact
@@ -735,7 +752,7 @@ stating operating or hiring terms. Leave uncertain text as part of the ad.
 For each block, quote a unique phrase on its first and last lines. The entire
 lines between them will be removed, so exclude any line with a material detail.
 
-Use needs_review with one profile_question only when
+Use needs_review only with one profile_question, and only when
 the target work is supported by profile evidence and a single unanswered mandatory
 technical skill or professional responsibility would change whether the role is a
 credible fit. Copy the exact mandatory passage into quote. In experience, write a

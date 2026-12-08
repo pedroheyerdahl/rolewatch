@@ -1,5 +1,5 @@
 {
-  "version": "screening-challenge-v2",
+  "version": "screening-challenge-v3",
   "profiles": {
     "remote": {
       "criteria": {
@@ -1481,6 +1481,199 @@
             "place_labels": [
               "United States - Remote"
             ]
+          }
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "United States - Remote"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "reported-remote-us-board-label",
+      "group": "reported-remote-us",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Senior Software Engineer, AI Platform",
+        "company": "Threadline Social",
+        "description": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
+        "board": {
+          "kind": "greenhouse",
+          "payload": {
+            "location": {
+              "name": "Remote - United States"
+            }
+          }
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Remote - United States"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "reported-remote-us-board-label-twin",
+      "group": "reported-remote-us",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Senior Software Engineer, AI Platform",
+        "company": "Threadline Social",
+        "description": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.\nWe also hire for this team remotely in Brazil.",
+        "board": {
+          "kind": "greenhouse",
+          "payload": {
+            "location": {
+              "name": "Remote - United States"
+            }
+          }
+        }
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "reported-bare-singapore-label",
+      "group": "reported-bare-country",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Applied AI Engineer",
+        "company": "Merlion Analytics",
+        "description": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
+        "board": {
+          "kind": "ashby",
+          "payload": {
+            "location": "Singapore"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Singapore"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "reported-bare-brazil-label-twin",
+      "group": "reported-bare-country",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Applied AI Engineer",
+        "company": "Merlion Analytics",
+        "description": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
+        "board": {
+          "kind": "ashby",
+          "payload": {
+            "location": "Brazil"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "reported-remote-city-chile",
+      "group": "reported-remote-city",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Applied AI Engineer",
+        "company": "Andes Ledger",
+        "description": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
+        "board": {
+          "kind": "ashby",
+          "payload": {
+            "location": "Santiago, Chile",
+            "workplaceType": "Remote"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Santiago, Chile"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "reported-remote-city-brazil-twin",
+      "group": "reported-remote-city",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Applied AI Engineer",
+        "company": "Andes Ledger",
+        "description": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
+        "board": {
+          "kind": "ashby",
+          "payload": {
+            "location": "São Paulo, Brazil",
+            "workplaceType": "Remote"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "reported-recruiting-role",
+      "group": "reported-other-occupation",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Recruiting Coordinator Manager",
+        "company": "Ledgerwise",
+        "description": "Lead and scale our recruiting coordination team, owning interview scheduling, candidate experience, and offer logistics across engineering and business hiring.\nPartner with recruiters and hiring managers to run efficient interview loops, and report on hiring funnel metrics.\nThis role is fully remote and open to candidates worldwide.",
+        "board": {
+          "kind": "ashby",
+          "payload": {
+            "location": "Remote",
+            "workplaceType": "Remote"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "recruiting coordination team"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "reported-recruiting-role-twin",
+      "group": "reported-other-occupation",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Applied AI Engineer, Recruiting Products",
+        "company": "Ledgerwise",
+        "description": "Build and operate the production agent orchestration and retrieval services behind our recruiting products, and own their evaluation harnesses.\nPartner with recruiters to learn their workflows.\nThis role is fully remote and open to candidates worldwide.",
+        "board": {
+          "kind": "ashby",
+          "payload": {
+            "location": "Remote",
+            "workplaceType": "Remote"
           }
         }
       },

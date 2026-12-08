@@ -72,8 +72,9 @@ serves an unfamiliar industry or function. Work the candidate chose to avoid is 
 it is a central deliverable, even if some supporting duties match. Use the role's outcomes,
 responsibilities, and requirements to distinguish central work from supporting work. For example,
 building data pipelines as part of a specialist role whose main output is trained and evaluated
-models does not make model training incidental. Use unclear when target work and avoided work
-are each central, or the posting leaves their importance unresolved."""
+models does not make model training incidental. When the posting names the role's primary deliverable and it is
+avoided work, the work is other even if target systems are used for it. Use unclear when target work and avoided
+work are each central, or the posting leaves their importance unresolved."""
 EMPLOYER_REGIONS = {
     "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
     "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",

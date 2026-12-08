@@ -88,7 +88,7 @@ FULL = {
         "employment_types": ["full-time"],
     }),
     "breezy": ({"locations": [{"name": "Bogotá", "country": {"name": "Colombia", "id": "CO"}, "is_remote": True}]},
-               {"work_options": [("remote", None, ["Bogotá, CO"])]}),
+               {"work_options": [("remote", ["CO"], ["Bogotá, CO"])]}),
     "codelitt": ({"place_labels": ["Remote (Brazil)"]}, {"work_options": [("remote", ["BR"], [])]}),
     # An employer field wins over a generic remote flag.
     "smartrecruiters": ({
@@ -452,8 +452,11 @@ def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_t
     # A label that is the board's own country code is the country.
     ({"workplaceType": "remote", "country": "DE", "categories": {"location": "DE"}}, [("remote", ["DE"], [])]),
     # A label that names another country than the board's is a worksite, such as Georgia in the United States.
+    # A remote option listed only there hires in the worksite's country.
     ({"workplaceType": "remote", "country": "US", "categories": {"location": "Georgia"}},
-     [("remote", None, ["Georgia, US"])]),
+     [("remote", ["US"], ["Georgia, US"])]),
+    # A remote option at a place in no known country states no hiring area.
+    ({"workplaceType": "remote", "categories": {"location": "Atlantis"}}, [("remote", None, ["Atlantis"])]),
 ])
 def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_states_them(raw, options):
     assert summary(board_facts("lever", raw, {}))["work_options"] == options

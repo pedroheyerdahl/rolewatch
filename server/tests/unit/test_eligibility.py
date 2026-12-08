@@ -193,6 +193,38 @@ def test_a_location_with_no_stated_mode_never_states_an_incompatible_arrangement
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
 
 
+@pytest.mark.parametrize(("claims", "outcome"), [
+    # Where a location whose mode no source states can be worked from is the same whatever its mode.
+    ([option(None, hiring_area=["SG"])], "excluded"),
+    ([option(None, hiring_area=["BR"])], "continue"),
+    ([option(None, worksites=["Austin, TX"])], "continue"),
+    # A described remote option decides, and the location beside it is only one of the options.
+    ([option(None, hiring_area=["SG"]), option("remote", "description")], "continue"),
+])
+def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allowed_mode_is_described(claims, outcome):
+    result = decide({"residence": "BR"}, work_options=fact(*claims))
+    assert result.outcome == outcome
+    assert result.criterion == ("residence" if outcome == "excluded" else None)
+
+
+def test_a_residency_rule_quoted_with_one_option_does_not_restrict_the_others():
+    quote = "Remote applicants must live in the United States."
+    result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid"]},
+                    work_options=fact(option("remote", "description", quote, hiring_area=["US"]),
+                                      option("hybrid", "description", hiring_area=["BR"])),
+                    application_requirements=fact(claim({"kind": "residency", "country": "US"}, "description", quote)))
+    assert (result.outcome, [unknown.criterion for unknown in result.unknowns]) == ("continue", [])
+
+
+@pytest.mark.parametrize(("authorized", "outcome", "unknown"), [(["BR"], "excluded", []), ([], "continue", ["authorized"]),
+                                                             (["US"], "continue", [])])
+def test_a_required_citizenship_excludes_only_when_saved_authorizations_leave_it_out(authorized, outcome, unknown):
+    result = decide({"residence": "BR", "authorized": authorized},
+                    work_options=fact(option("remote", "description", hiring_area="anywhere")),
+                    application_requirements=fact(claim({"kind": "citizenship", "country": "US"}, "description")))
+    assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
+
+
 def test_an_attendance_requirement_removes_a_stated_remote_option():
     result = decide(REMOTE_BR, work_options=fact(option("remote", "description")),
                     application_requirements=fact(requirement("onsite_attendance")))

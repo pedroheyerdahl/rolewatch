@@ -193,19 +193,25 @@ def inside(country, utc_range):
 
 
 def locations(facts, settings) -> list[Location]:
-    """One entry per allowed mode the posting describes, or one for an option it has not described."""
+    """One entry per allowed mode the posting describes. With none, one for the locations whose mode no source
+    states, such as a bare `Singapore`: where the role can be worked from is the same whatever its mode."""
     options, _ = described_options(facts)
     allowed = allowed_modes(settings)
     groups = {}
     for claim in options:
         if claim.value.mode in allowed:
             groups.setdefault(claim.value.mode, []).append(claim)
+    unmoded = [claim for claim in options if not claim.value.mode]
     requirements = [claim for claim in facts.application_requirements.claims if claim.value.country]
-    residency = [(claim, [claim.value.country]) for claim in requirements if claim.value.kind == "residency"]
+    # A residency rule quoted from a passage that also states one option's hiring area, such as "Remote applicants
+    # must live in the United States", belongs to that option and not to the whole posting.
+    scoped = {claim.quote for claim in options if claim.value.mode and claim.value.hiring_area}
+    residency = [(claim, [claim.value.country]) for claim in requirements
+                 if claim.value.kind == "residency" and claim.quote not in scoped]
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
-    for group in groups.values() or [[]]:
+    for group in groups.values() or [unmoded]:
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
@@ -251,6 +257,13 @@ def authorized(facts, settings):
         return unique(claim for place in places
                       for claim in place.out_areas + place.out_ranges + place.out_implied), []
     requirements = facts.application_requirements
+    # A required citizenship holds wherever the role is worked. Only saved authorizations say whether it is held.
+    citizenships = [claim for claim in requirements.claims if claim.value.kind == "citizenship" and claim.value.country
+                    and claim.value.country not in {settings.residence, *settings.authorized}]
+    if citizenships:
+        if settings.authorized:
+            return citizenships, []
+        return [], [inconclusive("authorized", "application_requirements", requirements, citizenships)]
     unplaced = any(not place.areas and not place.implied for place in places)
     if unplaced and requirements.unread_cause:
         return [], [gap("authorized", "application_requirements", requirements)]

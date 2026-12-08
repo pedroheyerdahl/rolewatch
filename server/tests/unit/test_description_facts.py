@@ -31,7 +31,7 @@ POSTING = {
 def empty_reading(**groups):
     reading = {"work_options": [], "application_requirements": [],
                "employment": {"employment_types": [], "local_payroll_only": None}, "pay": [],
-               "required_languages": [], "role_level": None,
+               "employer_hq_country": None, "required_languages": [], "role_level": None,
                "duties_and_skills": {"statements": []},
                "primary_work": []}
     return description_facts.Reading.model_validate(reading | groups)
@@ -130,6 +130,8 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Trabalho em home office.\n"
            "We are open to hiring a Remote Employee.\n"
            "This role is fully remote in Brazil, with annual pay of USD 100,000.\n"
+           "Applicants may work fully remotely from any country, including Brazil.\n"
+           "Hybrid work is available only to Canadian residents.\n"
            "Compensation\n"
            "Remote (Regardless of Location): $286,200 - $326,700\n"
            "Benefits\n"
@@ -154,6 +156,11 @@ WORKDAY = ("Fully remote within Brazil.\n"
     # A sentence that states the mode and a pay amount is still a work option, unlike a short pay label.
     (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
      ("remote", ["BR"])),
+    # An anywhere phrase beside a named country is still anywhere, and a demonym names its country.
+    (option("remote", "Applicants may work fully remotely from any country, including Brazil.",
+            hiring_area=["any country", "Brazil"]), ("remote", "anywhere")),
+    (option("hybrid", "Hybrid work is available only to Canadian residents.", hiring_area=["Canadian residents"]),
+     ("hybrid", ["CA"])),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
@@ -183,6 +190,18 @@ def test_an_application_requirement_needs_its_wording_and_place_in_the_quote(cla
     facts, _ = description_facts.ground(empty_reading(application_requirements=[claim]), POSTING["description"])
     found = [(item.value.kind, item.value.country) for item in facts.application_requirements.claims]
     assert found == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize(("quote", "country", "expected"), [
+    ("Northstar AI is headquartered in Lisbon, Portugal.", "Portugal", "PT"),
+    # A home base needs its own wording: an office is not headquarters.
+    ("Our engineers work from the Lisbon, Portugal office.", "Portugal", None),
+    ("Northstar AI is headquartered in Lisbon, Portugal.", "Spain", None),
+])
+def test_the_employer_headquarters_needs_a_home_base_word_and_its_country_in_the_quote(quote, country, expected):
+    reading = empty_reading(employer_hq_country={"country": country, "quote": quote})
+    facts, _ = description_facts.ground(reading, quote)
+    assert [claim.value for claim in facts.employer_hq_country.claims] == ([expected] if expected else [])
 
 
 def test_a_language_level_is_a_word_of_the_quote_and_a_preferred_or_absent_language_is_no_claim():

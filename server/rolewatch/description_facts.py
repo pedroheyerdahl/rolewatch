@@ -44,7 +44,9 @@ MODE_WORDS = {
 }
 # The whole place the model copies must be one of these. "anywhere in the United States" is a place, not anywhere.
 ANYWHERE_PHRASES = ("anywhere", "anywhere in the world", "anywhere on earth", "worldwide", "globally",
-                    "around the world", "all locations", "every location", "all countries", "every country")
+                    "around the world", "all locations", "every location", "all countries", "every country",
+                    "any country", "any location")
+HEADQUARTERS_WORDS = r"\b(?:headquarter(?:s|ed)?|HQ|based in|head office|home base|main office|home country)\b"
 REQUIREMENT_WORDS = {
     "work_authorization": ("authorized", "authorised", "authorization", "authorisation", "work permit", "visa",
                            "eligible to work", "right to work", "legally"),
@@ -130,6 +132,12 @@ class PayReading(BaseModel):
     quote: Quote
 
 
+class HeadquartersReading(BaseModel):
+    # The country as the quote writes it.
+    country: str = Field(min_length=2, max_length=60)
+    quote: Quote
+
+
 class LanguageReading(BaseModel):
     language: str = Field(min_length=1, max_length=40)
     level: str | None = Field(max_length=40)
@@ -191,12 +199,17 @@ report full-time or part-time for stated hours, and contract when the role offer
 relationship. local_payroll_only: true when the role requires employment on local payroll and states no
 contractor or other route, false when it offers a contractor or other route, and null when it says neither.""",
                         EmploymentReading, ("employment_types", "local_payroll_only")),
-    "pay": Group("""Each pay range the posting publishes for this role, one per range or market tier. Report
-base pay only. Bonuses, equity, and benefits are not ranges. Copy minimum and maximum as written, with numeric
+    "pay": Group("""Each pay range the posting publishes for this role, one per range or market tier. A stated cap
+or maximum is a range with only a maximum. Report base pay only. Bonuses, equity, and benefits are not ranges. Copy minimum and maximum as written, with numeric
 punctuation and scale such as k, without the currency marker. Give currency as the marker written in the quote,
 such as USD, US$, € or R$, or null when it names none. Give market,
 the countries or regions the range applies to, copied exactly from your quote, or null when the quote names none. Quote the complete line or contiguous lines that state the range.""",
                  list[PayReading], ("pay",)),
+    "employer_hq_country": Group("""The hiring company's headquarters or home country when the description states
+it, with the country copied exactly from your quote. Use explicit wording such as headquartered, based in, or a
+head office. An office, a team, customers, the place the job is posted, and the job's own location are not
+headquarters. Return null when the description does not state it.""", HeadquartersReading | None,
+                                 ("employer_hq_country",)),
     "required_languages": Group("""Each spoken or written language the posting requires, with its level as
 stated, such as fluent or business, or null when it states none. A language described as preferred or a plus is
 not required. Programming languages are skills.""", list[LanguageReading],
@@ -297,11 +310,11 @@ def written(places, quote):
 
 
 def countries(places):
-    """Map places copied from the quote to countries, or to "anywhere" for one anywhere phrase. A place code cannot
-    map leaves the whole area unknown."""
+    """Map places copied from the quote to countries, or to "anywhere" when one is an anywhere phrase, as in "from any
+    country, including Brazil". A place code cannot map leaves the whole area unknown."""
     if not places:
         return None
-    if len(places) == 1 and re.sub(r"^from\s+", "", places[0].strip().casefold()) in ANYWHERE_PHRASES:
+    if any(re.sub(r"^from\s+", "", place.strip().casefold()) in ANYWHERE_PHRASES for place in places):
         return "anywhere"
     return place_countries(places)
 
@@ -336,7 +349,10 @@ def place_countries(places):
 
 
 def country(name):
-    return country_code(bare(name)) if name else None
+    """The country a place names, or the country of a demonym such as "Canadian" in "Canadian residents"."""
+    if not name:
+        return None
+    return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
 
 
 def pay_context(quote, description):
@@ -385,6 +401,13 @@ def requirement(reading: RequirementReading, quote):
         return None
     place = country(reading.country) if reading.country and written([reading.country], quote) else None
     return None if place is None and not declined else ApplicationRequirement(kind=reading.kind, country=place)
+
+
+def headquarters(reading: HeadquartersReading, quote):
+    """The country when the quote writes it and a word that states a home base."""
+    if not re.search(HEADQUARTERS_WORDS, quote, re.I) or not in_quote(reading.country, quote):
+        return None
+    return country(reading.country)
 
 
 def employment_type(reading: EmploymentTypeReading, quote):
@@ -443,6 +466,7 @@ VALUES = {
     "pay": lambda item, quote, description: pay_range(item, quote),
     "required_languages": lambda item, quote, description: language(item, quote),
     "role_level": lambda item, quote, description: level_in(quote),
+    "employer_hq_country": lambda item, quote, description: headquarters(item, quote),
 }
 # Every statement is widened to its whole sentence before its marker words decide its field.
 SENTENCES = {"duties_and_skills", "mandatory_duties", "required_skills", "preferred_skills", "primary_work"}

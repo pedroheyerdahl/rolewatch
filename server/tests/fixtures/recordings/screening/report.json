@@ -1,18 +1,21 @@
 {
   "header": {
     "target": "screening",
-    "revision": "ee5522d68078e738e689c567b8682f1b43d30fb5",
+    "revision": "dbc0806161a107e095f18c1badce81c9aaa57e11",
     "dataset": "tests/fixtures/screening_eval.json",
-    "dataset_version": "screening-v2",
-    "dataset_digest": "56fc4d83b1c48412e2f6e8fbfa7648a1aabea843b72d8f776bcb3e078abca628",
+    "dataset_version": "screening-v4",
+    "dataset_digest": "e269eed6b7333337c2d5dda3fbf339ced2b58e385670ea2c481be064153c27f2",
     "split": [
       "development"
     ],
     "mode": "record",
     "route": "screening",
-    "policy": "2026-12-structured-applicant-countries",
+    "policy": "2026-12-screening-funnel",
     "models": {
-      "pay_confirmation": [
+      "application_requirements": [
+        "openai:gpt-6-luna"
+      ],
+      "description_facts": [
         "openai:gpt-6-luna"
       ],
       "preference_confirmation": [
@@ -24,25 +27,30 @@
       "requirement_confirmation": [
         "openai:gpt-6-luna"
       ],
-      "screening_assessment": [
+      "research_facts": [
+        "openai:gpt-6-luna"
+      ],
+      "screening_fit": [
         "openai:gpt-6-luna"
       ]
     },
     "overrides": {},
     "step_digests": {
-      "pay_confirmation": "9b468d6ed1da23a0277fdda57f8e6078b26a54befc364620784d48a501d3a3cb",
-      "preference_confirmation": "d04214a438c52a1fe9e6933d6d52128df402462cc623b89311507a52f1d35503",
-      "qualification_confirmation": "eb9ff4acfdafe8037c60812bde8f0f501f09cce4d2b6600bd393acaa910c360a",
-      "requirement_confirmation": "1a8e34c6914f42cf3d164624b9be41377803d0445585ce4bbf8d0899cdeeb5b1",
-      "screening_assessment": "3a4c91f4aee7c354283a01163deda27220d1ce9fc972181856d3166e3a9a86e7"
+      "application_requirements": "7b4f245297ddd3ba739121be1be7348182c14e1b14610a626975ede4ef93e567",
+      "description_facts": "641494bc595435bc3a292bd984d0a4b9b8dcc3d8fc5c683a00b0f279fc5bb9af",
+      "preference_confirmation": "6a5280d1cbf74104c587f5142396918dce1be70ba5514b79ca5da42bb65d9694",
+      "qualification_confirmation": "770c62949466a3564a6463db3fca0cc3265aa5dacfd00e0c634b4d134a202799",
+      "requirement_confirmation": "b930b62ebdbb32531ece1494bf7969fc921ba8350f372394e7f75c6cde9d1b73",
+      "research_facts": "32a717877235a6999be1db0e8585332a8a300afacce0a55e8eda16d206bb87f2",
+      "screening_fit": "b2af72c3517396886ae066ce71bf77046c2e573b4b6956802afcb505a65f5370"
     },
     "providers": [
       "openai"
     ],
     "pricing_date": "2026-12-06",
     "budget": {
-      "max_usd": 1.0,
-      "max_calls": 120
+      "max_usd": 3.0,
+      "max_calls": 400
     },
     "repeat": 1,
     "shared_replies": false,
@@ -56,38 +64,32 @@
     "assembly": "frozen_brief"
   },
   "panel": {
-    "version": "screening-v2",
-    "digest": "56fc4d83b1c48412e2f6e8fbfa7648a1aabea843b72d8f776bcb3e078abca628"
+    "version": "screening-v4",
+    "digest": "e269eed6b7333337c2d5dda3fbf339ced2b58e385670ea2c481be064153c27f2"
   },
   "items": [
     {
       "version": "remote-us-only",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
-        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "reason": "The posting rules out work from your country of residence.",
         "evidence": [
           {
-            "quote": "Remote applicants must live in the United States. This opening has no other hiring locations.",
+            "quote": "Remote applicants must live in the United States.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/remote-us-only"
           }
         ],
         "uncertainties": [],
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_criterion": "residence",
+        "screening_stage": "description_facts",
         "location_scope": "excluded",
         "remote_evidence": {
-          "quote": "Remote applicants must live in the United States. This opening has no other hiring locations.",
+          "quote": "Remote applicants must live in the United States.",
           "fact_ids": [],
           "source_url": "https://example.test/jobs/remote-us-only"
         },
@@ -97,15 +99,21 @@
             "United States"
           ],
           "evidence": {
-            "quote": "Remote applicants must live in the United States. This opening has no other hiring locations.",
+            "quote": "Remote applicants must live in the United States.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/remote-us-only"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "da762754456e7f85dc1944359cd3b6f5608c26d9f82fdee1296c2b2cd5efe0f2",
+      "input_digest": "0baa2827035b36b16d71af6a2ff9473c4c03023b709e4d4e7a74155c7533d76d",
       "expected": {
         "outcome": "excluded",
         "location_scope": "excluded",
@@ -122,33 +130,33 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000496575,
-          "latency_ms": 6358.507851999999,
-          "input_tokens": 3844,
-          "output_tokens": 812
+          "dollars": 0.00017616,
+          "latency_ms": 3349.2489080003907,
+          "input_tokens": 2439,
+          "output_tokens": 303
         }
       ],
       "usage": {
         "model_calls": 1,
-        "input_tokens": 3844,
-        "output_tokens": 812
+        "input_tokens": 2439,
+        "output_tokens": 303
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000496575,
-      "latency_ms": 6358.507851999999,
-      "elapsed_ms": 6381.751
+      "path": "description_facts",
+      "cost_usd": 0.00017616,
+      "latency_ms": 3349.2489080003907,
+      "elapsed_ms": 4506.382
     },
     {
       "version": "remote-eligible-brazil",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central work is owning a production data platform, which directly matches the search brief. The profile supports this with production pipeline and warehouse/platform ownership experience.",
+        "reason": "The role owns a production data platform, and the candidate has built production pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -161,17 +169,8 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "We will hire this role fully remotely in Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/remote-eligible-brazil"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -182,11 +181,32 @@
             "fact_ids": [],
             "source_url": "https://example.test/jobs/remote-eligible-brazil"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "01c5794f7469ce1df23940d549d640da0f46aa1278e73afc04285e0412ddd037",
+      "input_digest": "00dff74da60655be6e2e49abfbe943ad2a3b726c239c31d0cd78ec35dce41d35",
       "expected": {
         "outcome": "visible",
         "location_scope": "eligible"
@@ -198,177 +218,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0008228,
-          "latency_ms": 5397.424435000004,
-          "input_tokens": 3839,
-          "output_tokens": 686
+          "dollars": 0.00013509,
+          "latency_ms": 2683.6988799996107,
+          "input_tokens": 2432,
+          "output_tokens": 221
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00016652,
+          "latency_ms": 2919.972119999784,
+          "input_tokens": 1975,
+          "output_tokens": 293
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3839,
-        "output_tokens": 686
+        "model_calls": 2,
+        "input_tokens": 4407,
+        "output_tokens": 514
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.0008228,
-      "latency_ms": 5397.424435000004,
-      "elapsed_ms": 5415.467
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00030161,
+      "latency_ms": 5603.670999999395,
+      "elapsed_ms": 6949.093
     },
     {
       "version": "remote-geography-unresolved",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
-      "result": {
-        "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, and the profile directly supports that work with production pipeline and warehouse-platform ownership experience.",
-        "evidence": [
-          {
-            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-            "fact_ids": [
-              "data"
-            ]
-          }
-        ],
-        "uncertainties": [
-          "The hiring countries for this remote opening have yet to be confirmed, so eligibility to work from Brazil is unknown.",
-          "Eligibility from your country of residence is unconfirmed."
-        ],
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
-        "location_scope": "unknown",
-        "work_location": {
-          "arrangement": "remote",
-          "places": [],
-          "evidence": {
-            "quote": "This is a remote opening.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/remote-geography-unresolved"
-          }
-        }
-      },
-      "status": "ok",
-      "failed_checks": {},
-      "input_digest": "50168a596dca73e9b94028c80fee54f879b329e5d3534e953677565846a509e1",
-      "expected": {
-        "outcome": "visible",
-        "location_scope": "unknown"
-      },
-      "group": "Example employer",
-      "split": "development",
-      "id": "remote-geography-unresolved",
-      "repeat": 1,
-      "calls": [
-        {
-          "provider": "openai",
-          "step": "screening_assessment",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.00062245,
-          "latency_ms": 7368.791220000002,
-          "input_tokens": 3847,
-          "output_tokens": 1063
-        }
-      ],
-      "usage": {
-        "model_calls": 1,
-        "input_tokens": 3847,
-        "output_tokens": 1063
-      },
-      "path": "screening_assessment",
-      "cost_usd": 0.00062245,
-      "latency_ms": 7368.791220000002,
-      "elapsed_ms": 7386.82
-    },
-    {
-      "version": "advertised-worksite-only",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "strong",
       "result": {
         "outcome": "strong",
-        "reason": "The central work is owning a production data platform, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting does not state where applicants for this remote job may live, so eligibility from Brazil is unknown.",
-        "evidence": [
-          {
-            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-            "fact_ids": [
-              "data"
-            ]
-          }
-        ],
-        "uncertainties": [
-          "The posting does not specify which locations are eligible for this remote opening.",
-          "Eligibility from your country of residence is unconfirmed."
-        ],
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
-        "location_scope": "unknown",
-        "work_location": {
-          "arrangement": "remote",
-          "places": [],
-          "evidence": {
-            "quote": "remote",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/advertised-worksite-only"
-          }
-        }
-      },
-      "status": "ok",
-      "failed_checks": {},
-      "input_digest": "8a15be3353b3b0a22fc75644a4b5a33cbfaab41ec3ff7595c7cc0cd491687629",
-      "expected": {
-        "outcome": "visible",
-        "location_scope": "unknown"
-      },
-      "group": "Example employer",
-      "split": "development",
-      "id": "advertised-worksite-only",
-      "repeat": 1,
-      "calls": [
-        {
-          "provider": "openai",
-          "step": "screening_assessment",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.000610575,
-          "latency_ms": 7780.538592000003,
-          "input_tokens": 3864,
-          "output_tokens": 1035
-        }
-      ],
-      "usage": {
-        "model_calls": 1,
-        "input_tokens": 3864,
-        "output_tokens": 1035
-      },
-      "path": "screening_assessment",
-      "cost_usd": 0.000610575,
-      "latency_ms": 7780.538592000003,
-      "elapsed_ms": 7800.772
-    },
-    {
-      "version": "hybrid-label-remote-alternative",
-      "label": "consider",
-      "original_queue": null,
-      "original_result": null,
-      "current": "strong",
-      "result": {
-        "outcome": "strong",
-        "reason": "The opening centrally owns a production data platform and its ingestion pipelines, and the profile directly supports that work through production pipeline and platform ownership experience.",
+        "reason": "The role centers on owning a production data platform, and the candidate has directly relevant experience building production data pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -381,32 +266,233 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
+        "screening_stage": "fit",
+        "location_scope": "unknown",
+        "work_location": {
+          "arrangement": "remote",
+          "places": [],
+          "evidence": {
+            "quote": "This is a remote opening.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/remote-geography-unresolved"
+          }
         },
         "pay_fit": "unknown",
-        "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from Brazil",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/hybrid-label-remote-alternative"
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "residence",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "authorized",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          }
+        ]
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "67be8f6a6bd62b750ee6df2bd96df000be91b47650b5631f2d483602c0b5ee47",
+      "expected": {
+        "outcome": "visible",
+        "location_scope": "unknown"
+      },
+      "group": "Example employer",
+      "split": "development",
+      "id": "remote-geography-unresolved",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "description_facts",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00016467,
+          "latency_ms": 3259.141034000095,
+          "input_tokens": 2440,
+          "output_tokens": 280
         },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002686,
+          "latency_ms": 4124.472648999927,
+          "input_tokens": 1983,
+          "output_tokens": 497
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 4423,
+        "output_tokens": 777
+      },
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00043327,
+      "latency_ms": 7383.613683000022,
+      "elapsed_ms": 8685.043
+    },
+    {
+      "version": "advertised-worksite-only",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence.",
+        "evidence": [
+          {
+            "quote": "remote\nToronto, Canada",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/advertised-worksite-only"
+          }
+        ],
+        "uncertainties": [],
+        "screening_criterion": "residence",
+        "screening_stage": "board_facts",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "remote\nToronto, Canada",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/advertised-worksite-only"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "Canada"
+          ],
+          "evidence": {
+            "quote": "remote\nToronto, Canada",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/advertised-worksite-only"
+          }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "6e73cda91784a1d0a46f1488659439364baf5beae1aab0a030cebf51213c0833",
+      "expected": {
+        "outcome": "excluded",
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "Toronto, Canada"
+          ]
+        ]
+      },
+      "group": "Example employer",
+      "split": "development",
+      "id": "advertised-worksite-only",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "description_facts",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002487,
+          "latency_ms": 4180.822986999829,
+          "input_tokens": 2443,
+          "output_tokens": 448
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 2443,
+        "output_tokens": 448
+      },
+      "path": "description_facts",
+      "cost_usd": 0.0002487,
+      "latency_ms": 4180.822986999829,
+      "elapsed_ms": 5436.916
+    },
+    {
+      "version": "hybrid-label-remote-alternative",
+      "original_result": null,
+      "current": "plausible",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "plausible",
+        "reason": "The opening centers on owning a production data platform, and the candidate has directly relevant experience building production pipelines and owning a warehouse and analytics platform.",
+        "evidence": [
+          {
+            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
+            "fact_ids": []
+          }
+        ],
+        "uncertainties": [
+          "The assessment could not verify evidence of fit with your experience."
+        ],
+        "primary_work": "target",
+        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
+        "requirements_fit": "unknown",
+        "screening_stage": "fit",
+        "location_scope": "eligible",
         "work_location": {
           "arrangement": "remote",
           "places": [
             "Brazil"
           ],
           "evidence": {
-            "quote": "Applicants may work fully remotely from Brazil",
+            "quote": "Applicants may work fully remotely from Brazil or work hybrid from our local office.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/hybrid-label-remote-alternative"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "23cebfc70631fabce964b47e36cc3644b936459a96ca562278ceeac29d389179",
+      "input_digest": "0c3027ac89bc2c45fb40d05c3802b94ad418cdc39ffe5deba9d1943bf993e241",
       "expected": {
         "outcome": "visible",
         "location_scope": "eligible"
@@ -418,81 +504,79 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000595075,
-          "latency_ms": 6422.855611000003,
-          "input_tokens": 3852,
-          "output_tokens": 1007
+          "dollars": 0.00023414,
+          "latency_ms": 3169.756403000065,
+          "input_tokens": 2437,
+          "output_tokens": 419
         },
         {
           "provider": "openai",
-          "step": "remote_option_confirmation",
+          "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 2.52e-05,
-          "latency_ms": 2799.6555007994175,
-          "input_tokens": 112,
-          "output_tokens": 28
+          "dollars": 0.00026907,
+          "latency_ms": 4255.231978000211,
+          "input_tokens": 1980,
+          "output_tokens": 498
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 3964,
-        "output_tokens": 1035
+        "input_tokens": 4417,
+        "output_tokens": 917
       },
-      "path": "screening_assessment → remote_option_confirmation",
-      "cost_usd": 0.000620275,
-      "latency_ms": 9222.51111179942,
-      "elapsed_ms": 15.373
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00050321,
+      "latency_ms": 7424.988381000276,
+      "elapsed_ms": 7439.209
     },
     {
       "version": "hybrid-only-with-office-days",
+      "original_result": null,
+      "current": "excluded",
       "label": "skip",
       "original_queue": null,
-      "original_result": null,
-      "current": "strong",
       "result": {
-        "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, which matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The role is hybrid-only, so it does not meet the candidate’s remote-work preference.",
+        "outcome": "excluded",
+        "reason": "The posting rules out your selected work arrangements.",
         "evidence": [
           {
-            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-            "fact_ids": [
-              "data"
-            ]
+            "quote": "This opening is hybrid only. Candidates must spend three days per week at our São Paulo office.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/hybrid-only-with-office-days"
           }
         ],
-        "uncertainties": [
-          "Eligibility from your country of residence is unconfirmed.",
-          "The posting does not confirm an option in your selected work arrangements."
-        ],
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
+        "uncertainties": [],
+        "screening_criterion": "work_arrangements",
+        "screening_stage": "description_facts",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "This opening is hybrid only. Candidates must spend three days per week at our São Paulo office.",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/hybrid-only-with-office-days"
         },
-        "pay_fit": "unknown",
-        "location_scope": "unknown",
         "work_location": {
           "arrangement": "hybrid",
           "places": [
-            "São Paulo"
+            "São Paulo office"
           ],
           "evidence": {
             "quote": "This opening is hybrid only. Candidates must spend three days per week at our São Paulo office.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/hybrid-only-with-office-days"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
-      "failed_checks": {
-        "outcome": "visible",
-        "location_scope": "unknown"
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
       },
-      "input_digest": "d0923a27aeeb9fa0f691c78796078fca656acffe9b1c90cb13144fd454a09031",
+      "failed_checks": {},
+      "input_digest": "d7ef006bc41cb6bfb64ef025819c1d22431f14b1c960cd4273cf62923989f19b",
       "expected": {
         "outcome": "excluded",
         "location_scope": "excluded",
@@ -510,33 +594,33 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000541575,
-          "latency_ms": 5496.477489,
-          "input_tokens": 3848,
-          "output_tokens": 901
+          "dollars": 0.00020468,
+          "latency_ms": 3213.1073800001104,
+          "input_tokens": 2441,
+          "output_tokens": 360
         }
       ],
       "usage": {
         "model_calls": 1,
-        "input_tokens": 3848,
-        "output_tokens": 901
+        "input_tokens": 2441,
+        "output_tokens": 360
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000541575,
-      "latency_ms": 5496.477489,
-      "elapsed_ms": 5501.46
+      "path": "description_facts",
+      "cost_usd": 0.00020468,
+      "latency_ms": 3213.1073800001104,
+      "elapsed_ms": 3225.37
     },
     {
       "version": "remote-denied-hybrid-allowed",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central duty is ownership of a production data platform, which matches the candidate's experience building production data pipelines and owning a warehouse and analytics platform.",
+        "reason": "The role centers on owning a production data platform, and the candidate has directly built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -549,33 +633,44 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Hybrid work is open to applicants based in São Paulo, Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/remote-denied-hybrid-allowed"
-        },
         "work_location": {
-          "arrangement": null,
+          "arrangement": "remote",
           "places": [
-            "United States",
-            "São Paulo, Brazil"
+            "United States"
           ],
           "evidence": {
-            "quote": "Remote applicants must live in the United States.\nHybrid work is open to applicants based in São Paulo, Brazil.",
+            "quote": "Remote applicants must live in the United States.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/remote-denied-hybrid-allowed"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "4b7e5630df0e2403faaf1647c3b071df1a945023d457ec0cc46e96cd2d5f2471",
+      "input_digest": "c7ba164a063b4139076d3b379c28faa650ae179c7cbfdeec1eead1ddafa0b6ec",
       "expected": {
         "outcome": "visible",
         "location_scope": "eligible"
@@ -587,65 +682,56 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00073795,
-          "latency_ms": 8091.3256489999985,
-          "input_tokens": 3863,
-          "output_tokens": 1290
+          "dollars": 0.00029623,
+          "latency_ms": 4706.383002999701,
+          "input_tokens": 2446,
+          "output_tokens": 543
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00016066,
+          "latency_ms": 3194.971596999949,
+          "input_tokens": 1989,
+          "output_tokens": 281
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3863,
-        "output_tokens": 1290
+        "model_calls": 2,
+        "input_tokens": 4435,
+        "output_tokens": 824
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00073795,
-      "latency_ms": 8091.3256489999985,
-      "elapsed_ms": 8096.428
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00045689,
+      "latency_ms": 7901.35459999965,
+      "elapsed_ms": 7917.48
     },
     {
       "version": "unrestricted-all-blocked",
+      "original_result": null,
+      "current": "strong",
       "label": "skip",
       "original_queue": null,
-      "original_result": null,
-      "current": "excluded",
       "result": {
-        "outcome": "excluded",
-        "reason": "The posting rules out work from your country of residence.",
+        "outcome": "strong",
+        "reason": "The role centers on owning a production data platform, and the candidate has directly built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
-            "quote": "Remote applicants must live in the United States.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/unrestricted-all-blocked"
-          },
-          {
-            "quote": "Hybrid work is available only to Canadian residents.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/unrestricted-all-blocked"
-          },
-          {
-            "quote": "This opening offers no on-site positions.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/unrestricted-all-blocked"
+            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
         "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
-        "location_scope": "excluded",
-        "remote_evidence": {
-          "quote": "Remote applicants must live in the United States.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/unrestricted-all-blocked"
-        },
+        "screening_stage": "fit",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -656,11 +742,49 @@
             "fact_ids": [],
             "source_url": "https://example.test/jobs/unrestricted-all-blocked"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "residence",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "authorized",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
-      "failed_checks": {},
-      "input_digest": "f188d42cfd9eb9a237cfdb0204880e88f23c20bacb714754eca43ac42f9c364d",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {
+        "outcome": "visible",
+        "location_scope": "unknown"
+      },
+      "input_digest": "fcf5d390bc48a8b0e8ddb6de76446cec3d50c75f2755941f6a9af7fca18af270",
       "expected": {
         "outcome": "excluded",
         "location_scope": "excluded",
@@ -683,57 +807,106 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00069745,
-          "latency_ms": 7148.189535,
-          "input_tokens": 3863,
-          "output_tokens": 1209
+          "dollars": 0.00022728,
+          "latency_ms": 3074.8077190000913,
+          "input_tokens": 2451,
+          "output_tokens": 405
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00017021,
+          "latency_ms": 2907.2285749998628,
+          "input_tokens": 1994,
+          "output_tokens": 300
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3863,
-        "output_tokens": 1209
+        "model_calls": 2,
+        "input_tokens": 4445,
+        "output_tokens": 705
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00069745,
-      "latency_ms": 7148.189535,
-      "elapsed_ms": 7153.45
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00039749,
+      "latency_ms": 5982.036293999954,
+      "elapsed_ms": 5999.347
     },
     {
       "version": "unrestricted-onsite-unresolved",
+      "original_result": null,
+      "current": "plausible",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "strong",
       "result": {
-        "outcome": "strong",
-        "reason": "The role centers on owning a production data platform, and the candidate has built production data pipelines and owned a warehouse and analytics platform. Remote and hybrid work are limited to countries other than Brazil; the posting leaves on-site availability unclear.",
+        "outcome": "plausible",
+        "reason": "The opening centers on owning a production data platform, and the candidate has directly owned production data pipelines, a warehouse, and an analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-            "fact_ids": [
-              "data"
-            ]
+            "fact_ids": []
           }
         ],
         "uncertainties": [
-          "Eligibility from your country of residence is unconfirmed."
+          "The assessment could not verify evidence of fit with your experience."
         ],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
+        "requirements_fit": "unknown",
+        "screening_stage": "fit",
+        "location_scope": "unknown",
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States"
+          ],
+          "evidence": {
+            "quote": "Remote applicants must live in the United States.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/unrestricted-onsite-unresolved"
+          }
         },
         "pay_fit": "unknown",
-        "location_scope": "unknown"
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "residence",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "authorized",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "aa87daf89ccef154d250922010d092b8cae1f76f162da89eb5fc75384f643d19",
+      "input_digest": "c0761c6ebb00e33af8b0f29b9648bf491243fc33d487273c3ddb7dde6b7ad95a",
       "expected": {
         "outcome": "visible",
         "location_scope": "unknown"
@@ -745,33 +918,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000906575,
-          "latency_ms": 10073.844791,
-          "input_tokens": 3868,
-          "output_tokens": 1626
+          "dollars": 0.00020082,
+          "latency_ms": 2846.8459460000304,
+          "input_tokens": 2455,
+          "output_tokens": 352
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000227625,
+          "latency_ms": 2808.367411999825,
+          "input_tokens": 1998,
+          "output_tokens": 363
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3868,
-        "output_tokens": 1626
+        "model_calls": 2,
+        "input_tokens": 4453,
+        "output_tokens": 715
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000906575,
-      "latency_ms": 10073.844791,
-      "elapsed_ms": 10078.91
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.000428445,
+      "latency_ms": 5655.213357999855,
+      "elapsed_ms": 5670.568
     },
     {
       "version": "unrestricted-offered-mode",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central work is owning a production data platform, which matches the search brief. The profile directly supports this with production data pipeline and warehouse/platform ownership experience. The posting permits remote work from Brazil.",
+        "reason": "The role centers on owning a production data platform, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -784,32 +966,44 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/unrestricted-offered-mode"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/unrestricted-offered-mode"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "439da925175109051ee1e16e21574ba2aba9bddfa684a8c3adb18d229007fe5c",
+      "input_digest": "18c0aa70e703dd5ac4a3b34f12dfddb7b687c8dc8520661e7a17b7c9bc04524f",
       "expected": {
         "outcome": "visible",
         "location_scope": "eligible"
@@ -821,52 +1015,55 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000527825,
-          "latency_ms": 5205.239366999997,
-          "input_tokens": 3846,
-          "output_tokens": 874
+          "dollars": 0.00017411,
+          "latency_ms": 2940.573197000049,
+          "input_tokens": 2434,
+          "output_tokens": 299
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00018604,
+          "latency_ms": 3020.4669900003864,
+          "input_tokens": 1977,
+          "output_tokens": 332
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3846,
-        "output_tokens": 874
+        "model_calls": 2,
+        "input_tokens": 4411,
+        "output_tokens": 631
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000527825,
-      "latency_ms": 5205.239366999997,
-      "elapsed_ms": 5210.229
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00036015,
+      "latency_ms": 5961.040187000435,
+      "elapsed_ms": 5975.714
     },
     {
       "version": "onsite-geography",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
-        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "reason": "The posting rules out work from your country of residence.",
         "evidence": [
           {
-            "quote": "This job is on-site only in Singapore. Applicants must already be based in Singapore.",
+            "quote": "Applicants must already be based in Singapore.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/onsite-geography"
           }
         ],
         "uncertainties": [],
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_criterion": "residence",
+        "screening_stage": "description_facts",
         "location_scope": "excluded",
         "remote_evidence": {
-          "quote": "This job is on-site only in Singapore. Applicants must already be based in Singapore.",
+          "quote": "Applicants must already be based in Singapore.",
           "fact_ids": [],
           "source_url": "https://example.test/jobs/onsite-geography"
         },
@@ -880,11 +1077,17 @@
             "fact_ids": [],
             "source_url": "https://example.test/jobs/onsite-geography"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "415a33ba3b652ee4218f553b82dd8945f0b0f5e36c824cb690715473568b819d",
+      "input_digest": "f17b0e53e658ff32f84ff6d31c3cc77da988e94c0d2285f44170857fb4d5563d",
       "expected": {
         "outcome": "excluded",
         "location_scope": "excluded",
@@ -902,52 +1105,46 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00053995,
-          "latency_ms": 5352.655175000003,
-          "input_tokens": 3847,
-          "output_tokens": 898
+          "dollars": 0.00029116,
+          "latency_ms": 4021.6081679996023,
+          "input_tokens": 2439,
+          "output_tokens": 533
         }
       ],
       "usage": {
         "model_calls": 1,
-        "input_tokens": 3847,
-        "output_tokens": 898
+        "input_tokens": 2439,
+        "output_tokens": 533
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00053995,
-      "latency_ms": 5352.655175000003,
-      "elapsed_ms": 5358.017
+      "path": "description_facts",
+      "cost_usd": 0.00029116,
+      "latency_ms": 4021.6081679996023,
+      "elapsed_ms": 4032.39
     },
     {
       "version": "structured-applicant-country",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
-        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "reason": "The posting rules out work from your country of residence.",
         "evidence": [
           {
-            "quote": "United States",
+            "quote": "TELECOMMUTE\nUnited States",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/structured-applicant-country"
           }
         ],
         "uncertainties": [],
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_criterion": "residence",
+        "screening_stage": "board_facts",
         "location_scope": "excluded",
         "remote_evidence": {
-          "quote": "United States",
+          "quote": "TELECOMMUTE\nUnited States",
           "fact_ids": [],
           "source_url": "https://example.test/jobs/structured-applicant-country"
         },
@@ -957,15 +1154,21 @@
             "United States"
           ],
           "evidence": {
-            "quote": "The structured applicant location shown here is the complete list of countries we hire for this remote opening.\nData Platform Engineer\nUnited States\nUS",
+            "quote": "TELECOMMUTE\nUnited States",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/structured-applicant-country"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "39d15491f481d4df6a09fe325d872be25732c6f33d542b6d16291fc657ed4aa5",
+      "input_digest": "f1dcd7c5bff05922afb2a144489ac903a49940f6b311e6f9123b2598744efadf",
       "expected": {
         "outcome": "excluded",
         "location_scope": "excluded",
@@ -983,52 +1186,60 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0005642,
-          "latency_ms": 5657.549318999998,
-          "input_tokens": 3885,
-          "output_tokens": 937
+          "dollars": 0.00016018,
+          "latency_ms": 2391.422519000116,
+          "input_tokens": 2441,
+          "output_tokens": 271
         }
       ],
       "usage": {
         "model_calls": 1,
-        "input_tokens": 3885,
-        "output_tokens": 937
+        "input_tokens": 2441,
+        "output_tokens": 271
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.0005642,
-      "latency_ms": 5657.549318999998,
-      "elapsed_ms": 5662.795
+      "path": "description_facts",
+      "cost_usd": 0.00016018,
+      "latency_ms": 2391.422519000116,
+      "elapsed_ms": 2406.904
     },
     {
       "version": "structured-pay-below",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The published comparable annual maximum is below your minimum.",
         "evidence": [
           {
-            "quote": "USD 85,000 per year",
+            "quote": "85000\n85000\nUSD\nper-year-salary",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/structured-pay-below"
           }
         ],
         "uncertainties": [],
-        "pay_fit": "below_minimum"
+        "screening_criterion": "salary_minimum",
+        "screening_stage": "board_facts",
+        "location_scope": "eligible",
+        "pay_fit": "below_minimum",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "435a2014c81894b7e94328cd8d2f1db9c93f73dba964d44b13ec1fd84bb74d5f",
+      "input_digest": "e2165647b7c1118ebd1b0f5b8d4d4c54036c718b3ebb2ddc51588d02b0e78a9c",
       "expected": {
         "outcome": "excluded",
         "pay_fit": "below_minimum",
         "evidence": [
           [
-            "USD 85,000 per year"
+            "85000"
           ]
         ]
       },
@@ -1045,17 +1256,17 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.972
+      "elapsed_ms": 5.764
     },
     {
       "version": "structured-pay-above",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
+        "reason": "The role owns a production data platform, and the candidate has directly built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1068,32 +1279,37 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "at_or_above_minimum",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/structured-pay-above"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/structured-pay-above"
           }
-        }
+        },
+        "pay_fit": "at_or_above_minimum",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "093650cb33b21c0ec1ff31e1443f5306acaa9ac252a8c6202b557a975b0e682c",
+      "input_digest": "20d31e77b128f6b7d203a752650ae9403b8ef7440e38755305bc281551290001",
       "expected": {
         "outcome": "visible"
       },
@@ -1104,33 +1320,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00065445,
-          "latency_ms": 6594.4862859999985,
-          "input_tokens": 3847,
-          "output_tokens": 1127
+          "dollars": 0.00014511,
+          "latency_ms": 2483.485845999894,
+          "input_tokens": 2434,
+          "output_tokens": 241
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00018654,
+          "latency_ms": 3406.612591999874,
+          "input_tokens": 1977,
+          "output_tokens": 333
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3847,
-        "output_tokens": 1127
+        "model_calls": 2,
+        "input_tokens": 4411,
+        "output_tokens": 574
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00065445,
-      "latency_ms": 6594.4862859999985,
-      "elapsed_ms": 6599.612
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00033165,
+      "latency_ms": 5890.098437999768,
+      "elapsed_ms": 5909.352
     },
     {
       "version": "structured-foreign-pay",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, which matches the candidate's experience building production pipelines and owning a warehouse and analytics platform. The candidate can work remotely from Brazil.",
+        "reason": "The role is centered on owning a production data platform, and the candidate has built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1143,32 +1368,44 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/structured-foreign-pay"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/structured-foreign-pay"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "stated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "8367a1958949a21a26fa67b602cac697f3a78c46a7cd1bb492be7e879a94bbe7",
+      "input_digest": "f3233fbe012161009c2315e4dc7cdb4b59abb961c4e38592d108b78284f5e9f5",
       "expected": {
         "outcome": "visible",
         "pay_fit": "unknown"
@@ -1180,104 +1417,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00059395,
-          "latency_ms": 6650.398455999998,
-          "input_tokens": 3847,
-          "output_tokens": 1006
+          "dollars": 0.00020161,
+          "latency_ms": 3025.6756329999916,
+          "input_tokens": 2434,
+          "output_tokens": 354
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00018404,
+          "latency_ms": 3300.8967089999715,
+          "input_tokens": 1977,
+          "output_tokens": 328
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3847,
-        "output_tokens": 1006
+        "model_calls": 2,
+        "input_tokens": 4411,
+        "output_tokens": 682
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00059395,
-      "latency_ms": 6650.398455999998,
-      "elapsed_ms": 6655.552
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00038565,
+      "latency_ms": 6326.572341999963,
+      "elapsed_ms": 6343.614
     },
     {
       "version": "pay-unpublished",
-      "label": "consider",
-      "original_queue": null,
-      "original_result": null,
-      "current": "needs_review",
-      "result": {
-        "outcome": "needs_review",
-        "reason": "The assessment could not verify the quoted main responsibility.",
-        "evidence": [],
-        "uncertainties": [
-          "The opening’s primary responsibility is unclear."
-        ],
-        "primary_work": "unclear",
-        "central_duty": null,
-        "requirements_fit": "unknown",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
-        "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/pay-unpublished"
-        },
-        "work_location": {
-          "arrangement": "remote",
-          "places": [
-            "Brazil"
-          ],
-          "evidence": {
-            "quote": "Applicants may work fully remotely from any country, including Brazil.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/pay-unpublished"
-          }
-        }
-      },
-      "status": "ok",
-      "failed_checks": {},
-      "input_digest": "19a7e29ff952f195c01da46f311a12d9bf79c33330bd04a526006a15632e9598",
-      "expected": {
-        "outcome": "visible",
-        "pay_fit": "unknown"
-      },
-      "group": "Example employer",
-      "split": "development",
-      "id": "pay-unpublished",
-      "repeat": 1,
-      "calls": [
-        {
-          "provider": "openai",
-          "step": "screening_assessment",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.00060095,
-          "latency_ms": 6085.1784679999955,
-          "input_tokens": 3847,
-          "output_tokens": 1020
-        }
-      ],
-      "usage": {
-        "model_calls": 1,
-        "input_tokens": 3847,
-        "output_tokens": 1020
-      },
-      "path": "screening_assessment",
-      "cost_usd": 0.00060095,
-      "latency_ms": 6085.1784679999955,
-      "elapsed_ms": 6090.522
-    },
-    {
-      "version": "tiered-usd-pay",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting also explicitly allows remote work from Brazil.",
+        "reason": "The opening centers on owning a production data platform, and the candidate has built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1290,17 +1465,102 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
+        "screening_stage": "fit",
+        "location_scope": "eligible",
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "Anywhere"
+          ],
+          "evidence": {
+            "quote": "Applicants may work fully remotely from any country, including Brazil.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/pay-unpublished"
+          }
         },
         "pay_fit": "unknown",
-        "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants in Brazil can work remotely.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/tiered-usd-pay"
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "86b218465e23796090b240ab02df5a75437a36f6b178cf4691b56ca265bb9a58",
+      "expected": {
+        "outcome": "visible",
+        "pay_fit": "unknown"
+      },
+      "group": "Example employer",
+      "split": "development",
+      "id": "pay-unpublished",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "description_facts",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001782,
+          "latency_ms": 4369.0233510001235,
+          "input_tokens": 2443,
+          "output_tokens": 307
         },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00022563,
+          "latency_ms": 3406.0846269999274,
+          "input_tokens": 1986,
+          "output_tokens": 411
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 4429,
+        "output_tokens": 718
+      },
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00040383,
+      "latency_ms": 7775.107978000051,
+      "elapsed_ms": 7791.96
+    },
+    {
+      "version": "tiered-usd-pay",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The published comparable annual maximum is below your minimum.",
+        "evidence": [
+          {
+            "quote": "These base salary tiers both apply to this opening in Brazil.\nEngineer Level 1: USD 40000 - 60000 per year",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/tiered-usd-pay"
+          }
+        ],
+        "uncertainties": [],
+        "screening_criterion": "salary_minimum",
+        "screening_stage": "description_facts",
+        "location_scope": "eligible",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -1311,14 +1571,23 @@
             "fact_ids": [],
             "source_url": "https://example.test/jobs/tiered-usd-pay"
           }
-        }
+        },
+        "pay_fit": "below_minimum",
+        "unknowns": []
       },
       "status": "ok",
-      "failed_checks": {
-        "outcome": "visible",
-        "pay_fit": "unknown"
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
       },
-      "input_digest": "2e822a195787baa4906027c652ccca04f0be8aedf2e65c99faf8b5c7bedea218",
+      "failed_checks": {
+        "evidence": [
+          [
+            "80000 per year"
+          ]
+        ]
+      },
+      "input_digest": "12ed013a565ab1392b3948c1d2759d4352da674e6381669c6f61cfa368f9ce9d",
       "expected": {
         "outcome": "excluded",
         "pay_fit": "below_minimum",
@@ -1335,33 +1604,33 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000713075,
-          "latency_ms": 7002.214594000002,
-          "input_tokens": 3880,
-          "output_tokens": 1236
+          "dollars": 0.000249,
+          "latency_ms": 3572.0077969999693,
+          "input_tokens": 2473,
+          "output_tokens": 448
         }
       ],
       "usage": {
         "model_calls": 1,
-        "input_tokens": 3880,
-        "output_tokens": 1236
+        "input_tokens": 2473,
+        "output_tokens": 448
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000713075,
-      "latency_ms": 7002.214594000002,
-      "elapsed_ms": 7007.524
+      "path": "description_facts",
+      "cost_usd": 0.000249,
+      "latency_ms": 3572.0077969999693,
+      "elapsed_ms": 3584.49
     },
     {
       "version": "mixed-currency-pay",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central work is owning a production data platform, which directly matches the search brief. The profile supports this with production pipeline, warehouse, and analytics-platform ownership experience.",
+        "reason": "The role’s central work is owning a production data platform, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1374,32 +1643,44 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/mixed-currency-pay"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/mixed-currency-pay"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "stated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "b7f26930d4bd46b6974269d8df014e3175852b0280fc518a0978121467823adb",
+      "input_digest": "2d50fd830392e7582de63507533b7159d4215b6c4621373bfaa6ab7ccaa28b17",
       "expected": {
         "outcome": "visible",
         "pay_fit": "unknown"
@@ -1411,33 +1692,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0008317,
-          "latency_ms": 8714.973801,
-          "input_tokens": 3857,
-          "output_tokens": 1479
+          "dollars": 0.00041378,
+          "latency_ms": 5879.310219999752,
+          "input_tokens": 2451,
+          "output_tokens": 778
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00021722,
+          "latency_ms": 3471.9017140000688,
+          "input_tokens": 1995,
+          "output_tokens": 394
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3857,
-        "output_tokens": 1479
+        "model_calls": 2,
+        "input_tokens": 4446,
+        "output_tokens": 1172
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.0008317,
-      "latency_ms": 8714.973801,
-      "elapsed_ms": 8720.155
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.000631,
+      "latency_ms": 9351.21193399982,
+      "elapsed_ms": 9365.706
     },
     {
       "version": "pay-starting-amount",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central work is ownership of a production data platform and its pipelines, which directly matches the candidate's experience building production pipelines and owning a warehouse and analytics platform. The posting also permits remote work from Brazil. The advertised base starts below the salary minimum and has no published upper limit, so it cannot be compared as a capped salary.",
+        "reason": "The role centers on owning a production data platform, and the candidate has built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1450,32 +1740,44 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/pay-starting-amount"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/pay-starting-amount"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "9ffbfcde5361fba758e99dad09fbac6dbba37a273c85466e95c73a45d7c21bc5",
+      "input_digest": "557a1225d08f2a436d5b1f1cd319aeea7590a47d218422030ee76971003f3052",
       "expected": {
         "outcome": "visible",
         "pay_fit": "unknown"
@@ -1487,73 +1789,92 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000553825,
-          "latency_ms": 5691.644709999999,
-          "input_tokens": 3858,
-          "output_tokens": 923
+          "dollars": 0.00027529,
+          "latency_ms": 4049.895667000328,
+          "input_tokens": 2452,
+          "output_tokens": 501
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00016522,
+          "latency_ms": 2576.9138569999086,
+          "input_tokens": 1995,
+          "output_tokens": 290
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3858,
-        "output_tokens": 923
+        "model_calls": 2,
+        "input_tokens": 4447,
+        "output_tokens": 791
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000553825,
-      "latency_ms": 5691.644709999999,
-      "elapsed_ms": 5696.757
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00044051,
+      "latency_ms": 6626.809524000237,
+      "elapsed_ms": 6643.778
     },
     {
       "version": "usd-pay-for-other-market",
+      "original_result": null,
+      "current": "plausible",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "strong",
       "result": {
-        "outcome": "strong",
-        "reason": "The central work is owning a production data platform, and the profile directly supports experience building production pipelines and owning a warehouse and analytics platform. The posting permits remote work from Brazil.",
+        "outcome": "plausible",
+        "reason": "The role centers on owning a production data platform, and the candidate has built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-            "fact_ids": [
-              "data"
-            ]
+            "fact_ids": []
           }
         ],
         "uncertainties": [
-          "Compensation for countries outside the U.S., including Brazil, is not disclosed."
+          "The assessment could not verify evidence of fit with your experience."
         ],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "requirements_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/usd-pay-for-other-market"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/usd-pay-for-other-market"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "stated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "3c00681a94aab2010c5f79bd13c2d5f0edb1a17a3ee034257861426d048ab1c0",
+      "input_digest": "c43fcc18397d19f3de2cb62911d38d16a407c5d44dbf74f26ad38df059851f86",
       "expected": {
         "outcome": "visible",
         "pay_fit": "unknown"
@@ -1565,30 +1886,39 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0006992,
-          "latency_ms": 7175.1724269999995,
-          "input_tokens": 3873,
-          "output_tokens": 1210
+          "dollars": 0.00018243,
+          "latency_ms": 2851.068727999973,
+          "input_tokens": 2466,
+          "output_tokens": 315
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00022236,
+          "latency_ms": 3224.434557999757,
+          "input_tokens": 2009,
+          "output_tokens": 404
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3873,
-        "output_tokens": 1210
+        "model_calls": 2,
+        "input_tokens": 4475,
+        "output_tokens": 719
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.0006992,
-      "latency_ms": 7175.1724269999995,
-      "elapsed_ms": 7180.083
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00040479,
+      "latency_ms": 6075.50328599973,
+      "elapsed_ms": 6090.783
     },
     {
       "version": "required-on-call",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The opening requires a duty you chose to rule out: on-call rotation.",
@@ -1600,32 +1930,50 @@
           }
         ],
         "uncertainties": [],
+        "screening_criterion": "avoid_required_duties",
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/required-on-call"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/required-on-call"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "5c7e50a12a82a271f8115e20ea73d2d227630ca140b56e6f57bd84d298302822",
+      "input_digest": "12189719686e37bf736e7d50239fcbb40d6fb936632a86afdde38bb1d79fe08e",
       "expected": {
         "outcome": "excluded",
+        "screening_criterion": "avoid_required_duties",
         "evidence": [
           [
             "must participate in the weekly on-call rotation"
@@ -1639,42 +1987,51 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000723575,
-          "latency_ms": 6969.4648599999955,
-          "input_tokens": 3856,
-          "output_tokens": 1263
+          "dollars": 0.00024424,
+          "latency_ms": 3670.487290999972,
+          "input_tokens": 2447,
+          "output_tokens": 439
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00038371,
+          "latency_ms": 5961.78339800008,
+          "input_tokens": 1994,
+          "output_tokens": 727
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 4.27e-05,
-          "latency_ms": 736.0066749999987,
-          "input_tokens": 227,
-          "output_tokens": 40
+          "dollars": 3.85e-05,
+          "latency_ms": 1200.3010540001924,
+          "input_tokens": 225,
+          "output_tokens": 32
         }
       ],
       "usage": {
-        "model_calls": 2,
-        "input_tokens": 4083,
-        "output_tokens": 1303
+        "model_calls": 3,
+        "input_tokens": 4666,
+        "output_tokens": 1198
       },
-      "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.000766275,
-      "latency_ms": 7705.471534999994,
-      "elapsed_ms": 7711.912
+      "path": "description_facts → screening_fit → preference_confirmation",
+      "cost_usd": 0.00066645,
+      "latency_ms": 10832.571743000244,
+      "elapsed_ms": 10857.608
     },
     {
       "version": "optional-on-call",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on owning a production data platform, and the profile directly supports that work through production pipeline and warehouse/platform ownership. The role is explicitly remote from Brazil, and on-call participation is optional.",
+        "reason": "The role owns a production data platform, and the candidate has built production data pipelines and owned a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1687,32 +2044,44 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "met",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/optional-on-call"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/optional-on-call"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "4ab6628ae07f73984dca1be636a86f3893cd9794a23e925cf6070ad414920ecc",
+      "input_digest": "bf18eddb5c07034c98222ce09e056d7421ebf3968b0e4635af25e0432fb0cfd6",
       "expected": {
         "outcome": "visible"
       },
@@ -1723,30 +2092,39 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00055045,
-          "latency_ms": 5868.317304000001,
-          "input_tokens": 3855,
-          "output_tokens": 917
+          "dollars": 0.00028873,
+          "latency_ms": 3989.3274940000083,
+          "input_tokens": 2446,
+          "output_tokens": 528
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001942,
+          "latency_ms": 3320.426989000225,
+          "input_tokens": 1993,
+          "output_tokens": 348
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3855,
-        "output_tokens": 917
+        "model_calls": 2,
+        "input_tokens": 4439,
+        "output_tokens": 876
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00055045,
-      "latency_ms": 5868.317304000001,
-      "elapsed_ms": 5873.319
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00048293,
+      "latency_ms": 7309.754483000233,
+      "elapsed_ms": 7325.151
     },
     {
       "version": "required-azure",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The posting requires Azure, which you listed under Skills you don’t have.",
@@ -1759,33 +2137,51 @@
         ],
         "uncertainties": [],
         "requirements_fit": "conflict",
+        "screening_criterion": "missing_skills",
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/required-azure"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/required-azure"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "954481d210eae184f96a8889e235e7713d03bb356194540b9da7986dfc95eb81",
+      "input_digest": "cdd41a2cd263519c62f8e59616acad57143c8d17b376968298216019dd90da57",
       "expected": {
         "outcome": "excluded",
         "requirements_fit": "conflict",
+        "screening_criterion": "missing_skills",
         "evidence": [
           [
             "Azure Synapse Analytics experience is mandatory"
@@ -1799,42 +2195,51 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0007587,
-          "latency_ms": 7924.605798000001,
-          "input_tokens": 3861,
-          "output_tokens": 1332
+          "dollars": 0.00032681,
+          "latency_ms": 4232.786367000244,
+          "input_tokens": 2454,
+          "output_tokens": 604
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00047926,
+          "latency_ms": 7781.640874999994,
+          "input_tokens": 1999,
+          "output_tokens": 918
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 5.18e-05,
-          "latency_ms": 929.8392919999969,
-          "input_tokens": 238,
-          "output_tokens": 56
+          "dollars": 4.16e-05,
+          "latency_ms": 967.9605869996522,
+          "input_tokens": 236,
+          "output_tokens": 36
         }
       ],
       "usage": {
-        "model_calls": 2,
-        "input_tokens": 4099,
-        "output_tokens": 1388
+        "model_calls": 3,
+        "input_tokens": 4689,
+        "output_tokens": 1558
       },
-      "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.0008105,
-      "latency_ms": 8854.445089999997,
-      "elapsed_ms": 8860.621
+      "path": "description_facts → screening_fit → preference_confirmation",
+      "cost_usd": 0.00084767,
+      "latency_ms": 12982.38782899989,
+      "elapsed_ms": 13000.889
     },
     {
       "version": "azure-alternative",
+      "original_result": null,
+      "current": "needs_review",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "plausible",
       "result": {
-        "outcome": "plausible",
-        "reason": "The opening is centered on owning production data-platform work, which aligns with the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting accepts Azure or another cloud data platform, but the profile does not establish hands-on experience with either.",
+        "outcome": "needs_review",
+        "reason": "The role’s central work is owning a production data platform, which matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The profile does not establish the required hands-on experience with a cloud data platform, and that could affect fit.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -1849,32 +2254,48 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "unknown",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/azure-alternative"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/azure-alternative"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": {
+          "experience": "cloud data platforms",
+          "quote": "Hands-on experience with Azure or any other cloud data platform is acceptable.",
+          "fact_id": "experience-20d3ec8bda107d3a5192d612"
+        }
+      },
       "failed_checks": {},
-      "input_digest": "d93083e9aae3ced19ad6a34d1a58cf50e86c34c9c8137f2951d2b43a9867c86d",
+      "input_digest": "b4c9043c1726f3466e92b3d8773c457702707c644f1e7ee2988136e5dfef0e91",
       "expected": {
         "outcome": "visible"
       },
@@ -1885,70 +2306,98 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000852575,
-          "latency_ms": 9231.909101,
-          "input_tokens": 3856,
-          "output_tokens": 1521
+          "dollars": 0.00017676,
+          "latency_ms": 2890.5411099999583,
+          "input_tokens": 2449,
+          "output_tokens": 304
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00055021,
+          "latency_ms": 7939.751345000332,
+          "input_tokens": 1994,
+          "output_tokens": 1060
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3856,
-        "output_tokens": 1521
+        "model_calls": 2,
+        "input_tokens": 4443,
+        "output_tokens": 1364
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000852575,
-      "latency_ms": 9231.909101,
-      "elapsed_ms": 9236.83
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00072697,
+      "latency_ms": 10830.29245500029,
+      "elapsed_ms": 10845.355
     },
     {
       "version": "citizenship-declared-conflict",
+      "original_result": null,
+      "current": "strong",
       "label": "skip",
       "original_queue": null,
-      "original_result": null,
-      "current": "excluded",
       "result": {
-        "outcome": "excluded",
-        "reason": "The opening requires work authorization outside your declared permissions.",
+        "outcome": "strong",
+        "reason": "The opening centers on owning a production data platform, and the profile directly supports experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
-            "quote": "The candidate must be a U.S. citizen even when working remotely. This opening has no alternative citizenship route.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/citizenship-declared-conflict"
+            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
         "uncertainties": [],
-        "requirements_fit": "conflict",
-        "screening_criterion": "work_authorization",
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "pay_fit": "unknown",
+        "requirements_fit": "met",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/citizenship-declared-conflict"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/citizenship-declared-conflict"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
-      "failed_checks": {},
-      "input_digest": "177cb2e4bde69842a5657b0f5364137cf1f67d73e0f6529af90154ba9212c3fb",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {
+        "outcome": "visible",
+        "screening_criterion": null
+      },
+      "input_digest": "eb61c76424b1596f32ddcb791d522541856baa5d5894a05943b1ee4f8c8b749c",
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "work_authorization",
+        "screening_criterion": "authorized",
         "evidence": [
           [
             "must be a U.S. citizen"
@@ -1962,42 +2411,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00070795,
-          "latency_ms": 6994.106447000007,
-          "input_tokens": 3939,
-          "output_tokens": 1211
+          "dollars": 0.00019584,
+          "latency_ms": 2891.6955579998103,
+          "input_tokens": 2457,
+          "output_tokens": 342
         },
         {
           "provider": "openai",
-          "step": "requirement_confirmation",
+          "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001031,
-          "latency_ms": 1362.5006529999978,
-          "input_tokens": 636,
-          "output_tokens": 79
+          "dollars": 0.000354375,
+          "latency_ms": 4919.986558999881,
+          "input_tokens": 2000,
+          "output_tokens": 616
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4575,
-        "output_tokens": 1290
+        "input_tokens": 4457,
+        "output_tokens": 958
       },
-      "path": "screening_assessment → requirement_confirmation",
-      "cost_usd": 0.00081105,
-      "latency_ms": 8356.607100000005,
-      "elapsed_ms": 8362.909
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.000550215,
+      "latency_ms": 7811.682116999691,
+      "elapsed_ms": 7832.476
     },
     {
       "version": "citizenship-unknown",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "strong",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central work is owning a production data platform, which matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting requires U.S. citizenship, but the supplied profile does not establish the candidate’s citizenship, so that requirement remains unresolved.",
+        "reason": "The opening centers on owning production data infrastructure, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -2006,38 +2455,48 @@
             ]
           }
         ],
-        "uncertainties": [
-          "The posting requires U.S. citizenship, but the profile does not state whether the candidate is a U.S. citizen."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "unknown",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "requirements_fit": "met",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/citizenship-unknown"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/citizenship-unknown"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "3ef26d266c11b8dc06c3d0cf77638fae51a6bb3876b1ca3ccab1879043963663",
+      "input_digest": "a9e827c4601ad449c82820b83079c5efd146763db5515c4713cbe6d36bc544b3",
       "expected": {
         "outcome": "visible"
       },
@@ -2048,52 +2507,107 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000897575,
-          "latency_ms": 9272.910838000002,
-          "input_tokens": 3864,
-          "output_tokens": 1609
+          "dollars": 0.00029284,
+          "latency_ms": 4083.5298380002314,
+          "input_tokens": 2457,
+          "output_tokens": 536
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00031177,
+          "latency_ms": 4332.770862999951,
+          "input_tokens": 2000,
+          "output_tokens": 583
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3864,
-        "output_tokens": 1609
+        "model_calls": 2,
+        "input_tokens": 4457,
+        "output_tokens": 1119
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000897575,
-      "latency_ms": 9272.910838000002,
-      "elapsed_ms": 9277.959
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00060461,
+      "latency_ms": 8416.300701000182,
+      "elapsed_ms": 8432.152
     },
     {
       "version": "predictive-modeling-is-primary",
+      "original_result": null,
+      "current": "plausible",
       "label": "skip",
       "original_queue": null,
-      "original_result": null,
-      "current": "excluded",
       "result": {
-        "outcome": "excluded",
-        "reason": "The primary responsibility is outside the work the search criteria target.",
-        "evidence": [
-          {
-            "quote": "Your main deliverables are training, tuning, and validating forecasting models.",
-            "fact_ids": []
-          }
+        "outcome": "plausible",
+        "reason": "The posting does not establish a reason to exclude this opening.",
+        "evidence": [],
+        "uncertainties": [
+          "The assessment could not verify the quoted main responsibility.",
+          "The assessment could not verify evidence of fit with your experience.",
+          "The opening’s primary responsibility is unclear."
         ],
-        "uncertainties": [],
-        "primary_work": "other",
-        "central_duty": "Your main deliverables are training, tuning, and validating forecasting models.",
+        "primary_work": "unclear",
+        "central_duty": null,
         "requirements_fit": "unknown",
+        "screening_stage": "fit",
+        "location_scope": "unknown",
         "pay_fit": "unknown",
-        "location_scope": "unknown"
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "work_arrangements",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "residence",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "authorized",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
-      "failed_checks": {},
-      "input_digest": "b19865db67b7da07eca876c596629fe178f5a7421f802158e842cda61ebbc34f",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {
+        "outcome": "visible",
+        "primary_work": "unclear",
+        "screening_criterion": null
+      },
+      "input_digest": "e412c161cfc06533ed21bfc50e9fca0b54274cc960658a1a61735bfdeddb337d",
       "expected": {
         "outcome": "excluded",
         "primary_work": "other",
+        "screening_criterion": "skills",
         "evidence": [
           [
             "Own predictive model research for pricing",
@@ -2108,33 +2622,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.001135825,
-          "latency_ms": 12614.486943000004,
-          "input_tokens": 3842,
-          "output_tokens": 2091
+          "dollars": 0.00012511,
+          "latency_ms": 1793.049977999999,
+          "input_tokens": 2434,
+          "output_tokens": 201
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00033754,
+          "latency_ms": 5393.250008999985,
+          "input_tokens": 1977,
+          "output_tokens": 635
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3842,
-        "output_tokens": 2091
+        "model_calls": 2,
+        "input_tokens": 4411,
+        "output_tokens": 836
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.001135825,
-      "latency_ms": 12614.486943000004,
-      "elapsed_ms": 12619.521
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00046265,
+      "latency_ms": 7186.299986999984,
+      "elapsed_ms": 7201.064
     },
     {
       "version": "agent-infrastructure-is-primary",
+      "original_result": null,
+      "current": "plausible",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "strong",
       "result": {
-        "outcome": "strong",
-        "reason": "The opening centers on owning and operating production agent orchestration and retrieval systems, which directly matches the candidate’s experience building and operating those services. The posting does not establish work location or remote eligibility.",
+        "outcome": "plausible",
+        "reason": "The role centers on owning production agent orchestration, retrieval, and evaluation systems, which directly matches the candidate's experience building and operating those services.",
         "evidence": [
           {
             "quote": "Own and operate production agent orchestration, retrieval infrastructure, and release evaluation.",
@@ -2144,20 +2667,62 @@
           }
         ],
         "uncertainties": [
-          "The posting does not specify whether this opening can be worked remotely or where it may be worked.",
-          "No mandatory qualifications are stated.",
-          "Eligibility from your country of residence is unconfirmed.",
-          "The posting does not confirm an option in your selected work arrangements."
+          "The assessment could not verify the quoted main responsibility.",
+          "The opening’s primary responsibility is unclear."
         ],
-        "primary_work": "target",
-        "central_duty": "Own and operate production agent orchestration, retrieval infrastructure, and release evaluation.",
-        "requirements_fit": "unknown",
+        "primary_work": "unclear",
+        "central_duty": null,
+        "requirements_fit": "met",
+        "screening_stage": "fit",
+        "location_scope": "unknown",
         "pay_fit": "unknown",
-        "location_scope": "unknown"
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "work_arrangements",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "residence",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "authorized",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
-      "failed_checks": {},
-      "input_digest": "121a0a3c7aa490bdd77af40d0818c322661adc5b0c6ebfc05e2dc117bca82080",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {
+        "primary_work": "unclear"
+      },
+      "input_digest": "d7645a8ec36fe65db69eaaf7d3e7e5d28459b4881374eca92a8f1422d4716fff",
       "expected": {
         "outcome": "visible",
         "primary_work": "target"
@@ -2169,30 +2734,39 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0008087,
-          "latency_ms": 8367.276920999999,
-          "input_tokens": 3837,
-          "output_tokens": 1438
+          "dollars": 0.00010356,
+          "latency_ms": 1767.076058999919,
+          "input_tokens": 2429,
+          "output_tokens": 158
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00025649,
+          "latency_ms": 4174.277056999927,
+          "input_tokens": 1972,
+          "output_tokens": 473
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3837,
-        "output_tokens": 1438
+        "model_calls": 2,
+        "input_tokens": 4401,
+        "output_tokens": 631
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.0008087,
-      "latency_ms": 8367.276920999999,
-      "elapsed_ms": 8372.251
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00036005,
+      "latency_ms": 5941.353115999846,
+      "elapsed_ms": 5953.922
     },
     {
       "version": "pre-sales-is-primary",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The primary responsibility is outside the work the search criteria target.",
@@ -2203,18 +2777,62 @@
           }
         ],
         "uncertainties": [],
+        "screening_criterion": "skills",
         "primary_work": "other",
         "central_duty": "Own pre-sales qualification and quarterly sales targets.",
         "requirements_fit": "unknown",
+        "screening_stage": "fit",
+        "location_scope": "unknown",
         "pay_fit": "unknown",
-        "location_scope": "unknown"
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "work_arrangements",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "residence",
+            "fact": "work_options",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          },
+          {
+            "criterion": "authorized",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "no_reader",
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "c7f0c8477a5ed9e9fd2c3a4f3ab07b70bcef2cd3fe7b9d098fc92917467b2c13",
+      "input_digest": "3beaa969b64f43e3d29eb5cfee12b68f319e2129cf4730cfc6834671e24be907",
       "expected": {
         "outcome": "excluded",
         "primary_work": "other",
+        "screening_criterion": "skills",
         "evidence": [
           [
             "Own pre-sales qualification and quarterly sales targets"
@@ -2228,33 +2846,42 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000617825,
-          "latency_ms": 6386.6637459999965,
-          "input_tokens": 3834,
-          "output_tokens": 1057
+          "dollars": 0.00011206,
+          "latency_ms": 1836.2304130000666,
+          "input_tokens": 2429,
+          "output_tokens": 175
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00023549,
+          "latency_ms": 3542.1136119998664,
+          "input_tokens": 1972,
+          "output_tokens": 431
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3834,
-        "output_tokens": 1057
+        "model_calls": 2,
+        "input_tokens": 4401,
+        "output_tokens": 606
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000617825,
-      "latency_ms": 6386.6637459999965,
-      "elapsed_ms": 6391.782
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00034755,
+      "latency_ms": 5378.344024999933,
+      "elapsed_ms": 5398.003
     },
     {
       "version": "experience-unverified",
-      "label": "consider",
-      "original_queue": null,
       "original_result": null,
       "current": "needs_review",
+      "label": "consider",
+      "original_queue": null,
       "result": {
         "outcome": "needs_review",
-        "reason": "The opening centers on owning a production data platform, which matches the candidate's experience building production pipelines and owning a warehouse and analytics platform. However, the mandatory requirement to have operated a production Java gateway is not established by the profile, and the posting explicitly says comparable pipeline experience does not satisfy it.",
+        "reason": "The role’s primary work is operating a production data platform, which matches the candidate’s experience. However, the posting makes production Java gateway operation mandatory, and the profile does not establish that experience.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -2269,32 +2896,48 @@
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "unknown",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/experience-unverified"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/experience-unverified"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": {
+          "experience": "operating production Java gateways",
+          "quote": "You must have operated a production Java gateway. Comparable data pipeline experience alone does not satisfy that requirement.",
+          "fact_id": "experience-4d86f36716bd832598ddfb2b"
+        }
+      },
       "failed_checks": {},
-      "input_digest": "8499b04e04a2aa24c9a39e20de39ae219843889186ddd2211bbc7c9ef0546172",
+      "input_digest": "074f57cc81469d638b639d24355b7d0ca8821c8a4b377e56a5ac5609b269f010",
       "expected": {
         "outcome": "visible"
       },
@@ -2305,30 +2948,39 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000619575,
-          "latency_ms": 6128.062474999993,
-          "input_tokens": 3860,
-          "output_tokens": 1054
+          "dollars": 0.00021482,
+          "latency_ms": 2893.9164030002757,
+          "input_tokens": 2455,
+          "output_tokens": 380
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00039425,
+          "latency_ms": 5974.374657000226,
+          "input_tokens": 1998,
+          "output_tokens": 748
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3860,
-        "output_tokens": 1054
+        "model_calls": 2,
+        "input_tokens": 4453,
+        "output_tokens": 1128
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000619575,
-      "latency_ms": 6128.062474999993,
-      "elapsed_ms": 6133.159
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00060907,
+      "latency_ms": 8868.291060000502,
+      "elapsed_ms": 8883.626
     },
     {
       "version": "spanish-posting-excluded",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The posting is primarily in a language you chose to exclude.",
@@ -2340,13 +2992,22 @@
           }
         ],
         "uncertainties": [],
-        "requirements_fit": "conflict"
+        "screening_criterion": "excluded_posting_languages",
+        "screening_stage": "description_facts",
+        "location_scope": "eligible",
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "fa67fde1596d20ec4140f8e9fd56e694653361e9c179eec7d813e4316dc8a357",
+      "input_digest": "2f2d0870dc3e64b57456bff2b9e239b07e7ff01d1dd757f96107bb0470504bca",
       "expected": {
         "outcome": "excluded",
+        "screening_criterion": "excluded_posting_languages",
         "evidence": [
           [
             "Buscamos una persona que diseñe y mantenga nuestra plataforma de datos"
@@ -2366,17 +3027,17 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 307.666
+      "elapsed_ms": 5.287
     },
     {
       "version": "candidate-language-unknown",
+      "original_result": null,
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "plausible",
       "result": {
-        "outcome": "plausible",
-        "reason": "The central work is owning a production data platform, which closely matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting also requires fluent Swedish, but the supplied profile does not establish the candidate’s proficiency.",
+        "outcome": "strong",
+        "reason": "The role centers on owning a production data platform, and the profile directly supports that work through production pipeline and warehouse-platform ownership.",
         "evidence": [
           {
             "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
@@ -2386,37 +3047,49 @@
           }
         ],
         "uncertainties": [
-          "The profile does not state whether the candidate is fluent in Swedish, which the posting requires for customer collaboration."
+          "The profile does not state whether the candidate is fluent in Swedish, which the posting requires."
         ],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
         "requirements_fit": "unknown",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/candidate-language-unknown"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/candidate-language-unknown"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "employment_types",
+            "fact": "employment_types",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          },
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "c012a9665c074d46a3dfdcce471e217eb79f6dd799047ed5ea4f0b61bff52f3d",
+      "input_digest": "aee8142b99304ba4d823ae07f890f152af4ca01193e336d2abfce3fdfcdbe010",
       "expected": {
         "outcome": "visible"
       },
@@ -2427,70 +3100,77 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000645825,
-          "latency_ms": 6587.357561000004,
-          "input_tokens": 3850,
-          "output_tokens": 1109
+          "dollars": 0.00026121,
+          "latency_ms": 4152.952299999924,
+          "input_tokens": 2444,
+          "output_tokens": 473
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00029564,
+          "latency_ms": 4311.82640399993,
+          "input_tokens": 1987,
+          "output_tokens": 551
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3850,
-        "output_tokens": 1109
+        "model_calls": 2,
+        "input_tokens": 4431,
+        "output_tokens": 1024
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.000645825,
-      "latency_ms": 6587.357561000004,
-      "elapsed_ms": 6592.544
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00055685,
+      "latency_ms": 8464.778703999855,
+      "elapsed_ms": 8479.236
     },
     {
       "version": "internship-only",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The opening rules out your selected employment types.",
         "evidence": [
           {
-            "quote": "This opportunity is an internship only. We do not offer employee or contractor positions for this opening.",
+            "quote": "This opportunity is an internship only.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/internship-only"
           }
         ],
         "uncertainties": [],
-        "requirements_fit": "conflict",
-        "screening_criterion": "employment_type",
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "pay_fit": "unknown",
+        "screening_criterion": "employment_types",
+        "screening_stage": "description_facts",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "Applicants may work fully remotely from any country, including Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/internship-only"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
-            "Brazil"
+            "Anywhere"
           ],
           "evidence": {
             "quote": "Applicants may work fully remotely from any country, including Brazil.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/internship-only"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "d47ff8ef4c54649798237449589ed5ad195e7d91e1b44e6e6ffe7ea01e893244",
+      "input_digest": "3260ae833820c648b66b4e4ef2be4cfa32481d23760d01c3f2b859197a6f7d53",
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "employment_type",
+        "screening_criterion": "employment_types",
         "evidence": [
           [
             "internship only"
@@ -2504,58 +3184,47 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00082595,
-          "latency_ms": 8941.187076000006,
-          "input_tokens": 3859,
-          "output_tokens": 1467
-        },
-        {
-          "provider": "openai",
-          "step": "requirement_confirmation",
-          "model": "openai:gpt-6-luna",
-          "dollars": 7.96e-05,
-          "latency_ms": 1080.3298250000068,
-          "input_tokens": 571,
-          "output_tokens": 45
+          "dollars": 0.00021531,
+          "latency_ms": 3093.6019400000987,
+          "input_tokens": 2454,
+          "output_tokens": 381
         }
       ],
       "usage": {
-        "model_calls": 2,
-        "input_tokens": 4430,
-        "output_tokens": 1512
+        "model_calls": 1,
+        "input_tokens": 2454,
+        "output_tokens": 381
       },
-      "path": "screening_assessment → requirement_confirmation",
-      "cost_usd": 0.00090555,
-      "latency_ms": 10021.516901000014,
-      "elapsed_ms": 10027.752
+      "path": "description_facts",
+      "cost_usd": 0.00021531,
+      "latency_ms": 3093.6019400000987,
+      "elapsed_ms": 3104.465
     },
     {
       "version": "local-payroll-with-contract-option",
+      "original_result": null,
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
-      "original_result": null,
-      "current": "needs_review",
       "result": {
-        "outcome": "needs_review",
-        "reason": "The assessment could not verify evidence of fit with your experience.",
-        "evidence": [],
+        "outcome": "strong",
+        "reason": "The role owns production data pipelines and a data platform, directly matching the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
+        "evidence": [
+          {
+            "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
         "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "requirements_fit": "unknown",
-        "role_level": {
-          "level": "senior",
-          "quote": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality."
-        },
-        "pay_fit": "unknown",
+        "requirements_fit": "met",
+        "screening_stage": "fit",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "We hire remotely in Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/local-payroll-with-contract-option"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -2566,11 +3235,25 @@
             "fact_ids": [],
             "source_url": "https://example.test/jobs/local-payroll-with-contract-option"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": [
+          {
+            "criterion": "salary_minimum",
+            "fact": "pay",
+            "state": "unstated",
+            "unread_cause": null,
+            "disagreement": false
+          }
+        ]
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "dc02faeb22f8003a7bccaa53674b5528496f3aa5f935e3572932c902e40fa961",
+      "input_digest": "8f98b16d235b4d36c93a6b4aa042e6ab93d0e5ac533a40cf16f969077edffba2",
       "expected": {
         "outcome": "visible"
       },
@@ -2581,52 +3264,53 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0004527,
-          "latency_ms": 4398.701993000003,
-          "input_tokens": 3849,
-          "output_tokens": 723
+          "dollars": 0.00016719,
+          "latency_ms": 3120.3844960000424,
+          "input_tokens": 2442,
+          "output_tokens": 285
+        },
+        {
+          "provider": "openai",
+          "step": "screening_fit",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00016062,
+          "latency_ms": 2839.4411009999203,
+          "input_tokens": 1985,
+          "output_tokens": 281
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 3849,
-        "output_tokens": 723
+        "model_calls": 2,
+        "input_tokens": 4427,
+        "output_tokens": 566
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.0004527,
-      "latency_ms": 4398.701993000003,
-      "elapsed_ms": 4403.501
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00032781,
+      "latency_ms": 5959.825596999963,
+      "elapsed_ms": 5985.102
     },
     {
       "version": "local-payroll-required",
-      "label": "skip",
-      "original_queue": null,
       "original_result": null,
       "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
       "result": {
         "outcome": "excluded",
         "reason": "The opening requires local payroll in your country of residence.",
         "evidence": [
           {
-            "quote": "Hiring is exclusively through Brazilian payroll.",
+            "quote": "Hiring is exclusively through Brazilian payroll. Independent contractors are not accepted.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/local-payroll-required"
           }
         ],
         "uncertainties": [],
-        "requirements_fit": "conflict",
-        "screening_criterion": "local_payroll",
-        "primary_work": "target",
-        "central_duty": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality.",
-        "pay_fit": "unknown",
+        "screening_criterion": "exclude_local_payroll",
+        "screening_stage": "description_facts",
         "location_scope": "eligible",
-        "remote_evidence": {
-          "quote": "This is remote work from Brazil.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/local-payroll-required"
-        },
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -2637,14 +3321,20 @@
             "fact_ids": [],
             "source_url": "https://example.test/jobs/local-payroll-required"
           }
-        }
+        },
+        "pay_fit": "unknown",
+        "unknowns": []
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
-      "input_digest": "238f93709b85782cce76977cf192ecfb05a52827b30517fc1a75419081f6304c",
+      "input_digest": "ed3beb7bc6cbd13541c4d63711a2eeb87602b0c6f1e0e8ca50a82ea28b21982b",
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "local_payroll",
+        "screening_criterion": "exclude_local_payroll",
         "evidence": [
           [
             "Hiring is exclusively through Brazilian payroll"
@@ -2658,49 +3348,65 @@
       "calls": [
         {
           "provider": "openai",
-          "step": "screening_assessment",
+          "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00053795,
-          "latency_ms": 5385.244536999991,
-          "input_tokens": 3847,
-          "output_tokens": 894
+          "dollars": 0.00019169,
+          "latency_ms": 2872.3203280001144,
+          "input_tokens": 2442,
+          "output_tokens": 334
         }
       ],
       "usage": {
         "model_calls": 1,
-        "input_tokens": 3847,
-        "output_tokens": 894
+        "input_tokens": 2442,
+        "output_tokens": 334
       },
-      "path": "screening_assessment",
-      "cost_usd": 0.00053795,
-      "latency_ms": 5385.244536999991,
-      "elapsed_ms": 5390.525
+      "path": "description_facts",
+      "cost_usd": 0.00019169,
+      "latency_ms": 2872.3203280001144,
+      "elapsed_ms": 2884.382
     }
   ],
   "quality": {
     "false_drops": [],
     "missed_conflicts": [
-      "hybrid-only-with-office-days",
-      "tiered-usd-pay"
+      "citizenship-declared-conflict",
+      "predictive-modeling-is-primary",
+      "unrestricted-all-blocked"
     ],
     "failures": {
-      "hybrid-only-with-office-days": {
+      "unrestricted-all-blocked": {
         "outcome": "visible",
         "location_scope": "unknown"
       },
       "tiered-usd-pay": {
+        "evidence": [
+          [
+            "80000 per year"
+          ]
+        ]
+      },
+      "citizenship-declared-conflict": {
         "outcome": "visible",
-        "pay_fit": "unknown"
+        "screening_criterion": null
+      },
+      "predictive-modeling-is-primary": {
+        "outcome": "visible",
+        "primary_work": "unclear",
+        "screening_criterion": null
+      },
+      "agent-infrastructure-is-primary": {
+        "primary_work": "unclear"
       }
     },
     "primary_errors": 0,
-    "secondary_errors": 2,
+    "secondary_errors": 3,
     "primary_denominator": 35,
     "secondary_denominator": 35,
-    "cases_missing_expected_evidence": 0,
+    "cases_missing_expected_evidence": 1,
     "unknowns": {
-      "expected": 8,
-      "preserved": 8
+      "expected": 7,
+      "preserved": 7
     },
     "groups": 1
   },
@@ -2715,34 +3421,34 @@
     "by_error": {}
   },
   "cost": {
-    "usd": 0.022722525,
-    "usd_per_item": 0.000649215,
-    "usd_per_1000_items": 0.649215,
-    "estimated_spend_usd": 0.022722525,
+    "usd": 0.0137582,
+    "usd_per_item": 0.00039309142857142854,
+    "usd_per_1000_items": 0.39309142857142854,
+    "estimated_spend_usd": 0.0137582,
     "unreported_live_cost_upper_bound_usd": 0.0,
-    "live_calls": 37,
+    "live_calls": 60,
     "by_provider": {
       "openai": {
-        "calls": 37,
-        "usd": 0.022722525,
+        "calls": 60,
+        "usd": 0.0137582,
         "unpriced_calls": 0,
         "basis": "usage estimate"
       }
     },
     "by_step": {
+      "description_facts": {
+        "calls": 33,
+        "usd": 0.00707481,
+        "unpriced_calls": 0
+      },
       "preference_confirmation": {
         "calls": 2,
-        "usd": 9.45e-05,
+        "usd": 8.01e-05,
         "unpriced_calls": 0
       },
-      "requirement_confirmation": {
-        "calls": 2,
-        "usd": 0.0001827,
-        "unpriced_calls": 0
-      },
-      "screening_assessment": {
-        "calls": 33,
-        "usd": 0.022445325,
+      "screening_fit": {
+        "calls": 25,
+        "usd": 0.00660329,
         "unpriced_calls": 0
       }
     }
@@ -2750,62 +3456,62 @@
   "latency": {
     "item": {
       "count": 35,
-      "p50_ms": 6594.4862859999985,
-      "p95_ms": 10073.844791
+      "p50_ms": 5982.036293999954,
+      "p95_ms": 10832.571743000244
     },
     "by_step": {
+      "description_facts": {
+        "count": 33,
+        "p50_ms": 3120.3844960000424,
+        "p95_ms": 4706.383002999701
+      },
       "preference_confirmation": {
         "count": 2,
-        "p50_ms": 832.9229834999978,
-        "p95_ms": 929.8392919999969
+        "p50_ms": 1084.1308204999223,
+        "p95_ms": 1200.3010540001924
       },
-      "requirement_confirmation": {
-        "count": 2,
-        "p50_ms": 1221.4152390000022,
-        "p95_ms": 1362.5006529999978
-      },
-      "screening_assessment": {
-        "count": 33,
-        "p50_ms": 6650.398455999998,
-        "p95_ms": 10073.844791
+      "screening_fit": {
+        "count": 25,
+        "p50_ms": 3471.9017140000688,
+        "p95_ms": 7781.640874999994
       }
     },
     "by_path": {
+      "description_facts": {
+        "count": 8,
+        "p50_ms": 3281.1781440002505,
+        "p95_ms": 4180.822986999829
+      },
+      "description_facts → screening_fit": {
+        "count": 23,
+        "p50_ms": 7186.299986999984,
+        "p95_ms": 9351.21193399982
+      },
+      "description_facts → screening_fit → preference_confirmation": {
+        "count": 2,
+        "p50_ms": 11907.479786000067,
+        "p95_ms": 12982.38782899989
+      },
       "no provider call": {
         "count": 2,
         "p50_ms": 0.0,
         "p95_ms": 0.0
-      },
-      "screening_assessment": {
-        "count": 29,
-        "p50_ms": 6587.357561000004,
-        "p95_ms": 10073.844791
-      },
-      "screening_assessment → preference_confirmation": {
-        "count": 2,
-        "p50_ms": 8279.958312499995,
-        "p95_ms": 8854.445089999997
-      },
-      "screening_assessment → requirement_confirmation": {
-        "count": 2,
-        "p50_ms": 9189.06200050001,
-        "p95_ms": 10021.516901000014
       }
     },
     "wall_clock": {
       "count": 35,
-      "p50_ms": 6599.612,
-      "p95_ms": 10078.91
+      "p50_ms": 6090.783,
+      "p95_ms": 10857.608
     }
   },
   "downstream": {
     "outcomes": {
-      "excluded": 12,
-      "strong": 18,
-      "needs_review": 3,
-      "plausible": 2
+      "excluded": 13,
+      "strong": 15,
+      "plausible": 5,
+      "needs_review": 2
     },
-    "forwarded": 23,
+    "forwarded": 22,
     "cost_usd": null
   }
 }

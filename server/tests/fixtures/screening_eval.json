@@ -1,5 +1,5 @@
 {
-  "version": "screening-v3",
+  "version": "screening-v4",
   "profiles": {
     "remote": {
       "criteria": {
@@ -409,8 +409,13 @@
         }
       },
       "expected": {
-        "outcome": "visible",
-        "location_scope": "unknown"
+        "outcome": "excluded",
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "Toronto, Canada"
+          ]
+        ]
       }
     },
     {
