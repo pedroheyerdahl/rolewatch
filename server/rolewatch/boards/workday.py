@@ -28,7 +28,7 @@ _WORKDAY_RETRY_WINDOW = 60  # One cooldown: production retries after a second on
 _workday_retry_until = ContextVar("workday_retry_until", default=0.0)
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
 _lane_ready_at = defaultdict(float)  # Keyed by egress lane, and written only under that lane's lock.
-_workday_ready_at = defaultdict(float)  # Keyed by tenant host, and written only under its lane's lock.
+_workday_ready_at = defaultdict(float)  # Keyed by tenant host (None for direct reads), and written only under its lane's lock.
 
 
 class WorkdayRateLimited(HTTPError):
@@ -40,31 +40,37 @@ class WorkdayRateLimited(HTTPError):
 def _fetch_workday(request, timeout):
     lane = source_http.egress_lane(request.full_url)
     host = urlsplit(request.full_url).hostname
+    # Proxied IPs are throttled per tenant, but a direct read shares one IP, so every tenant cools down together.
+    cooling = host if lane is not None else None
     check_cancelled = _check_cancelled.get()
     retrying = False
     while True:
         with _WORKDAY_LOCKS.setdefault(lane, Lock()):  # setdefault is atomic, so a lane gets one lock.
             if check_cancelled:
                 check_cancelled()
-            wait = max(_lane_ready_at[lane], _workday_ready_at[host]) - monotonic()
+            wait = max(_lane_ready_at[lane], _workday_ready_at[cooling]) - monotonic()
             inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
             if wait <= 0:
                 _lane_ready_at[lane] = monotonic() + _WORKDAY_INTERVAL
+                # This pacing owns the backoff, so the crawl's per-host slot must not also sleep under the lane lock.
+                slot = source_http.request_slot.set(None)
                 try:
                     return source_http.read_response(request, timeout)
                 except HTTPError as error:
-                    if error.code != 429:
+                    if error.code not in (429, 503):
                         raise
                     event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code,
                           host=host, lane=lane)
                     with error:
                         delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
                     wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
-                    _workday_ready_at[host] = monotonic() + wait
+                    _workday_ready_at[cooling] = monotonic() + wait
                     if retrying:
                         break
                     retrying = True
                     continue
+                finally:
+                    source_http.request_slot.reset(slot)
             if wait > inline_wait and (retrying or monotonic() + wait > _workday_retry_until.get()):
                 break
         # Release the shared request slot while waiting and allow a cancelled run to leave early.

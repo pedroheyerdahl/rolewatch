@@ -1,9 +1,12 @@
 import json
+from contextlib import nullcontext
+from contextvars import ContextVar
 from collections import defaultdict, deque
 from concurrent.futures import CancelledError
 from html import escape
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -44,7 +47,7 @@ def workday_http(monkeypatch):
     monkeypatch.setattr(workday, "sleep", advance)
     monkeypatch.setattr(workday, "_workday_ready_at", defaultdict(float))
     monkeypatch.setattr(workday, "_lane_ready_at", defaultdict(float))
-    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", (SimpleNamespace(open=open_request),))  # One proxied lane.
     return responses, calls, advance
 
 
@@ -133,6 +136,20 @@ def test_workday_cooldown_pauses_only_the_throttled_tenant(workday_http, rate_li
     assert calls[-1][0] == "first.wd1.myworkdayjobs.com"
 
 
+def test_workday_pacing_owns_the_backoff_and_a_direct_read_cools_every_tenant(workday_http, monkeypatch):
+    responses, calls, _ = workday_http
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # Direct reads share one IP.
+    slots = []
+    monkeypatch.setattr(source_http, "request_slot", ContextVar("slot", default=lambda url: slots.append(url) or nullcontext()))
+    responses.extend([{"Retry-After": "60"}, None])
+
+    with pytest.raises(HTTPError, match="Workday rate limited"):
+        workday.fetch_json(_WORKDAY_LIST)
+    with pytest.raises(HTTPError, match="Workday rate limited"):
+        workday.fetch_json(_WORKDAY_DETAIL)
+    assert len(calls) == 1 and not slots  # The crawl's host slot never wrapped a Workday read.
+
+
 def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, capsys):
     responses, calls, _ = workday_http
     cooldown = {"Retry-After": "60"}
@@ -156,7 +173,7 @@ def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, capsys)
     assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
     assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
-        "reason": "rate_limited", "host": calls[index][0], "run_id": "test-run",
+        "reason": "rate_limited", "host": calls[index][0], "lane": 0, "run_id": "test-run",
         "workspace_id": "test-workspace",
     } for index in (0, 5)]
 
