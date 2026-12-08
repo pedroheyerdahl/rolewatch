@@ -168,7 +168,9 @@ def harvest(crawl):
                 counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
     finally:
         for pool in pools.values():
-            pool.shutdown(cancel_futures=True)
+            pool.shutdown(wait=False, cancel_futures=True)
+        for pool in pools.values():
+            pool.shutdown()
     return {kind: dict(counts) for kind, counts in sorted(report.items())}
 
 
