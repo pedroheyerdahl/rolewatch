@@ -361,9 +361,24 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
                              (Jsonb({'role_level': {'level': 'senior', 'quote': 'Senior role.'}}),))
             if subject == 'user_alice':
                 insert_job('alice-only')
-    assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['role_level']['matches_target'] is True
-    assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['role_level']['matches_target'] is False
+    path = '/api/jobs/same-opening'
+    click_path = f'{path}/posting-click'
+    opened = pilot_client.patch(click_path, headers=alice, json={'action': 'open'})
+    assert opened.status_code == 200
+    click = opened.json()
+    assert click['posting_clicked_at']
+    assert click['application_prompt_dismissed'] is False
+    for headers, is_alice in ((alice, True), (bob, False)):
+        detail = pilot_client.get(path, headers=headers).json()
+        assert detail['role_level']['matches_target'] is is_alice
+        assert detail['status'] == 'Not applied yet'
+        assert detail['application_event_id'] is None
+        assert detail['posting_clicked_at'] == (click['posting_clicked_at'] if is_alice else None)
+    dismissed = {**click, 'application_prompt_dismissed': True}
+    assert pilot_client.patch(click_path, headers=alice, json={'action': 'dismiss'}).json() == dismissed
+    assert pilot_client.patch(click_path, headers=alice, json={'action': 'open'}).json() == dismissed
     assert pilot_client.get('/api/jobs/alice-only', headers=bob).status_code == 404
+    assert pilot_client.patch('/api/jobs/alice-only/posting-click', headers=bob, json={'action': 'open'}).status_code == 404
     version = 'a' * 64
     with workspace_scope('user_alice'), store.db() as conn:
         conn.execute("UPDATE jobs SET current_version=%s WHERE id='alice-only'", (version,))
@@ -377,15 +392,18 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     assert pilot_client.get('/api/jobs/alice-only', headers=alice).json()['profile_question']
     assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
     for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Stage unknown')]:
-        assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
+        assert pilot_client.put(f'{path}/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
             store.record_presence(conn, 'shared-source', ['same-opening'])
             if subject == 'user_alice':
                 store.record_absences(conn, 'shared-source')
-    detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
+    detail = pilot_client.get(path, headers=alice).json()
     assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
-    assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None
+    assert pilot_client.patch(click_path, headers=alice, json={'action': 'open'}).json() == dismissed
+    updated = pilot_client.get(path, headers=alice).json()
+    assert (updated['status'], updated['application_event_id']) == ('Submitted', detail['application_event_id'])
+    assert pilot_client.get(path, headers=bob).json()['posting_status'] is None
     assert pilot_client.put('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
     counts = '/api/jobs/metadata?scope=queues'
     assert pilot_client.get(counts).status_code == 401
@@ -397,35 +415,6 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     for headers, total in ((alice, 2), (bob, 1)):
         assert pilot_client.get('/api/stats/applications', headers=headers).json()['applications'] == total
         assert pilot_client.get('/api/stats/skills', headers=headers).json()['all']['applications'] == total
-
-
-def test_posting_click_is_separate_from_application_decisions(pilot_client, pilot_accounts):
-    alice, bob = pilot_accounts
-    for subject in ('user_alice', 'user_bob'):
-        with workspace_scope(subject):
-            insert_job('shared-posting')
-
-    path = '/api/jobs/shared-posting'
-    click_path = f'{path}/posting-click'
-    clicked = pilot_client.patch(click_path, headers=alice, json={'action': 'open'})
-    assert clicked.status_code == 200
-    assert clicked.json()['posting_clicked_at']
-    assert clicked.json()['application_prompt_dismissed'] is False
-    for headers in (alice, bob):
-        detail = pilot_client.get(path, headers=headers).json()
-        assert detail['status'] == 'Not applied yet'
-        assert detail['application_event_id'] is None
-        assert detail['posting_clicked_at'] == (clicked.json()['posting_clicked_at'] if headers == alice else None)
-
-    dismissed = {**clicked.json(), 'application_prompt_dismissed': True}
-    assert pilot_client.patch(click_path, headers=alice, json={'action': 'dismiss'}).json() == dismissed
-    assert pilot_client.patch(click_path, headers=alice, json={'action': 'open'}).json() == dismissed
-    assert pilot_client.patch(f'{path}/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
-    submitted = pilot_client.get(path, headers=alice).json()
-    assert pilot_client.patch(click_path, headers=alice, json={'action': 'open'}).json() == dismissed
-    detail = pilot_client.get(path, headers=alice).json()
-    assert detail['status'] == 'Submitted'
-    assert detail['application_event_id'] == submitted['application_event_id']
 
 
 def test_schedule_crud(pilot_client, pilot_accounts):

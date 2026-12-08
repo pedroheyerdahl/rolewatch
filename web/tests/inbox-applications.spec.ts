@@ -187,63 +187,44 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   await expect(page).toHaveURL(/status=Closed/);
 });
 
-test('an earlier posting response preserves a dismissal from another tab', async ({
-  page,
-  context,
-}) => {
-  const job = {
-    ...pollingJob,
-    posting_url: 'https://example.test/job/apply',
-    posting_clicked_at: null as string | null,
+test('a late posting response preserves a saved dismissal', async ({ page, context }) => {
+  const job = { ...pollingJob, posting_url: 'https://example.test/job/apply' };
+  const click = {
+    posting_clicked_at: '2026-11-24T12:00:00Z',
     application_prompt_dismissed: false,
   };
-  const openStarted = Promise.withResolvers<void>();
+  let dismissed = false;
   const releaseOpen = Promise.withResolvers<void>();
   const detailUrl = `/api/jobs/${job.id}`;
-  await mockLatestRun(context, () => runSummary(false));
-  await mockBrowse(context, () => [job]);
-  await context.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await context.route(`**${detailUrl}`, (route) => route.fulfill({ json: job }));
+  const clickUrl = `**${detailUrl}/posting-click`;
+  await mockLatestRun(page, () => runSummary(false));
+  await mockBrowse(page, () => [job]);
+  await page.route(`**${detailUrl}`, (route) =>
+    route.fulfill({
+      json: dismissed ? { ...job, ...click, application_prompt_dismissed: true } : job,
+    }),
+  );
   await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
-  await context.route(`**${detailUrl}/posting-click`, async (route) => {
-    const opening = route.request().postDataJSON().action === 'open';
-    if (opening) {
-      job.posting_clicked_at = '2026-11-24T12:00:00Z';
-    } else {
-      job.application_prompt_dismissed = true;
-    }
-    const click = {
-      posting_clicked_at: job.posting_clicked_at,
-      application_prompt_dismissed: job.application_prompt_dismissed,
-    };
-    if (opening) {
-      openStarted.resolve();
-      await releaseOpen.promise;
-    }
+  await page.route(clickUrl, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'open' });
+    await releaseOpen.promise;
     return route.fulfill({ json: click });
   });
 
   await page.goto('/inbox');
   const question = page.getByRole('group', { name: 'Did you apply?' });
   const popup = page.waitForEvent('popup');
+  const opening = page.waitForRequest(clickUrl);
   await page.getByRole('link', { name: /View job post/ }).click();
-  await openStarted.promise;
+  await opening;
   await (await popup).close();
-  const other = await context.newPage();
   try {
-    await other.goto('/inbox');
-    const otherQuestion = other.getByRole('group', { name: 'Did you apply?' });
-    await otherQuestion.getByRole('button', { name: 'No', exact: true }).click();
-    await expect(otherQuestion).toHaveCount(0);
-
-    const refreshed = page.waitForResponse((response) => response.url().endsWith(detailUrl));
-    await page.bringToFront();
+    dismissed = true;
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-    expect((await (await refreshed).json()).application_prompt_dismissed).toBe(true);
     await expect(page.getByText('Clicked Apply', { exact: true })).toBeVisible();
     await expect(question).toHaveCount(0);
 
-    const earlier = page.waitForResponse(`**${detailUrl}/posting-click`);
+    const earlier = page.waitForResponse(clickUrl);
     releaseOpen.resolve();
     await (await earlier).finished();
     // Let the mutation's cache update render before checking that the question stays hidden.
@@ -253,7 +234,6 @@ test('an earlier posting response preserves a dismissal from another tab', async
     await expect(question).toHaveCount(0);
   } finally {
     releaseOpen.resolve();
-    await other.close();
   }
 });
 

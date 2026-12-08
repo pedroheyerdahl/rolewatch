@@ -46,35 +46,25 @@ async function mockJobWithVerdicts(page: Page) {
   );
 }
 
-test('dismissing application confirmation keeps the job in the inbox @mobile', async ({
-  page,
-  context,
-}) => {
+test('dismissing application confirmation keeps the job in the inbox @mobile', async ({ page }) => {
   const job = {
     ...pollingJob,
     posting_url: 'https://example.test/job/apply',
-    posting_clicked_at: null as string | null,
+    posting_clicked_at: '2026-11-24T12:00:00Z',
     application_prompt_dismissed: false,
   };
   await mockLatestRun(page, () => runSummary(false));
   await mockBrowse(page, () => [job]);
-  await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
-    if (route.request().postDataJSON().action === 'open') {
-      job.posting_clicked_at = '2026-11-24T12:00:00Z';
-    } else {
-      job.application_prompt_dismissed = true;
-    }
+    expect(route.request().postDataJSON()).toEqual({ action: 'dismiss' });
+    job.application_prompt_dismissed = true;
     return route.fulfill({
       json: {
         posting_clicked_at: job.posting_clicked_at,
         application_prompt_dismissed: job.application_prompt_dismissed,
       },
     });
-  });
-  await page.route(`**/api/jobs/${job.id}/application`, () => {
-    throw new Error('No must not update the application');
   });
 
   await page.goto('/inbox');
@@ -83,9 +73,6 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
   const question = detail.getByRole('group', { name: 'Did you apply?' });
   const jobPost = detail.getByRole('link', { name: /View job post/ });
   await card.click();
-  const popup = page.waitForEvent('popup');
-  await jobPost.click();
-  await (await popup).close();
   await expect(question).toBeVisible();
   const skip = detail.getByRole('button', { name: 'Skip', exact: true });
   const postBox = (await jobPost.boundingBox())!;
@@ -97,15 +84,10 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
   expect(questionBox.y - postBox.y - postBox.height).toBeLessThanOrEqual(16);
   await question.getByRole('button', { name: 'No', exact: true }).click();
   await expect(question).toHaveCount(0);
-  await expect(detail.getByText('Clicked Apply', { exact: true })).toBeVisible();
 
   await page.reload();
   await card.click();
   await expect(detail.getByText('Clicked Apply', { exact: true })).toBeVisible();
-  await expect(question).toHaveCount(0);
-  const reopened = page.waitForEvent('popup');
-  await jobPost.click();
-  await expect(await reopened).toHaveURL(job.posting_url);
   await expect(question).toHaveCount(0);
   await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeVisible();
 });

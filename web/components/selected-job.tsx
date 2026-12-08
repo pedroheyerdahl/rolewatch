@@ -180,8 +180,8 @@ export function SelectedJob({
   }, []);
 
   const loadedId = job?.id;
-  const clickedPosting =
-    inInbox && job?.status === NOT_APPLIED && !job.screened_out && Boolean(job.posting_clicked_at);
+  const inReview = job?.status === NOT_APPLIED && !job.screened_out;
+  const clickedPosting = inInbox && inReview && Boolean(job.posting_clicked_at);
   useEffect(() => {
     if (window.matchMedia(MOBILE_WORKSPACE).matches) {
       if (actionError) window.scrollTo(0, 0);
@@ -237,6 +237,7 @@ export function SelectedJob({
             job={job}
             inInbox={inInbox}
             applicationView={applicationView}
+            inReview={inReview}
             clickedPosting={clickedPosting}
             busy={busy}
             pendingAction={pendingAction}
@@ -260,6 +261,7 @@ function JobPanel({
   job,
   inInbox,
   applicationView,
+  inReview,
   clickedPosting,
   busy,
   pendingAction,
@@ -274,6 +276,7 @@ function JobPanel({
   job: JobDetail;
   inInbox: boolean;
   applicationView: boolean;
+  inReview: boolean;
   clickedPosting: boolean;
   busy: boolean;
   pendingAction?: JobAction;
@@ -332,7 +335,6 @@ function JobPanel({
   const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === NOT_APPLIED;
-  const inReview = unacted && !job.screened_out;
   const canConfirmApplication = inInbox && inReview;
   const askIfApplied = clickedPosting && !job.application_prompt_dismissed;
   useEffect(() => {
