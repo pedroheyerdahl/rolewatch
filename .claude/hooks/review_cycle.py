@@ -18,8 +18,10 @@ import base64
 import json
 import re
 import shlex
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MARKER = "Review cycle: complete"
@@ -117,9 +119,20 @@ def pr_action(tool_name, tool_input):
     return None
 
 
-def run(cwd, *args):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
+def run(cwd, *args, env=None):
+    result = subprocess.run(
+        args, cwd=cwd, capture_output=True, text=True, check=False, env=env
+    )
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def content_id(cwd):
+    """Git tree of the working copy, committed or not, so new changes show."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp, "index"))}
+        run(cwd, "git", "read-tree", "HEAD", env=env)
+        run(cwd, "git", "add", "-A", env=env)
+        return run(cwd, "git", "write-tree", env=env)
 
 
 def branch_state(cwd):
@@ -137,12 +150,17 @@ def save(state_file, state):
     state_file.write_text(json.dumps(state, indent=2) + "\n")
 
 
-def hand_out(state_file, state, branch):
-    """Return the branch's next message (prompt, then FINISH), or None when done."""
+def hand_out(state_file, state, branch, cwd):
+    """Return the branch's next message (prompt, then FINISH), or None when done.
+
+    The finish records what was reviewed, so later changes need a new cycle.
+    """
     cycle = state[branch]
     if cycle["sent"] > len(PROMPTS):
         return None
     cycle["sent"] += 1
+    if cycle["sent"] > len(PROMPTS):
+        cycle["reviewed"] = content_id(cwd)
     save(state_file, state)
     return PROMPTS[cycle["sent"] - 1] if cycle["sent"] <= len(PROMPTS) else FINISH
 
@@ -204,7 +222,11 @@ def gate(event, action, cwd):
         return DETACHED
     session = event.get("session_id")
     cycle = state.get(branch)
-    if cycle and cycle["sent"] > len(PROMPTS):
+    if (
+        cycle
+        and cycle["sent"] > len(PROMPTS)
+        and cycle.get("reviewed") == content_id(cwd)
+    ):
         if action == "create":
             ok = body_has_marker(
                 event.get("tool_name", ""), event.get("tool_input") or {}, cwd
@@ -215,11 +237,11 @@ def gate(event, action, cwd):
         if pr is None or target not in (None, pr["number"]):
             return f"That pull request is not this branch's ({branch}). Switch to its branch first."
         return None if has_marker(pr.get("body") or "") else FINISH
-    if cycle and cycle["session"] == session:
+    if cycle and cycle["session"] == session and cycle["sent"] <= len(PROMPTS):
         return "Finish what you were asked and reply first."
     state[branch] = {"session": session, "sent": 0}
     return "Before this pull request opens, do the following and reply:\n\n" + hand_out(
-        state_file, state, branch
+        state_file, state, branch, cwd
     )
 
 
@@ -231,7 +253,7 @@ def hook():
         state_file, state, branch = branch_state(cwd)
         cycle = state.get(branch)
         if cycle and cycle["session"] == event.get("session_id") and cycle["sent"] > 0:
-            if message := hand_out(state_file, state, branch):
+            if message := hand_out(state_file, state, branch, cwd):
                 print(json.dumps({"decision": "block", "reason": message}))
         return 0
     action = pr_action(event.get("tool_name", ""), event.get("tool_input") or {})
@@ -260,8 +282,10 @@ def main():
         if branch in (None, "HEAD"):
             print(DETACHED)
             return 1
-        state.setdefault(branch, {"session": "manual", "sent": 0})
-        print(hand_out(state_file, state, branch) or FINISH)
+        cycle = state.get(branch)
+        if not cycle or cycle.get("reviewed", content_id(".")) != content_id("."):
+            state[branch] = {"session": "manual", "sent": 0}
+        print(hand_out(state_file, state, branch, ".") or FINISH)
         return 0
     if command == "check":
         if has_marker(sys.stdin.read()):
