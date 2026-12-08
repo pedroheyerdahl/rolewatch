@@ -1,16 +1,16 @@
 {
   "header": {
     "target": "screening",
-    "revision": "4ccdaa80da8f364958d13294990d1772cd761502",
+    "revision": "554d6f4ca554974088af36a301932c6e193729e6",
     "dataset": "tests/fixtures/screening_challenge.json",
     "dataset_version": "screening-challenge-v1",
-    "dataset_digest": "923d92ac630136b839229c4533cd99d7e1659ea4a887b07519d01c61455ada43",
+    "dataset_digest": "66df41957a2184373039bcfa1d438dc92a1fa2eaba60528ceab17f62694f555d",
     "split": [
       "challenge"
     ],
-    "mode": "record",
+    "mode": "replay",
     "route": "luna",
-    "policy": "2026-12-advertised-remote-countries",
+    "policy": "2026-12-explicit-hybrid-evidence",
     "models": {
       "pay_confirmation": [
         "openai:gpt-6-luna"
@@ -45,8 +45,8 @@
     ],
     "pricing_date": "2026-12-06",
     "budget": {
-      "max_usd": 0.35,
-      "max_calls": 160
+      "max_usd": null,
+      "max_calls": 120
     },
     "repeat": 1,
     "shared_replies": false,
@@ -61,7 +61,7 @@
   },
   "panel": {
     "version": "screening-challenge-v1",
-    "digest": "923d92ac630136b839229c4533cd99d7e1659ea4a887b07519d01c61455ada43"
+    "digest": "66df41957a2184373039bcfa1d438dc92a1fa2eaba60528ceab17f62694f555d"
   },
   "items": [
     {
@@ -141,7 +141,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0007107,
       "latency_ms": 9829.825207591057,
-      "elapsed_ms": 9837.485
+      "elapsed_ms": 13.575
     },
     {
       "version": "residence-office-address-twin",
@@ -204,7 +204,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00049275,
       "latency_ms": 6840.290457941592,
-      "elapsed_ms": 6850.175
+      "elapsed_ms": 11.662
     },
     {
       "version": "residence-unmarked-location-conflict",
@@ -286,7 +286,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00086533,
       "latency_ms": 11553.031709045172,
-      "elapsed_ms": 11563.451
+      "elapsed_ms": 9.627
     },
     {
       "version": "residence-unmarked-location-twin",
@@ -361,7 +361,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0006238,
       "latency_ms": 8103.792208246887,
-      "elapsed_ms": 8116.303
+      "elapsed_ms": 15.11
     },
     {
       "version": "remote-unplaced-label-conflict",
@@ -441,7 +441,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00055224,
       "latency_ms": 7901.792749762535,
-      "elapsed_ms": 7905.759
+      "elapsed_ms": 7.296
     },
     {
       "version": "remote-unplaced-label-twin",
@@ -513,7 +513,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00067112,
       "latency_ms": 9732.213416136801,
-      "elapsed_ms": 9737.94
+      "elapsed_ms": 7.51
     },
     {
       "version": "remote-broader-description-conflict",
@@ -593,7 +593,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00081373,
       "latency_ms": 10862.41287458688,
-      "elapsed_ms": 10867.131
+      "elapsed_ms": 7.478
     },
     {
       "version": "remote-broader-description-twin",
@@ -671,7 +671,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00072686,
       "latency_ms": 9599.492500536144,
-      "elapsed_ms": 9604.606
+      "elapsed_ms": 7.476
     },
     {
       "version": "remote-unclear-hybrid-conflict",
@@ -739,7 +739,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00076129,
       "latency_ms": 10992.348709143698,
-      "elapsed_ms": 10996.326
+      "elapsed_ms": 7.542
     },
     {
       "version": "remote-unclear-hybrid-twin",
@@ -806,7 +806,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00092534,
       "latency_ms": 12051.517208106816,
-      "elapsed_ms": 12054.801
+      "elapsed_ms": 7.305
     },
     {
       "version": "authorization-citizenship-conflict",
@@ -879,7 +879,7 @@
       "path": "screening_assessment → requirement_confirmation",
       "cost_usd": 0.00078265,
       "latency_ms": 10594.668665900826,
-      "elapsed_ms": 10599.982
+      "elapsed_ms": 12.949
     },
     {
       "version": "authorization-citizenship-twin",
@@ -950,7 +950,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00048401,
       "latency_ms": 6848.850250244141,
-      "elapsed_ms": 6852.746
+      "elapsed_ms": 5.466
     },
     {
       "version": "authorization-right-to-work-conflict",
@@ -1023,7 +1023,7 @@
       "path": "screening_assessment → requirement_confirmation",
       "cost_usd": 0.00074669,
       "latency_ms": 10771.478332579136,
-      "elapsed_ms": 10776.912
+      "elapsed_ms": 12.533
     },
     {
       "version": "authorization-right-to-work-twin",
@@ -1094,7 +1094,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00075897,
       "latency_ms": 10077.506582252681,
-      "elapsed_ms": 10080.508
+      "elapsed_ms": 3.706
     },
     {
       "version": "attendance-weekly-quarterly-conflict",
@@ -1176,7 +1176,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00092288,
       "latency_ms": 12652.476999908686,
-      "elapsed_ms": 12655.467
+      "elapsed_ms": 3.982
     },
     {
       "version": "attendance-weekly-quarterly-twin",
@@ -1254,7 +1254,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00075539,
       "latency_ms": 10753.958417102695,
-      "elapsed_ms": 10759.234
+      "elapsed_ms": 5.185
     },
     {
       "version": "attendance-weekly-occasional-conflict",
@@ -1335,7 +1335,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00090634,
       "latency_ms": 11300.275499932468,
-      "elapsed_ms": 11304.132
+      "elapsed_ms": 6.514
     },
     {
       "version": "attendance-weekly-occasional-twin",
@@ -1410,7 +1410,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00045432,
       "latency_ms": 5447.8624584153295,
-      "elapsed_ms": 5450.816
+      "elapsed_ms": 8.056
     },
     {
       "version": "timezone-physical-range-conflict",
@@ -1480,7 +1480,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0011118,
       "latency_ms": 14288.006040267646,
-      "elapsed_ms": 14291.238
+      "elapsed_ms": 5.013
     },
     {
       "version": "timezone-physical-range-twin",
@@ -1543,7 +1543,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00053831,
       "latency_ms": 7595.301166176796,
-      "elapsed_ms": 7598.483
+      "elapsed_ms": 6.525
     },
     {
       "version": "timezone-physical-team-hours-conflict",
@@ -1613,7 +1613,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00084485,
       "latency_ms": 10608.50379243493,
-      "elapsed_ms": 10611.12
+      "elapsed_ms": 6.432
     },
     {
       "version": "timezone-physical-team-hours-twin",
@@ -1676,7 +1676,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00062887,
       "latency_ms": 8315.517041832209,
-      "elapsed_ms": 8318.397
+      "elapsed_ms": 6.45
     },
     {
       "version": "skill-required-azure-factory-conflict",
@@ -1764,7 +1764,7 @@
       "path": "screening_assessment → preference_confirmation",
       "cost_usd": 0.00066185,
       "latency_ms": 9856.507083401084,
-      "elapsed_ms": 9861.982
+      "elapsed_ms": 10.276
     },
     {
       "version": "skill-required-azure-factory-twin",
@@ -1841,7 +1841,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00062085,
       "latency_ms": 8801.430624909699,
-      "elapsed_ms": 8805.735
+      "elapsed_ms": 5.176
     },
     {
       "version": "skill-required-azure-synapse-conflict",
@@ -1929,7 +1929,7 @@
       "path": "screening_assessment → preference_confirmation",
       "cost_usd": 0.00112165,
       "latency_ms": 16281.651249155402,
-      "elapsed_ms": 16287.982
+      "elapsed_ms": 9.169
     },
     {
       "version": "skill-required-azure-synapse-twin",
@@ -2004,7 +2004,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00048038,
       "latency_ms": 6722.064750269055,
-      "elapsed_ms": 6725.95
+      "elapsed_ms": 3.711
     },
     {
       "version": "pay-brazil-versus-us-conflict",
@@ -2091,7 +2091,7 @@
       "path": "screening_assessment → pay_confirmation",
       "cost_usd": 0.00056201,
       "latency_ms": 8723.963792435825,
-      "elapsed_ms": 8731.886
+      "elapsed_ms": 8.924
     },
     {
       "version": "pay-brazil-versus-us-twin",
@@ -2168,7 +2168,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0006025,
       "latency_ms": 8044.751083478332,
-      "elapsed_ms": 8082.384
+      "elapsed_ms": 5.287
     },
     {
       "version": "pay-hard-cap-versus-mixed-currency-conflict",
@@ -2255,7 +2255,7 @@
       "path": "screening_assessment → pay_confirmation",
       "cost_usd": 0.00048049,
       "latency_ms": 7723.685208708048,
-      "elapsed_ms": 7729.082
+      "elapsed_ms": 8.992
     },
     {
       "version": "pay-hard-cap-versus-mixed-currency-twin",
@@ -2330,7 +2330,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00054748,
       "latency_ms": 7305.1242073997855,
-      "elapsed_ms": 7310.41
+      "elapsed_ms": 5.123
     },
     {
       "version": "duty-on-call-voluntary-conflict",
@@ -2417,7 +2417,7 @@
       "path": "screening_assessment → preference_confirmation",
       "cost_usd": 0.0006245,
       "latency_ms": 12063.151792623103,
-      "elapsed_ms": 12070.981
+      "elapsed_ms": 10.954
     },
     {
       "version": "duty-on-call-voluntary-twin",
@@ -2492,7 +2492,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00055886,
       "latency_ms": 8001.5540001913905,
-      "elapsed_ms": 8004.781
+      "elapsed_ms": 5.089
     },
     {
       "version": "duty-on-call-shared-conflict",
@@ -2579,7 +2579,7 @@
       "path": "screening_assessment → preference_confirmation",
       "cost_usd": 0.0006885,
       "latency_ms": 9981.8180417642,
-      "elapsed_ms": 9989.485
+      "elapsed_ms": 5.785
     },
     {
       "version": "duty-on-call-shared-twin",
@@ -2658,7 +2658,7 @@
       "path": "screening_assessment → preference_confirmation",
       "cost_usd": 0.00070062,
       "latency_ms": 10469.851376488805,
-      "elapsed_ms": 10475.618
+      "elapsed_ms": 7.149
     },
     {
       "version": "employment-internship-conflict",
@@ -2747,7 +2747,7 @@
       "path": "screening_assessment → requirement_confirmation",
       "cost_usd": 0.00076816,
       "latency_ms": 10474.167958833277,
-      "elapsed_ms": 10483.595
+      "elapsed_ms": 7.17
     },
     {
       "version": "employment-internship-twin",
@@ -2822,7 +2822,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00042032,
       "latency_ms": 5859.743459150195,
-      "elapsed_ms": 5864.033
+      "elapsed_ms": 6.457
     },
     {
       "version": "employment-payroll-only-conflict",
@@ -2886,7 +2886,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00094528,
       "latency_ms": 13260.717084631324,
-      "elapsed_ms": 13266.944
+      "elapsed_ms": 8.045
     },
     {
       "version": "employment-payroll-only-twin",
@@ -2949,7 +2949,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00063826,
       "latency_ms": 9041.082791052759,
-      "elapsed_ms": 9045.547
+      "elapsed_ms": 4.871
     },
     {
       "version": "headquarters-toronto-conflict",
@@ -3033,7 +3033,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0004759,
       "latency_ms": 6700.733874924481,
-      "elapsed_ms": 6706.735
+      "elapsed_ms": 6.506
     },
     {
       "version": "headquarters-toronto-twin",
@@ -3113,7 +3113,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00035052,
       "latency_ms": 4658.9227905496955,
-      "elapsed_ms": 4664.768
+      "elapsed_ms": 6.345
     },
     {
       "version": "headquarters-madrid-conflict",
@@ -3197,7 +3197,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00046637,
       "latency_ms": 6126.4680828899145,
-      "elapsed_ms": 6130.169
+      "elapsed_ms": 6.452
     },
     {
       "version": "headquarters-madrid-twin",
@@ -3277,7 +3277,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00033099,
       "latency_ms": 4724.241874180734,
-      "elapsed_ms": 4729.882
+      "elapsed_ms": 8.006
     },
     {
       "version": "work-presales-deliverable-conflict",
@@ -3355,7 +3355,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00065175,
       "latency_ms": 8892.493332736194,
-      "elapsed_ms": 8895.923
+      "elapsed_ms": 4.808
     },
     {
       "version": "work-presales-deliverable-twin",
@@ -3430,7 +3430,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0004427,
       "latency_ms": 6434.990791603923,
-      "elapsed_ms": 6442.983
+      "elapsed_ms": 6.407
     },
     {
       "version": "work-predictive-models-deliverable-conflict",
@@ -3508,7 +3508,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00050625,
       "latency_ms": 7249.616875313222,
-      "elapsed_ms": 7255.767
+      "elapsed_ms": 6.402
     },
     {
       "version": "work-predictive-models-deliverable-twin",
@@ -3583,7 +3583,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00045228,
       "latency_ms": 6120.419541373849,
-      "elapsed_ms": 6124.532
+      "elapsed_ms": 6.374
     },
     {
       "version": "remote-us-label-conflict",
@@ -3662,7 +3662,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00050316,
       "latency_ms": 7028.275500051677,
-      "elapsed_ms": 7031.459
+      "elapsed_ms": 6.49
     },
     {
       "version": "remote-us-label-twin",
@@ -3732,7 +3732,7 @@
       "path": "screening_assessment → remote_option_confirmation",
       "cost_usd": 0.00068177,
       "latency_ms": 10890.166332013905,
-      "elapsed_ms": 10896.92
+      "elapsed_ms": 11.972
     },
     {
       "version": "remote-country-label-list-conflict",
@@ -3815,7 +3815,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00048223,
       "latency_ms": 6833.385583944619,
-      "elapsed_ms": 6838.125
+      "elapsed_ms": 5.183
     },
     {
       "version": "remote-country-label-list-twin",
@@ -3893,7 +3893,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.0004823,
       "latency_ms": 6284.941166639328,
-      "elapsed_ms": 6291.108
+      "elapsed_ms": 5.25
     },
     {
       "version": "mixed-location-us-hiring-conflict",
@@ -3974,7 +3974,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00064663,
       "latency_ms": 8498.509207740426,
-      "elapsed_ms": 8503.526
+      "elapsed_ms": 5.175
     },
     {
       "version": "mixed-location-us-hiring-twin",
@@ -4047,7 +4047,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00069098,
       "latency_ms": 9575.34645870328,
-      "elapsed_ms": 9581.389
+      "elapsed_ms": 6.646
     },
     {
       "version": "hybrid-advertised-remote-only-conflict",
@@ -4126,7 +4126,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00067199,
       "latency_ms": 8946.661499328911,
-      "elapsed_ms": 8954.865
+      "elapsed_ms": 6.725
     },
     {
       "version": "hybrid-advertised-remote-only-twin",
@@ -4211,7 +4211,7 @@
       "path": "screening_assessment → remote_option_confirmation",
       "cost_usd": 0.00078313,
       "latency_ms": 11518.952916376293,
-      "elapsed_ms": 11524.418
+      "elapsed_ms": 12.066
     },
     {
       "version": "structured-remote-applicant-countries-conflict",
@@ -4279,7 +4279,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00061908,
       "latency_ms": 8944.441458210349,
-      "elapsed_ms": 8951.321
+      "elapsed_ms": 5.047
     },
     {
       "version": "structured-remote-applicant-countries-twin",
@@ -4355,7 +4355,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00057987,
       "latency_ms": 7949.806458316743,
-      "elapsed_ms": 7965.08
+      "elapsed_ms": 5.082
     },
     {
       "version": "dash-separated-remote-label-conflict",
@@ -4434,7 +4434,7 @@
       "path": "screening_assessment",
       "cost_usd": 0.00040038,
       "latency_ms": 5298.432292416692,
-      "elapsed_ms": 5303.659
+      "elapsed_ms": 5.015
     },
     {
       "version": "dash-separated-remote-label-twin",
@@ -4506,7 +4506,172 @@
       "path": "screening_assessment",
       "cost_usd": 0.00057774,
       "latency_ms": 7716.551874764264,
-      "elapsed_ms": 7720.801
+      "elapsed_ms": 4.971
+    },
+    {
+      "version": "pipe-hybrid-label-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out your selected work arrangements.",
+        "evidence": [
+          {
+            "quote": "Portland, ME | Hybrid",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/pipe-hybrid-label-conflict"
+          }
+        ],
+        "uncertainties": [
+          "The Portland hybrid listing does not specify the hiring boundary or clarify whether remote work is available."
+        ],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "Portland, ME | Hybrid",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/pipe-hybrid-label-conflict"
+        },
+        "work_location": {
+          "arrangement": "hybrid",
+          "places": [
+            "Portland, ME"
+          ],
+          "evidence": {
+            "quote": "Portland, ME | Hybrid",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/pipe-hybrid-label-conflict"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "b94771d3a3c8f3cba5b9aaa94758e619344231d9ebcb20354623a59069785025",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Portland, ME | Hybrid"
+          ]
+        ]
+      },
+      "group": "pipe-hybrid-label",
+      "split": "challenge",
+      "id": "pipe-hybrid-label-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00071745,
+          "latency_ms": 10072.635625489056,
+          "input_tokens": 3883,
+          "output_tokens": 1244
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3883,
+        "output_tokens": 1244
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00071745,
+      "latency_ms": 10072.635625489056,
+      "elapsed_ms": 3.802
+    },
+    {
+      "version": "pipe-hybrid-label-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The opening’s central work is production data pipelines, warehouse reliability, and data quality operations, which closely matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The opening explicitly permits remote work from Brazil.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "met",
+        "pay_fit": "unknown",
+        "location_scope": "eligible",
+        "remote_evidence": {
+          "quote": "This opening also offers fully remote work from Brazil.",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/pipe-hybrid-label-twin"
+        },
+        "work_location": {
+          "arrangement": "hybrid",
+          "places": [
+            "Portland, ME"
+          ],
+          "evidence": {
+            "quote": "Portland, ME | Hybrid",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/pipe-hybrid-label-twin"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "3e2cb26a1b0c90480b8797d5ab55f2bf44498d26ebbb23f51fa1e5d3e33bb2de",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "pipe-hybrid-label",
+      "split": "challenge",
+      "id": "pipe-hybrid-label-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000867825,
+          "latency_ms": 11954.959208145738,
+          "input_tokens": 3894,
+          "output_tokens": 1542
+        },
+        {
+          "provider": "openai",
+          "step": "remote_option_confirmation",
+          "model": "openai:gpt-6-luna",
+          "dollars": 2.55e-05,
+          "latency_ms": 1374.5395001024008,
+          "input_tokens": 115,
+          "output_tokens": 28
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 4009,
+        "output_tokens": 1570
+      },
+      "path": "screening_assessment → remote_option_confirmation",
+      "cost_usd": 0.000893325,
+      "latency_ms": 13329.498708248138,
+      "elapsed_ms": 2.73
     }
   ],
   "quality": {
@@ -4525,36 +4690,36 @@
     },
     "primary_errors": 0,
     "secondary_errors": 2,
-    "primary_denominator": 58,
-    "secondary_denominator": 58,
+    "primary_denominator": 60,
+    "secondary_denominator": 60,
     "cases_missing_expected_evidence": 0,
     "unknowns": {
       "expected": 0,
       "preserved": 0
     },
-    "groups": 29
+    "groups": 30
   },
   "coverage": {
-    "attempted": 58,
-    "completed": 58,
-    "comparable": 58,
-    "total": 58,
+    "attempted": 60,
+    "completed": 60,
+    "comparable": 60,
+    "total": 60,
     "by_status": {
-      "ok": 58
+      "ok": 60
     },
     "by_error": {}
   },
   "cost": {
-    "usd": 0.03729597,
-    "usd_per_item": 0.0006430339655172413,
-    "usd_per_1000_items": 0.6430339655172413,
-    "estimated_spend_usd": 0.03729597,
+    "usd": 0.038906745,
+    "usd_per_item": 0.00064844575,
+    "usd_per_1000_items": 0.64844575,
+    "estimated_spend_usd": 0.0,
     "unreported_live_cost_upper_bound_usd": 0.0,
-    "live_calls": 70,
+    "live_calls": 0,
     "by_provider": {
       "openai": {
-        "calls": 70,
-        "usd": 0.03729597,
+        "calls": 73,
+        "usd": 0.038906745,
         "unpriced_calls": 0,
         "basis": "usage estimate"
       }
@@ -4571,8 +4736,8 @@
         "unpriced_calls": 0
       },
       "remote_option_confirmation": {
-        "calls": 2,
-        "usd": 5.49e-05,
+        "calls": 3,
+        "usd": 8.04e-05,
         "unpriced_calls": 0
       },
       "requirement_confirmation": {
@@ -4581,16 +4746,16 @@
         "unpriced_calls": 0
       },
       "screening_assessment": {
-        "calls": 58,
-        "usd": 0.03654837,
+        "calls": 60,
+        "usd": 0.038133645,
         "unpriced_calls": 0
       }
     }
   },
   "latency": {
     "item": {
-      "count": 58,
-      "p50_ms": 8846.961978822947,
+      "count": 60,
+      "p50_ms": 8918.467395473272,
       "p95_ms": 13260.717084631324
     },
     "by_step": {
@@ -4605,8 +4770,8 @@
         "p95_ms": 2351.992791518569
       },
       "remote_option_confirmation": {
-        "count": 2,
-        "p50_ms": 1684.3593958765268,
+        "count": 3,
+        "p50_ms": 1374.5395001024008,
         "p95_ms": 2021.2354166433215
       },
       "requirement_confirmation": {
@@ -4615,15 +4780,15 @@
         "p95_ms": 1874.5830403640866
       },
       "screening_assessment": {
-        "count": 58,
-        "p50_ms": 8649.969916325063,
-        "p95_ms": 13260.717084631324
+        "count": 60,
+        "p50_ms": 8825.832020491362,
+        "p95_ms": 12652.476999908686
       }
     },
     "by_path": {
       "screening_assessment": {
-        "count": 46,
-        "p50_ms": 8074.271645862609,
+        "count": 47,
+        "p50_ms": 8103.792208246887,
         "p95_ms": 12652.476999908686
       },
       "screening_assessment → pay_confirmation": {
@@ -4637,9 +4802,9 @@
         "p95_ms": 16281.651249155402
       },
       "screening_assessment → remote_option_confirmation": {
-        "count": 2,
-        "p50_ms": 11204.559624195099,
-        "p95_ms": 11518.952916376293
+        "count": 3,
+        "p50_ms": 11518.952916376293,
+        "p95_ms": 13329.498708248138
       },
       "screening_assessment → requirement_confirmation": {
         "count": 3,
@@ -4648,18 +4813,18 @@
       }
     },
     "wall_clock": {
-      "count": 58,
-      "p50_ms": 8850.829000000002,
-      "p95_ms": 13266.944
+      "count": 60,
+      "p50_ms": 6.4735,
+      "p95_ms": 12.533
     }
   },
   "downstream": {
     "outcomes": {
-      "excluded": 27,
-      "strong": 28,
+      "excluded": 28,
+      "strong": 29,
       "needs_review": 3
     },
-    "forwarded": 31,
+    "forwarded": 32,
     "cost_usd": null
   }
 }

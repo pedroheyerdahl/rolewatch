@@ -446,13 +446,19 @@ def remote_only_arrangement(criteria, source):
     workplace = source.get("workplace")
     location = source.get("advertised_location") or ""
     labels = workplace_labels(location)
+    remote_advertised = bool(labels & REMOTE_LOCATION_LABELS)
     if workplace in ("hybrid", "onsite"):
         quote = f"{location}\n{workplace}" if location and location != "Not disclosed" else workplace
-    elif workplace is None and "|" not in location and labels & {"hybrid", "onsite"}:
+    elif workplace is None and labels & {"hybrid", "onsite"}:
+        prefix, separator, suffix = location.partition("|")
+        if separator and suffix.strip().casefold() not in {"hybrid", "onsite", "on-site"}:
+            return None, False
+        # A combined place/arrangement label can still advertise a remote alternative.
+        remote_advertised |= bool(separator and "remote" in prefix.casefold())
         quote = location
     else:
         return None, False
-    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, bool(labels & REMOTE_LOCATION_LABELS)
+    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, remote_advertised
 
 
 # A dash can separate a location from a workplace tag without specifying where the employer hires.

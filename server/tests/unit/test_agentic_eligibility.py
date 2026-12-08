@@ -324,6 +324,8 @@ def test_confirmed_eligibility_keeps_the_profile_question_without_research(monke
 @pytest.mark.parametrize(("mode", "location", "scope", "arrangements", "remote_option", "expected"), [
     ("onsite", "Santa Clara HQ", None, ["remote"], None, "excluded"),
     (None, "Bangalore, Hybrid", None, ["remote"], None, "excluded"),
+    (None, "Burlington, MA | Hybrid", None, ["remote"], None, "excluded"),
+    (None, "Remote in Canada | Hybrid", None, ["remote"], None, "needs_review"),
     ("hybrid", "Singapore", None, ["remote"], "hybrid_only", "excluded"),
     ("hybrid", "Singapore | Brazil (Fully Remote)", None, ["remote"], "remote_label", "eligible"),
     ("hybrid", "Singapore | Remote", None, ["remote"], "unplaced_remote", "needs_review"),

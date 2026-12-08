@@ -17,6 +17,20 @@ def _smart_targets(source, exact, *, exact_only):
     return sorted(targets)
 
 
+def workplace(data):
+    location = data.get("location") or {}
+    if location.get("hybrid") is True:
+        return "location.hybrid", "hybrid"
+    for index, field in enumerate(data.get("customField") or []):
+        if (isinstance(field, dict) and field.get("fieldLabel") == "Role Type"
+                and str(field.get("valueLabel")).strip().casefold() == "hybrid"):
+            return f"customField[{index}].valueLabel", "hybrid"
+    if location.get("remote") is True:
+        return "location.remote", "remote"
+    # Keep the display fallback without treating a missing remote flag as a sourced restriction.
+    return None, "onsite" if location.get("remote") is False else None
+
+
 def _smart_detail(source, req):
     if not re.fullmatch(r"\d+", req):
         raise ValueError("Invalid SmartRecruiters posting ID")
@@ -37,10 +51,9 @@ def _smart_detail(source, req):
         raise ValueError("Invalid SmartRecruiters posting details")
     loc = data.get("location") or {}
     label = loc.get("fullLocation") or ", ".join(str(loc[k]) for k in ("city", "region", "country") if loc.get(k))
-    workplace = "Hybrid" if loc.get("hybrid") is True else ("Remote" if loc.get("remote") is True else
-                 "OnSite" if loc.get("remote") is False else None)
+    _, mode = workplace(data)
     return {**data, "title": data["name"], "url": data["postingUrl"], "description": description,
-            "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
+            "place_labels": [label], "workplaceType": mode, "first_published": data.get("releasedDate")}
 
 
 _JOB_HOSTS = ("jobs.smartrecruiters.com",)

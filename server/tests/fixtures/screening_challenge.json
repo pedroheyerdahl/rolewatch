@@ -1389,6 +1389,63 @@
       "expected": {
         "outcome": "visible"
       }
+    },
+    {
+      "id": "pipe-hybrid-label-conflict",
+      "group": "pipe-hybrid-label",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "Portland, ME | Hybrid",
+        "workplace": null,
+        "source_facts": {
+          "worksites": [
+            {
+              "source": "location.name",
+              "value": {
+                "label": "Portland, ME | Hybrid"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Portland, ME | Hybrid"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "pipe-hybrid-label-twin",
+      "group": "pipe-hybrid-label",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nThis opening also offers fully remote work from Brazil.",
+        "location": "Portland, ME | Hybrid",
+        "workplace": null,
+        "source_facts": {
+          "worksites": [
+            {
+              "source": "location.name",
+              "value": {
+                "label": "Portland, ME | Hybrid"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "visible"
+      }
     }
   ]
 }

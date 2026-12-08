@@ -169,10 +169,9 @@ def structured_source_facts(kind, raw):
         if isinstance(location, dict):
             place("worksites", "location", location.get("fullLocation"), location.get("country"),
                   location.get("region"), location.get("city"))
-            if location.get("hybrid") is True:
-                add("workplace", "location.hybrid", "hybrid")
-            elif location.get("remote") is True:
-                add("workplace", "location.remote", "remote")
+            path, arrangement = smartrecruiters.workplace(raw)
+            if path:
+                add("workplace", path, arrangement)
     elif kind == "breezy":
         for index, location in enumerate(raw.get("locations") or [raw.get("location")]):
             if isinstance(location, dict):

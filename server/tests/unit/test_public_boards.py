@@ -248,7 +248,14 @@ def test_breezy_remote_details_reach_the_model_without_keyword_interpretation(mo
     assert opening["location_evidence"] == "Toronto | Hybrid in Canada, fully remote in Brazil"
 
 
-def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch):
+@pytest.mark.parametrize(("hybrid", "role_type", "workplace", "fact_source"), [
+    (True, None, "hybrid", "location.hybrid"),
+    (False, "Hybrid", "hybrid", "customField[0].valueLabel"),
+    (False, "Regular", "remote", "location.remote"),
+])
+def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(
+    monkeypatch, hybrid, role_type, workplace, fact_source,
+):
     public = "https://jobs.smartrecruiters.com/Sample/744000000000001-staff-data"
     board, key = source(public)
 
@@ -260,7 +267,8 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
             return {"totalFound": 2, "content": content}
         req = url.rsplit("/", 1)[-1]
         return {"id": req, "name": "Staff Data Engineer", "postingUrl": public.replace("744000000000001", req),
-                "location": {"fullLocation": "São Paulo, Brazil", "hybrid": True, "remote": True},
+                "location": {"fullLocation": "São Paulo, Brazil", "hybrid": hybrid, "remote": True},
+                "customField": [{"fieldLabel": "Role Type", "valueLabel": role_type}],
                 "jobAd": {"sections": {
                     "jobDescription": {"title": "Responsibilities", "text": "<p>Own data architecture.</p>"},
                     "qualifications": {"title": "Qualifications", "text": "<p>Production data platforms.</p>"}}}}
@@ -269,7 +277,8 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
     openings = collector.collect(board)
     assert len(openings) == 2
     opening = next(row for row in openings if row["key"] == key)
-    assert opening["workplace"] == "hybrid"
+    assert opening["workplace"] == workplace
+    assert opening["source_facts"]["workplace"] == [{"source": fact_source, "value": workplace}]
     assert "Own data architecture." in opening["description"] and "Production data platforms." in opening["description"]
 
 
