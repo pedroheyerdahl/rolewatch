@@ -7,6 +7,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 from zlib import crc32
 
 from . import index_dedup, index_store, source_http
@@ -27,8 +28,10 @@ KNOWN_DETAIL_REFRESH_CRAWLS = 10
 
 # Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
 _known_reads = BoundedSemaphore(4)
-_host_slots = defaultdict(lambda: BoundedSemaphore(CRAWL_HOST_CONCURRENCY))
-_host_ready_at = defaultdict(float)
+# A host's slot lives only while a request holds it, and its backoff only until it ends, so neither table grows
+# with every site the crawl or harvest has ever read.
+_host_slots = WeakValueDictionary()
+_host_ready_at = {}
 _hosts = Lock()
 
 
@@ -37,10 +40,12 @@ def host_slot(url):
     """Cap crawl requests per host and back off a host that answers 429 or 503."""
     host = urlsplit(url).hostname
     with _hosts:
-        slot = _host_slots[host]
+        slot = _host_slots.get(host)
+        if slot is None:
+            slot = _host_slots[host] = BoundedSemaphore(CRAWL_HOST_CONCURRENCY)
     with slot:
         # Another request can extend the backoff while this one waits.
-        while (wait := _host_ready_at[host] - monotonic()) > 0:
+        while (wait := _host_ready_at.get(host, 0) - monotonic()) > 0:
             sleep(wait)
         try:
             yield
@@ -49,7 +54,10 @@ def host_slot(url):
                 delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
                 delay = min(max(delay, CRAWL_HOST_BACKOFF_SECONDS), CRAWL_HOST_BACKOFF_MAX_SECONDS)
                 with _hosts:
-                    _host_ready_at[host] = max(_host_ready_at[host], monotonic() + delay)
+                    now = monotonic()
+                    for ended in [other for other, ready in _host_ready_at.items() if ready <= now]:
+                        del _host_ready_at[ended]
+                    _host_ready_at[host] = max(_host_ready_at.get(host, 0), now + delay)
             raise
 
 

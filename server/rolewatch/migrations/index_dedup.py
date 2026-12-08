@@ -47,6 +47,7 @@ def migrate(conn, _version):
             evidence jsonb NOT NULL,
             keys_added text[] NOT NULL,
             posting_keys text[] NOT NULL,
+            into_published_at timestamptz,
             merged_at timestamptz NOT NULL DEFAULT now(),
             reversed_at timestamptz
         );

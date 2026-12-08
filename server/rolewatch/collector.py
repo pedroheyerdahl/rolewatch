@@ -161,6 +161,12 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
+                        if adapter.new_detail_limit is not None and keys.get(target) not in known_postings:
+                            # A new page left unread closes nothing, so one broken page cannot fail the site's read.
+                            # One that answers without a posting is skipped like any page without one.
+                            if isinstance(exc, career.PageWithoutPosting) and outcomes is not None:
+                                outcomes.setdefault("without_posting", set()).add(keys[target])
+                            continue
                         # Keep a throttle as the cause, so the board still gets its second pass.
                         if error is None or (_throttled(source, exc)
                                              and (getattr(exc, "attempted", False) or not _throttled(source, error))):

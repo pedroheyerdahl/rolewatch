@@ -224,7 +224,7 @@ def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_p
 
 def test_dedup_migration_records_each_source_posting_with_its_current_version(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 19])
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 20])
         store.migrate()
     with store.db(control=True) as conn:
         for url in (BOARD, OTHER_BOARD):
@@ -480,6 +480,25 @@ def test_a_verified_direct_link_resolves_to_one_opening(jobstream, boards, late)
                           title) == [{"n": 2}]
 
 
+def test_an_employer_posting_two_feed_ads_link_joins_neither(jobstream, boards):
+    from rolewatch.boards.common import plain
+
+    title = plain(jobstream.other["headline"])
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET employer=%s WHERE url=%s",
+                     (jobstream.other["employer"]["name"], BOARD))
+    # The same job advertised for two towns: both ads link one employer page.
+    twin = {**jobstream.other, "id": str(int(jobstream.other["id"]) + 1_000_000)}
+    jobstream.snapshot = json.dumps([jobstream.linked, jobstream.other, twin, jobstream.unlinked]).encode()
+    crawl()
+    boards.rows[BOARD] = [listing(8, title=title, absolute_url=jobstream.other["application_details"]["url"])]
+    crawl(12)
+
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
+                      title) == [{"n": 3}]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.opening_merges") == [{"n": 0}]
+
+
 def test_a_feed_removal_keeps_other_live_ads_for_the_opening(jobstream):
     from rolewatch.boards.common import plain
 
@@ -649,7 +668,7 @@ def list_posting(conn, url, posting):
 
 def index_state(conn, opening_id):
     return conn.execute("""
-        SELECT o.state,o.merged_into,o.identity_keys,
+        SELECT o.state,o.merged_into,o.identity_keys,o.published_at,
                ARRAY(SELECT v.posting->>'key' FROM rolewatch_index.posting_versions v
                      WHERE v.opening_id=o.id ORDER BY 1) AS postings,
                ARRAY(SELECT DISTINCT s.url FROM rolewatch_index.posting_presence p
@@ -661,13 +680,18 @@ def index_state(conn, opening_id):
 def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn):
     older = list_posting(index_conn, BOARD, index_posting(1))
     newer = list_posting(index_conn, OTHER_BOARD, index_posting(2))
+    # The merged opening's earlier publication date is the survivor's until the merge reverses.
+    index_conn.execute("""UPDATE rolewatch_index.openings SET published_at=CASE id WHEN %s THEN '2026-06-01'::timestamptz
+                          ELSE '2026-06-10'::timestamptz END WHERE id IN (%s,%s)""", (newer, older, newer))
     before = {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)}
 
     assert index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
     assert not index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
     merged = index_state(index_conn, older)
-    assert index_state(index_conn, newer) | {"identity_keys": None} == {
-        "state": "merged", "merged_into": older, "identity_keys": None, "postings": [], "sources": []}
+    assert index_state(index_conn, newer) | {"identity_keys": None, "published_at": None} == {
+        "state": "merged", "merged_into": older, "identity_keys": None, "published_at": None, "postings": [],
+        "sources": []}
+    assert merged["published_at"] == before[newer]["published_at"]
     assert merged["postings"] == ["custom:1", "custom:2"]
     assert merged["sources"] == sorted((BOARD, OTHER_BOARD))
     assert set(before[newer]["identity_keys"]) <= set(merged["identity_keys"])
@@ -851,9 +875,18 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
                 or url.endswith(("/magazijnmedewerker/", "/teamleider/", "/vervuld/"))]
 
+    # A known page that answers without its markup keeps its opening, and a gone aggregator ad drops its lead.
+    sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
+    gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
+    sites.pages[gone_ad] = 410
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: True)
+    crawl(24)
+    assert openings()["Heftruckchauffeur"] == "open"
+    assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
+
     # A failed sitemap read closes nothing.
     sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
-    crawl(24)
+    crawl(36)
     assert openings()["Heftruckchauffeur"] == "open"
 
 

@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery } from '../lib/api-client';
 import { ApplicationFlow, type ApplicationReport } from './application-flow';
 import { RetryAlert } from './workflow-feedback';
+import { WorkspaceSelect } from './workspace-select';
 import Link from 'next/link';
 
 const periods = [
@@ -303,21 +304,16 @@ export function StatsTrends() {
       <header className="app-toolbar stats-toolbar">
         <h1>{t('Stats & Trends')}</h1>
         <div className="stats-period">
-          <select
-            className="control-picker"
-            aria-label={t('Application date range')}
+          <WorkspaceSelect
+            label={t('Application date range')}
+            hideLabel
             value={period.days}
-            onChange={(event) => {
-              const next = periods.find(({ days }) => days === event.target.value);
+            onChange={(value) => {
+              const next = periods.find(({ days }) => days === value);
               if (next) setPeriod(next);
             }}
-          >
-            {periods.map(({ days, label }) => (
-              <option key={days} value={days}>
-                {t(label)}
-              </option>
-            ))}
-          </select>
+            options={periods.map(({ days, label }) => ({ value: days, label: t(label) }))}
+          />
           {tab === 'applications' && !!applications.data?.undated && (
             <p className="stats-meta">
               {t(

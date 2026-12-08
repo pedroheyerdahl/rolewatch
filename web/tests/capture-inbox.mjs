@@ -122,7 +122,7 @@ try {
           await capture(page, `${colorScheme}-desktop-inbox.png`);
           await page.getByRole('link', { name: /^Applications/ }).click();
           await expect(detail.getByRole('heading', { name: submittedJob.title })).toBeVisible();
-          await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue(
+          await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveText(
             'Submitted',
           );
           await capture(page, `${colorScheme}-desktop-applications.png`);

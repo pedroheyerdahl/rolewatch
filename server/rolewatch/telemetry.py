@@ -24,7 +24,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'me
            'held_for_review', 'detail_reads', 'feed_leads', 'new_sources', 'dedup_checked', 'dedup_merged',
            'dedup_model_calls', 'host', 'lane',
            'source_length_count', 'source_not_found_count', 'rewrite_length_count', 'skill_length_count',
-           'skill_not_found_count', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'}
+           'skill_not_found_count', 'cause', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 

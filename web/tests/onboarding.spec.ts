@@ -1,4 +1,5 @@
 import { expect, test, type Route } from '@playwright/test';
+import { chooseOption } from './choose-option';
 import {
   mockBrowse,
   mockLatestRun,
@@ -138,12 +139,23 @@ test(
     await expect(
       page.getByRole('heading', { name: 'Confirm your search preferences' }),
     ).toBeFocused();
-    await expect(page.getByLabel('Country of residence')).toHaveValue('');
+    const residence = page.getByRole('combobox', { name: 'Country of residence' });
+    await expect(residence).toHaveText('Choose a country');
     await expect(page.getByLabel('Minimum pay', { exact: true })).toHaveValue('');
     await expect(page.getByText('Maximum pay')).toHaveCount(0);
     await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
     await page.getByLabel('Add Target responsibilities').press('Enter');
-    await page.getByLabel('Country of residence').selectOption('PT');
+    await page.getByRole('button', { name: 'Save and continue' }).click();
+    await expect(residence).toBeFocused();
+    const validationAnchor = await residence.evaluate((trigger) => {
+      const input = trigger.closest('.preferences-countries')?.querySelector('input[required]');
+      return (
+        input &&
+        Math.abs(input.getBoundingClientRect().top - trigger.getBoundingClientRect().bottom)
+      );
+    });
+    expect(validationAnchor).toBeLessThan(10);
+    await chooseOption(residence, 'Portugal');
     await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
     await page.getByRole('button', { name: 'Save and continue' }).click();
     const firstSearch = checklist.getByRole('button', { name: 'Run first search' });

@@ -70,7 +70,8 @@ def _places(location, *, every_part=False):
             for part in (listed.split(",") if every_part else listed.split(",")[:1])} - {"", "not disclosed"}
 
 
-@lru_cache(maxsize=4096)
+# A long description's shingles take hundreds of KB, so the cache holds a few hundred and is cleared per employer.
+@lru_cache(maxsize=256)
 def _shingles(text):
     text = text_key(text)
     return {text[index:index + SHINGLE_CHARS] for index in range(max(1, len(text) - SHINGLE_CHARS + 1))} - {""}
@@ -224,6 +225,7 @@ def _dedup_employer(employer, check_claim, totals):
                         totals["dedup_merged"] += 1
             checked.append(new["id"])
     finally:
+        _shingles.cache_clear()
         with db(control=True) as conn:
             index_store.mark_dedup_checked(conn, checked)
         totals["dedup_checked"] += len(checked)

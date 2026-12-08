@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import store
 from ..boards import structured_source_facts
-from ..boards.application import application_questions, application_target
+from ..boards.application import application_target, read_form as read_application_form
 from ..config import OPENAI_MODEL
 from ..countries import COUNTRIES, country_code
 from ..criteria import BELOW_MINIMUM_REASON, quoted_pay_below_minimum
@@ -26,6 +26,8 @@ from ..screening_facts import published_cap
 from .recordings import Recorder, private_path, write_atomic
 
 SAMPLE_VERSION = "posting-facts-sample-v2"
+# The reader that saved each case's form. Block 6b scores only samples its own reader produced.
+FORM_READER = "read_form"
 EMPLOYER_CAP = 3
 REVIEW_ROWS = 60
 REPORT_MIN_ASSESSMENTS = 500
@@ -97,13 +99,14 @@ def draw(rows, *, size, seed):
 
 
 def read_form(url):
-    """The form in the incident set's shape, optional questions included: block 6b reads them as evidence."""
-    if not (target := application_target(url)):
-        return {"state": "unread", "cause": "no_reader"}
-    url, questions = application_questions(target)
-    if questions is None:
-        return {"state": "unread", "cause": "read_failed", "url": url}
-    return {"state": "read", "url": url, "questions": questions}
+    """The form in the incident set's shape, optional questions included, so application_facts scores it as it
+    scores the incident set's forms."""
+    form = read_application_form(url)
+    if form.state != "read":
+        return {"state": "unread", "cause": form.state, "url": form.url}
+    return {"state": "read", "url": form.url, "questions": [
+        {"text": question.label, "required": question.required, "options": question.options}
+        for question in form.questions]}
 
 
 def form_text(form):
@@ -189,7 +192,7 @@ def build(conn, destination, *, workspaces, size, seed):
                "by_board_kind": dict(Counter(case["board_kind"] for case in cases)),
                "workspaces": len({case["workspace"] for case in cases}),
                "forms": dict(Counter(case["form"].get("cause", "read") for case in cases))}
-    Recorder.save(sample_path, {"version": SAMPLE_VERSION, "seed": seed, "size": size,
+    Recorder.save(sample_path, {"version": SAMPLE_VERSION, "reader": FORM_READER, "seed": seed, "size": size,
                                 "built_at": datetime.now(timezone.utc).isoformat(),
                                 "summary": summary, "cases": cases}, replace=False)
     write_atomic(review_path, lambda file: file.write(review_sheet(cases)), replace=False)
@@ -396,7 +399,7 @@ def measure(rows):
             "readers": readers, "cost": cost}
 
 
-# shortcut: a keyword proxy for forms that ask a location question, until 6b classifies form questions.
+# shortcut: a keyword proxy for forms that ask a location question, until block 7 reads form facts in screening.
 LOCATION_QUESTION = re.compile(r"authori[sz]|sponsor|visa|citizen|resid|relocat", re.IGNORECASE)
 
 

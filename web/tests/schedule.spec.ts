@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseOption } from './choose-option';
 
 test(
   'opens the schedule from search runs and saves with a keyboard on mobile',
@@ -49,7 +50,7 @@ test(
       'aria-current',
       'page',
     );
-    await page.getByLabel('Frequency').selectOption('daily');
+    await chooseOption(page.getByRole('combobox', { name: 'Frequency' }), 'Daily');
     const zone = page.getByLabel(/^Time zone:/);
     const zoneSearch = page.getByRole('searchbox', { name: 'Search time zones' });
     const zoneResults = page.getByRole('group', { name: 'Time zones' });
@@ -61,6 +62,7 @@ test(
     await expect(page.getByLabel('Time 1', { exact: true })).toBeFocused();
     await expect(zoneSearch).toBeHidden();
     await zone.press('Enter');
+    await expect(zoneSearch).toBeFocused();
     await zoneSearch.fill('Lisbon');
     await zoneSearch.press('ArrowDown');
     await expect(zoneResults.getByRole('button', { name: 'Europe/Lisbon' })).toBeFocused();
@@ -90,7 +92,8 @@ test('loads a saved weekly schedule with the standard frequency options', async 
   await page.goto('/settings/schedule');
   await expect(page.getByLabel('Time', { exact: true })).toHaveValue('09:00');
   await expect(page.getByLabel('Monday')).toBeChecked();
-  await expect(page.getByLabel('Frequency').locator('option')).toHaveText([
+  await page.getByRole('combobox', { name: 'Frequency' }).click();
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText([
     'Paused',
     'Daily',
     'Weekly',
