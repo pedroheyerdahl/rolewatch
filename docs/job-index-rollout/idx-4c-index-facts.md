@@ -1,0 +1,68 @@
+# idx-4c. Facts on the index
+
+| | |
+|---|---|
+| Pull request title | Starts with `idx-4c - ` |
+| Batch | idx-4, prompted with idx-4a and idx-4b. |
+| Starts after | idx-3 is merged, and AI workflow rollout 6a and 6c are merged |
+| Class | Neutral for users. Facts are saved for the index. Nothing in runs reads them until idx-5. |
+| Paid runs | Extraction on a sample, capped at \$5, then the daily budget in production |
+| Needs the owner | Set the daily budget |
+
+## Goal
+
+Know, for every open opening, the facts `check` needs to rule it out: each work option's mode and hiring area, and the country of each application requirement. Board fields state them for some postings. For the rest, run the AI workflow rollout's description fact extraction once per posting version, at index time, and save the result where screening reads it too. Every workspace then filters on known facts, and a candidate that reaches screening already has its description read. [Matching design](matching-design.md#stages-and-their-contracts)
+
+## Read first
+
+- [Matching design](matching-design.md) and [posting facts](../AI_WORKFLOWS.md#32-posting-facts).
+- `board_facts` in `server/rolewatch/boards/`, `merge` in `server/rolewatch/posting_facts.py`, and `check` in `server/rolewatch/eligibility.py`, whose `needs` names the facts that could still resolve a setting.
+- `extract` in `server/rolewatch/description_facts.py` and the saved-facts table and functions 6c adds.
+- `index_store.py` and the crawl loop in `index_crawl.py`.
+
+## Build
+
+1. **Which versions.** After the crawl saves a new posting version, compute its board facts. The version needs description facts when any match fact is still `unread` after board facts: a work option's mode or hiring area, or an application requirement's country. `MATCH_FACTS` names those fields in one place in `index_store.py`, next to the function that applies it.
+2. **Extraction.** Call 6c's `extract` through its saved-facts read, so a version whose content digest was already read is never read again, and save the result with 6c's write function. Use 6c's step, prompt, model, and grouping as they are. Global work binds the index workspace.
+3. **Budget.** `INDEX_FACTS_DAILY_USD`, read from the environment with no default in hosted mode, enforced by reservation against the index workspace's ledger. Work goes newest version first. A version past the budget is retried on the next crawl and, until then, its facts stay `unread` with cause `deferred`, which `check` keeps.
+4. **Backlog.** A command in `index_crawl.py` runs the same path over open openings that have none, under the same budget, and prints the count and estimated cost before it starts.
+5. **Coverage report.** Extend the crawl's stored summary with the share of open openings whose mode or hiring area is still unread, by cause and by source kind, and the day's extraction spend.
+
+## Leave alone
+
+- 6c's step, prompt, and storage, and `check`. A wrong fact that traces to them is reported, not fixed here.
+- Application facts. The form is read at screening, as block 7 decides. The matching design names when that would move.
+- Runs and screening.
+
+## Done when
+
+- A database test shows a version whose board facts state every match fact makes no extraction call.
+- A database test shows two versions with the same content digest make one call.
+- A test shows the crawl stops extracting at the budget and leaves the rest `unread` with cause `deferred`.
+- The unit and database suites pass.
+
+## Impact evidence
+
+On the restored index: the share of open openings with an unread mode or hiring area before and after the backlog run, by source kind, extraction cost per version, and the backlog's total cost. The gate from the matching design is under 5% unread within the budget.
+
+## Owner actions
+
+**Before merge**
+
+- Set `INDEX_FACTS_DAILY_USD`. The proposal is \$5 a day, to be replaced by idx-7's numbers.
+- Give the agent the OpenAI evaluation key.
+
+**After merge**
+
+- None.
+
+**At deploy**
+
+- Set `INDEX_FACTS_DAILY_USD` on the worker.
+- Run the backlog command once. The pull request gives the command and its estimated cost.
+- The rollback is setting the budget to 0. Saved facts stay valid, because they describe the posting only.
+
+## Stop and report if
+
+- 6c's scorecard shows a cost per version at which the daily new versions alone exceed the proposed budget. Report the figure and the share of versions that need extraction.
+- On a sample of 100 extracted versions checked by hand, more than 2 state a hiring area or mode the description does not support.

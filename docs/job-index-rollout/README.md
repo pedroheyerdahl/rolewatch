@@ -1,8 +1,8 @@
 # Job index rollout
 
-This folder is temporary. It holds one prompt per block of work that moves Rolewatch from a search per user to one shared job index that every workspace screens against. Prompt 5 replaces this folder with standing sections in [the architecture](../ARCHITECTURE.md) and [AI workflows](../AI_WORKFLOWS.md), and prompt 6 deletes it.
+This folder is temporary. It holds one prompt per block of work that moves Rolewatch from a search per user to one shared job index that every workspace screens against. Prompt 6 replaces this folder with standing sections in [the architecture](../ARCHITECTURE.md) and [AI workflows](../AI_WORKFLOWS.md), and prompt 7 deletes it.
 
-Each prompt is self-contained and is handed to one agent as written.
+Each prompt is self-contained and is handed to one agent as written. [Matching design](matching-design.md) explains how a workspace finds its jobs in the index, and prompts idx-3a, idx-4c, idx-5, and idx-6 build it.
 
 ## Goal
 
@@ -11,9 +11,9 @@ Run one or two crawls a day that come as close as possible to every job posted t
 The agent's job moves from finding jobs to finding sources. A source is a place that publishes jobs: an ATS board, an enterprise career site, a site with schema.org `JobPosting` markup, or a public employment-service feed. A deterministic crawler reads every known source on each crawl, so coverage compounds instead of being rediscovered on every run.
 
 ```text
-sources ──► crawl ──► standard posting ──► dedup and embed ──► shared index
-                                                                    │
-                    per workspace: brief ──► filter and rank ──► screening ──► inbox
+sources ──► crawl ──► standard posting ──► dedup ──► facts and embedding ──► shared index
+                                                                               │
+           per workspace, as a standing query: brief ──► rank ──► check ──► cut ──► screening ──► inbox
 ```
 
 The cut follows the boundary in [pipeline and boundaries](../AI_WORKFLOWS.md#3-pipeline-and-boundaries). Adapters, the standard posting, and the screening graph keep their contracts. Lead generation and verification become global. Decisions, assessments, and application history stay private to the workspace under row-level security.
@@ -23,10 +23,10 @@ The cut follows the boundary in [pipeline and boundaries](../AI_WORKFLOWS.md#3-p
 Prompts carry an `idx-` prefix so they never collide with other rollouts. A number is a batch. Every prompt with the same number starts from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
 
 ```text
-idx-1 ─► idx-2 (a to d) ─► idx-3 (a to d) ─► idx-4 (a to c) ─► idx-5 ─► idx-6
+idx-1 ─► idx-2 (a to d) ─► idx-3 (a to d) ─► idx-4 (a to c) ─► idx-5 ─► idx-6 ─► idx-7
 ```
 
-No prompt depends on another prompt in its own batch.
+No prompt depends on another prompt in its own batch. Batches advance when their work merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
 
 ## Order
 
@@ -37,34 +37,35 @@ No prompt depends on another prompt in its own batch.
 | | [idx-2b. Coverage bench](idx-2b-coverage-bench.md) | `index_coverage` target: recall against user finds, licensed sample, audit panel, capture and recapture, freshness, spend | Tooling | \$25 | Licensed sample, evaluation keys |
 | | [idx-2c. More ATS adapters](idx-2c-ats-adapters.md) | Recruitee, Personio, BambooHR, JazzHR, Rippling, Pinpoint, and other public board feeds | Neutral for users | \$0 | Merge |
 | | [idx-2d. Enterprise career sites](idx-2d-enterprise-sites.md) | Workday tenant discovery, iCIMS, SAP SuccessFactors, Oracle Recruiting Cloud and Taleo | Neutral for users | \$0, plus Railway Pro or a proxy if throttled | Fixed IP or proxy, merge |
-| **idx-3** | [idx-3a. Match from the index](idx-3a-match-from-index.md) | Workspace runs filter and rank the index and feed today's triage and screening, in shadow next to discovery | Behavior-changing, shadow only | \$10 | Merge |
+| **idx-3** | [idx-3a. Relevance ranking and the matching bench](idx-3a-relevance-ranking.md) | One embedding per posting version, ranking engines compared, `index_match` target per cascade stage | Neutral for users | \$5 | Merge |
 | | [idx-3b. Structured-data sites](idx-3b-structured-data-sites.md) | `JobPosting` JSON-LD crawled from sitemaps | Neutral for users | \$0 | Merge |
 | | [idx-3c. Public employment services](idx-3c-employment-services.md) | National vacancy feeds with open or keyed APIs | Neutral for users | \$0 | API keys and terms per feed |
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | Daily budget | Set the daily budget |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
-| | [idx-4c. Match on posting facts](idx-4c-match-on-facts.md) | The match step drops candidates that `check` excludes on their board facts, in shadow | Behavior-changing, shadow only | \$0 | Merge |
-| **idx-5** | [idx-5. Cutover](idx-5-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
-| **idx-6** | [idx-6. Cadence and spend review](idx-6-cadence-and-spend.md) | Bench-driven decision on crawl frequency and discovery budget, folder deleted | Tooling | \$10 | Decide cadence and budget |
+| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where a match fact is unread, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
+| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank, check, cut, and screen index candidates in a dry run next to discovery, measured per stage | Behavior-changing, shadow only | \$15 | Merge |
+| **idx-6** | [idx-6. Cutover](idx-6-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
+| **idx-7** | [idx-7. Cadence and spend review](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency, the three budgets, and the deferred matching items; folder deleted | Tooling | \$10 | Decide cadence and budgets |
 
 ## Running alongside the AI workflow rollout
 
 This section schedules the job index against the AI workflow rollout, which is still running. The AI workflow rollout's block 9 deletes its own folder, so nothing else here depends on it.
 
-Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Application and description facts are saved once per posting version by block 7 and reused by every workspace. Matching filters on board facts with the same `check` function screening uses. No index prompt defines a second shape for the same facts.
+Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table, by the index for versions whose match facts are unread and by screening for the rest. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
 
 The two rollouts run independently. Each follows its own batch order, and neither waits for the other's batches. These are the only links between them:
 
 | Job index prompt | Needs from the AI workflow rollout | Why |
 |---|---|---|
-| idx-4c | 5a and 6a merged | It calls `check` and `board_facts`. |
-| idx-5 | Block 7 merged | It re-measures screening on index traffic, which must be the funnel. |
+| idx-4c | 6a and 6c merged | It calls `board_facts` and 6c's extraction and saved-facts functions. |
+| idx-5 | Block 7 merged | Its shadow dry run screens index candidates through the funnel, which reads the facts idx-4c saved. |
 
-Two links run the other way and need no waiting. A source kind added to `ADAPTERS` after 6a adds its own `board_facts` mapping, and if 6a merges later it maps every kind already there, because its test fails on a kind without a mapping. Block 7 points idx-3a's shadow dry run at the new graph if idx-3a has merged.
+One link runs the other way and needs no waiting. A source kind added to `ADAPTERS` after 6a adds its own `board_facts` mapping, and if 6a merges later it maps every kind already there, because its test fails on a kind without a mapping. 6c owns the saved-facts table, so block 7 and idx-4c each read and write it without waiting for the other.
 
 When pull requests from both rollouts are open at once, whichever merges second rebases. Nothing else orders them.
 
-The AI workflow rollout retires 4b and 4d, because idx-5 deletes the code they tune. Its 3d keeps the discovery search budget unchanged, and its `discovery_run` target is the baseline idx-5 measures against.
+The AI workflow rollout retires 4b and 4d, because idx-6 deletes the code they tune. Its 3d keeps the discovery search budget unchanged, and its `discovery_run` target is the baseline idx-6 measures against.
 
 Places where two prompts in one batch touch the same file:
 
@@ -92,7 +93,7 @@ Places where two prompts in one batch touch the same file:
 7. **Aggregators are leads.** An aggregator's ad is never the opening. A public employment service is the publisher of an opening only when no employer posting exists. [Publishers and aggregators](../AI_WORKFLOWS.md#31-publishers-and-aggregators)
 8. **Crawling is polite.** Identify the crawler in the `User-Agent` with a contact URL, honour robots.txt, cap concurrency per host, back off on 429 and 503, and never fetch behind a login. LinkedIn, Indeed, and Glassdoor are out of scope.
 9. **One place maps sources to facts.** After 6a, every kind in `ADAPTERS` has a mapping in `board_facts`, and a unit test fails for a kind without one. A source kind added after 6a adds its mapping there, from the fields its adapter already saves in `raw`. A prompt that says to map into `source_facts` maps into `board_facts` instead once block 7 has merged, because block 7 deletes `source_facts`. Schema.org `JobPosting` data is parsed by the existing parser in `server/rolewatch/boards/career.py`, so idx-2d, idx-3b, and 6a share it. [Posting facts](../AI_WORKFLOWS.md#32-posting-facts)
-10. **Leave section 8 of AI workflows alone.** It belongs to the AI workflow rollout. A prompt that changes a standing decision writes it into the section that owns it. idx-5 writes the standing description of the index.
+10. **Leave section 8 of AI workflows alone.** It belongs to the AI workflow rollout. A prompt that changes a standing decision writes it into the section that owns it. idx-6 writes the standing description of the index.
 11. Each prompt has a section named **Owner actions**. End the pull request description with a section of that name, and repeat it as the last thing in your final message. List every step the owner must take by hand, in order, under three headings: before merge, after merge, and at deploy. Start from the prompt's list, drop what you already did, and add what you found. Give exact inputs for each Model regression run, the directory each downloaded recording is committed to, every environment variable to set or remove on the API or the worker, every migration or backfill with its command, whether saved assessments re-version and what re-screening costs, and the rollback. Write "None" under a heading with no step. A step you could not do yourself is never reported as done.
 12. Paid runs use evaluation keys, pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`.
 13. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
@@ -103,16 +104,21 @@ Places where two prompts in one batch touch the same file:
 |---|---|---|
 | Coverage is global | 2026-12-07 | Every market and kind of work is crawled and measured the same way. |
 | Licensed data is a benchmark | 2026-12-07 | A fresh licensed sample (TheirStack or Coresignal) measures coverage. It is not a source. |
-| Crawl twice a day, then decide by measurement | 2026-12-07 | idx-6 compares spend with missed and late openings and recommends the cadence. |
+| Crawl twice a day, then decide by measurement | 2026-12-07 | idx-7 compares spend with missed and late openings and recommends the cadence. |
 | The discovery agent gets a real budget | 2026-12-07 | Not pegged to the cost of a user search. The owner sets the starting figure in idx-4a. |
+| Cheapest, most excluding checks first | 2026-12-08 | Matching and screening apply free checks on facts before ranking or any paid step, and AI comes last. [Matching design](matching-design.md#stages-and-their-contracts) |
+| Unknown facts never exclude | 2026-12-08 | An opening with an unstated or unread fact stays in the cascade and reaches the inbox flagged for review. Only a stated conflict excludes. |
+| Matching is a cascade over the index | 2026-12-08 | idx-3a's top-300 ranking reached 16% recall of applied openings, so the per-user step became rank, check, cut, and screen, with facts read once at index time. [Matching design](matching-design.md) |
 
 ## Open decisions for the owner
 
 | Item | Needed before | Detail |
 |---|---|---|
-| Daily budget for the source discovery agent | idx-4a | Proposed start: \$50 a day, to be replaced by idx-6's numbers. |
-| Remove per-user discovery at cutover | idx-5 | Recommended: remove it entirely, per the one-owner rule. The alternative is a smaller on-demand deep search. |
+| Daily budget for the source discovery agent | idx-4a | Proposed start: \$50 a day, to be replaced by idx-7's numbers. |
+| Remove per-user discovery at cutover | idx-6 | Recommended: remove it entirely, per the one-owner rule. The alternative is a smaller on-demand deep search. |
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |
+| Screening budget per first run | idx-5 | `MATCH_CANDIDATES`. Recommended: 1,000, up to about 89% recall once facts are known, at most \$1.08 for a first run. 600 would cost at most \$0.65 at about 69%. |
+| Daily budget for description facts on the index | idx-4c | `INDEX_FACTS_DAILY_USD`. Proposed start: \$5 a day, to be replaced by idx-7's numbers. |
 | Licensed sample vendor | idx-2b | Decided 2026-12-08: TheirStack, 7,600 jobs bought for the first scorecard. |
-| Audit panel in local languages | idx-5 | idx-2b's Google Jobs audit has fewer than 30 references in 13 of 19 countries: English queries return nothing in most non-English markets, and SerpApi rejected 24 searches. Follow-up agreed 2026-12-08: local-language family names and a valid location per country, plus a paid SerpApi plan for the weekly run. The cutover gate needs it. |
+| Audit panel in local languages | idx-6 | idx-2b's Google Jobs audit has fewer than 30 references in 13 of 19 countries: English queries return nothing in most non-English markets, and SerpApi rejected 24 searches. Follow-up agreed 2026-12-08: local-language family names and a valid location per country, plus a paid SerpApi plan for the weekly run. The cutover gate needs it. |

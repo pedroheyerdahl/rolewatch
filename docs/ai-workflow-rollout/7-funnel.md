@@ -28,7 +28,7 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
    - `check` goes to `publish` on an exclusion. Otherwise it goes to the next fact node that has not run and can supply a fact in `needs`. When none can, it goes to `fit`.
    - `STAGE_ORDER` names the order of the fact nodes and is listed in `ai_steps`.
    - A fact step other than `research_facts` that raises retries or defers the assessment through the worker's existing attempts, as [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows) says. Only after the last attempt does the fact become `unread` with `read_failed`. A test shows a provider outage publishes no opening. A `research_facts` failure is optional: it records the issue, leaves its facts `unread` with `read_failed`, and keeps the result.
-2. **Saved facts.** One table for application and description facts, keyed by the step digest and the digest of what the step read: the questions of the form for application facts, and the posting's content for description facts, with no workspace key, written in a control transaction through `store.py`. The facts describe the posting only, so every workspace and the job index reuse one read. The workspace that misses pays for the call. A fact node reads the table first and calls its step only on a miss. A settings change therefore re-runs `check` and `fit` and no fact step.
+2. **Saved facts.** Use the table and the read and write functions 6c added, for application and description facts. The job index may already have saved description facts for a posting version, so a candidate from the index usually needs no description call. The workspace that misses pays for the call. A fact node reads the table first and calls its step only on a miss. A settings change therefore re-runs `check` and `fit` and no fact step.
 3. **Research as facts.** `research_facts` runs only when `needs` names `employer_hq_country` or a work option's hiring area. The existing first-party retrieval stays. Its follow-up model step returns claims with quotes and a source URL, and receives no settings.
 4. **Fit.** The assessment step keeps what needs judgment about the user: whether the work is the target work, declined duties, missing skills, required languages the profile contradicts, qualification conflicts, the narrative, and the profile question. Remove everything `check` now decides from its prompt and schema: eligibility, work options, employer country, employment type, work authorization, local payroll, pay, and role level. Keep the confirmation of a fit exclusion against its quoted passage.
 5. **Card.** Keep the result fields the API and the web read today, filled from `Check` and the fit result. Add `unknowns`: each unresolved setting with its fact state and cause. Show them under Things to confirm with one sentence per cause.
@@ -40,7 +40,6 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
 7. **Targets.** `screening` invokes the new graph. Add `eligibility_check` over the incident set's expected facts, and `screening_fit`. Record every screening panel again.
 8. **Policy version.** Change `POLICY` once.
 9. **Re-screen old location exclusions.** A one-time backfill through `python -m rolewatch.pilot` queues every open job whose current assessment was excluded on location: at the `eligibility` stage, or at the `assessment` stage with `location_scope` set to `excluded`. Board facts and `check` run first, so most of them cost no model call. Saved human decisions stay. The owner confirmed this on December 8.
-10. **Index shadow.** If idx-3a has merged, its shadow dry run calls the screening graph. Point it at the new graph in this pull request.
 
 ## Measure
 
@@ -90,7 +89,6 @@ The paired scorecards above, the adjudication counts, and the line count of `gra
 
 **At deploy**
 
-- Run the migration for the saved-facts table. The pull request gives the command.
 - The policy version changes. Follow the stop-before-start procedure in `docs/OPERATIONS.md`.
 - Remove `ROLEWATCH_SCREENING_ENGINE` from the API and the worker.
 - Each full search re-screens up to 100 visible jobs per workspace.

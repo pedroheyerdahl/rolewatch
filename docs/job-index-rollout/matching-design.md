@@ -1,0 +1,120 @@
+# Matching design
+
+This document is the design behind prompts idx-3a, idx-4c, idx-5, and idx-6. It answers one question: once the shared crawl holds every job, how does Rolewatch find every job that is relevant to one workspace, and at what cost? idx-6 moves the parts that stay true into [AI workflows](../AI_WORKFLOWS.md) and [the architecture](../ARCHITECTURE.md).
+
+## The problem the first attempt exposed
+
+The paused idx-3a draft ranked the 79,832 open openings in the index by embedding similarity to the Search Brief and cut at the top 300. Of the 80 openings the owner applied to that the index holds, 16% made the cut. Filtering location and remote work before ranking raised that to 26% at 300 and 53% at 1,000, and 90% needed about 4,300 candidates.
+
+The ranking was not the main fault. For a remote-only brief from Brazil, the filter cut the pool from 80,000 to 38,000 and stopped there, because 26,500 of those openings state neither a work mode nor a hiring area in any board field. Treating that unknown as a conflict shrank the pool to about 13,100 and raised recall to 53% at 300, 69% at 600, and 89% at 1,000. That is an optimistic bound on what known facts would give, because reading those postings will show some of them are open to a Brazil resident and enlarge the pool. The missing piece is a fact about each posting, not a better similarity score, and a fact about a posting is the same for every user.
+
+| Candidates kept | Ranking only | Board facts filter | Facts known (estimate) |
+|---|---|---|---|
+| 300 | 16% | 26% | up to 53% |
+| 600 | 28% | 44% | up to 69% |
+| 1,000 | 40% | 53% | up to 89% |
+
+The sample is 80 applied openings from one workspace, so each figure carries roughly ten points of uncertainty either way. The positives also came from today's search, which already filters by location in its queries, so they favour the openings that search can find. idx-5 widens the positive set before any figure gates a decision.
+
+## The shape of the answer
+
+Finding every relevant job is a retrieve-then-screen problem, which search and recommender systems solve with a cascade: each stage is cheaper per item than the next and passes on fewer items, so the expensive stages only see what the cheap ones could not rule out. Job matching at scale follows the same pattern, with a recall-oriented retrieval layer that picks a small set from all jobs and a costlier second pass over that set. [Learning to Retrieve for Job Matching](https://arxiv.org/abs/2402.13435)
+
+So the per-user process is a second, narrower search followed by detailed screening, with two changes from a plain search. First, the expensive reading of each posting moves to the index, where it happens once per posting version for every workspace, and the per-user part only applies settings to facts that were already read. Second, a workspace's search is a standing query: every run evaluates the same free stages over the whole index, and only openings that newly enter the workspace's candidate set reach a paid step, which is how saved-search alerts work in search engines. [Prospective search](https://en.wikipedia.org/wiki/Prospective_search)
+
+```text
+                     once per posting version, shared by every workspace
+crawl ─► dedup ─► board facts ─► description facts where match facts are unread ─► embedding ─► index
+                                                                                                  │
+          per workspace on every run; only new candidates reach screening                         │
+brief ─► relevance ranking ─► check on saved facts, in pages ─► cut to the screening budget ─► screening funnel ─► inbox
+```
+
+## Stages and their contracts
+
+Every stage before screening is free at query time. The order inside that free part follows the owner's rule, cheapest and most excluding first, and the only stages that cost money per workspace come after every free stage has run.
+
+| Stage | Runs | Input | Output | Cost | Owner |
+|---|---|---|---|---|---|
+| Crawl and change detection | Each crawl slot | Registry sources | New posting versions, by content digest | Requests | idx-1 to idx-4b |
+| Dedup | Each new opening | Openings | One opening per job | Rare model call | idx-3d |
+| Board facts | When needed | A version's saved `raw` | `PostingFacts` from fields | Free | AI 6a |
+| Description facts | Each new version whose board facts leave a match fact unread | Title and description | `PostingFacts` from prose, quotes checked in code | One small model call per version, shared | AI 6c, called by idx-4c |
+| Embedding | Each new version | Title and description start | One vector | Fractions of a cent, shared | idx-3a |
+| Relevance ranking | Each run | Brief and the pool | Openings ordered by similarity | One brief embedding | idx-3a, idx-5 |
+| Check | Each run, in ranked pages | Saved facts and settings | Excluded with evidence, or continue with unknowns | Free | AI 5a, called by idx-5 |
+| Screening budget cut | Each run | Ranked openings that continue | The `MATCH_CANDIDATES` best-ranked; only those not yet screened go on | Free | idx-5 |
+| Screening funnel | Each candidate | Posting, settings, profile | Visible with unknowns, or excluded with evidence | About \$0.001 per candidate | AI block 7 |
+
+Three choices in that table carry the design.
+
+**Description facts are read at index time, and only where they are needed.** `check` can only exclude on facts it has. For the remote-only brief above, board fields left the mode or hiring area unread on 26,500 of the 38,000 openings that survived the board facts filter, so idx-4c runs AI 6c's extraction on the versions whose board facts leave a match fact (a work option's mode or hiring area, or an application requirement's country) unread, and saves the result in the table AI 6c adds. Screening reads the same record, so the call moves earlier and is never repeated: a candidate that later reaches screening already has its description facts. A named daily budget caps the work, newest versions first, and a version past the cap stays `unread` with cause `deferred`, which `check` keeps. A second extractor, or a narrower workplace-only step, would duplicate 6c and drift from it.
+
+**`check` runs in code on ranked pages, not as SQL before the ranking.** Filtering first and ranking the survivors returns the same openings as ranking first and checking pages until enough pass, because the filter never depends on the rank. The second form keeps one implementation of the rules in `check` and lets the match step use every fact `check` uses, including pay, language, and employment type, with no SQL copy of the policy. The draft's SQL columns for remote-only and applicant countries re-derived screening's rules and are dropped. A SQL prefilter comes back only if the measured match latency needs it, and then only on stored keys that a test proves never exclude an opening `check` keeps.
+
+**The cut is the same on every run, and only new candidates cost money.** The cut keeps the `MATCH_CANDIDATES` best-ranked openings that `check` lets continue, over the whole open index, on the first run and on every run after it. Candidates the workspace already screened keep their assessment, so a repeat run screens only the openings that entered the set since: new postings that outrank older ones, and older ones that rose after a brief change. Ranking only a delta with a top-N would screen whatever arrived that day, relevant or not, and a saved score floor would break as soon as a rank-based fusion such as RRF is adopted, because a fused score depends on the pool it was computed over. Re-running the free stages costs only database time, which the latency gate watches. Openings the workspace has already decided never return.
+
+Uncertain openings stay visible. The match step never treats `unstated` or `unread` as a conflict, and screening shows each unknown under Things to confirm, as [evidence decides exclusions](../AI_WORKFLOWS.md#23-evidence-decides-exclusions) requires. Only a stated conflict that `check` evaluates excludes an opening.
+
+## Relevance ranking
+
+Dense retrieval on the brief's target work is the baseline, because it is already built and measured. idx-3a tests two additions against it on the same positives, and each stays only if it passes its gate.
+
+- **Lexical leg.** Postgres full-text search with the `simple` configuration over the title and the description start, queried with the brief's titles and skills, fused with the dense ranking by reciprocal rank fusion with k of 60. Exact terms such as a tool name or an acronym are where dense retrieval is weakest, and fusion needs no score calibration between the two lists. [Hybrid search in Postgres](https://neon.com/guides/hybrid-search-postgres-bm25-vector-rrf)
+- **One query vector per target title.** A brief that names two kinds of work, such as data engineering and AI engineering, averages them in one vector. Scoring each opening by its best match over one vector per title keeps both.
+
+Learning to rank from applies and dismissals is deferred. In the December 1 snapshot, 99% of assessments came from one workspace, which is too little to train a ranker that generalizes. idx-7 reports whether the labels have reached the threshold in its build and recommends whether to start one.
+
+## Evaluation per stage
+
+Each stage is measured by the positives it loses, so a recall loss can always be traced to the stage that caused it. The `index_match` target from idx-3a reports, per case and overall:
+
+- **Recall at each stage boundary.** The share of positives still present after ranking at depths 300, 600, 1,000, 2,000, and 5,000, after `check`, and after the cut, with a Wilson 95% interval.
+- **Pool size and precision.** Openings entering and leaving each stage, and the share of the cut's candidates that screening leaves visible.
+- **Cost and latency.** Paid dollars per run split by stage, and p50 and p95 match latency.
+
+A positive is an open opening in the index that the workspace applied to, or that the screening funnel left visible and a person did not dismiss. Dismissed openings are the negatives for precision. Coverage is measured apart by idx-2b's `index_coverage`, because an opening the index does not hold is a crawl miss, not a matching miss.
+
+The gates are recorded before the measurement that applies them:
+
+| Gate | Where | Passes when |
+|---|---|---|
+| Lexical leg | idx-3a | Fused recall at 1,000 is at least 3 points above dense alone, with no loss at 300 |
+| Per-title vectors | idx-3a | The same rule against the single brief vector |
+| Facts coverage | idx-4c | Among open openings, the share with an unread work mode or hiring area falls below 5% within the daily budget |
+| No wrong drops | idx-5 | Every positive `check` drops is explained by a stated fact that the person's current settings exclude. A drop that traces to a wrong fact stops the prompt |
+| End-to-end recall | idx-5, idx-6 | Recall at the cut is at least 90% on at least 200 positives from at least 5 workspaces |
+| Title triage on index traffic | idx-5 | Kept only if it drops no positive and saves more screening spend than it costs |
+| Cost | idx-6 | A first run costs less than \$1.10 and a repeat run less than today's median search |
+
+## Cost per search
+
+Today a full search costs about \$0.60, with a range of \$0.33 to \$1.89 across recorded runs. The screening funnel costs about \$0.00108 per candidate.
+
+| Item | Estimate | Paid by |
+|---|---|---|
+| First run at `MATCH_CANDIDATES` of 1,000 | At most \$1.08, less where title triage or cached facts end a candidate without a model call | The workspace |
+| Repeat run | Only openings that newly enter the candidate set, expected in the tens, so cents | The workspace |
+| Description facts on the current backlog | About \$4 for a workplace-only read, more for 6c's full read; 6c's scorecard gives the cost per version | The index |
+| Description facts on new versions | Cost per version times new versions per day, capped by `INDEX_FACTS_DAILY_USD` | The index |
+| Embeddings | Under a cent per thousand versions | The index |
+
+A weekly schedule pays the first-run cost once and cents after it, against \$0.60 for every run today. The repeat-run figure is an estimate until idx-5 measures how many candidates enter the set between runs.
+
+## What this changes in the plan
+
+- **idx-3a** becomes the relevance stage and the `index_match` bench, with no filter and no inbox wiring. The draft's embeddings, provider function, and CLI carry over. Its location columns and shadow wiring do not.
+- **idx-4c** becomes facts on the index: board facts and 6c's extraction on new versions, saved once for every workspace.
+- **idx-5** is new: the match cascade in shadow, reusing the draft's shadow comparison.
+- **idx-6**, the cutover, and **idx-7**, the cadence and spend review, were idx-5 and idx-6. Their gates count runs and positives instead of weeks.
+- In the AI workflow rollout, 6c adds the saved-facts table and its read and write functions, and block 7 uses that table instead of adding it. That keeps idx-4c's only dependency on the AI rollout at 6a and 6c.
+
+## Deferred, with the condition that brings each back
+
+| Item | Comes back when |
+|---|---|
+| SQL prefilter on stored keys | p95 match latency on a restored database exceeds `MATCH_P95_SECONDS` |
+| Extraction gated by workspace interest, not by unread facts | Index facts spend reaches `INDEX_FACTS_DAILY_USD` on most days, so the backlog grows |
+| Application facts at index time | idx-5 shows positives dropped at screening by an authorization question the form states |
+| Learned re-ranking | Labeled applies and dismissals reach 500 from at least 10 workspaces |
+| Matching only new openings, percolated against every saved query as they land | Re-running each workspace's free stages over the whole index exceeds `MATCH_P95_SECONDS` even with the SQL prefilter |

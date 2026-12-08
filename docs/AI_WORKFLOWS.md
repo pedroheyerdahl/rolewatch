@@ -177,7 +177,7 @@ Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step 
 
 In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. Block 5b measures them again on current data.
 
-Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, matching filters on board facts before a workspace screens anything. Application and description facts are read the first time any workspace screens a posting version, and saved for every other workspace.
+Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, description facts are read when a posting version is crawled if its board facts leave a work option's mode or hiring area, or a requirement's country, unread, and matching applies `check` to those facts before a workspace screens anything. [Matching design](job-index-rollout/matching-design.md) Other description facts and application facts are read the first time any workspace screens a posting version. Every read is saved for every other workspace.
 
 ## 4. Conventions every step follows
 
