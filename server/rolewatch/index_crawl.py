@@ -85,9 +85,10 @@ def read_changes(run, source):
     source_http.request_slot.set(host_slot)
     started, error = monotonic(), None
     totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, leads=0, new_sources=0)
+    listed = set()
     try:
         for postings, removed, through in collect_changes(source, source["last_complete_read"]):
-            batch = index_store.record_changes(run, source, postings, removed, through)
+            batch = index_store.record_changes(run, source, postings, removed, through, listed)
             totals.update(batch)
             if batch["held_for_review"]:
                 break

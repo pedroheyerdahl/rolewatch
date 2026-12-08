@@ -242,26 +242,25 @@ def _listed(conn, source_id, keys=None):
     """, (source_id, identities, identities)).fetchall()]
 
 
-def close_removed(conn, source_id, keys):
-    """Close the openings a change feed reports removed. Returns the count, or None when held for review."""
-    if not keys:
-        return 0
-    return _close(conn, source_id, _listed(conn, source_id, keys), len(_listed(conn, source_id)))
-
-
-def _feed_board(kind, posting):
-    """The supported employer board a feed item links to. The item is then a lead, and that board publishes it."""
-    if kind in FEEDS and (lead := ats_lead(posting.get("application_url") or "")):
-        return None if is_jobgether_repost_board(lead[0]["url"]) else lead[0]
-    return None
+def _lead_board(conn, kind, posting):
+    """The employer board a feed item links to, registered when new, and whether it is new. The item is then a lead
+    that the board publishes, unless the index has stopped reading that board."""
+    lead = ats_lead(posting.get("application_url") or "") if kind in FEEDS else None
+    if not lead or is_jobgether_repost_board(lead[0]["url"]):
+        return None
+    board = lead[0]
+    new = register_source(conn, board["kind"], board["url"], board["name"], "feed")
+    active = new or conn.execute("SELECT state='active' AS active FROM rolewatch_index.sources WHERE url=%s",
+                                 (board["url"],)).fetchone()["active"]
+    return (board, new) if active else None
 
 
 def _save_postings(conn, source, postings):
     present, counts = set(), Counter(new_openings=0, new_versions=0, leads=0, new_sources=0)
     for posting in postings:
-        if board := _feed_board(source["kind"], posting):
+        if lead := _lead_board(conn, source["kind"], posting):
             counts["leads"] += 1
-            counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
+            counts["new_sources"] += lead[1]
             continue
         opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
         present.add(opening_id)
@@ -302,12 +301,21 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
     return {**step, "held_for_review": closed is None}
 
 
-def record_changes(run, source, postings, removed_keys, through):
-    """Save one batch of a change feed in its own transaction. A batch that reads through a time advances the
-    source to it, unless its removals were held for review."""
+def record_changes(run, source, postings, removed_keys, through, listed):
+    """Save one batch of a change feed in its own transaction. Close the ads it reports removed, or, at the end of
+    a whole listing (removed_keys None), the ads that listing left out. listed holds the openings the listing's
+    earlier batches saved, and gains this batch's. A batch that reads through a time advances the source to it,
+    unless its closures were held for review."""
     with db(control=True) as conn:
+        # Count before this batch's new openings are linked, so they cannot dilute the closure share.
+        linked = _listed(conn, source["id"])
         present, counts = _save_postings(conn, source, postings)
-        closed = close_removed(conn, source["id"], removed_keys)
+        listed |= present
+        if removed_keys is None:
+            gone = [opening for opening in linked if opening not in listed] if through is not None else []
+        else:
+            gone = _listed(conn, source["id"], removed_keys) if removed_keys else []
+        closed = _close(conn, source["id"], gone, len(linked))
         if through is not None and closed is not None:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,
                                 last_yield=%s,updated_at=now() WHERE id=%s""",
@@ -317,9 +325,8 @@ def record_changes(run, source, postings, removed_keys, through):
 
 
 def record_change_step(run, source, totals, *, error=None, duration_ms=None):
-    """Record a change feed's step once its batches are saved. A read that failed or was held is not complete."""
-    state = "complete" if error is None and not totals["held_for_review"] else "partial" if totals["seen"] else "error"
-    step = {**totals, "state": state}
+    """Record a change feed's step once its batches are saved. As for a board, a read held for review is complete."""
+    step = {**totals, "state": "complete" if error is None else "partial" if totals["seen"] else "error"}
     with db(control=True) as conn:
         _record_step(conn, run, source, step, error, duration_ms)
     return step

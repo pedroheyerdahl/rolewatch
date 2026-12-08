@@ -186,12 +186,13 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
 
 def collect_changes(source, since):
     """Read a change feed after since, or whole when since is None, as batches of postings, removed posting keys,
-    and the time each batch reads through. A batch with no time is part of a whole read still running."""
+    and the time each batch reads through. A batch of a whole read has no removals (None), and only its last batch
+    reads through a time."""
     kind = source["kind"]
     source = {**source, "url": validate_source(kind, source["url"])}
     for rows, removed, through in ADAPTERS[kind].read_changes(source, since):
         yield (_normalize_board_rows(source, rows),
-               [posting_key(kind, source["url"], requisition.lower()) for requisition in removed], through)
+               None if removed is None else [posting_key(kind, source["url"], req.lower()) for req in removed], through)
 
 
 def _job_url(value):
@@ -201,10 +202,12 @@ def _job_url(value):
 
 def _normalize_board_rows(source, rows):
     postings = {}
+    # A feed's name is its publisher, never the employer of an ad that names none.
+    fallback = "Not disclosed" if ADAPTERS[source["kind"]].feed else source["name"]
     for row in rows:
         employer = row.get("company")
         company = employer.get("name") if isinstance(employer, dict) else None
-        posting = _normalize({**source, "company": company or source["name"]}, row)
+        posting = _normalize({**source, "company": company or fallback}, row)
         postings[posting["key"]] = posting
     return list(postings.values())
 

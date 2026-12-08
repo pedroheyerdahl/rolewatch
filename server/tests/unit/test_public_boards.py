@@ -1027,7 +1027,8 @@ class _Trickle:
 
 
 def test_jobstream_first_read_streams_the_snapshot_in_batches(monkeypatch):
-    ads = SERVICES["jobtech"]["window"][:3]
+    # A malformed ad is skipped rather than failing the read.
+    ads = [{"id": None, "headline": "Broken"}, *SERVICES["jobtech"]["window"][:3]]
 
     @contextmanager
     def open_response(request, timeout):
@@ -1036,23 +1037,32 @@ def test_jobstream_first_read_streams_the_snapshot_in_batches(monkeypatch):
 
     monkeypatch.setattr(source_http, "open_response", open_response)
     monkeypatch.setattr(jobtech, "SNAPSHOT_BATCH", 2)
-    (first, _, unfinished), (last, removed, through) = _changes(None)
-    assert [len(first), len(last)] == [2, 1] and removed == []
-    # Only the last batch completes the read, so a snapshot cut short is read again from the start.
-    assert unfinished is None and through is not None
-    assert [posting["raw"]["id"] for posting in (*first, *last)] == [ad["id"] for ad in ads]
+    batches = _changes(None)
+    assert [len(postings) for postings, _, _ in batches] == [1, 2, 0]
+    # A whole listing reports no removals. Only its last batch reads through, so a snapshot cut short is read again.
+    assert all(removed is None for _, removed, _ in batches)
+    assert [through is None for _, _, through in batches] == [True, True, False]
+    assert [posting["raw"]["id"] for postings, _, _ in batches for posting in postings] == [ad["id"] for ad in ads[1:]]
 
 
-@pytest.mark.parametrize("body", [b"", b'[{"id": "1"}', b'{"hits": []}'])
-def test_jobstream_snapshot_that_is_not_a_whole_listing_fails_the_read(body):
+@pytest.mark.parametrize("body", [b"", b'[{"id": "1"}', b'{"hits": []}', b'[{"id": "1" "x"}' + b" " * 40])
+def test_jobstream_snapshot_that_is_not_a_whole_listing_fails_the_read(monkeypatch, body):
+    # A malformed item fails once the reader holds more than any ad could need, not at the end of the download.
+    monkeypatch.setattr(jobtech, "MAX_PENDING_CHARS", 30)
     with pytest.raises(ValueError):
         list(jobtech.array_items(_Trickle(body)))
 
 
 def test_forem_export_maps_current_offers_to_le_forem_pages(monkeypatch):
-    townless = {**SERVICES["forem"][0], "numerooffreforem": "1", "lieuxtravaillocalite": None}
-    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: [*SERVICES["forem"], townless])
+    # Saved offers stay current whatever day the test runs. The expired one ended in 2025.
+    current = [{**offer, "datefindiffusion": "9999-12-31"} for offer in SERVICES["forem"][:2]]
+    townless = {**current[0], "numerooffreforem": "1", "lieuxtravaillocalite": None, "nomemployeur": None}
+    malformed = {**current[0], "numerooffreforem": None}
+    monkeypatch.setattr(source_http, "fetch_json",
+                        lambda url, **_: [*current, SERVICES["forem"][2], townless, malformed])
     direct, partner, regional = collector.collect({"kind": "forem", "url": _FOREM, "name": "Le Forem"})
+    # An offer that names no employer is not credited to Le Forem.
+    assert regional["company"] == "Not disclosed"
     assert regional["location"] == "Belgique, Province de Liège, RÉGION WALLONNE"
     assert {posting["key"] for posting in (direct, partner)} == {
         "forem:www.odwb.be:offres-d-emploi-forem:2177353", "forem:www.odwb.be:offres-d-emploi-forem:2177023"}

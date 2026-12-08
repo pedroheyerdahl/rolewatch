@@ -312,61 +312,108 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
 
 
-def test_a_change_feed_loads_its_snapshot_then_applies_each_window_and_keeps_its_place_after_a_failure(boards,
-                                                                                                    monkeypatch):
+@pytest.fixture
+def jobstream(boards, monkeypatch):
+    """Register Arbetsförmedlingen's feed and serve its saved ads: a snapshot body, then one window per crawl."""
     from contextlib import contextmanager
     from io import BytesIO
     from pathlib import Path
 
-    from rolewatch.boards import ats_lead, jobtech
-    from rolewatch.boards.common import plain
+    from rolewatch.boards import jobtech
 
     linked, other, unlinked = json.loads(
         (Path(__file__).parents[1] / "fixtures" / "employment_services.json").read_text())["jobtech"]["window"][:3]
+    state = SimpleNamespace(linked=linked, other=other, unlinked=unlinked,
+                            snapshot=json.dumps([linked, other, unlinked]).encode(), window=[])
+    boards_fetch = source_http.fetch_json
 
     @contextmanager
     def snapshot(request, timeout):
-        yield BytesIO(json.dumps([linked, other, unlinked]).encode())
-
-    window, boards_fetch = [], source_http.fetch_json
+        yield BytesIO(state.snapshot)
 
     def fetch(url, **options):
         if not url.startswith(jobtech.FEED):
             return boards_fetch(url, **options)
-        if isinstance(window[0], Exception):
-            raise window[0]
-        return window[0]
+        if isinstance(state.window, Exception):
+            raise state.window
+        return state.window
 
     monkeypatch.setattr(source_http, "open_response", snapshot)
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jobtech", jobtech.FEED, "Arbetsförmedlingen", "feed")
+    return state
+
+
+def feed_source():
+    source, = index_rows("""SELECT last_complete_read,last_yield,consecutive_failures,state
+                            FROM rolewatch_index.sources WHERE kind='jobtech'""")
+    return source
+
+
+def test_a_change_feed_first_reads_its_snapshot_and_an_ad_linking_an_employer_board_is_a_lead(jobstream):
+    from rolewatch.boards import ats_lead
+    from rolewatch.boards.common import plain
+
     crawl()
-    # The ad that links a supported employer board is a lead to that board, which publishes the opening.
-    title = plain(other["headline"])
-    assert openings() == {title: "open", plain(unlinked["headline"]): "open"}
-    board = ats_lead(linked["application_details"]["url"])[0]
-    assert index_rows("SELECT kind,url,origin FROM rolewatch_index.sources WHERE kind=%s", board["kind"]) == [
-        {"kind": board["kind"], "url": board["url"], "origin": "feed"}]
+    assert openings() == {plain(jobstream.other["headline"]): "open", plain(jobstream.unlinked["headline"]): "open"}
+    board = ats_lead(jobstream.linked["application_details"]["url"])[0]
+    assert index_rows("SELECT kind,url,origin,state FROM rolewatch_index.sources WHERE kind=%s", board["kind"]) == [
+        {"kind": board["kind"], "url": board["url"], "origin": "feed", "state": "active"}]
+    assert feed_source()["last_complete_read"] is not None and feed_source()["last_yield"] == 2
+
+
+def test_an_ad_linking_a_board_the_index_no_longer_reads_stays_a_feed_opening(jobstream):
+    from rolewatch.boards import ats_lead
+    from rolewatch.boards.common import plain
+
+    board = ats_lead(jobstream.linked["application_details"]["url"])[0]
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE kind=%s", (board["kind"],))
-    snapshot_read, = index_rows("SELECT last_complete_read FROM rolewatch_index.sources WHERE kind='jobtech'")
+        index_store.register_source(conn, board["kind"], board["url"], board["name"], "workspace")
+        conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE url=%s", (board["url"],))
+    crawl()
+    assert openings()[plain(jobstream.linked["headline"])] == "open"
 
-    window[:] = [[{**unlinked, "headline": "Renamed"}, {"id": other["id"], "removed": True}]]
+
+def test_a_change_feed_window_applies_changes_and_closes_the_ads_it_removes(jobstream):
+    from rolewatch.boards.common import plain
+
+    crawl()
+    snapshot_read = feed_source()["last_complete_read"]
+    jobstream.window = [{**jobstream.unlinked, "headline": "Renamed"}, {"id": jobstream.other["id"], "removed": True}]
     crawl(12)
-    assert openings() == {title: "closed", "Renamed": "open"}
-    source, = index_rows("SELECT last_complete_read,last_yield FROM rolewatch_index.sources WHERE kind='jobtech'")
-    assert source["last_complete_read"] > snapshot_read["last_complete_read"] and source["last_yield"] == 1
+    assert openings() == {plain(jobstream.other["headline"]): "closed", "Renamed": "open"}
+    assert feed_source()["last_complete_read"] > snapshot_read and feed_source()["last_yield"] == 1
 
-    window[:] = [OSError("Stream unavailable")]
+
+def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream):
+    crawl()
+    jobstream.window = []
+    crawl(12)
+    before, listed = feed_source(), openings()
+    jobstream.window = OSError("Stream unavailable")
     crawl(24)
-    assert openings() == {title: "closed", "Renamed": "open"}
-    failed, = index_rows("SELECT last_complete_read,consecutive_failures FROM rolewatch_index.sources WHERE kind='jobtech'")
-    assert failed == {"last_complete_read": source["last_complete_read"], "consecutive_failures": 1}
+    assert openings() == listed
+    assert feed_source() == {**before, "consecutive_failures": 1}
     step, = index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.crawl_runs r
                           ON r.id=c.run_id JOIN rolewatch_index.sources s ON s.id=c.source_id
                           WHERE s.kind='jobtech' AND r.slot=%s""", SLOT + timedelta(hours=24))
     assert step["state"] == "error"
+
+
+def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved(jobstream, monkeypatch):
+    from rolewatch.boards import jobtech
+    from rolewatch.boards.common import plain
+
+    monkeypatch.setattr(jobtech, "SNAPSHOT_BATCH", 1)
+    whole = jobstream.snapshot
+    jobstream.snapshot = whole[:-1]  # The download stops before the listing closes.
+    crawl()
+    assert set(openings().values()) == {"open"} and feed_source()["last_complete_read"] is None
+    jobstream.snapshot = json.dumps([jobstream.linked, jobstream.unlinked]).encode()
+    crawl(12)
+    assert openings() == {plain(jobstream.other["headline"]): "closed", plain(jobstream.unlinked["headline"]): "open"}
+    assert feed_source()["last_complete_read"] is not None
 
 
 def test_the_crawl_registers_each_employment_service_feed_once(disposable_database):

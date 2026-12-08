@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from .. import source_http
+from ..telemetry import event
 from .common import Adapter, format_description, plain
 
 FEED = "https://jobstream.api.jobtechdev.se/stream"
@@ -26,6 +27,8 @@ SNAPSHOT_BATCH = 500
 SNAPSHOT_TIMEOUT = 300
 _ZONE = ZoneInfo("Europe/Stockholm")
 _GAP = re.compile(r"[\s,]*")
+# No ad comes near this size, so a snapshot that buffers more without completing an item is malformed.
+MAX_PENDING_CHARS = 16_000_000
 
 
 def _local(moment):
@@ -40,10 +43,16 @@ def _published(value):
         return None
 
 
+def _ads(rows):
+    """Map each valid ad. One malformed ad is skipped and counted, so it cannot stall the feed."""
+    ads = [_ad(row) for row in rows if isinstance(row, dict) and str(row.get("id") or "").isdecimal()]
+    if skipped := len(rows) - len(ads):
+        event("feed_rows_skipped", level="warn", kind="jobtech", seen=skipped)
+    return ads
+
+
 def _ad(row):
-    identifier = row.get("id")
-    if not isinstance(identifier, str) or not identifier.isdecimal():
-        raise ValueError("Invalid JobStream ad")
+    identifier = row["id"]
     employer = row.get("employer") if isinstance(row.get("employer"), dict) else {}
     application = row.get("application_details") if isinstance(row.get("application_details"), dict) else {}
     description = row.get("description") if isinstance(row.get("description"), dict) else {}
@@ -82,6 +91,8 @@ def array_items(response):
                 break  # The item continues in the next chunk.
             yield item
         buffer = buffer[position:]
+        if len(buffer) > MAX_PENDING_CHARS:
+            raise ValueError("Invalid JobStream snapshot item")
         if not chunk:
             raise ValueError("JobStream snapshot ended before its listing closed")
 
@@ -92,18 +103,18 @@ def _snapshot():
     batch = []
     with source_http.open_response(request, SNAPSHOT_TIMEOUT) as response:
         for row in array_items(response):
-            if not isinstance(row, dict):
-                raise ValueError("Invalid JobStream ad")
-            batch.append(_ad(row))
+            batch.append(row)
             if len(batch) == SNAPSHOT_BATCH:
-                yield batch, (), None
+                yield _ads(batch), None, None
                 batch = []
-    # The snapshot is complete from the moment it was requested, so the stream resumes there.
-    yield batch, (), started
+    # The snapshot lists every ad from the moment it was requested, so the stream resumes there.
+    yield _ads(batch), None, started
 
 
 def read_changes(source, since):
-    """Read the whole snapshot when the source has never been read, and the stream since the last read after that."""
+    """Read the whole snapshot when the source has never been read, and the stream since the last read after that.
+
+    A snapshot batch has no removals (None): the batch that reads through a time ends a whole listing."""
     if since is None:
         yield from _snapshot()
         return
@@ -116,7 +127,7 @@ def read_changes(source, since):
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid JobStream window")
         removed = [str(row.get("id")) for row in rows if row.get("removed") is True]
-        yield [_ad(row) for row in rows if row.get("removed") is not True], removed, end
+        yield _ads([row for row in rows if row.get("removed") is not True]), removed, end
         start = end
 
 

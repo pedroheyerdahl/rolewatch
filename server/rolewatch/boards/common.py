@@ -157,7 +157,8 @@ class Adapter:
     # A public employment-service feed: its endpoint and the service that publishes it. Feeds carry many employers,
     # so the index registers them itself and no workspace watches one.
     feed: tuple[str, str] | None = None
-    # A change feed: read_changes(source, since) yields (rows, removed requisitions, read through) batches.
+    # A change feed: read_changes(source, since) yields (rows, removed requisitions, read through) batches. The batches
+    # of a whole listing have no removals (None), and only the last reads through a time.
     read_changes: Callable | None = None
 
     def route_target(self, parts):

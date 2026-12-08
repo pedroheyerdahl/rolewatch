@@ -12,6 +12,7 @@ import unicodedata
 from datetime import datetime, timezone
 
 from .. import source_http
+from ..telemetry import event
 from .common import Adapter, format_description
 
 FEED = "https://www.odwb.be/api/explore/v2.1/catalog/datasets/offres-d-emploi-forem/exports/json"
@@ -24,17 +25,21 @@ def _read_board(source):
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Invalid Le Forem export")
     today = datetime.now(timezone.utc).date().isoformat()
-    offers = []
+    offers, skipped = [], 0
     for row in rows:
         identifier, title = row.get("numerooffreforem"), row.get("titreoffre")
+        # One malformed offer is skipped and counted, rather than failing every read.
         if not isinstance(identifier, str) or not identifier.isdecimal() or not title:
-            raise ValueError("Invalid Le Forem offer")
+            skipped += 1
+            continue
         # The export keeps some offers past their last day of publication.
         if str(row.get("datefindiffusion") or "9999") < today:
             continue
         offers.append({**row, "id": identifier, "title": title,
                        "url": f"https://www.leforem.be/recherche-offres/offre-detail/{identifier}",
                        "company": {"name": row.get("nomemployeur")}, "first_published": row.get("datedebutdiffusion")})
+    if skipped:
+        event("feed_rows_skipped", level="warn", kind="forem", seen=skipped)
     return offers
 
 
