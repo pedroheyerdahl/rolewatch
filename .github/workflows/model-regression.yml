@@ -20,11 +20,6 @@ on:
         description: Dataset path relative to server/
         type: string
         default: ''
-      engine:
-        description: Screening engine for the panel
-        type: choice
-        options: [luna, jev]
-        default: luna
 
 permissions:
   contents: read
@@ -49,7 +44,6 @@ jobs:
           OVERRIDES: ${{ inputs.overrides }}
           TARGET: ${{ inputs.target }}
           DATASET: ${{ inputs.dataset }}
-          ROLEWATCH_SCREENING_ENGINE: ${{ inputs.engine }}
           OPENAI_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY }}
         run: |
@@ -89,14 +83,14 @@ jobs:
         if: always() && (inputs.check == 'panel' || inputs.check == 'record')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evaluation-report-${{ inputs.target || 'screening' }}-${{ inputs.engine || 'luna' }}
+          name: evaluation-report-${{ inputs.target || 'screening' }}
           path: ${{ runner.temp }}/screening-eval/report.json
           retention-days: 30
       - name: Save synthetic panel recording
         if: inputs.check == 'record'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evaluation-recording-${{ inputs.target || 'screening' }}-${{ inputs.engine || 'luna' }}
+          name: evaluation-recording-${{ inputs.target || 'screening' }}
           path: ${{ runner.temp }}/screening-eval
           retention-days: 30
       - name: Run targeted live prompt tests

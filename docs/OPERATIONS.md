@@ -12,7 +12,6 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
-| API, worker | Optional [Jev early exclusion](#switch-screening-engines) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -120,8 +119,7 @@ API and worker. Both services check these limits at startup. To cap total
 workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
 worker. The cap includes existing workspaces and also requires the limits for
-each enabled provider. With Jev screening enabled, set a positive
-`ROLEWATCH_JEV_DAILY_CALL_LIMIT` on both services.
+each enabled provider.
 
 The standard screening allowance is 2,500 model calls per workspace per UTC
 day. A job can use more than one call. To give the admin workspace a higher
@@ -163,22 +161,20 @@ and estimated OpenAI cost by run when rate and usage metadata are available.
 Jev calls made in a workspace use the provider ledger. Evaluation panels use
 separate evaluation keys and their own spending caps.
 
-### Switch screening engines
+### How screening spends calls
 
-`ROLEWATCH_SCREENING_ENGINE` defaults to `luna`. Setting it to `jev` on the API
-and worker enables an early screening pass. Retained openings continue through
-Luna for fit, recommendations, profile questions, and eligibility research.
-The worker needs both `OPENAI_API_KEY` and `AI_GATEWAY_API_KEY`. Hosted uses Luna
-until the owner approves a default change. To roll back the opt-in route,
-unset the setting or set it to `luna` on both services. When the daily Jev
-allowance blocks the early pass, screening waits for the next UTC day. After
-a switch to Luna, the worker releases those waits on its next maintenance pass.
-Resume any runs paused for Jev billing from **Search runs**.
+Screening reads facts in order: the job board's own fields, then the application
+form, the description, and employer research, and checks the saved settings in
+code after each stage. A clear conflict ends screening at that stage, so most
+location exclusions cost no model call. Facts read for a posting version are saved
+for every workspace, so a settings change re-screens from the saved facts with no
+new read. The fit step runs last, only for openings that pass every check.
 
-After a daily limit blocks Luna, the retained Jev result stays visible while
-screening waits for the next UTC day. A lifetime limit leaves the Jev result
-visible with an allowance notice. When billing pauses a run, choose **Resume
-screening** on **Search runs** after restoring credit.
+A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
+stage that cannot be read after the worker's last attempt, publishes the opening
+with that stage's facts marked unread, and the card lists them under Things to
+confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
+after restoring credit.
 
 ### Review Jev shadow comparisons
 
@@ -227,12 +223,34 @@ release. Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
 
 The worker upgrades actionable queued assessments before any model call. It
-keeps the saved posting and profile, preserves the last visible result while
-screening is pending, and drops checkpoints from the outgoing policy. Requests
+keeps the saved posting and profile, and preserves the last visible result while
+screening is pending. Facts saved for a posting version stay valid across a policy
+change, because each is keyed by the digest of the step that read it. Requests
 deferred for budget or in paused runs wait until they can be claimed. The same sequence
 applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback
 image available predates the guard.
+
+#### Screening funnel deploy (schema version 23)
+
+Schema version 23 removes the old screening route's location column and moves each
+screening profile into `screening_profiles`, stored once per workspace and named by
+its digest from every assessment. `python -m rolewatch.pilot migrate` prints how many
+assessment inputs it moved. The table keeps its old size until it is rewritten:
+outside the crawl windows, run `VACUUM FULL assessments` once as the database owner
+(it locks the table for a few minutes) to give the space back.
+
+After the new release is live, re-screen jobs that the old route excluded on location.
+Count them first, then queue them:
+
+```sh
+python -m rolewatch.pilot rescreen-location-exclusions
+python -m rolewatch.pilot rescreen-location-exclusions --apply
+```
+
+Board facts and `check` run first, so most of them cost no model call. Saved
+application decisions stay. Remove `ROLEWATCH_SCREENING_ENGINE` from the API and the
+worker if it is still set.
 
 ### Deploying product feedback (schema version 11)
 

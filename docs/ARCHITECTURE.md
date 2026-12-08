@@ -54,9 +54,8 @@ Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
 considers these fields alongside the posting description. Every source produces
 the same posting fields. Screening is meant to apply them without regard to the
-source, and two source-specific rules remain in it for now. `board_facts` in
-`boards/facts.py` maps every adapter's saved payload to the posting facts record,
-and nothing in screening calls it yet.
+source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
+posting facts record, and screening reads it first.
 [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
 Postings from different sources can resolve to the same opening through the ATS
@@ -66,25 +65,22 @@ drops in search ranking preserve the last known state.
 
 ### Evidence-based screening
 
-The [LangGraph workflow](../server/rolewatch/graph.py) first checks whether
-structured posting facts establish a conflict. When the posting needs
-interpretation, the model assesses the actual work and requirements using the
-candidate’s saved work history, education, certifications, languages, and manual
-facts. It also interprets ambiguous location and pay terms. The workflow checks
-that each quote appears in its source and each cited profile fact exists.
-A qualification exclusion needs a second check of the mandatory requirement
-and the cited profile facts. Code compares published pay with the candidate’s
-minimum. A pay cap inferred from posting text needs a second model check before
-it can screen out an opening.
+The [LangGraph workflow](../server/rolewatch/graph.py) is a funnel. Fact stages run
+from the cheapest to the most open-ended: the job board's own fields, the public
+application form, the description, and, only when a setting still needs it, research
+on the employer's own pages. After each stage, `check` in `eligibility.py` compares
+the facts read so far with the saved settings in code. A clear conflict publishes the
+exclusion at that stage, so location and remote conflicts usually cost no model call.
+Each fact stage saves what it read per posting version for every workspace, so a
+settings change re-runs `check` and the fit step without reading again.
 
-If relevant location eligibility remains unclear, the workflow can look up
-more evidence about where the person can work or where the employer is based.
-The worker and screening benchmark invoke the same graph. Luna runs by
-default. With Jev enabled, the graph checks for a grounded exclusion first and
-otherwise continues through Luna. When a daily allowance prevents Luna from
-finishing, the worker saves the Jev result for the current version and queues a
-retry on that version. Saved results identify their route and producing model
-when a model was used.
+The fit step runs last, for openings that pass every check. It judges what needs the
+candidate's profile: whether the primary work is the target work, declined duties,
+missing skills, required languages, and qualification conflicts. A fit exclusion is
+confirmed against its quoted passage by a second model call. Every quote is checked
+against its source and every cited profile fact must exist. Each unresolved setting
+is listed on the card with its cause under Things to confirm; uncertain openings stay
+in the inbox, and only a clear conflict screens one out.
 When an otherwise credible match hinges on missing experience with a core
 requirement, the completed assessment can include one reusable profile question.
 Answering it saves editable profile evidence and rechecks open jobs waiting
@@ -96,32 +92,6 @@ awaiting a decision, including openings with unresolved fit and jobs the user
 restored. Openings with an open question or unconfirmed location are marked
 Needs review. The inbox defaults to **Recommended** order. **Recent** sorts by
 posting date.
-
-Luna and Jev use the same saved screening criteria and the same rules for
-applying grounded findings. They assess the opening’s primary work and check
-explicit must-haves independently. Location
-exclusions require evidence that the candidate cannot use any allowed work
-arrangement. An empty preference allows remote, hybrid, and on-site work.
-Screening considers the full set of locations advertised for an exact Ashby or
-Lever opening marked remote, along with any alternative arrangements in the
-posting. For a remote opening, a complete structured applicant-country list
-or an advertised label that explicitly pairs remote work with countries
-can establish that the candidate lives outside the hiring area. The
-description can establish a compatible option. For remote-only searches,
-screening can distinguish a scoped remote option from separately listed offices.
-It can also use a single structured country when the exact description
-independently confirms a fully remote offer. An unscoped label such as `United States - Remote` can
-trigger research. That research can read required hiring-eligibility questions
-from the exact opening's public application form on Ashby, Greenhouse, or
-Lever. These public form reads also work without Exa. Unavailable and incomplete forms supply
-no exclusion evidence. A second model check verifies a form-backed restriction
-against the complete form and the exact posting. A hybrid or on-site arrangement advertised for the whole opening
-conflicts with a remote-only search unless the employer advertises a fully
-remote option. The screening workflow verifies exceptions cited from the job
-description. If the remote option's hiring area is unclear, the opening stays
-in the inbox for review. Target seniority ranks the inbox, preferred employers
-guide discovery, and the pay period controls how the candidate's minimum is
-displayed.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
