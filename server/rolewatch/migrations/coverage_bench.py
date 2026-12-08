@@ -1,4 +1,5 @@
 """Store coverage scorecards and match index openings by employer and title."""
+# Scorecards list misses drawn from every workspace's finds, so only the control role reads them.
 
 
 def migrate(conn, _version):
@@ -12,5 +13,4 @@ def migrate(conn, _version):
         );
         CREATE INDEX coverage_scorecards_sample ON rolewatch_index.coverage_scorecards (sample, created_at);
         CREATE INDEX openings_employer_title ON rolewatch_index.openings (lower(employer), lower(title));
-        GRANT SELECT ON rolewatch_index.coverage_scorecards TO rolewatch_workspace;
     """)

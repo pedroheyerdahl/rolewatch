@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from ... import index_store, job_search_apis, store
 from ...boards import ats_lead
-from ...config import INDEX_WORKSPACE_ID
+from ...config import INDEX_WORKSPACE_ID, provider_call_limit
 from ...countries import COUNTRIES, country_code
 from ...paid_usage import provider_observer
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
@@ -370,7 +370,8 @@ def after_crawl(run_id):
         index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
     due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
-    if not due or not job_search_apis.serpapi_configured():
+    # Scheduled spend needs a daily ceiling. Without one, reserve_call checks no limit.
+    if not due or not job_search_apis.serpapi_configured() or provider_call_limit("serpapi") is None:
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         references, notes = build("audit")

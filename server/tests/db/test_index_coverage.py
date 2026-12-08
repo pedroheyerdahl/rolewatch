@@ -84,6 +84,7 @@ def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypa
 def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
     monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT", "10")
     monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB",))
     monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("software engineer",))
     searches = []
