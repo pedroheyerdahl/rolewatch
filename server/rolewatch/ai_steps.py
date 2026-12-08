@@ -85,7 +85,7 @@ STEPS = {
     ),
     "index_dedup": (
         "index_dedup.PROMPT", "index_dedup.DedupPair", "index_dedup.DedupVerdict", "index_dedup.DEDUP_MODEL",
-        "index_dedup.DEDUP_SAME", "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_TITLE_FLOOR",
+        "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_TITLE_FLOOR",
         "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
         "index_dedup.SHINGLE_CHARS",
     ),

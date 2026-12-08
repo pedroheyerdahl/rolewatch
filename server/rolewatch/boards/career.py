@@ -152,7 +152,7 @@ def schema_posting(job, req, url):
     requirements = job.get("applicantLocationRequirements") or []
     if isinstance(requirements, dict):
         requirements = [requirements]
-    places = [item.get("name") for item in requirements if isinstance(item, dict) and item.get("name")]
+    places = [item["name"] for item in requirements if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]]
     screening = list(places)
     locations = job.get("jobLocation") or []
     if isinstance(locations, dict):

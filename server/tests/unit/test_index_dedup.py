@@ -51,17 +51,13 @@ def test_code_decides_clear_pairs_without_the_model(model, second, verdict, meth
     (posting(title="Sr. Backend Engineer"), posting(sources=(2,))),
     (posting(location="Remote, Austria"), posting(location="Remote, Switzerland", sources=(2,))),
     (posting(description=TEXT.replace("Five", "Eight")), posting(sources=(2,))),
-], ids=["title differs", "country differs", "one word differs"])
-def test_identical_text_with_any_other_difference_goes_to_the_model(model, first, second):
+    # Near-identical text can share every shingle and still name another shift.
+    (posting(description="Working hours: Morning shift"), posting(description="Training hours: Evening shift",
+                                                                   sources=(2,))),
+], ids=["title differs", "country differs", "one word differs", "other shift"])
+def test_only_identical_title_place_and_text_merge_without_the_model(model, first, second):
     calls = model("different")
     assert index_dedup.decide(first, second)[1]["method"] == "model"
-    assert len(calls) == 1
-
-
-def test_raising_the_same_band_above_one_sends_identical_pairs_to_the_model(model, monkeypatch):
-    calls = model("unclear")
-    monkeypatch.setattr(index_dedup, "DEDUP_SAME", 1.01)
-    assert index_dedup.decide(posting(), posting(sources=(2,)))[0] == "unclear"
     assert len(calls) == 1
 
 

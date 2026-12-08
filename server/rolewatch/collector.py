@@ -161,11 +161,21 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
-                        if adapter.new_detail_limit is not None and keys.get(target) not in known_postings:
+                        key = keys.get(target) if adapter.new_detail_limit is not None else None
+                        if isinstance(exc, career.PageWithoutPosting) and key in known_postings:
+                            # A known page that drops its markup, or serves a bot check, keeps its posting until
+                            # that posting's own validThrough passes.
+                            if adapter.expired(known_postings[key]["raw"]):
+                                if outcomes is not None:
+                                    outcomes.setdefault("gone", set()).add(key)
+                            else:
+                                reused[key] = known_postings[key]
+                            continue
+                        if key is not None and key not in known_postings:
                             # A new page left unread closes nothing, so one broken page cannot fail the site's read.
-                            # One that answers without a posting is skipped like any page without one.
-                            if isinstance(exc, career.PageWithoutPosting) and outcomes is not None:
-                                outcomes.setdefault("without_posting", set()).add(keys[target])
+                            # It waits like a page without a posting, so it does not hold back newer pages.
+                            if outcomes is not None:
+                                outcomes.setdefault("without_posting", set()).add(key)
                             continue
                         # Keep a throttle as the cause, so the board still gets its second pass.
                         if error is None or (_throttled(source, exc)

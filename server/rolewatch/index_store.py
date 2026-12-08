@@ -326,7 +326,7 @@ def _listed_openings(conn, source_id, posting_keys):
     return {row["opening_id"] for row in conn.execute("""
         SELECT p.opening_id FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-        WHERE p.source_id=%s AND p.posting_key=ANY(%s)""", (source_id, list(posting_keys)))}
+        WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present""", (source_id, list(posting_keys)))}
 
 
 def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=()):
@@ -551,7 +551,7 @@ def last_coverage_scorecard(conn, sample):
 
 def merge_openings(conn, opening_id, into_id, method, evidence):
     """Move a newer opening's postings, sources, and identity keys to an older opening. Returns whether it merged."""
-    rows = conn.execute("""SELECT id,state,identity_keys,published_at FROM rolewatch_index.openings
+    rows = conn.execute("""SELECT id,state,identity_keys FROM rolewatch_index.openings
                            WHERE id IN (%s,%s) ORDER BY id FOR UPDATE""", (opening_id, into_id)).fetchall()
     if len(rows) != 2 or opening_id <= into_id or any(row["state"] == "merged" for row in rows):
         return False
@@ -581,11 +581,10 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
                         dedup_checked_at=COALESCE(dedup_checked_at,now()) WHERE id=%s""", (into_id, opening_id))
     _refresh_openings(conn, [into_id])
     conn.execute("""INSERT INTO rolewatch_index.opening_merges
-                        (opening_id,into_id,method,evidence,keys_added,posting_keys,into_published_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                        (opening_id,into_id,method,evidence,keys_added,posting_keys)
+                    VALUES (%s,%s,%s,%s,%s,%s)""",
                  (opening_id, into_id, method, Jsonb(evidence),
-                  sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys,
-                  into["published_at"]))
+                  sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys))
     return True
 
 
@@ -644,11 +643,14 @@ def unmerge_opening(conn, opening_id):
     conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
                     WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
-    kept = {key for row in conn.execute("SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s",
-                                        (into_id,)) for key in _posting_keys(row["posting"])}
+    held = [row["posting"] for row in conn.execute(
+        "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,))]
+    kept = {key for posting in held for key in _posting_keys(posting)}
+    # The older opening dates from its earliest remaining posting, so the postings of its other merges keep theirs.
+    published = min(filter(None, (_published_at(posting.get("raw") or {}) for posting in held)), default=None)
     conn.execute("""UPDATE rolewatch_index.openings SET published_at=%s,identity_keys=ARRAY(
                         SELECT unnest(identity_keys) EXCEPT SELECT unnest(%s::text[]) ORDER BY 1) WHERE id=%s""",
-                 (merge["into_published_at"], sorted((set(merge["keys_added"]) | returned) - kept), into_id))
+                 (published, sorted((set(merge["keys_added"]) | returned) - kept), into_id))
     conn.execute("""UPDATE rolewatch_index.openings SET merged_into=NULL,
                         identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1)
                     WHERE id=%s""", (sorted(returned), opening_id))
