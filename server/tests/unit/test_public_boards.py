@@ -1084,7 +1084,7 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     assert linked["location"] == "JÄRFÄLLA, Stockholms län, Sverige"
     assert linked["source_facts"]["worksites"] == [{"source": "workplace_address", "value": {
         "label": "JÄRFÄLLA, Stockholms län, Sverige", "country": "Sverige", "region": "Stockholms län", "city": "JÄRFÄLLA"}}]
-    assert linked["description"] and "text_formatted" not in linked["raw"]["description"]
+    assert linked["description"] and "description" not in linked["raw"]
     assert linked["raw"]["first_published"].endswith("+01:00")
     # Both employer links survive normalization, including the link outside a supported ATS.
     assert ats_lead(linked["application_url"])[0]["kind"] == "teamtailor"

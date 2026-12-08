@@ -242,6 +242,24 @@ def _normalize_board_rows(source, rows):
     return list(postings.values())
 
 
+# Raw fields that carry the posting's body. The normalized description owns that text, so a saved posting keeps only
+# the raw fields that facts, location, expiry, pay and identity read.
+BODY_FIELDS = ("content", "description", "descriptionHtml", "descriptionPlain", "descriptionBody",
+               "descriptionBodyPlain", "opening", "openingPlain", "lists", "additional", "additionalPlain", "jobAd",
+               "jobPostingInfo.jobDescription", "jobPosting.description")
+
+
+def without_body(raw: dict) -> dict:
+    raw = dict(raw)
+    for field in BODY_FIELDS:
+        parent, _, child = field.rpartition(".")
+        if not parent:
+            raw.pop(child, None)
+        elif isinstance(raw.get(parent), dict) and child in raw[parent]:
+            raw[parent] = {key: value for key, value in raw[parent].items() if key != child}
+    return raw
+
+
 def _normalize(source: dict, raw: dict) -> dict:
     kind = source["kind"]
     adapter = ADAPTERS[kind]
@@ -269,7 +287,7 @@ def _normalize(source: dict, raw: dict) -> dict:
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
         "salary": salary, "salary_cap": {"currency": cap[0], "annual_maximum": cap[1]} if cap else None,
-        "workplace": workplace, "source_facts": facts, "raw": raw,
+        "workplace": workplace, "source_facts": facts, "raw": without_body(raw),
     }
 
 
