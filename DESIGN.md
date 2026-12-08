@@ -58,8 +58,8 @@ type, and corner roles. Reuse them across workspace and public pages.
 In the inbox, the posting link leads while reviewing an opening. Run search
 leads when the inbox is empty.
 Restore leads when reviewing a skipped or screened-out opening.
-After the posting opens, give the application confirmation the primary action
-area. Keep the posting link and Skip below it as text actions.
+After the posting opens, show the confirmation bar directly below View job
+post and Skip, before the rest of the job details.
 Keep Mark applied available when the question is absent. Edit application
 stages in Applications.
 Keep the full job description collapsed by default.

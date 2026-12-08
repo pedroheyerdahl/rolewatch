@@ -27,6 +27,7 @@
 }
 .jobs-filters,
 .application-actions,
+.application-confirmation,
 .application-confirmation-actions,
 .profile-answer-actions,
 .company-actions {
@@ -649,38 +650,29 @@
   align-items: center;
   font-size: var(--text-control);
 }
+.application-actions[data-inbox-review] > .job-status-field {
+  flex-basis: 100%;
+}
 .job-detail .application-actions:has(+ .company-actions) {
   margin-bottom: 4px;
 }
-.job-detail .application-actions[data-confirming] {
-  margin-top: 4px;
-  column-gap: 16px;
+.job-detail .application-actions:has(+ .application-confirmation) {
+  margin-bottom: 10px;
 }
 .application-confirmation {
-  margin-top: 16px;
-  padding: 14px;
-  border-radius: var(--radius-inset);
-  background: var(--hover-surface);
-}
-.application-confirmation header {
-  display: flex;
-  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-bottom: 10px;
 }
 .application-confirmation h3 {
   margin: 0;
 }
 .application-click-status {
+  margin-inline-start: auto;
   color: var(--muted);
   font-size: var(--text-meta);
 }
 .application-text-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   min-height: 32px;
   padding: 0;
   border: 0;
@@ -691,7 +683,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.application-text-action:is(a, :enabled):hover {
+.application-text-action:enabled:hover {
   color: var(--ink);
 }
 .company-actions {
@@ -939,11 +931,13 @@ blockquote {
     margin-inline-start: auto;
   }
   .job-detail .application-actions > :is(button, .button-link),
-  .job-detail .application-text-action,
   .job-detail .application-confirmation-actions > button,
   .job-detail .dialog-actions > button,
   .job-detail .job-status-field select {
     min-height: 44px;
+  }
+  .job-detail .application-text-action {
+    min-width: 44px;
   }
   .list-heading select,
   .company-actions button {
@@ -965,7 +959,8 @@ blockquote {
   .job-detail .application-actions > .button-link {
     width: 100%;
   }
-  .workspace[data-application-view] .application-actions > .button-link {
+  .workspace[data-application-view] .application-actions > .button-link,
+  .job-detail .application-actions[data-inbox-review] > .button-link {
     width: auto;
   }
   .job-company-menu > summary {

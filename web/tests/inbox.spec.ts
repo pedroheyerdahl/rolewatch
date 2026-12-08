@@ -86,7 +86,15 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
   const popup = page.waitForEvent('popup');
   await jobPost.click();
   await (await popup).close();
-  await question.getByRole('button', { name: 'No, I didn’t', exact: true }).click();
+  await expect(question).toBeVisible();
+  const skip = detail.getByRole('button', { name: 'Skip', exact: true });
+  const postBox = (await jobPost.boundingBox())!;
+  const skipBox = (await skip.boundingBox())!;
+  const questionBox = (await question.boundingBox())!;
+  expect(Math.abs(postBox.y - skipBox.y)).toBeLessThan(2);
+  expect(questionBox.y).toBeGreaterThanOrEqual(postBox.y + postBox.height);
+  expect(questionBox.y - postBox.y - postBox.height).toBeLessThanOrEqual(16);
+  await question.getByRole('button', { name: 'No', exact: true }).click();
   await expect(question).toHaveCount(0);
   await expect(detail.getByText('Clicked Apply', { exact: true })).toBeVisible();
 
