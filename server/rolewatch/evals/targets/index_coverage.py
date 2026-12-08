@@ -1,7 +1,6 @@
 """Estimate how much of every posted job the shared index holds, from independent reference samples."""
 import argparse
 import json
-import random
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -11,13 +10,11 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 
-from ... import exa_client, index_store, job_search_apis, store
+from ... import index_store, job_search_apis, store
 from ...boards import ats_lead
-from ...config import INDEX_WORKSPACE_ID, model_configured, exa_configured
+from ...config import INDEX_WORKSPACE_ID
 from ...countries import COUNTRIES, country_code
 from ...paid_usage import provider_observer
-from ...telemetry import event, failure_reason
-from ...web_postings import verify_pages
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
 from ..scorecard import completed
 
@@ -33,15 +30,11 @@ SPEND_DAYS = 7
 AUDIT_MAX_USD = Decimal("25")
 # Weekly by default. user_finds runs after every crawl.
 AUDIT_INTERVAL = timedelta(days=7)
-# Countries Adzuna serves, so both audit providers answer every cell.
 AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "IN", "IT", "MX", "NL", "NZ", "PL",
                    "SG", "US", "ZA")
 AUDIT_FAMILIES = ("software engineer", "registered nurse", "sales representative", "accountant", "teacher",
                   "warehouse operative", "customer service", "marketing manager")
 AUDIT_RESULTS_PER_QUERY = 10
-AUDIT_SAMPLE_SHARE = 0.25
-AUDIT_APPLY_LINKS = 3
-AUDIT_SEED = 20261207
 AUDIT_STEP = "audit_search"
 
 
@@ -285,59 +278,33 @@ def licensed_references(root=LICENSED_ROOT):
     return list(references.values())
 
 
-def _audit_results(country, family):
-    """Results for one panel cell as (title, employer, location, links)."""
-    serp = job_search_apis.serpapi_search({"q": family, "gl": country.lower(), "hl": "en",
-                                           "location": COUNTRIES["names"][country]}, step=AUDIT_STEP)
-    results = [(job.get("title"), job.get("company_name"), job.get("location"),
-                [option.get("link") for option in job.get("apply_options") or []])
-               for job in (serp.get("jobs_results") or [])[:AUDIT_RESULTS_PER_QUERY]]
-    adzuna = job_search_apis.adzuna_search(country.lower(), {
-        "what": family, "results_per_page": AUDIT_RESULTS_PER_QUERY, "max_days_old": LICENSED_DAYS,
-    }, step=AUDIT_STEP)
-    results += [(job.get("title"), (job.get("company") or {}).get("display_name"),
-                 (job.get("location") or {}).get("display_name"), [job.get("redirect_url")])
-                for job in adzuna.get("results") or []]
-    return [result for result in results if all(result[:2]) and any(result[3])]
-
-
-def resolve(links):
-    """The employer's own posting behind an audit result, read by the production page reader."""
-    links = [link for link in links if link][:AUDIT_APPLY_LINKS]
-    fetch = partial(exa_client.get_live_pages, step="page_fetch")
-    pages = {url: page for url, page in fetch(links).items() if page is not None}
-    if not pages:
-        return None
-    findings = verify_pages(pages, fetch=fetch)
-    if findings.postings:
-        posting = next(iter(sorted(findings.postings.values(), key=lambda posting: posting["url"])))
-        return posting["url"], posting["company"], posting["title"], posting.get("location") or ""
-    requisition = next((url for url in sorted(findings.boards) if (lead := ats_lead(url)) and lead[1]), None)
-    return (requisition, None, None, None) if requisition else None
+def _audit_url(links):
+    """The result's ATS requisition when one of its apply links is one, else its first apply link."""
+    links = [link for link in links if link]
+    return next((link for link in links if (lead := ats_lead(link)) and lead[1]), links[0] if links else None)
 
 
 def audit_references():
-    rng = random.Random(AUDIT_SEED)
+    """Google Jobs results, one query per country and occupation family, matched on employer, title, and location."""
     references, cells = {}, []
     for country in AUDIT_COUNTRIES:
         for family in AUDIT_FAMILIES:
-            results = _audit_results(country, family)
-            drawn = rng.sample(results, round(len(results) * AUDIT_SAMPLE_SHARE))
-            resolved = 0
-            for title, employer, location, links in drawn:
-                try:
-                    found = resolve(links)
-                except exa_client.ExaError as error:
-                    event("audit_resolution_failed", level="warn", reason=failure_reason(error))
+            try:
+                serp = job_search_apis.serpapi_search({"q": family, "gl": country.lower(), "hl": "en",
+                                                       "location": COUNTRIES["names"][country]}, step=AUDIT_STEP)
+            except job_search_apis.JobSearchError as error:
+                cells.append({"country": country, "family": family, "references": 0, "error": str(error)})
+                continue
+            added = 0
+            for job in (serp.get("jobs_results") or [])[:AUDIT_RESULTS_PER_QUERY]:
+                url = _audit_url([option.get("link") for option in job.get("apply_options") or []])
+                if not (url and job.get("title") and job.get("company_name")) or url in references:
                     continue
-                if not found:
-                    continue
-                url, found_employer, found_title, found_location = found
-                resolved += url not in references
-                references.setdefault(url, reference("audit", url, found_employer or employer, found_title or title,
-                                                     found_location or location, country=country, family=family))
-            cells.append({"country": country, "family": family, "results": len(results), "drawn": len(drawn),
-                          "resolved": resolved})
+                # shortcut: an aggregator repost counts as a reference; resolve to the original once the page reader can.
+                references[url] = reference("audit", url, job["company_name"], job["title"], job.get("location") or "",
+                                            country=country, family=family)
+                added += 1
+            cells.append({"country": country, "family": family, "references": added})
     return list(references.values()), cells
 
 
@@ -348,14 +315,13 @@ def build(sample):
             return user_finds_references(conn), {}
     if sample == "licensed":
         return licensed_references(), {}
-    if not (job_search_apis.serpapi_configured() and job_search_apis.adzuna_configured()
-            and model_configured() and exa_configured()):
-        raise ValueError("Set SERPAPI_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY, OPENAI_API_KEY, and EXA_API_KEY.")
+    if not job_search_apis.serpapi_configured():
+        raise ValueError("Set SERPAPI_API_KEY.")
     references, cells = audit_references()
     per_country = defaultdict(int)
     for cell in cells:
-        per_country[cell["country"]] += cell["resolved"]
-    return references, {"cells": cells, "resolved_by_country": dict(sorted(per_country.items()))}
+        per_country[cell["country"]] += cell["references"]
+    return references, {"cells": cells, "references_by_country": dict(sorted(per_country.items()))}
 
 
 def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
@@ -367,7 +333,7 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
     with locked_directory(destination):
         if any(destination.iterdir()):
             raise ValueError("The destination already exists and is not empty. Use a new sample path.")
-        with recorder.capture(("serpapi", "adzuna", "openai", "exa")):
+        with recorder.capture(("serpapi",)):
             token = provider_observer.set(partial(recorder.observe, calls))
             try:
                 references, notes = build(sample)
@@ -393,7 +359,7 @@ def after_crawl(run_id):
         index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
     due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
-    if not due or not (job_search_apis.serpapi_configured() and job_search_apis.adzuna_configured()):
+    if not due or not job_search_apis.serpapi_configured():
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         references, notes = audit_references()

@@ -1,4 +1,4 @@
-"""Google Jobs through SerpApi and Adzuna search, observed and ledgered like every paid provider."""
+"""Google Jobs through SerpApi, observed and ledgered like every paid provider."""
 import json
 import os
 from decimal import Decimal
@@ -11,8 +11,6 @@ from .source_http import read_response
 
 # https://serpapi.com/pricing: the Developer plan's per-search price, the highest of the self-serve plans.
 SERPAPI_SEARCH_COST = Decimal("0.015")
-# Adzuna's API is free. The ledger needs a positive reservation to count calls against the daily limit.
-ADZUNA_SEARCH_COST = Decimal("0.0001")
 
 
 class JobSearchError(RuntimeError):
@@ -21,10 +19,6 @@ class JobSearchError(RuntimeError):
 
 def serpapi_configured():
     return bool(os.getenv("SERPAPI_API_KEY", "").strip())
-
-
-def adzuna_configured():
-    return bool(os.getenv("ADZUNA_APP_ID", "").strip() and os.getenv("ADZUNA_APP_KEY", "").strip())
 
 
 def _get(provider, step, url, request, maximum_cost, secrets):
@@ -39,7 +33,7 @@ def _get(provider, step, url, request, maximum_cost, secrets):
                                  timeout=30, max_bytes=4_000_000)
             result = json.loads(body)
         except (OSError, ValueError) as error:
-            raise JobSearchError(f"{provider} search failed: {type(error).__name__}") from error
+            raise JobSearchError(f"{provider} search failed: {getattr(error, 'code', None) or type(error).__name__}") from error
         finally:
             if call is not None:
                 record_usage(call, estimated_dollars=maximum_cost)
@@ -57,9 +51,3 @@ def serpapi_search(params, *, step):
     return _get("serpapi", step, "https://serpapi.com/search.json", {"engine": "google_jobs", **params},
                 SERPAPI_SEARCH_COST, {"api_key": key})
 
-
-def adzuna_search(country, params, *, step):
-    """The first Adzuna results page for a country code such as gb."""
-    secrets = {"app_id": os.getenv("ADZUNA_APP_ID", "").strip(), "app_key": os.getenv("ADZUNA_APP_KEY", "").strip()}
-    return _get("adzuna", step, f"https://api.adzuna.com/v1/api/jobs/{country}/search/1", params,
-                ADZUNA_SEARCH_COST, secrets)
