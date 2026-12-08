@@ -154,8 +154,9 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
     assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
-        "reason": "rate_limited", "run_id": "test-run", "workspace_id": "test-workspace",
-    }] * 2
+        "reason": "rate_limited", "host": calls[index][0], "run_id": "test-run",
+        "workspace_id": "test-workspace",
+    } for index in (0, 5)]
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
@@ -713,10 +714,17 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
 
         monkeypatch.setattr(application, "fetch", fetch)
 
-    source = application.application_source(application.application_target(posting))
+    target = application.application_target(posting)
+    source = application.application_source(target)
     assert source["kind"] == "application_form"
     assert AUTHORIZATION_QUESTION in source["text"]
     assert "citizen" not in source["text"] and "your name" not in source["text"]
+    # Labeling form facts keeps the optional questions that screening skips, and still drops hidden ones.
+    url, questions = application.application_questions(target)
+    assert url == source["url"]
+    assert ({"text": "Are you a US citizen?", "required": False, "options": []} in questions) == (
+        host != "jobs.ashbyhq.com")
+    assert not any("citizenship" in question["text"] for question in questions)
     if host != "jobs.ashbyhq.com":
         assert "Require sponsorship" in source["text"]
     if host == "job-boards.greenhouse.io":
