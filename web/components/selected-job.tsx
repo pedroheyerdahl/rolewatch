@@ -567,7 +567,9 @@ function JobPanel({
         {job.posting_url && (
           <a
             ref={postingLink}
-            className={canRestore || applicationView ? 'button-link quiet' : 'button-link'}
+            className={
+              canRestore || applicationView || clickedPosting ? 'button-link quiet' : 'button-link'
+            }
             href={job.posting_url}
             target="_blank"
             rel="noreferrer"
@@ -631,7 +633,7 @@ function JobPanel({
               aria-busy={pendingAction === 'application' || undefined}
               onClick={() => onApplication(job, SUBMITTED)}
             >
-              {t('Yes, I applied')}
+              {t('Yes')}
             </button>
             <button
               className="quiet"

@@ -657,15 +657,33 @@
   margin-bottom: 4px;
 }
 .job-detail .application-actions:has(+ .application-confirmation) {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 .application-confirmation {
   border-top: 1px solid var(--line);
-  padding-block: 10px;
-  justify-content: space-between;
 }
 .application-confirmation h3 {
   margin: 0;
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+.application-confirmation-actions {
+  gap: 0;
+}
+.application-confirmation-actions > button {
+  min-width: 36px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-control);
+}
+.application-confirmation-actions > button.quiet {
+  color: var(--muted);
+}
+.application-confirmation-actions > button:enabled:hover {
+  background: var(--hover-surface);
 }
 .application-click-status {
   margin-inline-start: auto;
@@ -936,7 +954,8 @@ blockquote {
   .job-detail .job-status-field select {
     min-height: 44px;
   }
-  .job-detail .application-text-action {
+  .job-detail .application-text-action,
+  .job-detail .application-confirmation-actions > button {
     min-width: 44px;
   }
   .list-heading select,

@@ -97,7 +97,6 @@ export const jobMessages = {
   'View job post': ['Ver anúncio da vaga', 'Ver oferta de empleo'],
   'Clicked Apply': ['Link da vaga aberto', 'Enlace de la oferta abierto'],
   'Did you apply?': ['Você se candidatou?', '¿Te postulaste?'],
-  'Yes, I applied': ['Sim, me candidatei', 'Sí, me postulé'],
   'Mark applied': ['Marcar candidatura', 'Marcar como postulado'],
   Skip: ['Pular', 'Omitir'],
   'Edit closing stage': ['Editar etapa de encerramento', 'Editar etapa de cierre'],

@@ -93,6 +93,7 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
   const questionBox = (await question.boundingBox())!;
   expect(Math.abs(postBox.y - skipBox.y)).toBeLessThan(2);
   expect(questionBox.y).toBeGreaterThanOrEqual(postBox.y + postBox.height);
+  expect(questionBox.height).toBeLessThanOrEqual(48);
   expect(questionBox.y - postBox.y - postBox.height).toBeLessThanOrEqual(16);
   await question.getByRole('button', { name: 'No', exact: true }).click();
   await expect(question).toHaveCount(0);
