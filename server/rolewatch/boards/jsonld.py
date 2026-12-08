@@ -1,6 +1,7 @@
 """Sites outside any supported ATS whose sitemaps list pages with schema.org JobPosting markup.
 
-A source is one job sitemap on a site: a sitemap, or sitemap index, whose pages are mostly postings."""
+A source is one job sitemap on a site: a sitemap file whose pages are mostly postings."""
+import io
 import re
 import zlib
 from collections import Counter
@@ -30,15 +31,34 @@ class SiteBlocked(ValueError):
     """The site's robots.txt or access rules keep the crawler out."""
 
 
+class TooManySitemaps(ValueError):
+    pass
+
+
+def _fetch(url, accept):
+    """The final URL and body. Follows one redirect on the same host and raises the HTTPError for one off it."""
+    try:
+        return url, source_http.fetch(url, accept)
+    except HTTPError as error:
+        location = (error.headers or {}).get("Location") or ""
+        target = url_parts(urljoin(url, location)) if 300 <= error.code < 400 else None
+        if not target or target.hostname != urlsplit(url).hostname:
+            raise
+        error.close()
+        url = target._replace(fragment="").geturl()
+        return url, source_http.fetch(url, accept)
+
+
 def _robots(host):
     robots = RobotFileParser()
     try:
-        body = source_http.fetch(f"https://{host}/robots.txt", "text/plain")
+        _, body = _fetch(f"https://{host}/robots.txt", "text/plain")
     except HTTPError as error:
-        error.close()
         if error.code in (401, 403):
+            error.close()
             raise SiteBlocked(f"{host} refuses robots.txt") from error
         if 400 <= error.code < 500:
+            error.close()
             robots.allow_all = True
             return robots
         raise
@@ -50,68 +70,71 @@ def _allowed(robots, url):
     return robots.can_fetch(ROBOTS_AGENT, url)
 
 
-def _sitemap_xml(url, *, redirected=False):
-    """A sitemap's final URL and parsed XML. Follows one redirect on the same host, as WordPress's /sitemap.xml."""
+def _tag(element):
+    return element.tag.rsplit("}", 1)[-1]
+
+
+def _text(element, name):
+    found = next((child for child in element if _tag(child) == name), None)
+    return (found.text or "").strip() if found is not None else ""
+
+
+def _sitemap(url):
+    """A sitemap's final URL, its root tag, and the lastmod of each location it lists, parsed as a stream."""
     try:
-        body = source_http.fetch(url, "application/xml")
+        url, body = _fetch(url, "application/xml")
     except HTTPError as error:
         if error.code in (401, 403):
             error.close()
             raise SiteBlocked(f"{url} refuses the crawler") from error
-        target = url_parts(urljoin(url, (error.headers or {}).get("Location") or ""))
-        if 300 <= error.code < 400 and not redirected and target and target.hostname == urlsplit(url).hostname:
-            error.close()
-            return _sitemap_xml(target._replace(fragment="").geturl(), redirected=True)
         raise
     if body[:2] == b"\x1f\x8b":
         inflate = zlib.decompressobj(wbits=31)
         body = inflate.decompress(body, MAX_SITEMAP_BYTES)
         if inflate.unconsumed_tail:
             raise ValueError("Sitemap exceeds the size limit")
+    root, entries = None, {}
     try:
-        return url, ElementTree.fromstring(body)
+        for event, element in ElementTree.iterparse(io.BytesIO(body), events=("start", "end")):
+            if root is None:
+                root = element
+            elif event == "end" and _tag(element) in ("url", "sitemap"):
+                entries[_text(element, "loc")] = _text(element, "lastmod")
+                root.clear()  # Keep memory flat on a sitemap of 50,000 URLs.
     except ElementTree.ParseError as error:
         raise ValueError(f"Invalid sitemap {url}") from error
-
-
-def _tag(element):
-    return element.tag.rsplit("}", 1)[-1]
-
-
-def _children(element, name):
-    return [child for child in element if _tag(child) == name]
-
-
-def _text(element, name):
-    found = next(iter(_children(element, name)), None)
-    return (found.text or "").strip() if found is not None else ""
+    if root is None or _tag(root) not in ("urlset", "sitemapindex"):
+        raise ValueError(f"Invalid sitemap {url}")
+    return url, _tag(root), entries
 
 
 def sitemap_pages(url, robots):
-    """Each sitemap file under url, with the pages it lists newest first. Follows indexes on the same host."""
+    """Yield each sitemap file under url with the pages it lists newest first. Follows indexes on the same host."""
     host = urlsplit(url).hostname
-    queue, seen, files = [url], set(), []
+    queue, seen = [url], set()
     while queue:
         sitemap = queue.pop(0)
         if sitemap in seen:
             continue
         if len(seen) == MAX_SITEMAP_FILES:
-            raise ValueError(f"{url} lists more than {MAX_SITEMAP_FILES} sitemaps")
+            raise TooManySitemaps(f"{url} lists more than {MAX_SITEMAP_FILES} sitemaps")
         seen.add(sitemap)
-        sitemap, root = _sitemap_xml(sitemap)
-        entries = {}
-        for item in _children(root, "sitemap") + _children(root, "url"):
-            loc = _text(item, "loc")
+        try:
+            sitemap, kind, entries = _sitemap(sitemap)
+        except HTTPError as error:
+            if sitemap != url and 300 <= error.code < 400:
+                error.close()
+                continue  # A listed sitemap that moved off the host is never read.
+            raise
+        listed = {}
+        for loc, lastmod in entries.items():
             parts = url_parts(loc)
             if parts and parts.hostname == host and _allowed(robots, loc):
-                entries[parts._replace(fragment="").geturl()] = _text(item, "lastmod")
-        if _tag(root) == "sitemapindex":
-            queue += entries
-        elif _tag(root) == "urlset":
-            files.append((sitemap, sorted(entries, key=entries.get, reverse=True)))
+                listed[parts._replace(fragment="").geturl()] = lastmod
+        if kind == "sitemapindex":
+            queue += listed
         else:
-            raise ValueError(f"Invalid sitemap {sitemap}")
-    return files
+            yield sitemap, sorted(listed, key=listed.get, reverse=True)
 
 
 def requisition(url):
@@ -149,7 +172,7 @@ def read_page(_source, url):
     try:
         jobs = page_job_postings(url)
     except HTTPError as error:
-        if 300 <= error.code < 400:  # A moved page is not the listed posting. The sitemap lists the new URL.
+        if error.code in (301, 308):  # A page moved for good is not the listed posting.
             error.close()
             return None
         raise
@@ -176,37 +199,50 @@ def _registrable(url):
     return not parts.query and _SITEMAP.fullmatch(parts.path)
 
 
-def discover(domain):
-    """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register."""
-    for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
-        try:
-            robots = _robots(host)
-        except HTTPError as error:
-            if 300 <= error.code < 400:
-                continue  # The site lives on its www host, or elsewhere.
-            raise
-        roots = [url for url in robots.site_maps() or [f"https://{host}/sitemap.xml"]
-                 if (parts := url_parts(url)) and parts.hostname == host and _allowed(robots, url)]
-        found, jobs = [], []
-        try:
-            for root in dict.fromkeys(roots):
+def _discover_host(host):
+    robots = _robots(host)
+    roots = [url for url in robots.site_maps() or [f"https://{host}/sitemap.xml"]
+             if (parts := url_parts(url)) and parts.hostname == host and _allowed(robots, url)]
+    found, jobs = [], []
+    try:
+        for root in dict.fromkeys(roots):
+            try:
                 for sitemap, pages in sitemap_pages(root, robots):
                     sample = [row for page in pages[:SAMPLE_PAGES] if (row := read_page(None, page))]
                     if pages and len(sample) * 2 > len(pages[:SAMPLE_PAGES]) and _registrable(sitemap):
                         found.append(sitemap)
                         jobs += [row["jobPosting"] for row in sample]
-        except HTTPError as error:
-            if error.code in (401, 403):
-                raise SiteBlocked(f"{host} refuses the crawler") from error
-            if 300 <= error.code < 400:
-                continue  # The sitemap lives on the www host, or elsewhere.
+            except TooManySitemaps:
+                continue  # Keep the job sitemaps found before the limit.
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise SiteBlocked(f"{host} refuses the crawler") from error
+        raise
+    if not found:
+        raise ValueError(f"{host} lists no JobPosting pages in its sitemaps")
+    is_aggregator = aggregator(jobs)
+    name = host if is_aggregator else Counter(organization(job) for job in jobs).most_common(1)[0][0]
+    return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in dict.fromkeys(found)]
+
+
+def discover(domain):
+    """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register.
+
+    A site that answers on its bare domain with nothing to read may still serve its sitemaps on the www host."""
+    error = None
+    for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
+        try:
+            return _discover_host(host)
+        except SiteBlocked:
             raise
-        if not found:
-            raise ValueError(f"{host} lists no JobPosting pages in its sitemaps")
-        is_aggregator = aggregator(jobs)
-        name = host if is_aggregator else Counter(organization(job) for job in jobs).most_common(1)[0][0]
-        return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in dict.fromkeys(found)]
-    raise ValueError(f"{domain} redirects off its own host")
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, ValueError) or (isinstance(exc, HTTPError) and 300 <= exc.code < 500):
+                error = exc
+            elif error is None:
+                raise  # A network or server error is transient, so the next harvest tries the site again.
+            else:
+                break  # An unreachable www host leaves the bare domain's answer.
+    raise error
 
 
 ADAPTER = Adapter(

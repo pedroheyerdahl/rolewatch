@@ -14,6 +14,7 @@ SOURCE_FAILURE_LIMIT = 5
 CRAWL_SLOTS = ("05:00", "17:00")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
+LISTED_LEAD_WINDOW = timedelta(days=7)
 
 
 def register_source(conn, kind, url, employer, origin, *, aggregator=False):
@@ -165,7 +166,9 @@ def crawl_sources(conn, run_id):
 def known_postings(conn, source):
     """The current posting of each open opening this source lists, or each lead an aggregator lists, by key."""
     if source.get("aggregator"):
-        rows = conn.execute("SELECT posting FROM rolewatch_index.leads WHERE source_id=%s", (source["id"],)).fetchall()
+        # Every read saves the leads it lists, so an older lead is no longer listed.
+        rows = conn.execute("""SELECT posting FROM rolewatch_index.leads WHERE source_id=%s AND last_seen>now()-%s""",
+                            (source["id"], LISTED_LEAD_WINDOW)).fetchall()
         return {row["posting"]["key"]: row["posting"] for row in rows}
     rows = conn.execute("""
         SELECT v.posting FROM rolewatch_index.opening_sources os

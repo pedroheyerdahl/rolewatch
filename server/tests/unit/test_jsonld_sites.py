@@ -17,7 +17,7 @@ SITEMAP = f"{CAREERS}/vacature-sitemap.xml"
 
 @pytest.fixture
 def site(monkeypatch):
-    """Serve the saved sites. An integer is the page's HTTP error status, and a tuple a redirect to a location."""
+    """Serve the saved sites. An integer is the page's HTTP error status, and a pair a redirect to a location."""
     pages, reads = {**SITES["careers"], **SITES["aggregator"]}, []
 
     def fetch(url, _accept, **_options):
@@ -25,7 +25,7 @@ def site(monkeypatch):
         body = pages[url]
         if isinstance(body, int):
             raise HTTPError(url, body, "Error", {}, None)
-        if isinstance(body, tuple):
+        if isinstance(body, (list, tuple)):
             raise HTTPError(url, body[0], "Redirect", {"Location": body[1]}, None)
         return body.encode()
 
@@ -82,6 +82,37 @@ def test_validation_registers_job_sitemaps_from_a_sitemap_index(site):
         {"kind": "jsonld", "url": SITEMAP, "name": "Van der Zee Logistiek", "aggregator": False}]
 
 
+def test_validation_reads_the_www_host_when_the_bare_domain_lists_its_sitemaps_there(site):
+    pages, _ = site
+    www = "https://www.vanderzee.nl"
+    pages["https://vanderzee.nl/robots.txt"] = f"User-agent: *\nDisallow:\nSitemap: {www}/sitemap_index.xml\n"
+    pages |= {url.replace(CAREERS, www): body.replace(CAREERS, www) if isinstance(body, str) else body
+              for url, body in SITES["careers"].items()}
+    found, = jsonld.discover("vanderzee.nl")
+    assert found["url"] == f"{www}/vacature-sitemap.xml"
+
+
+@pytest.mark.parametrize(("status", "gone"), [(301, True), (308, True), (302, False), (307, False)])
+def test_only_a_page_moved_for_good_is_gone(site, status, gone):
+    pages, _ = site
+    url = f"{CAREERS}/vacatures/planner/"
+    pages[url] = (status, f"{CAREERS}/vacatures/")
+    if gone:
+        assert jsonld.read_page(None, url) is None
+    else:
+        with pytest.raises(HTTPError):
+            jsonld.read_page(None, url)
+
+
+def test_a_posting_repeated_in_an_seo_graph_is_one_posting(site):
+    pages, _ = site
+    url = f"{CAREERS}/vacatures/planner/"
+    job = json.loads(pages[url].split('<script type="application/ld+json">')[2].split("</script>")[0])
+    graph = {"@context": "https://schema.org", "@graph": [{"@type": "WebPage"}, {**job, "url": url}]}
+    pages[url] = pages[url].replace("</head>", f'<script type="application/ld+json">{json.dumps(graph)}</script></head>')
+    assert jsonld.read_page(None, url)["jobPosting"]["url"] == url
+
+
 @pytest.mark.parametrize(("bare_host", "location"), [
     ("werkenbij.vanderzee.nl", "/sitemap_index.xml"),
     ("vanderzee.nl", "https://www.vanderzee.nl/sitemap.xml"),
@@ -99,6 +130,14 @@ def test_validation_follows_a_default_sitemap_that_redirects_on_its_host_or_to_w
     found, = jsonld.discover(bare_host)
     assert found["url"] == ("https://www.vanderzee.nl" if bare_host == "vanderzee.nl" else CAREERS) + \
         "/vacature-sitemap.xml"
+
+
+def test_validation_keeps_the_job_sitemaps_found_before_the_sitemap_limit(site, monkeypatch):
+    monkeypatch.setattr(jsonld, "MAX_SITEMAP_FILES", 3)
+    found, = jsonld.discover("werkenbij.vanderzee.nl")
+    assert found["url"] == SITEMAP
+    with pytest.raises(jsonld.TooManySitemaps):
+        list(jsonld.sitemap_pages(f"{CAREERS}/sitemap_index.xml", jsonld._robots("werkenbij.vanderzee.nl")))
 
 
 def test_a_site_whose_postings_name_other_employers_is_an_aggregator(site):

@@ -317,7 +317,7 @@ AGGREGATOR = "https://dewolffwerkt.nl"
 
 @pytest.fixture
 def sites(disposable_database, monkeypatch):
-    """Serve the saved JobPosting sites. An integer is the page's HTTP error status."""
+    """Serve the saved JobPosting sites. An integer is the page's HTTP error status, and a pair a redirect."""
     state = SimpleNamespace(pages={**SITES["careers"], **SITES["aggregator"]}, reads=[])
 
     def fetch(url, _accept, **_options):
@@ -325,6 +325,8 @@ def sites(disposable_database, monkeypatch):
         body = state.pages[url]
         if isinstance(body, int):
             raise HTTPError(url, body, "Error", {}, None)
+        if isinstance(body, list):
+            raise HTTPError(url, body[0], "Redirect", {"Location": body[1]}, None)
         return body.encode()
 
     monkeypatch.setattr(source_http, "fetch", fetch)

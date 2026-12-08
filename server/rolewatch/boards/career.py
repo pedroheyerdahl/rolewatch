@@ -90,7 +90,15 @@ def page_job_postings(url):
         except ValueError:
             continue
         jobs += [item for item in _schema_items(data) if _is_job_posting(item)]
-    return jobs
+    # SEO plugins can repeat a page's posting inside their @graph. Keep the fuller copy.
+    postings = {}
+    for job in jobs:
+        identifier = job.get("identifier")
+        same = json.dumps([job.get("title"), job.get("datePosted"),
+                           identifier.get("value") if isinstance(identifier, dict) else identifier], default=str)
+        if len(job) > len(postings.get(same, {})):
+            postings[same] = job
+    return list(postings.values())
 
 
 def _structured_job_detail(source, path, *, suffix="", identify=None):
