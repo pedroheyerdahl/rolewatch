@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -322,9 +323,15 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
         "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
     # It is read once more at the end of the harvest.
     assert boards.reads == [board("flaky")] * 2
-    # A later crawl that sees a rejected board again reads it again.
+    # A later crawl reads a rejected board again only once its rejection is older than the backoff.
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-03")
+    assert boards.reads == [board("flaky")] * 2
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.harvest_rejections SET rejected_at=now()-%s",
+                     (index_store.BOARD_REJECTION_DAYS,))
+    boards.reads.clear()
+    index_harvest.harvest("CC-MAIN-2027-04")
     assert sorted(boards.reads) == [board("broken"), board("flaky"), board("flaky"), board("gone")]
 
 
@@ -348,6 +355,80 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     assert probed == captured[:1] and boards.reads == []  # One URL per host.
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
+
+
+@pytest.fixture
+def exa_search(boards, monkeypatch):
+    """Answer each Exa search from a queue of result URLs, billed at its worst case, and plan the given queries."""
+    from rolewatch import exa_client, source_discovery
+
+    state = SimpleNamespace(results=[], queries=[], plans=[])
+
+    def answer(request, endpoint, error_type, *, step):
+        payload = json.loads(request.data)
+        state.queries.append(payload["query"])
+        urls = state.results.pop(0) if state.results else []
+        return json.dumps({"results": [{"url": url} for url in urls],
+                           "costDollars": {"total": 0.007 + 0.001 * (payload["numResults"] - 10)}}).encode()
+
+    monkeypatch.setenv("EXA_API_KEY", "test")
+    monkeypatch.setattr(exa_client, "_read_body", answer)
+    monkeypatch.setattr(source_discovery, "plan_queries", lambda: state.plans.pop(0) if state.plans else [])
+    return state
+
+
+def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search):
+    from rolewatch import source_discovery
+
+    board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
+    boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None)}
+    exa_search.plans = [[{"query": "Pflegefachkraft Stellenangebot", "scope": "ats"},
+                         {"query": "vaga analista financeiro", "scope": "ats"}]]
+    exa_search.results = [[f"{ACME_JOB}1", "https://job-boards.greenhouse.io/newco/jobs/1"],
+                          ["https://job-boards.greenhouse.io/gone/jobs/2"]]
+    report = source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert report["greenhouse"] == {"candidates": 3, "known": 1, "validated": 1, "new": 1, "not_found": 1}
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": board("newco")}]
+    assert index_rows("SELECT query,candidates,new_sources FROM rolewatch_index.discovery_searches ORDER BY id") == [
+        {"query": "Pflegefachkraft Stellenangebot", "candidates": 2, "new_sources": 1},
+        {"query": "vaga analista financeiro", "candidates": 1, "new_sources": 0}]
+    # A finished day does not run again.
+    assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
+
+
+def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boards, exa_search):
+    from rolewatch import source_discovery
+
+    exa_search.plans = [[{"query": f"query {number}", "scope": "ats"} for number in range(5)]] * 3
+    # Each search reserves $0.097. Two fit in $0.25. Spend settles at the billed cost, so the third does not fit.
+    source_discovery.run_day("discovery-2026-12-08", Decimal("0.25"))
+    assert exa_search.queries == ["query 0", "query 1"]
+    assert index_rows("SELECT reserved_dollars,spent_dollars FROM rolewatch_control.daily_budgets") == [
+        {"reserved_dollars": 0, "spent_dollars": Decimal("0.194")}]
+    # A day that resumes with the same budget searches no more.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.harvests SET state='failed'")
+    source_discovery.run_day("discovery-2026-12-08", Decimal("0.25"))
+    assert exa_search.queries == ["query 0", "query 1"]
+
+
+def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(boards, exa_search):
+    from rolewatch import source_discovery
+
+    with store.db(control=True) as conn:
+        index_store.save_coverage_scorecard(conn, "user_finds", {"misses": [
+            {"employer": "Initech", "url": "https://initech.example/jobs/1"},
+            # The index reads Acme's board, so its miss is a crawl failure and costs no search.
+            {"employer": "Acme", "url": f"{ACME_JOB}9"}]})
+    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
+    assert exa_search.queries == ["Initech careers"]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.discovery_employers SET retry_at=now()")
+    source_discovery.run_day("discovery-2026-12-10", Decimal("5"))
+    assert exa_search.queries == ["Initech careers"] * 2
+    assert index_rows("""SELECT attempts, retry_at > now() + interval '3 days' AS doubled
+                         FROM rolewatch_index.discovery_employers""") == [{"attempts": 2, "doubled": True}]
 
 
 @pytest.fixture

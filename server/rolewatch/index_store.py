@@ -16,7 +16,9 @@ SOURCE_FAILURE_LIMIT = 5
 CRAWL_SLOTS = ("05:00", "17:00")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
-# A JobPosting site found to have no job sitemap is not validated again for this long, whichever crawl lists it.
+# A rejected board or site is not read again for this long, whichever crawl or search names it. A JobPosting site found
+# to have no job sitemap is not validated again for longer.
+BOARD_REJECTION_DAYS = timedelta(days=30)
 SITE_REJECTION_DAYS = timedelta(days=180)
 LISTED_LEAD_WINDOW = timedelta(days=7)
 # Leads unseen this long are deleted. idx-4a reads the current ones.
@@ -79,11 +81,12 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered board URLs, and the ones a harvest of this crawl, or a recent one for a site, already rejected."""
+    """Registered board URLs, and the ones this crawl or a recent one rejected."""
     known = {row["url"] for row in conn.execute("SELECT url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
-           WHERE crawl=%s OR (kind='jsonld' AND rejected_at>now()-%s)""", (crawl, SITE_REJECTION_DAYS))}
+           WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
+        (crawl, SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
     return known, rejected
 
 
@@ -91,12 +94,12 @@ def renew_harvest(conn, crawl):
     conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now() WHERE crawl=%s", (crawl,))
 
 
-def record_harvested_board(conn, crawl, board, outcome):
+def record_harvested_board(conn, crawl, board, outcome, origin):
     """Register a validated board, or record why it was rejected. A transient failure records nothing."""
     renew_harvest(conn, crawl)
     if outcome == "validated":
         # A site's validation finds its sources. A board is its own source.
-        return sum(register_source(conn, source["kind"], source["url"], source["name"], "harvest",
+        return sum(register_source(conn, source["kind"], source["url"], source["name"], origin,
                                    aggregator=source.get("aggregator", False))
                    for source in board.get("sources", [board]))
     if outcome == "failed":
@@ -547,6 +550,53 @@ def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
 def last_coverage_scorecard(conn, sample):
     return conn.execute("""SELECT created_at FROM rolewatch_index.coverage_scorecards WHERE sample=%s
                            ORDER BY created_at DESC LIMIT 1""", (sample,)).fetchone()
+
+
+def coverage_misses(conn, samples):
+    """The misses of each sample's latest scorecard, in the samples' order."""
+    latest = {row["sample"]: row["misses"] or [] for row in conn.execute("""
+        SELECT DISTINCT ON (sample) sample, scorecard->'misses' AS misses FROM rolewatch_index.coverage_scorecards
+        WHERE sample=ANY(%s) ORDER BY sample, created_at DESC""", (list(samples),))}
+    return [miss for sample in samples for miss in latest.get(sample, ())]
+
+
+def recall_by_country(conn):
+    """Recall per country in the latest audit scorecard, the bench's estimate of where coverage is thinnest."""
+    row = conn.execute("""SELECT scorecard->'recall_by'->'country' AS countries FROM rolewatch_index.coverage_scorecards
+                          WHERE sample='audit' ORDER BY created_at DESC LIMIT 1""").fetchone()
+    return {country: cell["recall"] for country, cell in (row["countries"] or {}).items()} if row else {}
+
+
+def employers_waiting(conn):
+    """Employer keys discovery looked up recently and retries only after their backoff."""
+    return {row["employer_key"] for row in conn.execute(
+        "SELECT employer_key FROM rolewatch_index.discovery_employers WHERE retry_at>now()")}
+
+
+def record_employer_lookups(conn, employers, backoff_days):
+    """Record one more lookup of each employer. The wait before the next one doubles with each lookup."""
+    conn.cursor().executemany("""
+        INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,evidence,retry_at)
+        VALUES (%(key)s,%(employer)s,%(url)s,now() + make_interval(days => %(first)s))
+        ON CONFLICT (employer_key) DO UPDATE SET evidence=EXCLUDED.evidence, attempts=discovery_employers.attempts+1,
+            retry_at=now() + make_interval(days => least(%(first)s * 2 ^ discovery_employers.attempts, %(last)s)::int)
+    """, [{**employer, "first": backoff_days[0], "last": backoff_days[1]} for employer in employers])
+
+
+def record_discovery_searches(conn, searches):
+    conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches (query,scope,results,candidates,new_sources)
+                        VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,%(new_sources)s)""", searches)
+
+
+def recent_discovery_searches(conn, since, limit):
+    return conn.execute("""SELECT query,scope,results,candidates,new_sources FROM rolewatch_index.discovery_searches
+                           WHERE scope<>'employer' AND searched_at>now()-%s ORDER BY id DESC LIMIT %s""",
+                        (since, limit)).fetchall()
+
+
+def sources_by_kind(conn):
+    return {row["kind"]: row["count"] for row in conn.execute(
+        "SELECT kind, count(*) AS count FROM rolewatch_index.sources GROUP BY kind ORDER BY count DESC")}
 
 
 def merge_openings(conn, opening_id, into_id, method, evidence):

@@ -176,27 +176,24 @@ def _validate(board):
         index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
 
 
-def _ats_boards(crawl):
-    """Boards on the supported ATS hosts one crawl captured, and the Workday sites tenants list."""
+def boards_in(urls, label):
+    """The supported boards the URLs name, and the Workday career sites their tenants list, which need no read."""
     boards, host_urls = {}, {}
-    for url in captured_urls(crawl, harvest_domains()):
+    for url in urls:
         # One URL per host is enough for tenant_sites, which keeps only Workday hosts, including landing pages.
         host_urls.setdefault(urlsplit(url).hostname, url)
         if (board := candidate_board(url)) and board["kind"] != "workday":
             boards.setdefault(board["url"], board)
-    # A Workday tenant's robots.txt lists every career site, including ones the crawl did not capture.
+    # A Workday tenant's robots.txt lists every career site, including ones the URLs do not name.
     listed = set()
     for host, sites in workday.tenant_sites(host_urls.values()):
         check_worker_stopping()
         with db(control=True) as conn:
-            index_store.renew_harvest(conn, crawl)  # Paced tenant reads can outlast the stale threshold.
+            index_store.renew_harvest(conn, label)  # Paced tenant reads can outlast the stale threshold.
         for url in sites:
             listed.add(url)
             boards.setdefault(url, {"kind": "workday", "url": url, "name": host.split(".")[0]})
-    # Postings that harvested boards publish on employers' own careers hosts point at sites to look at.
-    with db(control=True) as conn:
-        hosts = [row["host"] for row in index_store.posting_hosts(conn) if not ats_lead(row["url"])]
-    return boards, listed, hosts
+    return boards, listed
 
 
 def harvest(crawl):
@@ -206,13 +203,34 @@ def harvest(crawl):
     if crawl.startswith(WDC_PREFIX):
         boards, listed, hosts = {}, set(), wdc_domains(crawl.removeprefix(WDC_PREFIX))
     else:
-        boards, listed, hosts = _ats_boards(crawl)
+        boards, listed = boards_in(captured_urls(crawl, harvest_domains()), crawl)
+        # Postings that harvested boards publish on employers' own careers hosts point at sites to look at.
+        with db(control=True) as conn:
+            hosts = [row["host"] for row in index_store.posting_hosts(conn) if not ats_lead(row["url"])]
     for host in hosts:
         if site := site_candidate(host):
             boards.setdefault(site["url"], site)
+    return register_boards(crawl, boards, listed, "harvest")[0]
+
+
+def register_boards(label, boards, listed, origin):
+    """Validate the unknown boards with one read each and register the valid ones under the origin.
+
+    Returns counts per kind, and the new sources each registered board added, by board URL."""
     with db(control=True) as conn:
-        known, rejected = index_store.harvest_skips(conn, crawl)
+        known, rejected = index_store.harvest_skips(conn, label)
     report = defaultdict(Counter)
+    added = {}
+
+    def record(board, outcome):
+        counts = report[board["kind"]]
+        counts[outcome] += 1
+        with db(control=True) as conn:
+            new = index_store.record_harvested_board(conn, label, board, outcome, origin)
+        counts["new"] += new
+        if new:
+            added[board["url"]] = new
+
     pending = []
     for board in boards.values():
         counts = report[board["kind"]]
@@ -224,12 +242,10 @@ def harvest(crawl):
             counts["rejected_earlier"] += 1
         elif board["url"] in listed:
             # A site Workday lists needs no validation read, which would fetch every posting's detail.
-            with db(control=True) as conn:
-                counts["new"] += index_store.record_harvested_board(conn, crawl, board, "validated")
-            counts["validated"] += 1
+            record(board, "validated")
         else:
             pending.append(board)
-    event("index_harvest_validating", crawl=crawl, candidates=len(boards), reads=len(pending))
+    event("index_harvest_validating", crawl=label, candidates=len(boards), reads=len(pending))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
     pools = {}
 
@@ -250,16 +266,13 @@ def harvest(crawl):
                 if outcome == "failed" and attempt == 1:
                     pending.append(board)
                     continue
-                counts = report[board["kind"]]
-                counts[outcome] += 1
-                with db(control=True) as conn:
-                    counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
+                record(board, outcome)
     finally:
         for executor in pools.values():
             executor.shutdown(wait=False, cancel_futures=True)
         for executor in pools.values():
             executor.shutdown()
-    return {kind: dict(counts) for kind, counts in sorted(report.items())}
+    return {kind: dict(counts) for kind, counts in sorted(report.items())}, added
 
 
 def run_harvest(crawl):
