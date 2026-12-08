@@ -35,17 +35,20 @@ AUDIT_FAMILIES = ("software engineer", "registered nurse", "sales representative
                   "warehouse operative", "customer service", "marketing manager")
 AUDIT_RESULTS_PER_QUERY = 10
 AUDIT_STEP = "audit_search"
+# A user find counts as found only when the index held the opening open within this long after per-user search found it.
+FOUND_WINDOW = timedelta(hours=24)
 
 
 def _text(value):
     return " ".join(str(value or "").split())
 
 
-def reference(sample, url, employer, title, location="", country=None, family=None, posted_at=None):
+def reference(sample, url, employer, title, location="", country=None, family=None, posted_at=None, found_at=None):
     lead = ats_lead(url)
     return {"sample": sample, "url": url, "employer": _text(employer), "title": _text(title),
             "location": _text(location), "country": country or UNKNOWN, "family": family or UNKNOWN,
-            "posted_at": posted_at, "source_kind": lead[0]["kind"] if lead else "web"}
+            "posted_at": posted_at, "found_at": found_at.isoformat() if found_at else None,
+            "source_kind": lead[0]["kind"] if lead else "web"}
 
 
 def _place(location):
@@ -66,25 +69,39 @@ def _location_agrees(reference_location, posting_location):
         part.strip().casefold() == place for listed in posting_location.split("|") for part in listed.split(","))
 
 
+def _open_when_found(match, found_at):
+    """Whether the index held the opening open at some point within FOUND_WINDOW after the find."""
+    return match["first_seen"] <= found_at + FOUND_WINDOW and (match["closed_at"] is None
+                                                                or match["closed_at"] >= found_at)
+
+
 def lookup(conn, ref):
-    """Find the reference in the index by identity keys, then by employer, title, and location."""
+    """Find the reference in the index by identity keys, then by employer, title, and location.
+
+    A reference with a find time counts as found only if a match was open within FOUND_WINDOW of it."""
     keys, _ = reference_keys(ref)
-    match, matched_by = None, None
+    matches, matched_by = [], None
     if keys:
-        match = conn.execute("""SELECT id,state,first_seen FROM rolewatch_index.openings
-                                WHERE identity_keys && %s ORDER BY id LIMIT 1""", (keys,)).fetchone()
+        matches = conn.execute("""SELECT id,state,first_seen,closed_at FROM rolewatch_index.openings
+                                  WHERE identity_keys && %s ORDER BY id""", (keys,)).fetchall()
         matched_by = "identity"
-    if match is None:
+    if not matches:
         candidates = conn.execute("""
-            SELECT o.id,o.state,o.first_seen,v.posting->>'location' AS location FROM rolewatch_index.openings o
+            SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location
+            FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) AND o.state<>'merged' ORDER BY o.id
         """, (ref["employer"], ref["title"])).fetchall()
-        match = next((row for row in candidates if _location_agrees(ref["location"], row["location"])), None)
+        matches = [row for row in candidates if _location_agrees(ref["location"], row["location"])]
         matched_by = "employer_title"
-    if match is None:
+    if not matches:
         return {"found": False}
-    return {"found": True, "matched_by": matched_by, "index_state": match["state"]}
+    if found_at := ref.get("found_at"):
+        open_matches = [row for row in matches if _open_when_found(row, datetime.fromisoformat(found_at))]
+        if not open_matches:
+            return {"found": False, "reason": "not_open_when_found"}
+        matches = open_matches
+    return {"found": True, "matched_by": matched_by, "index_state": matches[0]["state"]}
 
 
 def write_miss(ref):
@@ -125,8 +142,11 @@ def score(case, output):
 
 
 def _recall(rows):
-    return {"found": sum(row["found"] for row in rows), "references": len(rows),
-            "recall": sum(row["found"] for row in rows) / len(rows) if rows else None}
+    recall = {"found": sum(row["found"] for row in rows), "references": len(rows),
+              "recall": sum(row["found"] for row in rows) / len(rows) if rows else None}
+    if late := sum(row.get("reason") == "not_open_when_found" for row in rows):
+        recall["not_open_when_found"] = late
+    return recall
 
 
 def _by(rows, field):
@@ -253,19 +273,21 @@ def markdown_details(report, _amount, _whole):
 def user_finds_references(conn):
     """Openings per-user discovery verified recently, read across workspaces inside a control transaction."""
     rows = conn.execute("""
-        SELECT j.url, j.title, j.company, j.posting->>'location' AS location, j.posting_published AS posted_at
+        SELECT j.url, j.title, j.company, j.posting->>'location' AS location, j.posting_published AS posted_at,
+               r.created_at AS found_at
         FROM discovery_leads l
         JOIN runs r ON r.workspace_id=l.workspace_id AND r.id=l.run_id
         JOIN jobs j ON j.workspace_id=l.workspace_id AND j.id=l.job_id
         WHERE l.state='verified' AND r.created_at > now() - make_interval(days => %s)
-        ORDER BY j.url
+        ORDER BY j.url, r.created_at
     """, (USER_FINDS_DAYS,)).fetchall()
     references = {}
     for row in rows:
         location = row["location"] or ""
         references.setdefault(row["url"], reference(
             "user_finds", row["url"], row["company"], row["title"], location,
-            country=country_code(location.split(",")[-1]) or country_code(location), posted_at=row["posted_at"]))
+            country=country_code(location.split(",")[-1]) or country_code(location), posted_at=row["posted_at"],
+            found_at=row["found_at"]))
     return list(references.values())
 
 

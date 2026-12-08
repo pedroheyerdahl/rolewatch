@@ -368,6 +368,8 @@ def exa_search(boards, monkeypatch):
         payload = json.loads(request.data)
         state.queries.append(payload["query"])
         urls = state.results.pop(0) if state.results else []
+        if isinstance(urls, Exception):
+            raise urls
         return json.dumps({"results": [{"url": url} for url in urls],
                            "costDollars": {"total": 0.007 + 0.001 * (payload["numResults"] - 10)}}).encode()
 
@@ -394,6 +396,20 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
         {"query": "vaga analista financeiro", "candidates": 1, "new_sources": 0}]
     # A finished day does not run again.
     assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
+
+
+def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(boards, exa_search):
+    from rolewatch import exa_client, source_discovery
+
+    exa_search.plans = [[{"query": "first", "scope": "ats"}, {"query": "second", "scope": "ats"}],
+                        [{"query": "second", "scope": "ats"}]]
+    exa_search.results = [[], exa_client.ExaError("Exa returned HTTP 429.", stop=True)]
+    with pytest.raises(exa_client.ExaError):
+        source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "failed"}]
+    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert exa_search.queries == ["first", "second", "second"]
+    assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "complete"}]
 
 
 def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boards, exa_search):

@@ -71,6 +71,24 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
     assert misses == ["audit", "licensed", "licensed"]
 
 
+def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_find(disposable_database, monkeypatch):
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    with store.db(control=True) as conn:
+        first_seen = conn.execute("SELECT first_seen FROM rolewatch_index.openings").fetchone()["first_seen"]
+
+        def lookup(found_at):
+            find = index_coverage.reference("user_finds", f"{JOBS}/1", "Acme", "Engineer 1", found_at=found_at)
+            return index_coverage.lookup(conn, find)
+
+        assert lookup(first_seen - timedelta(hours=20))["found"]
+        assert lookup(first_seen - timedelta(hours=30)) == {"found": False, "reason": "not_open_when_found"}
+        conn.execute("UPDATE rolewatch_index.openings SET state='closed', closed_at=%s", (first_seen + timedelta(hours=1),))
+        assert lookup(first_seen + timedelta(hours=2)) == {"found": False, "reason": "not_open_when_found"}
+
+
 def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
     with store.db(control=True) as conn:

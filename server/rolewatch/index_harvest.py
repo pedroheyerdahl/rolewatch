@@ -172,6 +172,9 @@ def _validate(board):
         if not sources:
             raise ValueError(f"{board['name']} lists no job sitemap the crawler can register")
         board["sources"] = sources
+    elif (adapter := ADAPTERS[board["kind"]]).detail_targets:
+        # A detail board's listing names its openings. A full read would fetch every opening's page.
+        adapter.detail_targets({**board, "url": validate_source(board["kind"], board["url"])}, {}, exact_only=False)
     else:
         index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
 

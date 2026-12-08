@@ -145,21 +145,25 @@ def due_employers():
 def run_round(label, searches, report):
     """Run the searches in order, validate every candidate they name, and record what each added.
 
-    Returns how many searches ran, and whether discovery stops for the day."""
-    done, stop = [], False
+    Returns how many searches ran or failed for good, and why discovery stops: True when the budget or a daily limit is reached, the
+    search error when Exa refuses further searches for now, else False."""
+    done, attempted, stop, halted = [], 0, False, None
     for query, scope, results in searches:
         check_worker_stopping()
         try:
             done.append(_candidates(label, query, scope, results))
-        except PaidUsageLimit as error:
-            event("source_discovery_stopped", reason=error.reason)
-            stop = True
-            break
+            attempted += 1
         except exa_client.ExaError as error:
-            event("source_discovery_search_failed", level="warn", reason=failure_reason(error))
-            if error.stop:
+            if isinstance(limit := error.__cause__, PaidUsageLimit):
+                event("source_discovery_stopped", reason=limit.reason)
                 stop = True
                 break
+            if error.stop:
+                # A rate limit or a key or credit problem. The day fails after this round and resumes at a later check.
+                halted = error
+                break
+            event("source_discovery_search_failed", level="warn", reason=failure_reason(error))
+            attempted += 1
     boards, listed = {}, set()
     for item in done:
         boards |= item["boards"]
@@ -173,11 +177,13 @@ def run_round(label, searches, report):
              "candidates": len(item["boards"]), "new_sources": sum(added.get(url, 0) for url in item["boards"])}
             for item in done])
     report["searches"]["count"] += len(done)
-    return len(done), stop
+    return attempted, halted or stop
 
 
 def discover(label):
-    """One day's discovery: bench misses first, then planned searches, until the budget or the plan runs out."""
+    """One day's discovery: bench misses first, then planned searches, until the budget or the plan runs out.
+
+    Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
     while employers := due_employers():
         batch = employers[:EMPLOYERS_PER_ROUND]
@@ -185,6 +191,8 @@ def discover(label):
                                            for employer in batch], report)
         with db(control=True) as conn:
             index_store.record_employer_lookups(conn, batch[:searched], EMPLOYER_BACKOFF_DAYS)
+        if isinstance(stop, Exception):
+            raise stop
         if stop:
             return report
     while True:
@@ -193,8 +201,12 @@ def discover(label):
         except PaidUsageLimit as error:
             event("source_discovery_stopped", reason=error.reason)
             return report
-        if not queries or run_round(label, [(item["query"], item["scope"], RESULTS_PER_QUERY) for item in queries],
-                                    report)[1]:
+        if not queries:
+            return report
+        stop = run_round(label, [(item["query"], item["scope"], RESULTS_PER_QUERY) for item in queries], report)[1]
+        if isinstance(stop, Exception):
+            raise stop
+        if stop:
             return report
 
 
@@ -235,5 +247,7 @@ def discovery_tick():
         run_day(f"{DAY_PREFIX}{datetime.now(UTC).date().isoformat()}", dollars)
     except CancelledError:
         return
+    except exa_client.ExaError as error:
+        event("source_discovery_paused", level="warn", reason=failure_reason(error))
     except Exception as error:
         event("source_discovery_failed", level="error", reason=failure_reason(error))
