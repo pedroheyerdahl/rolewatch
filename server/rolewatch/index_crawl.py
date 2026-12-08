@@ -1,5 +1,5 @@
 """Read every active index source at the crawl slots with the existing board adapters."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -12,7 +12,7 @@ from zlib import crc32
 from . import index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
-from .collector import PartialBoardRead, collect, collect_boards
+from .collector import PartialBoardRead, collect, collect_boards, collect_changes
 from .store import db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -80,15 +80,38 @@ def read_source(source, *, crawl_slot=None, detail_reads=None):
     return postings
 
 
+def read_changes(run, source):
+    """Read a change feed from where its last read ended, saving each batch as it arrives, and record its step."""
+    source_http.request_slot.set(host_slot)
+    started, error = monotonic(), None
+    totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, leads=0, new_sources=0)
+    try:
+        for postings, removed, through in collect_changes(source, source["last_complete_read"]):
+            batch = index_store.record_changes(run, source, postings, removed, through)
+            totals.update(batch)
+            if batch["held_for_review"]:
+                break
+    except CancelledError:
+        raise
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}"
+        event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
+    return index_store.record_change_step(run, source, totals, error=error,
+                                          duration_ms=round((monotonic() - started) * 1000))
+
+
 def run_crawl(run):
     def check_cancelled():
         with db(control=True) as conn:
             index_store.check_crawl_claim(conn, run)
 
     with db(control=True) as conn:
+        index_store.register_feeds(conn)
         sources = index_store.crawl_sources(conn, run["id"])
+    feeds = [source for source in sources if ADAPTERS[source["kind"]].read_changes]
     detail_reads = []
-    checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads}) for source in sources]
+    checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads})
+              for source in sources if source not in feeds]
     totals = defaultdict(int)
     for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
         error = None
@@ -108,13 +131,20 @@ def run_crawl(run):
             failure = exc
         if failure is not None:
             event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
-        totals["sources"] += 1
-        totals["failed_sources"] += step["state"] != "complete"
-        for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review"):
-            totals[field] += step[field]
+        _add_step(totals, step)
+    for source in feeds:
+        check_cancelled()
+        _add_step(totals, read_changes(run, source))
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
     totals["detail_reads"] = sum(detail_reads)
     return dict(totals)
+
+
+def _add_step(totals, step):
+    totals["sources"] += 1
+    totals["failed_sources"] += step["state"] != "complete"
+    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "leads", "new_sources"):
+        totals[field] += step[field]
 
 
 def crawl_tick(worker_id, *, now=None):

@@ -1,7 +1,7 @@
 """Bounded HTTP reads shared by public source clients."""
 import json
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 60_000_000
+# Index-wide reads that belong to no workspace (the harvest and public employment-service feeds) identify the crawler.
+CRAWLER_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 
@@ -39,24 +41,31 @@ def opener(url):
     return OPENER
 
 
-def build_request(url, accept, payload=None):
-    headers = {"Accept": accept, "User-Agent": "rolewatch"}
+def build_request(url, accept, payload=None, *, user_agent="rolewatch"):
+    headers = {"Accept": accept, "User-Agent": user_agent}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
 
 
-def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
-    return read_response(build_request(url, accept), timeout, max_bytes=max_bytes)
+def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES, user_agent="rolewatch"):
+    return read_response(build_request(url, accept, user_agent=user_agent), timeout, max_bytes=max_bytes)
 
 
-def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
-    return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes))
+def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES, user_agent="rolewatch"):
+    return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes, user_agent=user_agent))
+
+
+@contextmanager
+def open_response(request, timeout):
+    """Open a request through the caller's request slot, for a reader that streams the body."""
+    slot = request_slot.get()
+    with slot(request.full_url) if slot else nullcontext(), opener(request.full_url).open(request, timeout=timeout) as response:
+        yield response
 
 
 def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
-    slot = request_slot.get()
-    with slot(request.full_url) if slot else nullcontext(), opener(request.full_url).open(request, timeout=timeout) as response:
+    with open_response(request, timeout) as response:
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ResponseTooLarge("ATS response exceeded the size limit")

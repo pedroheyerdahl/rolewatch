@@ -3,8 +3,8 @@ import re
 from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from . import (bamboohr, breezy, career, codelitt, feeds, icims, oracle, personio, pinpoint, recruitee, rippling,
-               smartrecruiters, successfactors, taleo, workday)
+from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, oracle, personio, pinpoint, recruitee,
+               rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
@@ -24,7 +24,11 @@ ADAPTERS = {
     "oracle": oracle.ADAPTER,
     "taleo": taleo.ADAPTER,
     "successfactors": successfactors.ADAPTER,
+    "jobtech": jobtech.ADAPTER,
+    "forem": forem.ADAPTER,
 }
+# Public employment-service feeds by kind: the endpoint the index registers and the service that publishes it.
+FEEDS = {kind: adapter.feed for kind, adapter in ADAPTERS.items() if adapter.feed}
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
@@ -137,7 +141,8 @@ def _board_index(url):
         if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{SITE_SLUG}", path):
             return "smartrecruiters", validate_source(
                 "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
-        for kind in ADAPTERS:
+        # A feed carries many employers' openings, so no workspace watches one.
+        for kind in (kind for kind in ADAPTERS if kind not in FEEDS):
             try:
                 return kind, validate_source(kind, url)
             except ValueError:
@@ -254,6 +259,20 @@ def structured_source_facts(kind, raw):
             for index, label in enumerate(raw.get("workLocations") or []):
                 place("worksites", f"workLocations[{index}]", label)
         add("pay", "payRangeDetails", rippling.pay_ranges(raw))
+    elif kind == "jobtech":
+        address = raw.get("workplace_address") if isinstance(raw.get("workplace_address"), dict) else {}
+        place("worksites", "workplace_address", jobtech.places(raw)[0], address.get("country"), address.get("region"),
+              address.get("city") or address.get("municipality"))
+        for field, label in jobtech.employment(raw):
+            add("employment", f"{field}.label", label)
+        add("pay", "salary_description", raw.get("salary_description"))
+    elif kind == "forem":
+        nuts = raw.get("lieuxtravailregionnuts") or [None]
+        towns = forem.localities(raw)
+        for index, label in enumerate(towns or forem.places(raw)):
+            place("worksites", f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, nuts[0])
+        add("employment", "typecontrat", raw.get("typecontrat"))
+        add("employment", "regimetravail", raw.get("regimetravail"))
     elif isinstance(job := raw.get("jobPosting"), dict):
         for group, field in (("worksites", "jobLocation"), ("applicant_locations", "applicantLocationRequirements")):
             values = job.get(field) or []

@@ -154,6 +154,11 @@ class Adapter:
     target_requisition: Callable = lambda _source, target: target
     # The board's identity is in its query, as on SuccessFactors' career?company= pages.
     query_route: bool = False
+    # A public employment-service feed: its endpoint and the service that publishes it. Feeds carry many employers,
+    # so the index registers them itself and no workspace watches one.
+    feed: tuple[str, str] | None = None
+    # A change feed: read_changes(source, since) yields (rows, removed requisitions, read through) batches.
+    read_changes: Callable | None = None
 
     def route_target(self, parts):
         return f"{parts.path}?{parts.query}" if self.query_route else parts.path

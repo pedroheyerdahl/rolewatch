@@ -20,7 +20,6 @@ from .telemetry import event, failure_reason
 CRAWL_LIST = "https://index.commoncrawl.org/collinfo.json"
 # The URL index server times out under load, so the harvest reads the index files it serves from.
 INDEX_FILES = "https://data.commoncrawl.org/cc-index/collections/{}/indexes/"
-INDEX_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
 INDEX_REQUEST_DELAY_SECONDS = 1
 INDEX_RETRY_SECONDS = (10, 30, 90, 270)
 INDEX_TIMEOUT_SECONDS = 300
@@ -41,7 +40,7 @@ def _read(url, parse, *, headers=(), stream=False):
     """Read and parse one index file. A reply cut short or answered 5xx is read again."""
     for retry in (*INDEX_RETRY_SECONDS, None):
         sleep(INDEX_REQUEST_DELAY_SECONDS)
-        request = Request(url, headers={"User-Agent": INDEX_USER_AGENT, **dict(headers)})
+        request = Request(url, headers={"User-Agent": source_http.CRAWLER_USER_AGENT, **dict(headers)})
         try:
             if stream:
                 with source_http.OPENER.open(request, timeout=INDEX_TIMEOUT_SECONDS) as response:

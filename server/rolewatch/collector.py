@@ -107,7 +107,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
     adapter = ADAPTERS[kind]
     if adapter.read_board and not (exact_urls and adapter.fetch_detail):
         rows = adapter.read_board(source)
-        if adapter.fetch_detail:
+        # Detail boards and feeds name each row's employer.
+        if adapter.fetch_detail or adapter.feed:
             return _normalize_board_rows(source, rows)
         return [_normalize(source, row) for row in rows]
     if adapter.fetch_detail:
@@ -181,6 +182,16 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
     if adapter.merge_openings:
         jobs = adapter.merge_openings(jobs)
     return [_normalize(source, raw) for raw in jobs]
+
+
+def collect_changes(source, since):
+    """Read a change feed after since, or whole when since is None, as batches of postings, removed posting keys,
+    and the time each batch reads through. A batch with no time is part of a whole read still running."""
+    kind = source["kind"]
+    source = {**source, "url": validate_source(kind, source["url"])}
+    for rows, removed, through in ADAPTERS[kind].read_changes(source, since):
+        yield (_normalize_board_rows(source, rows),
+               [posting_key(kind, source["url"], requisition.lower()) for requisition in removed], through)
 
 
 def _job_url(value):

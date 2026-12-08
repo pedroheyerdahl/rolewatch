@@ -1,10 +1,11 @@
 """The only writer of the shared job index in schema rolewatch_index."""
+from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
-from .boards import ats_identity_key, is_jobgether_repost_board, validate_source
+from .boards import FEEDS, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
 
@@ -21,6 +22,12 @@ def register_source(conn, kind, url, employer, origin):
     return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
                            ON CONFLICT (url) DO NOTHING""",
                         (kind, validate_source(kind, url), employer, origin)).rowcount > 0
+
+
+def register_feeds(conn):
+    """Register every public employment-service feed. A feed paused by kind stays paused."""
+    for kind, (url, publisher) in FEEDS.items():
+        register_source(conn, kind, url, publisher, "feed")
 
 
 def register_workspace_board(conn, kind, url, employer):
@@ -146,7 +153,7 @@ def finish_crawl(conn, run, state):
 def crawl_sources(conn, run_id):
     """Active sources this crawl has not finished."""
     return conn.execute("""
-        SELECT s.id, s.kind, s.url, s.employer AS name
+        SELECT s.id, s.kind, s.url, s.employer AS name, s.last_complete_read
         FROM rolewatch_index.sources s
         WHERE s.state='active' AND NOT EXISTS (
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=s.id)
@@ -211,53 +218,111 @@ def _mark_present(conn, source_id, opening_ids):
     conn.execute("UPDATE rolewatch_index.openings SET last_seen=now() WHERE id=ANY(%s)", (opening_ids,))
 
 
-def close_absent(conn, source_id, present_ids):
-    """Close openings a complete read no longer lists. Returns the count, or None when held for review."""
-    linked = conn.execute("""SELECT os.opening_id FROM rolewatch_index.opening_sources os
-                             JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
-                             WHERE os.source_id=%s AND os.present""", (source_id,)).fetchall()
-    absent = [row["opening_id"] for row in linked if row["opening_id"] not in present_ids]
-    if absent and len(absent) > MAX_CLOSURE_SHARE * len(linked):
+def _close(conn, source_id, opening_ids, linked):
+    """Close openings this source no longer lists. Returns the count, or None when held for review."""
+    if opening_ids and len(opening_ids) > MAX_CLOSURE_SHARE * linked:
         conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
         return None
     conn.execute("""UPDATE rolewatch_index.opening_sources SET present=false
-                    WHERE source_id=%s AND opening_id=ANY(%s)""", (source_id, absent))
+                    WHERE source_id=%s AND opening_id=ANY(%s)""", (source_id, opening_ids))
     # Another source can still list the same opening.
     return conn.execute("""UPDATE rolewatch_index.openings o SET state='closed',closed_at=now()
                            WHERE id=ANY(%s) AND NOT EXISTS (SELECT FROM rolewatch_index.opening_sources os
                                                             WHERE os.opening_id=o.id AND os.present)""",
-                        (absent,)).rowcount
+                        (opening_ids,)).rowcount
+
+
+def _listed(conn, source_id, keys=None):
+    """The open openings this source lists, or only those with one of these posting keys."""
+    identities = None if keys is None else [ats_identity_key(key) for key in keys]
+    return [row["opening_id"] for row in conn.execute("""
+        SELECT os.opening_id FROM rolewatch_index.opening_sources os
+        JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
+        WHERE os.source_id=%s AND os.present AND (%s::text[] IS NULL OR o.identity_keys && %s::text[])
+    """, (source_id, identities, identities)).fetchall()]
+
+
+def close_removed(conn, source_id, keys):
+    """Close the openings a change feed reports removed. Returns the count, or None when held for review."""
+    if not keys:
+        return 0
+    return _close(conn, source_id, _listed(conn, source_id, keys), len(_listed(conn, source_id)))
+
+
+def _feed_board(kind, posting):
+    """The supported employer board a feed item links to. The item is then a lead, and that board publishes it."""
+    if kind in FEEDS and (lead := ats_lead(posting.get("application_url") or "")):
+        return None if is_jobgether_repost_board(lead[0]["url"]) else lead[0]
+    return None
+
+
+def _save_postings(conn, source, postings):
+    present, counts = set(), Counter(new_openings=0, new_versions=0, leads=0, new_sources=0)
+    for posting in postings:
+        if board := _feed_board(source["kind"], posting):
+            counts["leads"] += 1
+            counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
+            continue
+        opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
+        present.add(opening_id)
+        counts["new_openings"] += opened
+        counts["new_versions"] += versioned
+    _mark_present(conn, source["id"], sorted(present))
+    return present, counts
+
+
+def _record_step(conn, run, source, step, error, duration_ms):
+    if step["state"] != "complete":
+        conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
+                            state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
+                            updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
+    # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
+    check_crawl_claim(conn, run, lock=True)
+    conn.execute("""INSERT INTO rolewatch_index.crawl_steps
+                        (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                 (run["id"], source["id"], step["state"], step["seen"], step["new_openings"], step["new_versions"],
+                  step["closed"], error, duration_ms))
 
 
 def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None):
     """Save one source read of a crawl and its step in one transaction."""
     with db(control=True) as conn:
-        present, new_openings, new_versions = set(), 0, 0
-        for posting in postings:
-            opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
-            present.add(opening_id)
-            new_openings += opened
-            new_versions += versioned
-        # Close before linking this read's new openings, so they cannot dilute the closure share.
-        closed = close_absent(conn, source["id"], present) if complete else 0
-        _mark_present(conn, source["id"], sorted(present))
+        # Close before this read's new openings are linked, so they cannot dilute the closure share.
+        linked = _listed(conn, source["id"]) if complete else []
+        present, counts = _save_postings(conn, source, postings)
+        absent = [opening for opening in linked if opening not in present]
+        closed = _close(conn, source["id"], absent, len(linked)) if complete else 0
         if complete:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=now(),
                                 last_yield=%s,updated_at=now() WHERE id=%s""", (len(present), source["id"]))
-        else:
-            conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
-                                state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                                updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
         step = {"state": "complete" if complete else "partial" if present else "error", "seen": len(present),
-                "new_openings": new_openings, "new_versions": new_versions, "closed": closed or 0}
-        # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
-        check_crawl_claim(conn, run, lock=True)
-        conn.execute("""INSERT INTO rolewatch_index.crawl_steps
-                            (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                     (run["id"], source["id"], step["state"], step["seen"], new_openings, new_versions,
-                      step["closed"], error, duration_ms))
+                **counts, "closed": closed or 0}
+        _record_step(conn, run, source, step, error, duration_ms)
     return {**step, "held_for_review": closed is None}
+
+
+def record_changes(run, source, postings, removed_keys, through):
+    """Save one batch of a change feed in its own transaction. A batch that reads through a time advances the
+    source to it, unless its removals were held for review."""
+    with db(control=True) as conn:
+        present, counts = _save_postings(conn, source, postings)
+        closed = close_removed(conn, source["id"], removed_keys)
+        if through is not None and closed is not None:
+            conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,
+                                last_yield=%s,updated_at=now() WHERE id=%s""",
+                         (through, len(_listed(conn, source["id"])), source["id"]))
+        check_crawl_claim(conn, run, lock=True)
+    return {"seen": len(present), **counts, "closed": closed or 0, "held_for_review": closed is None}
+
+
+def record_change_step(run, source, totals, *, error=None, duration_ms=None):
+    """Record a change feed's step once its batches are saved. A read that failed or was held is not complete."""
+    state = "complete" if error is None and not totals["held_for_review"] else "partial" if totals["seen"] else "error"
+    step = {**totals, "state": state}
+    with db(control=True) as conn:
+        _record_step(conn, run, source, step, error, duration_ms)
+    return step
 
 
 def index_summary(conn):

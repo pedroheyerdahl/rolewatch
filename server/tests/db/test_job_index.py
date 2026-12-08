@@ -14,6 +14,8 @@ from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
 SLOT = datetime(2026, 12, 7, 5, tzinfo=UTC)
+# Saved before the suite's conftest stubs it out, so no other crawl test reads a feed over the network.
+register_feeds = index_store.register_feeds
 
 
 def listing(number, **changes):
@@ -308,3 +310,70 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     assert probed == captured[:1] and boards.reads == []  # One URL per host.
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
+
+
+def test_a_change_feed_loads_its_snapshot_then_applies_each_window_and_keeps_its_place_after_a_failure(boards,
+                                                                                                    monkeypatch):
+    from contextlib import contextmanager
+    from io import BytesIO
+    from pathlib import Path
+
+    from rolewatch.boards import ats_lead, jobtech
+    from rolewatch.boards.common import plain
+
+    linked, other, unlinked = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "employment_services.json").read_text())["jobtech"]["window"][:3]
+
+    @contextmanager
+    def snapshot(request, timeout):
+        yield BytesIO(json.dumps([linked, other, unlinked]).encode())
+
+    window, boards_fetch = [], source_http.fetch_json
+
+    def fetch(url, **options):
+        if not url.startswith(jobtech.FEED):
+            return boards_fetch(url, **options)
+        if isinstance(window[0], Exception):
+            raise window[0]
+        return window[0]
+
+    monkeypatch.setattr(source_http, "open_response", snapshot)
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jobtech", jobtech.FEED, "Arbetsförmedlingen", "feed")
+    crawl()
+    # The ad that links a supported employer board is a lead to that board, which publishes the opening.
+    title = plain(other["headline"])
+    assert openings() == {title: "open", plain(unlinked["headline"]): "open"}
+    board = ats_lead(linked["application_details"]["url"])[0]
+    assert index_rows("SELECT kind,url,origin FROM rolewatch_index.sources WHERE kind=%s", board["kind"]) == [
+        {"kind": board["kind"], "url": board["url"], "origin": "feed"}]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE kind=%s", (board["kind"],))
+    snapshot_read, = index_rows("SELECT last_complete_read FROM rolewatch_index.sources WHERE kind='jobtech'")
+
+    window[:] = [[{**unlinked, "headline": "Renamed"}, {"id": other["id"], "removed": True}]]
+    crawl(12)
+    assert openings() == {title: "closed", "Renamed": "open"}
+    source, = index_rows("SELECT last_complete_read,last_yield FROM rolewatch_index.sources WHERE kind='jobtech'")
+    assert source["last_complete_read"] > snapshot_read["last_complete_read"] and source["last_yield"] == 1
+
+    window[:] = [OSError("Stream unavailable")]
+    crawl(24)
+    assert openings() == {title: "closed", "Renamed": "open"}
+    failed, = index_rows("SELECT last_complete_read,consecutive_failures FROM rolewatch_index.sources WHERE kind='jobtech'")
+    assert failed == {"last_complete_read": source["last_complete_read"], "consecutive_failures": 1}
+    step, = index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.crawl_runs r
+                          ON r.id=c.run_id JOIN rolewatch_index.sources s ON s.id=c.source_id
+                          WHERE s.kind='jobtech' AND r.slot=%s""", SLOT + timedelta(hours=24))
+    assert step["state"] == "error"
+
+
+def test_the_crawl_registers_each_employment_service_feed_once(disposable_database):
+    from rolewatch.boards import FEEDS
+
+    with store.db(control=True) as conn:
+        for _ in range(2):
+            register_feeds(conn)
+    assert index_rows("SELECT kind,url,origin FROM rolewatch_index.sources ORDER BY id") == [
+        {"kind": kind, "url": url, "origin": "feed"} for kind, (url, _) in FEEDS.items()]
