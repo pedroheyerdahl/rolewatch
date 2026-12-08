@@ -7,8 +7,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlunsplit
 
 from . import source_http
-from .boards import (ADAPTERS, ENTERPRISE_KINDS, ats_lead, career, posting_key, posting_location,
-                     structured_source_facts, validate_source, with_greenhouse_pay, workday)
+from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead, career, posting_key,
+                     posting_location, structured_source_facts, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
 
 
@@ -225,8 +225,7 @@ def _job_url(value):
 
 def _normalize_board_rows(source, rows):
     postings = {}
-    # A feed's name is its publisher, never the employer of an ad that names none.
-    fallback = "Not disclosed" if ADAPTERS[source["kind"]].feed else source["name"]
+    fallback = UNDISCLOSED_EMPLOYER if ADAPTERS[source["kind"]].feed else source["name"]
     for row in rows:
         posting = _normalize({**source, "company": career.employer_name(row.get("company")) or fallback}, row)
         postings[posting["key"]] = posting

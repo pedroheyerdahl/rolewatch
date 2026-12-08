@@ -30,6 +30,11 @@ ADAPTERS = {
 }
 # Public employment-service feeds by kind: the endpoint the index registers and the service that publishes it.
 FEEDS = {kind: adapter.feed for kind, adapter in ADAPTERS.items() if adapter.feed}
+# Kinds only the index registers: a feed carries many employers' openings, and a JobPosting site is any host, found
+# from a validated sitemap. No workspace watches one.
+UNWATCHABLE_KINDS = frozenset({*FEEDS, "jsonld"})
+# A feed ad that names no employer is saved under this name, never under the feed's publisher.
+UNDISCLOSED_EMPLOYER = "Not disclosed"
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
@@ -142,9 +147,7 @@ def _board_index(url):
         if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{SITE_SLUG}", path):
             return "smartrecruiters", validate_source(
                 "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
-        # A feed carries many employers' openings, and a JobPosting site is any host that only the index registers
-        # from a validated sitemap, so no workspace watches either.
-        for kind in (kind for kind in ADAPTERS if kind not in FEEDS and kind != "jsonld"):
+        for kind in (kind for kind in ADAPTERS if kind not in UNWATCHABLE_KINDS):
             try:
                 return kind, validate_source(kind, url)
             except ValueError:

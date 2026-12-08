@@ -133,7 +133,7 @@ def run_crawl(run):
     feeds = [source for source in sources if ADAPTERS[source["kind"]].read_changes]
     outcomes = {source["id"]: {} for source in sources}
     checks = [(source, {"crawl_slot": run["slot"], "outcomes": outcomes[source["id"]]})
-              for source in sources if source not in feeds]
+              for source in sources if not ADAPTERS[source["kind"]].read_changes]
     totals = defaultdict(int)
     for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled,
                                                                      concurrency=CRAWL_CONCURRENCY):

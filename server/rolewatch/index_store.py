@@ -5,7 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
-from .boards import FEEDS, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
+from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
@@ -663,7 +663,7 @@ def dedup_pending_employers(conn):
 
     Feed ads that do not name their employer share no employer, so they are marked compared without comparing."""
     conn.execute("""UPDATE rolewatch_index.openings SET dedup_checked_at=now()
-                    WHERE dedup_checked_at IS NULL AND state<>'merged' AND lower(employer)='not disclosed'""")
+                    WHERE dedup_checked_at IS NULL AND state<>'merged' AND employer=%s""", (UNDISCLOSED_EMPLOYER,))
     return [row["employer"] for row in conn.execute(f"""
         SELECT {COMPANY_NAME_KEY_SQL.format('employer')} AS employer FROM rolewatch_index.openings
         WHERE dedup_checked_at IS NULL AND state<>'merged' GROUP BY 1 ORDER BY min(id)""")]
