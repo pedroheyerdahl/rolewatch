@@ -100,11 +100,14 @@ def _workday_lead(parts, path):
         req = external.rsplit("/", 1)[-1].rsplit("_", 1)[-1]
         if not re.fullmatch(r"[A-Za-z0-9-]+", req):
             return None
-        # Some Workday public URLs append the posting revision to a requisition.
-        req = re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", req)
         board = f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
-        return tenant[1], board, req.lower()
+        return tenant[1], board, _requisition(req)
     return None
+
+
+def _requisition(text):
+    # Some Workday public URLs append the posting revision to a requisition.
+    return re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", text).lower()
 
 
 def career_sites(host, robots):
@@ -154,23 +157,26 @@ def confirmed_closures(source, exact, targets, closed):
     return requisitions
 
 
-def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=()):
+def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=(), saved=()):
     targets = {_detail_path(path) for _, path in exact}
     if not exact_only:
         board = source["url"]
-        candidates = {}
+        candidates, unlinked = {}, set()
         # Workday reports the board total only on the first page.
         for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
                           "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
                           lambda row: row.get("externalPath") or json.dumps(row, sort_keys=True),
                           first_page_total=True):
-            # Workday lists some requisitions with only their ID and no public page, so none can be read or applied to.
+            # Workday lists some requisitions with only their ID and no link.
             if "externalPath" not in row:
+                unlinked.update(_requisition(value) for value in row.get("bulletFields") or () if isinstance(value, str))
                 continue
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
             candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+        # A saved opening listed without a link is still listed: its saved page decides whether it closed.
+        targets.update(_detail_path(path) for requisition, path in saved if requisition in unlinked)
         if check_cancelled := _check_cancelled.get():
             check_cancelled()
         skipped = skip_titles(candidates.values()) if skip_titles else set()

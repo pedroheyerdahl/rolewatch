@@ -26,6 +26,10 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
                  "redirect_url": "https://www.adzuna.co.uk/jobs/details/1"},
                 {"title": "Night nurse", "company": {"display_name": "Care Ltd"},
                  "location": {"display_name": "Hull, East Riding"}, "redirect_url": "https://www.adzuna.co.uk/jobs/details/2"},
+                # A second listing from the same engine is its own opening, here named by its town.
+                {"title": "Night nurse", "company": {"display_name": "Care Ltd"},
+                 "location": {"display_name": "Sutton, Hull", "area": ["UK", "Yorkshire", "East Riding", "Hull", "Sutton"]},
+                 "redirect_url": "https://www.adzuna.co.uk/jobs/details/3"},
             ]})
         return json.dumps({"jobs_results": [
             {"title": "Nurse", "company_name": "NHS Trust", "location": "Leeds",
@@ -38,7 +42,7 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
     monkeypatch.setattr(job_search_apis, "read_response", read_response)
 
     first = index_coverage.write_sample("audit", tmp_path / "first", tmp_path / "cache", max_usd=1)
-    assert len(requests) == 2 and first["references_by_country"] == {"GB": 3}
+    assert len(requests) == 2 and first["references_by_country"] == {"GB": 4}
     second = index_coverage.write_sample("audit", tmp_path / "second", tmp_path / "cache", max_usd=1)
     assert len(requests) == 2 and second["provider_calls"] == 2
     assert all("test-key" not in path.read_text() and "test-id" not in path.read_text()
@@ -48,7 +52,9 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
     assert [(row["employer"], row["url"], row["source_kind"]) for row in saved["references"]] == [
         ("NHS Trust", "https://nhs.example/jobs/1", "web"),
         ("Care Ltd", "https://job-boards.greenhouse.io/care/jobs/2", "greenhouse"),
-        ("Care Ltd", "https://www.adzuna.co.uk/jobs/details/2", "web")]
+        ("Care Ltd", "https://www.adzuna.co.uk/jobs/details/2", "web"),
+        ("Care Ltd", "https://www.adzuna.co.uk/jobs/details/3", "web")]
+    assert saved["references"][-1]["location"] == "Hull"
 
 
 def coverage_row(sample, url, title, location, found=False):

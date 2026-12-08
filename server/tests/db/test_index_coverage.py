@@ -78,7 +78,7 @@ def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypa
     index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
     with store.db(control=True) as conn:
         card, = conn.execute("SELECT sample,crawl_run_id,scorecard FROM rolewatch_index.coverage_scorecards").fetchall()
-    # With no SerpApi key, the audit sample is skipped.
+    # With no audit engine keyed and capped, the audit sample is skipped.
     assert card["sample"] == "user_finds" and card["crawl_run_id"] is not None
     assert card["scorecard"]["recall"] == {"found": 0, "references": 0, "recall": None}
 

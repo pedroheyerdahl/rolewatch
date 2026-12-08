@@ -307,10 +307,13 @@ def _google_jobs(country, family):
 
 def _adzuna(country, family):
     reply = job_search_apis.adzuna_search(country, {"what": family, "results_per_page": AUDIT_RESULTS_PER_QUERY,
-                                                    "max_days_old": AUDIT_DAYS, "sort_by": "date"}, step=AUDIT_STEP)
+                                                    "max_days_old": AUDIT_DAYS}, step=AUDIT_STEP)
     for job in reply.get("results") or []:
+        location = job.get("location") or {}
+        area = location.get("area") or []
+        # A five-level area is a neighbourhood, which leads display_name. Postings name its town.
         yield (job.get("redirect_url"), (job.get("company") or {}).get("display_name"), job.get("title"),
-               (job.get("location") or {}).get("display_name"))
+               area[3] if len(area) > 4 else location.get("display_name"))
 
 
 # Each engine queries every cell of the panel. Adzuna serves exactly the AUDIT_COUNTRIES.
@@ -326,7 +329,7 @@ def audit_engines(*, scheduled=False):
 
 def audit_references(engines):
     """Job search results, one query per country, occupation family and engine, matched on employer, title, and location."""
-    references, aliases, cells, capped = {}, set(), [], set()
+    references, aliases, cells, capped = {}, {}, [], set()
     for country in AUDIT_COUNTRIES:
         for family in AUDIT_FAMILIES:
             for engine in engines:
@@ -350,9 +353,9 @@ def audit_references(engines):
                     # shortcut: an aggregator repost counts as a reference; resolve to the original once the page reader can.
                     ref = reference("audit", url, employer, title, location or "", country=country, family=family)
                     # Two engines can list one opening. Count it once, or the sample would recapture itself.
-                    if (alias := reference_keys(ref)[1]) in aliases:
+                    # One engine's listings with different URLs stay distinct.
+                    if aliases.setdefault((country, reference_keys(ref)[1]), engine) != engine:
                         continue
-                    aliases.add(alias)
                     references[url] = ref
                     added += 1
                 cells.append({**cell, "references": added})

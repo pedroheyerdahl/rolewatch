@@ -2,6 +2,7 @@
 import json
 import os
 from decimal import Decimal
+from http.client import HTTPException
 from time import monotonic
 from urllib.parse import urlencode
 from urllib.request import Request
@@ -38,7 +39,7 @@ def _get(provider, step, url, request, maximum_cost, secrets):
                                          headers={"Accept": "application/json", "User-Agent": "rolewatch"}),
                                  timeout=30, max_bytes=4_000_000)
             result = json.loads(body)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, HTTPException) as error:
             raise JobSearchError(f"{provider} search failed: {getattr(error, 'code', None) or type(error).__name__}") from error
         finally:
             if call is not None:

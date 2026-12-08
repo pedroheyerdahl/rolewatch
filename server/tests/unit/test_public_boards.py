@@ -210,6 +210,13 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {req.lower() for req in requisitions}
     assert [payload["offset"] for _, payload in calls if payload is not None] == [0, 20, 40]
     assert len([call for call in calls if call[1] is None]) == len(requisitions)
+    # A saved opening listed without a link stays: a watched board reads its saved page, and a crawl reuses it.
+    saved = public.replace("JR1234", "R34097")
+    watched = collector.collect(board, saved_urls=[saved])
+    known, = (posting for posting in watched if posting["key"].endswith(":r34097"))
+    calls.clear()
+    crawled = collector.collect(board, known_postings={known["key"]: known}, refresh=lambda _key: False)
+    assert known in crawled and not any(url.endswith("R34097") for url, payload in calls if payload is None)
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key and opening["description"] == "Own production agent orchestration."

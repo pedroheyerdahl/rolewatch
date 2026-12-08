@@ -100,13 +100,14 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
-            known_postings=None, refresh=None, without_posting=(), outcomes=None) -> list[dict]:
+            known_postings=None, refresh=None, without_posting=(), outcomes=None, saved_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 
     With known_postings (posting key to posting), a detail board reuses those postings instead of reading
     their details again, and skips the pages listed in without_posting, except the ones refresh(key) selects.
     outcomes, when given, collects the keys of known postings whose page now holds none ("gone") and of other pages
-    that hold none ("without_posting")."""
+    that hold none ("without_posting"). saved_urls, or else the known_postings URLs, are pages of openings a Workday
+    listing may name without a link."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
     adapter = ADAPTERS[kind]
@@ -121,6 +122,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         exact = tuple(routes) if kind == "workday" else dict(routes)
         options = ({"skip_titles": skip_titles, "known_keys": known_keys}
                    if kind == "workday" and not exact_urls and skip_titles else {})
+        if kind == "workday" and not exact_urls:
+            saved = saved_urls or [posting["url"] for posting in (known_postings or {}).values()]
+            options["saved"] = tuple(exact_routes(source, adapter, saved, strict=False))
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
         reused, keys = {}, {}

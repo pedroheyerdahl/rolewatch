@@ -1,6 +1,8 @@
-# idx-2b. Coverage bench: first full scorecard
+# idx-2b. Coverage bench: production scorecard
 
-Scored 2026-12-08 at about 22:00 UTC against the production index (259,087 openings) through the read-only SQL gateway, with the target's own lookup (identity keys, then employer, title and place). The 05:00 UTC crawl was still running, so about 2,000 Greenhouse boards and 133 Workday sites had not been read in that run. Samples are private, under `data/evals/coverage-2026-12-08/`.
+Scored 2026-12-08 at about 22:00 UTC against the production index (259,087 openings) through the read-only SQL gateway, with the target's own lookup (identity keys, then employer, title and place). The 05:00 UTC crawl was still running, so about 2,000 Greenhouse boards and 133 Workday sites had not been read in that run. Samples are private, under `data/evals/coverage-2026-12-08/`. An earlier run against a restored backup, with a larger licensed sample and a Google Jobs audit, is in #334.
+
+The Adzuna panel was built before two audit changes in #363: it took each cell's newest ads, and it matched a neighbourhood where Adzuna gives one in place of the town. Both lower its match rate.
 
 ## Recall
 
@@ -8,9 +10,11 @@ Scored 2026-12-08 at about 22:00 UTC against the production index (259,087 openi
 |---|---:|---:|---:|---:|---:|
 | `user_finds` (per-user discovery, last 30 days) | 2,707 | 1,762 | 65.1% | 2,091 | 1,758 |
 | `licensed` (TheirStack, 140 per posted day, Dec 1 to 7, worldwide) | 919 | 12 | 1.3% | 19 | 9 |
-| `audit` (Adzuna, 19 countries × 8 families, 10 per cell) | 1,283 | 11 | 0.9% | 57 | 11 |
+| `audit` (Adzuna lead match rate, 19 countries × 8 families, 10 per cell) | 1,283 | 11 | 0.9% | 57 | 11 |
 
 `user_finds` by source kind: Ashby 696/798, Greenhouse 636/689, Lever 138/215, SmartRecruiters 139/185, Teamtailor 49/55, Workday 32/650, web 55/91.
+
+The Adzuna row is a match rate against aggregator listings, not recall against employer postings. All 12 licensed and 11 Adzuna matches were open in the index. Of the 1,762 user finds, 1,754 were open and 8 closed, so open-only recall is 64.8%.
 
 Capture-recapture: no country or family cell had an overlap between two samples, so no total can be estimated yet.
 
@@ -36,8 +40,8 @@ Adzuna by family: software engineer 3/184, accountant 3/180, sales representativ
 ## What it means
 
 - The index finds what per-user search finds on the ATS boards it reads (87 to 92% on Ashby and Greenhouse). Workday is the gap: 5% of the Workday openings users found, because most Workday reads fail on rate limits or, before #363, on listing rows without a link.
-- Against the wider market it holds almost nothing: 98% of licensed and 96% of Adzuna references come from employers the index has never seen. Missing employers, not missing postings, are the problem. When the employer is in the index, 9 of 19 licensed references are found. That is idx-4a's input (source discovery).
-- Licensed references are mostly LinkedIn and employer-site links (814 of 919 are not on a known ATS), and Adzuna's are aggregator listings, many from recruitment agencies, matched only on employer, title and place. Both understate recall a little; neither changes the conclusion.
+- Against the wider market it holds very little. Up to 98% of licensed references come from employers the index has not seen: an upper bound, since employers are matched on the exact lower-cased name and a variant counts as unseen. This points to missing employers more than missing postings. When the employer is in the index, 9 of 19 licensed references are found. That is idx-4a's input (source discovery).
+- Licensed references are mostly LinkedIn and employer-site links (814 of 919 are not on a known ATS), and Adzuna's are aggregator listings, many from recruitment agencies, matched only on employer, title and place. An agency's name can differ from the hiring employer, so an unmatched Adzuna listing does not show that its employer is missing. Verify employer postings before drawing that conclusion.
 
 ## Freshness (first seen minus published, last 30 days)
 
