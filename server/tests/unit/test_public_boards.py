@@ -1066,7 +1066,8 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     assert chauffeur["company"] == "Van der Zee Logistiek"
     assert chauffeur["salary_cap"] == {"currency": "EUR", "annual_maximum": 43200}
     assert chauffeur["source_facts"]["worksites"][0]["value"] == {"country": "NL", "region": "OV", "city": "Zwolle"}
-    # The page missing datePosted and hiringOrganization, the expired page, and the gone page are not postings.
+    # The page missing datePosted and hiringOrganization, the expired page, and the filled page that now redirects
+    # are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
     # A new page that fails is left for the next crawl without failing the site's read.
@@ -1102,14 +1103,6 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
 ])
 def test_valid_through_expires_a_posting_once_it_has_passed(valid_through, now, is_expired):
     assert jsonld.expired({"validThrough": valid_through}, now) is is_expired
-
-
-@pytest.mark.parametrize("status", [301, 302, 307, 308])
-def test_jsonld_listed_page_that_redirects_holds_no_posting(jsonld_site, status):
-    pages = jsonld_site.pages
-    url = f"{CAREERS}/vacatures/planner/"
-    pages[url] = (status, f"{CAREERS}/vacatures/")
-    assert jsonld.read_page(None, url) is None
 
 
 def test_jsonld_posting_repeated_in_an_seo_graph_is_one_posting(jsonld_site):
