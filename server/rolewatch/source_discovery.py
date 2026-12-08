@@ -131,26 +131,48 @@ def _candidates(label, query, scope, results):
     return {"query": query, "scope": scope, "results": len(pages), "boards": boards, "listed": listed}
 
 
+def _own_source(url):
+    """The board or careers site a missed opening's own link names, if any. Reading it costs no search."""
+    if board := candidate_board(url):
+        return board
+    return None if ats_lead(url) else site_candidate(urlsplit(url).hostname)
+
+
+def _read_by_index(sources):
+    """The URLs of the sources the index already reads: a board by its URL, a site by any job sitemap on its host."""
+    with db(control=True) as conn:
+        known, _ = index_store.harvest_skips(conn, "")
+    hosts = {urlsplit(url).hostname for url in known}
+    return {source["url"] for source in sources
+            if source["url"] in known or (source["kind"] == "jsonld" and urlsplit(source["url"]).hostname in hosts)}
+
+
 def due_employers():
-    """Bench misses at employers whose board the index does not know, one per employer, outside their backoff."""
+    """Bench misses at employers whose board or site the index does not read, one per employer, outside backoff."""
     with db(control=True) as conn:
         misses = index_store.coverage_misses(conn, MISS_SAMPLES)
         waiting = index_store.employers_waiting(conn)
-        known, _ = index_store.harvest_skips(conn, "")
     employers = {}
     for miss in misses:
         key = _name_key(miss.get("employer") or "")
-        if not key or key in waiting or key in employers:
-            continue
-        if (board := candidate_board(miss["url"])) and board["url"] in known:
-            continue  # The index reads this employer's board. A miss there is a crawl failure, not a missing source.
-        employers[key] = {"key": key, "employer": miss["employer"], "url": miss["url"]}
-    return list(employers.values())
+        if key and key not in waiting and key not in employers:
+            employers[key] = {"key": key, "employer": miss["employer"], "url": miss["url"],
+                              "own": _own_source(miss["url"])}
+    read = _read_by_index(employer["own"] for employer in employers.values() if employer["own"])
+    # Where the index reads the employer's own source, a miss is a crawl failure, not a missing source.
+    return [employer for employer in employers.values() if not (employer["own"] and employer["own"]["url"] in read)]
 
 
-def run_round(label, searches, report, named=({}, frozenset())):
-    """Run the searches in order, validate every candidate they name along with the named boards and listed sites, and
-    record what each search added.
+def _register(label, boards, listed, report):
+    counts, added = register_boards(label, boards, listed, "discovery")
+    for kind, values in counts.items():
+        report[kind].update(values)
+    return added
+
+
+def run_round(label, searches, report):
+    """Run the searches in order, validate every candidate they name, and record what each search added. A source two
+    searches name is credited to the first.
 
     Returns how many searches ran or failed for good, and why discovery stops: True when the budget or a daily limit
     is reached, the search error when Exa refuses further searches for now, else False."""
@@ -171,18 +193,17 @@ def run_round(label, searches, report, named=({}, frozenset())):
                 break
             event("source_discovery_search_failed", level="warn", reason=failure_reason(error))
             attempted += 1
-    boards, listed = dict(named[0]), set(named[1])
+    boards, listed = {}, set()
     for item in done:
         boards |= item["boards"]
         listed |= item["listed"]
-    counts, added = register_boards(label, boards, listed, "discovery")
-    for kind, values in counts.items():
-        report[kind].update(values)
+    added = _register(label, boards, listed, report)
+    rows = []
+    for item in done:
+        rows.append({"query": item["query"], "scope": item["scope"], "results": item["results"],
+                     "candidates": len(item["boards"]), "new_sources": sum(added.pop(url, 0) for url in item["boards"])})
     with db(control=True) as conn:
-        index_store.record_discovery_searches(conn, [
-            {"query": item["query"], "scope": item["scope"], "results": item["results"],
-             "candidates": len(item["boards"]), "new_sources": sum(added.get(url, 0) for url in item["boards"])}
-            for item in done])
+        index_store.record_discovery_searches(conn, rows)
     report["searches"]["count"] += len(done)
     return attempted, halted or stop
 
@@ -195,16 +216,17 @@ def discover(label):
     employers = due_employers()
     for start in range(0, len(employers), EMPLOYERS_PER_ROUND):
         batch = employers[start:start + EMPLOYERS_PER_ROUND]
-        # A miss on an unknown ATS board names its board, and one on an employer's own page names a site. Both are
-        # free. Only employers with neither cost a search for their careers page.
+        # The board or site a miss's own link names is read first, since that is free. Only employers it does not
+        # resolve cost a search for their careers page.
         urls = [employer["url"] for employer in batch]
-        boards, listed = _boards_named(label, urls, urls)
-        unnamed = [employer for employer in batch if not candidate_board(employer["url"])]
+        _register(label, *_boards_named(label, urls, urls), report)
+        read = _read_by_index(employer["own"] for employer in batch if employer["own"])
+        unresolved = [employer for employer in batch if not (employer["own"] and employer["own"]["url"] in read)]
         searched, stop = run_round(label, [(f"{employer['employer']} careers", "employer", EMPLOYER_RESULTS)
-                                           for employer in unnamed], report, (boards, listed))
+                                           for employer in unresolved], report)
         with db(control=True) as conn:
             index_store.record_employer_lookups(
-                conn, [employer for employer in batch if employer not in unnamed] + unnamed[:searched],
+                conn, [employer for employer in batch if employer not in unresolved] + unresolved[:searched],
                 EMPLOYER_BACKOFF_DAYS)
         if isinstance(stop, Exception):
             raise stop

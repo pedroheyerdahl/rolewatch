@@ -387,13 +387,14 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
     exa_search.plans = [[{"query": "Pflegefachkraft Stellenangebot", "scope": "ats"},
                          {"query": "vaga analista financeiro", "scope": "ats"}]]
     exa_search.results = [[f"{ACME_JOB}1", "https://job-boards.greenhouse.io/newco/jobs/1"],
-                          ["https://job-boards.greenhouse.io/gone/jobs/2"]]
+                          ["https://job-boards.greenhouse.io/gone/jobs/2", "https://job-boards.greenhouse.io/newco/jobs/4"]]
     report = source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     assert report["greenhouse"] == {"candidates": 3, "known": 1, "validated": 1, "new": 1, "not_found": 1}
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": board("newco")}]
     assert index_rows("SELECT query,candidates,new_sources FROM rolewatch_index.discovery_searches ORDER BY id") == [
         {"query": "Pflegefachkraft Stellenangebot", "candidates": 2, "new_sources": 1},
-        {"query": "vaga analista financeiro", "candidates": 1, "new_sources": 0}]
+        # A source two searches name is credited only to the first.
+        {"query": "vaga analista financeiro", "candidates": 2, "new_sources": 0}]
     # A finished day does not run again.
     assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
 
@@ -428,12 +429,16 @@ def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boar
     assert exa_search.queries == ["query 0", "query 1"]
 
 
-def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(boards, exa_search):
+def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(boards, exa_search, jsonld_site):
     from rolewatch import source_discovery
 
+    jsonld_site.pages["https://initech.example/robots.txt"] = 404
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "user_finds", {"misses": [
+            # Initech's own site publishes no job sitemap, so only a search can find its careers page.
             {"employer": "Initech", "url": "https://initech.example/jobs/1"},
+            # Van der Zee's own site does, so reading it finds the source without a search.
+            {"employer": "Van der Zee Logistiek", "url": f"{CAREERS}/vacatures/planner/"},
             # The index reads Acme's board, so its miss is a crawl failure and costs no search.
             {"employer": "Acme", "url": f"{ACME_JOB}9"},
             # A miss on a board the index lacks names that board, so it costs no search either.
@@ -442,7 +447,8 @@ def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(board
     source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
     assert exa_search.queries == ["Initech careers"]
-    assert index_rows("SELECT employer FROM rolewatch_index.sources WHERE origin='discovery'") == [{"employer": "newco"}]
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery' ORDER BY url") == [
+        {"url": "https://boards-api.greenhouse.io/v1/boards/newco/jobs"}, {"url": f"{CAREERS}/vacature-sitemap.xml"}]
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.discovery_employers SET retry_at=now()")
     source_discovery.run_day("discovery-2026-12-10", Decimal("5"))
@@ -1032,3 +1038,31 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, mon
     # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
     assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
                                                               "rejected_earlier": 1}
+
+
+def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sources_saves(jsonld_site, monkeypatch):
+    import os
+
+    from rolewatch import source_discovery
+    from rolewatch.evals.targets import source_discovery as evaluation
+
+    def discovered(label, _budget):
+        with store.db(control=True) as conn:
+            index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
+                                        "discovery")
+            index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
+                                        "discovery", aggregator=True)
+        return {"jsonld": {"new": 2}}  # The planner had no searches to run.
+
+    monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.setattr(source_discovery, "run_day", discovered)
+    snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
+        {"sample": "user_finds", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
+         "title": "Planner", "location": ""},
+        {"sample": "user_finds", "url": "https://elzinga.example/jobs/1", "employer": "Elzinga Irnsum",
+         "title": "Hovenier", "location": ""}]}
+    output = evaluation.run({"input": {"budget_usd": "1", "snapshot": snapshot}})
+    # An aggregator's ads are leads, not openings, and cover no reference.
+    assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
+        "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
+        "misses_covered": {"user_finds": {"references": 2, "covered": 1}}}

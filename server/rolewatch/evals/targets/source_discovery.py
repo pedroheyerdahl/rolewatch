@@ -2,21 +2,19 @@
 
 A case is one budget over a frozen snapshot: the registry and recent rejections, the bench misses discovery starts
 from, and the bench references the index missed. Each case runs a day of discovery live in its own database, reads every
-source it added once, and counts the references those first reads hold."""
+source it added in one normal crawl, and scores the openings that crawl saved against the references, as the bench does."""
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
+from datetime import UTC, datetime
 from decimal import Decimal
+from uuid import uuid4
 
 from ... import config, index_crawl, index_store, source_discovery, store
-from ...telemetry import failure_reason
 from ..scorecard import completed
 from .discovery_run import disposable_database
-from .index_coverage import _location_agrees, reference_keys
+from .index_coverage import lookup
 
 HAS_IMPACT_GATE = False
 STEPS = ("source_discovery_planner", "source_discovery_search")
-READ_CONCURRENCY = 16
 
 
 def cases(args):
@@ -33,36 +31,29 @@ def cases(args):
 
 
 def _seed(conn, snapshot):
-    """The registry as it was, paused so only discovered sources are read, with its rejections and bench misses."""
-    conn.cursor().executemany("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,state)
-                                 VALUES (%(kind)s,%(url)s,%(kind)s,'harvest','paused') ON CONFLICT DO NOTHING""",
+    """The registry as it was, with the feeds, all paused so the crawl reads only discovered sources, and the snapshot's
+    rejections and bench misses."""
+    conn.cursor().executemany("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                                 VALUES (%(kind)s,%(url)s,%(kind)s,'harvest') ON CONFLICT DO NOTHING""",
                               snapshot["registry"])
+    index_store.register_feeds(conn)
+    conn.execute("UPDATE rolewatch_index.sources SET state='paused'")
     conn.cursor().executemany("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl,rejected_at)
                                  VALUES (%(url)s,%(kind)s,%(reason)s,'snapshot',%(rejected_at)s)
                                  ON CONFLICT DO NOTHING""", snapshot["rejections"])
     index_store.save_coverage_scorecard(conn, "user_finds", {"misses": snapshot["misses"]})
 
 
-def _first_reads(sources):
-    postings, failures = [], 0
-    with ThreadPoolExecutor(max_workers=READ_CONCURRENCY) as pool:
-        reads = [pool.submit(copy_context().run, index_crawl.read_source, dict(source)) for source in sources]
-        for read in as_completed(reads):
-            try:
-                postings.append(read.result())
-            except Exception as error:  # A source that fails its first read adds nothing to this measurement.
-                failures += 1
-                print(f"first read failed: {failure_reason(error)}")
-    return postings, failures
-
-
-def _found(ref, postings):
-    keys, _ = reference_keys(ref)
-    employer, title = ref["employer"].casefold(), ref["title"].casefold()
-    return any(set(keys) & set(store.identity_keys(posting))
-               or (posting.get("company", "").casefold() == employer and posting.get("title", "").casefold() == title
-                   and _location_agrees(ref["location"], posting.get("location") or ""))
-               for posting in postings)
+def _crawl():
+    """One crawl of the discovered sources through the worker's own path, so openings are counted as the index saves
+    them: deduplicated, with aggregator ads kept as leads."""
+    with store.db(control=True) as conn:
+        index_store.queue_crawl(conn, datetime.now(UTC))
+        run = index_store.claim_crawl(conn, uuid4())
+    totals = index_crawl.run_crawl(run)
+    with store.db(control=True) as conn:
+        index_store.finish_crawl(conn, run, "complete")
+    return totals
 
 
 def run(case):
@@ -71,23 +62,27 @@ def run(case):
         with store.db(control=True) as conn:
             _seed(conn, snapshot)
         report = source_discovery.run_day("discovery-eval", budget)
+        totals = _crawl()
         with store.db(control=True) as conn:
-            added = conn.execute("""SELECT id, kind, url, employer AS name, aggregator FROM rolewatch_index.sources
-                                    WHERE origin='discovery'""").fetchall()
+            added = conn.execute("SELECT count(*) AS n FROM rolewatch_index.sources WHERE origin='discovery'"
+                                 ).fetchone()["n"]
             spent = conn.execute("SELECT COALESCE(sum(spent_dollars),0) AS dollars FROM rolewatch_control.daily_budgets"
                                  ).fetchone()["dollars"]
-        reads, failed = _first_reads(added)
-    postings = [posting for read in reads for posting in read]
-    found = [ref for ref in snapshot["references"] if _found(ref, postings)]
+            saved = conn.execute("""SELECT count(*) AS openings, count(DISTINCT lower(employer)) AS employers,
+                                           (SELECT count(*) FROM rolewatch_index.leads) AS leads,
+                                           (SELECT count(*) FROM rolewatch_index.crawl_steps WHERE new_openings>0)
+                                               AS yielding
+                                    FROM rolewatch_index.openings WHERE state='open'""").fetchone()
+            covered = [ref for ref in snapshot["references"] if lookup(conn, ref)["found"]]
     by_sample = {}
     for ref in snapshot["references"]:
         cell = by_sample.setdefault(ref["sample"], {"references": 0, "covered": 0})
         cell["references"] += 1
-        cell["covered"] += ref in found
-    return {"budget_usd": float(budget), "spent_usd": float(spent), "searches": report["searches"]["count"],
-            "sources_added": len(added), "first_read_failed": failed,
-            "sources_yielding": sum(bool(read) for read in reads), "openings": len(postings),
-            "employers": len({posting.get("company", "").casefold() for posting in postings}),
+        cell["covered"] += ref in covered
+    return {"budget_usd": float(budget), "spent_usd": float(spent),
+            "searches": report.get("searches", {}).get("count", 0), "sources_added": added,
+            "first_read_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
+            "openings": saved["openings"], "leads": saved["leads"], "employers": saved["employers"],
             "misses_covered": by_sample, "added_by_kind": {kind: counts.get("new", 0) for kind, counts in report.items()
                                                            if kind != "searches"}}
 
@@ -99,7 +94,7 @@ def score(_case, output):
 def summary(rows):
     rows = sorted((row for row in rows if completed(row)), key=lambda row: row["budget_usd"])
     arms = [{key: row[key] for key in ("budget_usd", "spent_usd", "searches", "sources_added", "sources_yielding",
-                                        "openings", "employers", "misses_covered", "added_by_kind")}
+                                        "openings", "leads", "employers", "misses_covered", "added_by_kind")}
             | {"usd_per_opening": row["spent_usd"] / row["openings"] if row["openings"] else None} for row in rows]
     for smaller, larger in zip(arms, arms[1:]):
         extra = larger["openings"] - smaller["openings"]
@@ -109,12 +104,12 @@ def summary(rows):
 
 
 def markdown_details(report, _amount, _whole):
-    lines = ["", "| Budget | Spent | Searches | Sources added | Yielding | Openings | Employers | Misses covered | "
-                 "$ per opening |", "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |"]
+    lines = ["", "| Budget | Spent | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
+                 "$ per opening |", "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |"]
     for arm in report["quality"]["arms"]:
         covered = ", ".join(f"{sample} {cell['covered']}/{cell['references']}"
                             for sample, cell in sorted(arm["misses_covered"].items()))
         per_opening = f"{arm['usd_per_opening']:.4f}" if arm["usd_per_opening"] is not None else "n/a"
         lines.append(f"| {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} | {arm['searches']} | {arm['sources_added']}"
-                     f" | {arm['sources_yielding']} | {arm['openings']} | {arm['employers']} | {covered} | {per_opening} |")
+                     f" | {arm['sources_yielding']} | {arm['openings']} | {arm['leads']} | {arm['employers']} | {covered} | {per_opening} |")
     return lines
