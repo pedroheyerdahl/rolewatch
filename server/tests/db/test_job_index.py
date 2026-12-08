@@ -389,7 +389,6 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, mon
         {"url": f"{CAREERS}/vacature-sitemap.xml", "employer": "Van der Zee Logistiek", "aggregator": False}]
     assert index_rows("SELECT url,reason FROM rolewatch_index.harvest_rejections") == [
         {"url": "https://geblokkeerd.nl", "reason": "blocked"}]
-    # A site already registered is not validated again.
-    sites.reads.clear()
-    assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "known": 2, "rejected_earlier": 1}
-    assert sites.reads == []
+    # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
+    assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
+                                                              "rejected_earlier": 1}

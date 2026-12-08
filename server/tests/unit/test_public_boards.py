@@ -1058,9 +1058,12 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     # are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
-    # A new page that fails is left for the next crawl without failing the site's read.
+    # A new page that fails waits like a page without a posting, without failing the site's read.
     jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = 500
-    assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"})) == 3
+    outcomes = {}
+    assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
+                                 outcomes=outcomes)) == 3
+    assert posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/") in outcomes["without_posting"]
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
         watchable_board(CAREERS_SITEMAP)
@@ -1077,6 +1080,16 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
 
     assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
     assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
+
+    # A known page that drops its markup keeps its posting until the posting's validThrough passes.
+    jsonld_site.pages[f"{CAREERS}/vacatures/planner/"] = "<html><body>Planner</body></html>"
+    refreshed = lambda known: collector.collect(board, known_postings={planner["key"]: known},
+                                                refresh=lambda _key: True, outcomes=outcomes)
+    outcomes = {}
+    assert planner in refreshed(planner) and not outcomes.get("gone")
+    lapsed = {**planner, "raw": {**planner["raw"], "jobPosting": {**planner["raw"]["jobPosting"],
+                                                                  "validThrough": "2026-01-01"}}}
+    assert lapsed not in refreshed(lapsed) and outcomes["gone"] == {planner["key"]}
 
 
 @pytest.mark.parametrize(("valid_through", "now", "is_expired"), [
@@ -1141,6 +1154,14 @@ def test_jsonld_site_whose_robots_txt_refuses_the_crawler_is_blocked(jsonld_site
     pages = jsonld_site.pages
     pages[f"{CAREERS}/robots.txt"] = 403
     with pytest.raises(jsonld.SiteBlocked):
+        jsonld.discover("werkenbij.vanderzee.nl")
+
+
+@pytest.mark.parametrize(("failure", "raised"), [(503, HTTPError), (TimeoutError(), TimeoutError), (404, ValueError)])
+def test_jsonld_validation_tries_again_when_the_job_sitemap_did_not_answer(jsonld_site, failure, raised):
+    jsonld_site.pages[CAREERS_SITEMAP] = failure
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = URLError("Name or service not known")
+    with pytest.raises(raised):  # The harvest retries a transient failure and rejects a missing sitemap.
         jsonld.discover("werkenbij.vanderzee.nl")
 
 
