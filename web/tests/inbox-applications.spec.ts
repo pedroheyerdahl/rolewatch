@@ -55,6 +55,7 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
   let submissionEvent: number | null = 42;
+  const releaseSubmission = Promise.withResolvers<void>();
   const reload = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', (route) =>
     route.fulfill({
@@ -90,11 +91,12 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
       },
     });
   });
-  await page.route(`**/api/jobs/${job.id}/application`, (route) => {
+  await page.route(`**/api/jobs/${job.id}/application`, async (route) => {
     expect(route.request().method()).toBe('PATCH');
     const update = route.request().postDataJSON();
     if (update.status === 'Submitted') {
       expect(update.expected_status).toBe(job.status);
+      await releaseSubmission.promise;
       application = submitted;
     } else {
       expect(update).toEqual({
@@ -130,6 +132,12 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   await page.keyboard.press('Tab');
   await expect(yes).toBeFocused();
   await page.keyboard.press('Enter');
+  try {
+    await expect(yes).toBeDisabled();
+    await expect(question.getByRole('button', { name: 'No', exact: true })).toBeDisabled();
+  } finally {
+    releaseSubmission.resolve();
+  }
   try {
     await expect(card).toHaveCount(0);
     await expect(submittedMessage).toBeFocused();
@@ -177,6 +185,76 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   await page.locator('summary[aria-label="Status"]').click();
   await page.getByRole('checkbox', { name: /^Closed/ }).click();
   await expect(page).toHaveURL(/status=Closed/);
+});
+
+test('an earlier posting response preserves a dismissal from another tab', async ({
+  page,
+  context,
+}) => {
+  const job = {
+    ...pollingJob,
+    posting_url: 'https://example.test/job/apply',
+    posting_clicked_at: null as string | null,
+    application_prompt_dismissed: false,
+  };
+  const openStarted = Promise.withResolvers<void>();
+  const releaseOpen = Promise.withResolvers<void>();
+  const detailUrl = `/api/jobs/${job.id}`;
+  await mockLatestRun(context, () => runSummary(false));
+  await mockBrowse(context, () => [job]);
+  await context.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  await context.route(`**${detailUrl}`, (route) => route.fulfill({ json: job }));
+  await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
+  await context.route(`**${detailUrl}/posting-click`, async (route) => {
+    const opening = route.request().postDataJSON().action === 'open';
+    if (opening) {
+      job.posting_clicked_at = '2026-11-24T12:00:00Z';
+    } else {
+      job.application_prompt_dismissed = true;
+    }
+    const click = {
+      posting_clicked_at: job.posting_clicked_at,
+      application_prompt_dismissed: job.application_prompt_dismissed,
+    };
+    if (opening) {
+      openStarted.resolve();
+      await releaseOpen.promise;
+    }
+    return route.fulfill({ json: click });
+  });
+
+  await page.goto('/inbox');
+  const question = page.getByRole('group', { name: 'Did you apply?' });
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('link', { name: /View job post/ }).click();
+  await openStarted.promise;
+  await (await popup).close();
+  const other = await context.newPage();
+  try {
+    await other.goto('/inbox');
+    const otherQuestion = other.getByRole('group', { name: 'Did you apply?' });
+    await otherQuestion.getByRole('button', { name: 'No', exact: true }).click();
+    await expect(otherQuestion).toHaveCount(0);
+
+    const refreshed = page.waitForResponse((response) => response.url().endsWith(detailUrl));
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    expect((await (await refreshed).json()).application_prompt_dismissed).toBe(true);
+    await expect(page.getByText('Clicked Apply', { exact: true })).toBeVisible();
+    await expect(question).toHaveCount(0);
+
+    const earlier = page.waitForResponse(`**${detailUrl}/posting-click`);
+    releaseOpen.resolve();
+    await (await earlier).finished();
+    // Let the mutation's cache update render before checking that the question stays hidden.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    await expect(question).toHaveCount(0);
+  } finally {
+    releaseOpen.resolve();
+    await other.close();
+  }
 });
 
 test('a pending application update refreshes the job list and open details after navigation', async ({

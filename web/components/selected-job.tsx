@@ -301,7 +301,16 @@ function JobPanel({
       >(`jobs/${job.id}/posting-click`, 'PATCH', { action });
       const jobKey = ['job', job.id];
       await queryClient.cancelQueries({ queryKey: jobKey });
-      queryClient.setQueryData<JobDetail>(jobKey, (current) => current && { ...current, ...click });
+      queryClient.setQueryData<JobDetail>(
+        jobKey,
+        (current) =>
+          current && {
+            ...current,
+            posting_clicked_at: click.posting_clicked_at,
+            application_prompt_dismissed:
+              current.application_prompt_dismissed || click.application_prompt_dismissed,
+          },
+      );
     },
   });
   useEffect(() => {
@@ -637,7 +646,7 @@ function JobPanel({
             </button>
             <button
               className="quiet"
-              disabled={postingClick.isPending}
+              disabled={pendingAction === 'application' || postingClick.isPending}
               aria-busy={postingClick.isPending || undefined}
               onClick={(event) => {
                 if (event.currentTarget.matches(':focus-visible')) postingLink.current?.focus();
