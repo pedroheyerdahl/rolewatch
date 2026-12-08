@@ -27,6 +27,8 @@
 }
 .jobs-filters,
 .application-actions,
+.application-confirmation,
+.application-confirmation-actions,
 .profile-answer-actions,
 .company-actions {
   display: flex;
@@ -648,8 +650,48 @@
   align-items: center;
   font-size: var(--text-control);
 }
+.application-actions[data-confirming] > .job-status-field {
+  flex-basis: 100%;
+}
 .job-detail .application-actions:has(+ .company-actions) {
   margin-bottom: 4px;
+}
+.job-detail .application-actions:has(+ .application-confirmation) {
+  margin-bottom: 6px;
+}
+.application-confirmation {
+  border-top: 1px solid var(--line);
+}
+.application-confirmation h3 {
+  margin: 0;
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+.application-confirmation-actions {
+  gap: 0;
+}
+.application-confirmation-actions > button {
+  min-width: 36px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-control);
+}
+.application-confirmation-actions > button.quiet {
+  color: var(--muted);
+}
+.application-confirmation-actions > button:enabled:hover {
+  background: var(--hover-surface);
+}
+.application-click-status {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.job-detail-heading .tag + .application-click-status {
+  margin-inline-start: 0;
 }
 .company-actions {
   margin-inline-start: -8px;
@@ -896,9 +938,13 @@ blockquote {
     margin-inline-start: auto;
   }
   .job-detail .application-actions > :is(button, .button-link),
+  .job-detail .application-confirmation-actions > button,
   .job-detail .dialog-actions > button,
   .job-detail .job-status-field select {
     min-height: 44px;
+  }
+  .job-detail .application-confirmation-actions > button {
+    min-width: 44px;
   }
   .list-heading select,
   .company-actions button {
@@ -920,7 +966,8 @@ blockquote {
   .job-detail .application-actions > .button-link {
     width: 100%;
   }
-  .workspace[data-application-view] .application-actions > .button-link {
+  .workspace[data-application-view] .application-actions > .button-link,
+  .job-detail .application-actions[data-confirming] > .button-link {
     width: auto;
   }
   .job-company-menu > summary {

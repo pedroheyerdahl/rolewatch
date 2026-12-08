@@ -43,16 +43,19 @@ test.describe('application dates in the Persian calendar', () => {
   });
 });
 
-test('opens the first job and refreshes the inbox after a submission', async ({ page }) => {
+test('opens the job post and confirms an undoable submission', async ({ page, context }) => {
   const job = {
     ...pollingJob,
     url: 'https://example.test/job/apply',
     posting_url: 'https://example.test/job/apply',
     outcome: 'plausible',
+    posting_clicked_at: null as string | null,
+    application_prompt_dismissed: false,
   };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
   let submissionEvent: number | null = 42;
+  const releaseSubmission = Promise.withResolvers<void>();
   const reload = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', (route) =>
     route.fulfill({
@@ -77,11 +80,18 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     if (application) await reload.promise;
     return route.fulfill({ json: application ?? job });
   });
-  await page.route(`**/api/jobs/${job.id}/application`, (route) => {
+  await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
+  await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'open' });
+    job.posting_clicked_at = '2026-11-24T12:00:00Z';
+    return route.fulfill({ json: { saved: true } });
+  });
+  await page.route(`**/api/jobs/${job.id}/application`, async (route) => {
     expect(route.request().method()).toBe('PATCH');
     const update = route.request().postDataJSON();
     if (update.status === 'Submitted') {
       expect(update.expected_status).toBe(job.status);
+      await releaseSubmission.promise;
       application = submitted;
     } else {
       expect(update).toEqual({
@@ -90,6 +100,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
         expected_event_id: 42,
       });
       application = undefined;
+      job.posting_clicked_at = null;
     }
     return route.fulfill({
       json: { status: update.status, event_id: application ? submissionEvent : 43 },
@@ -99,13 +110,31 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const jobPost = detail.getByRole('link', { name: 'View job post (opens in a new tab)' });
-  await expect(jobPost).toHaveAttribute('href', job.posting_url);
-  await expect(jobPost).toHaveAttribute('target', '_blank');
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  const question = detail.getByRole('group', { name: 'Did you apply?' });
+  await expect(detail.getByRole('button', { name: 'Skip', exact: true })).toHaveClass('quiet');
+  await expect(question).toHaveCount(0);
+  const popup = page.waitForEvent('popup');
+  await jobPost.press('Enter');
+  const posting = await popup;
+  await expect(posting).toHaveURL(job.posting_url);
+  await posting.close();
+  await expect(card).toBeVisible();
+  await expect(detail.getByText('Opened job post', { exact: true })).toBeVisible();
   const submittedMessage = detail
     .getByRole('status')
     .filter({ hasText: 'Application marked submitted' });
-  await detail.getByRole('button', { name: 'Mark applied' }).press('Enter');
-  const card = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(question.getByRole('heading', { name: 'Did you apply?' })).toBeFocused();
+  const yes = question.getByRole('button', { name: 'Yes', exact: true });
+  await page.keyboard.press('Tab');
+  await expect(yes).toBeFocused();
+  await page.keyboard.press('Enter');
+  try {
+    await expect(yes).toBeDisabled();
+    await expect(question.getByRole('button', { name: 'No', exact: true })).toBeDisabled();
+  } finally {
+    releaseSubmission.resolve();
+  }
   try {
     await expect(card).toHaveCount(0);
     await expect(submittedMessage).toBeFocused();
@@ -121,6 +150,8 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await expect(
     page.getByRole('status').filter({ hasText: 'Application status restored' }),
   ).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await expect(detail.getByText('Opened job post', { exact: true })).toHaveCount(0);
   submissionEvent = null;
   await detail.getByRole('button', { name: 'Mark applied' }).click();
   await expect(page.getByText('Application marked submitted')).toBeVisible();
