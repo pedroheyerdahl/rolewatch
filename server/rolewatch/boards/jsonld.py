@@ -107,11 +107,11 @@ def _sitemap(url):
     return url, _tag(root), entries
 
 
-def sitemap_pages(url, robots, *, seen=None, skip_failures=False):
+def sitemap_pages(url, robots, *, seen=None, failures=None):
     """Yield each sitemap file under url with the pages it lists newest first. Follows indexes on the same host.
 
-    seen counts the sitemap files read across calls. With skip_failures, a sitemap that cannot be read is passed over,
-    as discovery does; a crawl read fails instead, so it closes nothing."""
+    seen counts the sitemap files read across calls. With a failures list, a sitemap that cannot be read is collected
+    there and passed over, as discovery does; a crawl read fails instead, so it closes nothing."""
     host = urlsplit(url).hostname
     queue, seen = [url], set() if seen is None else seen
     while queue:
@@ -126,7 +126,10 @@ def sitemap_pages(url, robots, *, seen=None, skip_failures=False):
         except (OSError, ValueError) as error:
             if isinstance(error, HTTPError):
                 error.close()
-            if skip_failures or (sitemap != url and isinstance(error, HTTPError) and 300 <= error.code < 400):
+            if failures is not None:
+                failures.append(error)
+                continue
+            if (sitemap != url and isinstance(error, HTTPError) and 300 <= error.code < 400):
                 continue  # A listed sitemap that moved off the host is never read.
             raise
         listed = {}
@@ -234,20 +237,25 @@ def _discover_host(host):
     """The host's job sitemaps. A sitemap or sample page that fails is passed over, so one broken file elsewhere on
     the site does not hide the job sitemaps."""
     robots = _robots(host)
-    found, seen, read = {}, set(), {}
+    found, seen, read, failures = {}, set(), {}, []
     try:
         for root in _sitemap_roots(robots, host):
-            for sitemap, pages in sitemap_pages(root, robots, seen=seen, skip_failures=True):
+            for sitemap, pages in sitemap_pages(root, robots, seen=seen, failures=failures):
                 sample = _sample(pages[:SAMPLE_PAGES], read)
                 if pages and sum(row is not None for row in sample) * 2 > len(sample) and _registrable(sitemap):
                     found.setdefault(sitemap, pages)
     except TooManySitemaps:
         pass  # Keep the job sitemaps found before the limit.
     if not found:
-        raise ValueError(f"{host} lists no JobPosting pages in its sitemaps")
+        # A sitemap that did not answer may still hold the postings, so the harvest tries again before rejecting.
+        transient = [error for error in failures if not isinstance(error, ValueError)
+                     and not (isinstance(error, HTTPError) and error.code < 500 and error.code != 429)]
+        raise transient[0] if transient else ValueError(f"{host} lists no JobPosting pages in its sitemaps")
     # Read a few more postings so a staffing site's newest ads for one client do not make it that client's site.
     pages = [page for listed in zip_longest(*found.values()) for page in listed if page]
     jobs = [row["jobPosting"] for row in _sample(pages[:EMPLOYER_SAMPLE], read) if row]
+    if not jobs:
+        raise ValueError(f"{host} answered no JobPosting in its employer sample")
     is_aggregator = aggregator(jobs)
     name = host if is_aggregator else Counter(organization(job) for job in jobs).most_common(1)[0][0]
     return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in found]

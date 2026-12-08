@@ -211,13 +211,13 @@ def harvest(crawl):
             boards.setdefault(site["url"], site)
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, crawl)
-    known_hosts = {urlsplit(url).hostname.removeprefix("www.") for url in known}
     report = defaultdict(Counter)
     pending = []
     for board in boards.values():
         counts = report[board["kind"]]
         counts["candidates"] += 1
-        if board["url"] in known or (board["kind"] == "jsonld" and board["name"].removeprefix("www.") in known_hosts):
+        # A known site is validated again, so a job sitemap it added since is registered too.
+        if board["url"] in known:
             counts["known"] += 1
         elif board["url"] in rejected:
             counts["rejected_earlier"] += 1

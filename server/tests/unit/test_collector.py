@@ -205,11 +205,14 @@ def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market
     assert "Brazil - Remote: up to USD 160000 per year" in posting["description"]
 
 
-def test_board_requests_are_never_redirected_off_the_allowlisted_host():
-    from rolewatch.source_http import OPENER, _NoRedirect
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "169.254.169.254", "10.0.0.1", "[::1]", "[::ffff:127.0.0.1]"])
+def test_board_requests_stay_on_public_hosts(host):
+    from rolewatch.source_http import OPENER, _NoRedirect, fetch
 
     handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None
+    with pytest.raises(OSError, match="non-public"):
+        fetch(f"https://{host}/", "text/html", timeout=3)
 
 
 def test_structured_facts_preserve_lever_and_ashby_location_scope():
