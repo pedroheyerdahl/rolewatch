@@ -19,6 +19,7 @@ password=${ROLEWATCH_PROD_SQL_PASSWORD:-$(from_env_file ROLEWATCH_PROD_SQL_PASSW
 
 if [ $# -gt 0 ]; then query=$1; else query=$(cat); fi
 
-curl -sS --fail-with-body --max-time 90 -u "agent:$password" \
+# Pass the password on stdin so it never appears in the process list.
+printf 'user = "agent:%s"\n' "$password" | curl -sS --fail-with-body --max-time 90 -K - \
   --data-urlencode "query=$query" "$url/api/query?format=$format"
 echo
