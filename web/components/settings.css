@@ -195,10 +195,6 @@
 .add-input input {
   width: 100%;
 }
-.preferences-group select {
-  max-width: 100%;
-  min-width: 0;
-}
 .location-picker {
   border: 1px solid var(--line);
   border-radius: var(--radius-input);
@@ -430,10 +426,6 @@
 .schedule label {
   max-width: 350px;
   margin-top: 10px;
-}
-.schedule select {
-  min-width: 0;
-  max-width: 100%;
 }
 .schedule-zone {
   display: grid;

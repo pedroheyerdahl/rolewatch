@@ -10,6 +10,7 @@ import { toggleValue } from './input-controls';
 import { Popup } from './popup';
 import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
 import { WorkspaceIcon } from './workspace-icon';
+import { WorkspaceSelect } from './workspace-select';
 
 type Frequency = 'paused' | 'daily' | 'weekly';
 type Schedule = {
@@ -203,20 +204,20 @@ export function SearchSchedule() {
             disabled={save.isPending}
             data-pending-action={save.isPending || undefined}
           >
-            <label>
-              {t('Frequency')}
-              <select
-                className="control-picker"
-                value={frequency}
-                onChange={(event) =>
-                  setDraft({ ...form, frequency: event.target.value as Frequency })
-                }
-              >
-                <option value="paused">{t('Paused')}</option>
-                <option value="daily">{t('Daily')}</option>
-                <option value="weekly">{t('Weekly')}</option>
-              </select>
-            </label>
+            <WorkspaceSelect<Frequency>
+              label={t('Frequency')}
+              disabled={save.isPending}
+              value={frequency}
+              onChange={(value) => {
+                save.reset();
+                setDraft({ ...form, frequency: value });
+              }}
+              options={[
+                { value: 'paused', label: t('Paused') },
+                { value: 'daily', label: t('Daily') },
+                { value: 'weekly', label: t('Weekly') },
+              ]}
+            />
             <TimeZonePicker
               zone={zone}
               zones={zones}

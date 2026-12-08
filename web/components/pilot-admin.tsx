@@ -13,6 +13,7 @@ import type { Run } from '../lib/types';
 import { workspaceMessages } from '../lib/workspace-messages';
 import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
+import { WorkspaceSelect } from './workspace-select';
 
 type Search = Pick<Run, 'phase' | 'created_at'>;
 type AdminAction = { blocked: boolean; admin_subject: string; reason: string; recorded_at: string };
@@ -535,18 +536,16 @@ export function PilotAdmin() {
                 onChange={(event) => setSearch(event.target.value)}
               />
             </label>
-            <label>
-              <span id="pilot-admin-status">{t('Status')}</span>
-              <select
-                aria-labelledby="pilot-admin-status"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              >
-                <option value="all">{t('All')}</option>
-                <option value="active">{t('Active')}</option>
-                <option value="blocked">{t('Blocked')}</option>
-              </select>
-            </label>
+            <WorkspaceSelect
+              label={t('Status')}
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: t('All') },
+                { value: 'active', label: t('Active') },
+                { value: 'blocked', label: t('Blocked') },
+              ]}
+            />
             <p role="status">
               {t(rows.length === 1 ? '{count} workspace' : '{count} workspaces', {
                 count: number.format(rows.length),

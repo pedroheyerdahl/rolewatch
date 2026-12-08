@@ -11,6 +11,7 @@ import { apiQuery, send } from '../lib/api-client';
 import { CompanySettings } from './company-settings';
 import { PayPreferences } from './pay-preferences';
 import { Popup } from './popup';
+import { WorkspaceSelect } from './workspace-select';
 import { WorkspaceIcon } from './workspace-icon';
 import { Chip, TagInput, toggleValue } from './input-controls';
 import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
@@ -455,46 +456,39 @@ export function SearchPreferences({
           <section className="preferences-group">
             <h3>{t('Where you can work')}</h3>
             <div className="preferences-countries">
-              <label>
-                {t('Country of residence')}
-                <select
-                  required
-                  value={criteria.residence ?? ''}
-                  onChange={(event) =>
-                    onChange({ ...criteria, residence: event.target.value || null })
-                  }
-                >
-                  <option value="">{t('Choose a country')}</option>
-                  {countryOptions.map(([code, name]) => (
-                    <option key={code} value={code}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <WorkspaceSelect
+                label={t('Country of residence')}
+                required
+                disabled={busy}
+                value={criteria.residence ?? ''}
+                onChange={(value) => onChange({ ...criteria, residence: value || null })}
+                options={[
+                  { value: '', label: t('Choose a country') },
+                  ...countryOptions.map(([value, label]) => ({ value, label })),
+                ]}
+              />
             </div>
             {!guidedSetup && (
               <>
                 <h3>{t('Other countries where you’re authorized to work')}</h3>
                 {addingCountry ? (
                   <div className="add-input">
-                    <select
-                      aria-label={t('Choose an authorized country')}
+                    <WorkspaceSelect
+                      label={t('Choose an authorized country')}
+                      hideLabel
                       autoFocus
+                      disabled={busy}
                       value=""
-                      onChange={(event) => {
-                        if (!event.target.value) return;
-                        onChange({ ...criteria, authorized: [...authorized, event.target.value] });
+                      onChange={(value) => {
+                        if (!value) return;
+                        onChange({ ...criteria, authorized: [...authorized, value] });
                         setAddingCountry(false);
                       }}
-                    >
-                      <option value="">{t('Choose a country')}</option>
-                      {availableCountries.map(([code, name]) => (
-                        <option key={code} value={code}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
+                      options={[
+                        { value: '', label: t('Choose a country') },
+                        ...availableCountries.map(([value, label]) => ({ value, label })),
+                      ]}
+                    />
                     <button type="button" className="quiet" onClick={() => setAddingCountry(false)}>
                       {t('Cancel')}
                     </button>
@@ -661,28 +655,24 @@ export function SearchPreferences({
                   </label>
                 ))}
               </fieldset>
-              <label>
-                {t('Exclude job postings written in')}
-                <select
-                  value=""
-                  onChange={(event) => {
-                    if (event.target.value)
-                      onChange({
-                        ...criteria,
-                        excluded_posting_languages: [...selectedLanguages, event.target.value],
-                      });
-                  }}
-                >
-                  <option value="">{t('Add a language')}</option>
-                  {languageOptions
+              <WorkspaceSelect
+                label={t('Exclude job postings written in')}
+                value=""
+                disabled={busy}
+                onChange={(value) => {
+                  if (value)
+                    onChange({
+                      ...criteria,
+                      excluded_posting_languages: [...selectedLanguages, value],
+                    });
+                }}
+                options={[
+                  { value: '', label: t('Add a language') },
+                  ...languageOptions
                     .filter(([code]) => !selectedLanguages.includes(code))
-                    .map(([code, name]) => (
-                      <option key={code} value={code}>
-                        {name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+                    .map(([value, label]) => ({ value, label })),
+                ]}
+              />
               <div className="input-chips">
                 {selectedLanguages.map((code) => (
                   <Chip

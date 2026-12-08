@@ -24,6 +24,18 @@ export default defineConfig({
       grep: /@mobile/,
     },
     {
+      name: 'firefox',
+      use: devices['Desktop Firefox'],
+      testMatch: '**/inbox.spec.ts',
+      grep: /@themed-select/,
+    },
+    {
+      name: 'webkit',
+      use: devices['Desktop Safari'],
+      testMatch: '**/inbox.spec.ts',
+      grep: /@themed-select/,
+    },
+    {
       name: 'pilot',
       testMatch: '**/pilot-auth.spec.ts',
       use: { ...devices['Pixel 7'], baseURL: process.env.ROLEWATCH_TEST_PILOT_URL ?? '' },

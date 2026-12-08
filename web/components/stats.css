@@ -285,7 +285,6 @@ button.stats-skill-row[aria-pressed='true'] {
   }
 }
 @media (pointer: coarse) {
-  .stats-toolbar select,
   .stats-roles button,
   button.stats-skill-row {
     min-height: 44px;

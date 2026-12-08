@@ -1,4 +1,5 @@
 import { expect, test, type Route } from '@playwright/test';
+import { chooseOption } from './choose-option';
 import { emptyMetadata } from './responses.mjs';
 
 test('saves and reloads pay, work arrangements, seniority levels, and required duties', async ({
@@ -57,8 +58,8 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   await saveStarted.promise;
   try {
     await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
-    await expect(page.getByLabel('Pay currency')).toBeDisabled();
-    await expect(page.getByLabel('Pay period')).toBeDisabled();
+    await expect(page.getByRole('combobox', { name: 'Pay currency' })).toBeDisabled();
+    await expect(page.getByRole('combobox', { name: 'Pay period' })).toBeDisabled();
     await expect(minimum).toBeDisabled();
   } finally {
     releaseSave.resolve();
@@ -96,10 +97,10 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   await minimum.selectText();
   await minimum.press('ControlOrMeta+v');
   await expect(minimum).toHaveValue('$108,005');
-  await page.getByLabel('Pay currency').selectOption('USD');
+  await chooseOption(page.getByRole('combobox', { name: 'Pay currency' }), /^USD /);
   await expect(minimum).not.toHaveAttribute('aria-invalid');
-  await page.getByLabel('Pay currency').selectOption('VND');
-  await page.getByLabel('Pay period').selectOption('monthly');
+  await chooseOption(page.getByRole('combobox', { name: 'Pay currency' }), /^VND /);
+  await chooseOption(page.getByRole('combobox', { name: 'Pay period' }), 'Per month');
   await expect(minimum).toHaveValue('9000');
   await save.click();
   await expect.poll(() => saved?.pay_period).toBe('monthly');
@@ -117,7 +118,7 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   expect(saved?.target_levels).toEqual([]);
   await page.reload();
   await expect(minimum).toHaveValue('15000000');
-  await page.getByLabel('Pay period').selectOption('annual');
+  await chooseOption(page.getByRole('combobox', { name: 'Pay period' }), 'Per year');
   await expect(minimum).toHaveValue('180000000');
   await minimum.clear();
   await save.click();
@@ -247,11 +248,11 @@ test('search preferences edit and reload authorization and location controls', a
     return saved ? route.fulfill({ json: saved }) : route.continue();
   });
   await page.goto('/settings/search-preferences');
-  await page.getByLabel('Country of residence').selectOption('BR');
+  await chooseOption(page.getByRole('combobox', { name: 'Country of residence' }), 'Brazil');
   const country = page.getByRole('combobox', { name: 'Choose an authorized country' });
-  for (const code of ['CA', 'GB']) {
+  for (const name of ['Canada', 'United Kingdom']) {
     await page.getByRole('button', { name: 'Add country' }).click();
-    await country.selectOption(code);
+    await chooseOption(country, name);
   }
   const locations = page.locator('.location-picker summary');
   await expect(locations).toHaveText('Any headquarters');
@@ -275,7 +276,10 @@ test('search preferences edit and reload authorization and location controls', a
   const preferredEmployer = page.getByLabel('Add Preferred employers');
   await preferredEmployer.fill('Tulip Software');
   await preferredEmployer.press('Enter');
-  await page.getByLabel('Exclude job postings written in').selectOption('pt');
+  await chooseOption(
+    page.getByRole('combobox', { name: 'Exclude job postings written in' }),
+    'Portuguese',
+  );
   await page
     .getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })
     .check();
@@ -475,7 +479,7 @@ test('search preferences retry their own data and keep feedback and drafts local
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(save).toBeVisible({ timeout: 5000 });
   expect(loads).toBe(failedLoads + 1);
-  await page.getByLabel('Country of residence').selectOption('PT');
+  await chooseOption(page.getByRole('combobox', { name: 'Country of residence' }), 'Portugal');
   await page.getByLabel('Minimum pay', { exact: true }).fill('100000');
   await save.click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();

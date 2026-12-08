@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { chooseOption } from './choose-option';
 
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
@@ -842,6 +843,11 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(
     usage.getByRole('cell', { name: '73 calls $0.77 estimated', exact: true }),
   ).toBeVisible();
+  const status = page.getByRole('combobox', { name: 'Status', exact: true });
+  await chooseOption(status, 'Blocked');
+  await expect(page.getByText('No workspaces match.')).toBeVisible();
+  await chooseOption(status, 'All');
+  await expect(usage).toBeVisible();
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;

@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { settingsMessages } from '../lib/settings-messages';
 import type { SearchPreferencesData } from '../lib/types';
 import { useLocale, useT } from './locale-provider';
+import { WorkspaceSelect } from './workspace-select';
 
 const currencies = Intl.supportedValuesOf('currency');
 const wholePay = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/;
@@ -29,11 +30,7 @@ export function PayPreferences({
     const currencyNames = new Intl.DisplayNames([locale], { type: 'currency' });
     const available =
       currency && !currencies.includes(currency) ? [...currencies, currency].sort() : currencies;
-    return available.map((code) => (
-      <option key={code} value={code}>
-        {code} — {currencyNames.of(code)}
-      </option>
-    ));
+    return available.map((code) => ({ value: code, label: `${code} — ${currencyNames.of(code)}` }));
   }, [currency, locale]);
 
   function changeMinimum(input: string, next = criteria) {
@@ -59,36 +56,23 @@ export function PayPreferences({
     <section className="preferences-group">
       <h3>{t('Pay preferences')}</h3>
       <div className="preferences-pay">
-        <label>
-          {t('Pay currency')}
-          <select
-            value={currency ?? ''}
-            disabled={saving}
-            onChange={(event) =>
-              changePayUnit({ ...criteria, pay_currency: event.target.value || null })
-            }
-          >
-            <option value="">{t('No currency preference')}</option>
-            {currencyOptions}
-          </select>
-        </label>
-        <label>
-          {t('Pay period')}
-          <select
-            className="control-picker"
-            value={criteria.pay_period}
-            disabled={saving}
-            onChange={(event) =>
-              changePayUnit({
-                ...criteria,
-                pay_period: event.target.value as SearchPreferencesData['pay_period'],
-              })
-            }
-          >
-            <option value="annual">{t('Per year')}</option>
-            <option value="monthly">{t('Per month')}</option>
-          </select>
-        </label>
+        <WorkspaceSelect
+          label={t('Pay currency')}
+          value={currency ?? ''}
+          disabled={saving}
+          onChange={(value) => changePayUnit({ ...criteria, pay_currency: value || null })}
+          options={[{ value: '', label: t('No currency preference') }, ...currencyOptions]}
+        />
+        <WorkspaceSelect<SearchPreferencesData['pay_period']>
+          label={t('Pay period')}
+          value={criteria.pay_period}
+          disabled={saving}
+          onChange={(value) => changePayUnit({ ...criteria, pay_period: value })}
+          options={[
+            { value: 'annual', label: t('Per year') },
+            { value: 'monthly', label: t('Per month') },
+          ]}
+        />
         <label>
           {t('Minimum pay')}
           <input

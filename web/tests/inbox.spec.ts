@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseOption } from './choose-option';
 import {
   browseResponse,
   emptyMetadata,
@@ -199,7 +200,10 @@ test('mark applied saves the selected posting from a grouped inbox card', async 
   );
   await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
-  await detail.getByRole('combobox', { name: 'Job posting' }).selectOption(alternate.id);
+  await chooseOption(
+    detail.getByRole('combobox', { name: 'Job posting' }),
+    'Data Engineer (Managua)',
+  );
   await expect(detail.getByRole('link', { name: /View job post/ })).toHaveAttribute(
     'href',
     alternate.posting_url,
@@ -354,7 +358,9 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
       await expect(watchButton).toBeVisible();
       await avoidButton.click();
       await expect(detail.getByRole('status')).toContainText('Jobs from Example are now hidden');
-      await expect(detail.getByLabel('Job status')).toHaveValue(status);
+      await expect(detail.getByLabel('Job status')).toHaveText(
+        queue === 'skipped' ? 'Skipped' : status,
+      );
     });
   }
 });
@@ -798,6 +804,12 @@ test('Escape closes the innermost filter menu and restores focus', async ({ page
   const title = page.locator('.filter-options .job-facet > summary[aria-label="Title"]');
   await filters.press('Enter');
   await expect(title).toBeVisible();
+  const eligibility = page.getByRole('combobox', { name: 'Work eligibility' });
+  await eligibility.press('Space');
+  await expect(page.getByRole('listbox', { name: 'Work eligibility' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toBeHidden();
+  await expect(eligibility).toBeFocused();
   await title.press('Enter');
   const search = page.getByRole('searchbox', { name: 'Search title options' });
   await search.focus();
@@ -857,9 +869,7 @@ test('the title facet recovers after metadata fails and keeps cached options', a
   await expect(page).toHaveURL(/[?&]title=Declined(?:&|$)/);
 });
 
-test('status choices stay visible while counts refresh and can be cleared by keyboard', async ({
-  page,
-}) => {
+test('themed sort survives clearing filters @themed-select', async ({ page }) => {
   await mockJobWithVerdicts(page);
   const refresh = Promise.withResolvers<void>();
   await page.route('**/api/jobs/metadata?*', async (route) => {
@@ -879,11 +889,25 @@ test('status choices stay visible while counts refresh and can be cleared by key
       },
     });
   });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/inbox');
   const sort = page.getByRole('combobox', { name: 'Sort' });
-  await expect(sort.getByRole('option')).toHaveText(['Recommended', 'Recent']);
-  await expect(sort).toHaveValue('recommended');
-  await sort.selectOption({ label: 'Recent' });
+  const menu = page.getByRole('listbox', { name: 'Sort' });
+  const recommended = menu.getByRole('option', { name: 'Recommended', selected: true });
+  await sort.press('Space');
+  await expect(menu.getByRole('option')).toHaveText(['Recommended', 'Recent']);
+  await expect(menu).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(recommended).toHaveCSS('background-color', 'rgb(232, 243, 236)');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(menu).toHaveCSS('background-color', 'rgb(24, 25, 29)');
+  await expect(recommended).toHaveCSS('background-color', 'rgb(34, 56, 46)');
+  await page.keyboard.press('Escape');
+  await expect(sort).toBeFocused();
+  await sort.press('Space');
+  await expect(recommended).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('option', { name: 'Recent' })).toBeFocused();
+  await page.keyboard.press('Enter');
   const filters = page.locator('.more-filters > summary');
   const trigger = page.locator('.job-facet > summary').filter({ hasText: 'Status' });
   await expect(trigger).toBeHidden();
@@ -910,6 +934,6 @@ test('status choices stay visible while counts refresh and can be cleared by key
   await notApplied.press('Space');
   await page.getByRole('link', { name: 'Clear filters' }).press('Enter');
   await expect(page).toHaveURL('/inbox?sort=newest');
-  await expect(sort).toHaveValue('newest');
+  await expect(sort).toHaveText('Recent');
   await expect(page.getByRole('searchbox', { name: 'Search titles or companies' })).toBeFocused();
 });

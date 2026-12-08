@@ -25,6 +25,7 @@ import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
 import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
+import { WorkspaceSelect } from './workspace-select';
 // Keep in sync with the mobile workspace styles.
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
@@ -111,14 +112,6 @@ function ScreeningDecision({
       ))}
     </section>
   );
-}
-
-function reasonOptions(options: Record<string, string>, t: (value: string) => string) {
-  return Object.entries(options).map(([value, label]) => (
-    <option key={value} value={value}>
-      {t(label)}
-    </option>
-  ));
 }
 
 export function SelectedJob({
@@ -366,28 +359,19 @@ function JobPanel({
     (status) => status !== SKIPPED || unacted || job.status === status,
   );
   const statusPicker = (
-    <label className="job-status-field">
-      {job.posting_status ? t('Application stage') : t('Job status')}
-      <select
-        className="control-picker"
-        value={job.status}
-        disabled={busy}
-        onChange={(event) => {
-          const status = statuses.find((value) => value === event.target.value);
-          if (!status) return;
-          if (isClosedApplication(status)) promptOutcome(status);
-          else if (status === SKIPPED) prompt('skip');
-          else if (job.status === SKIPPED && status === NOT_APPLIED) prompt('restore');
-          else onApplication(job, status);
-        }}
-      >
-        {statuses.map((status) => (
-          <option key={status} value={status}>
-            {text(jobStatusLabel(status))}
-          </option>
-        ))}
-      </select>
-    </label>
+    <WorkspaceSelect
+      className="job-status-field"
+      label={job.posting_status ? t('Application stage') : t('Job status')}
+      value={job.status}
+      disabled={busy}
+      onChange={(status) => {
+        if (isClosedApplication(status)) promptOutcome(status);
+        else if (status === SKIPPED) prompt('skip');
+        else if (job.status === SKIPPED && status === NOT_APPLIED) prompt('restore');
+        else onApplication(job, status);
+      }}
+      options={statuses.map((value) => ({ value, label: text(jobStatusLabel(value)) }))}
+    />
   );
   const companyActions = onCompanyAction && job.company.trim() && (
     <>
@@ -462,29 +446,24 @@ function JobPanel({
                 company: pending.job.company,
               })}
             </p>
-            <label>
-              {pending.action === 'close' ? t('Stage at close') : t('Reason (optional)')}
-              <select
-                value={decisionValue}
-                onChange={(event) => setDecisionValue(event.target.value)}
-              >
-                {pending.action === 'close' ? (
-                  <>
-                    <option value="">{t('Stage unknown')}</option>
-                    {APPLICATION_STAGES.map((stage) => (
-                      <option key={stage} value={stage}>
-                        {t(stage)}
-                      </option>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <option value="">{t('No reason')}</option>
-                    {reasonOptions(pending.action === 'skip' ? skipReasons : restoreReasons, text)}
-                  </>
-                )}
-              </select>
-            </label>
+            <WorkspaceSelect
+              label={pending.action === 'close' ? t('Stage at close') : t('Reason (optional)')}
+              value={decisionValue}
+              onChange={setDecisionValue}
+              options={
+                pending.action === 'close'
+                  ? [
+                      { value: '', label: t('Stage unknown') },
+                      ...APPLICATION_STAGES.map((value) => ({ value, label: t(value) })),
+                    ]
+                  : [
+                      { value: '', label: t('No reason') },
+                      ...Object.entries(
+                        pending.action === 'skip' ? skipReasons : restoreReasons,
+                      ).map(([value, label]) => ({ value, label: text(label) })),
+                    ]
+              }
+            />
             <div className="dialog-actions">
               <button type="button" className="quiet" onClick={closeDecision}>
                 {t('Cancel')}
@@ -558,23 +537,20 @@ function JobPanel({
           </>
         )}
         {inReview && !!job.alternate_postings?.length && (
-          <label className="job-status-field">
-            {t('Job posting')}
-            <select
-              className="control-picker"
-              value={job.id}
-              disabled={busy}
-              onChange={(event) => onSelectPosting(event.target.value)}
-            >
-              <option value={job.id}>{t('{title} (selected)', { title: job.title })}</option>
-              {job.alternate_postings.map((posting, index) => (
-                <option key={posting.id} value={posting.id}>
-                  {posting.title} (
-                  {posting.location || t('alternate {number}', { number: index + 1 })})
-                </option>
-              ))}
-            </select>
-          </label>
+          <WorkspaceSelect
+            className="job-status-field"
+            label={t('Job posting')}
+            value={job.id}
+            disabled={busy}
+            onChange={onSelectPosting}
+            options={[
+              { value: job.id, label: t('{title} (selected)', { title: job.title }) },
+              ...job.alternate_postings.map((posting, index) => ({
+                value: posting.id,
+                label: `${posting.title} (${posting.location || t('alternate {number}', { number: index + 1 })})`,
+              })),
+            ]}
+          />
         )}
         {job.posting_url && (
           <a
