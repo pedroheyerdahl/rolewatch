@@ -30,7 +30,7 @@ export function trackLandingEvent(event: LandingClick | 'invite-request-submitte
 // Umami's own opt-out flag (https://docs.umami.is/docs/exclude-my-own-visits).
 function umamiDisabled() {
   try {
-    return localStorage.getItem('umami.disabled') !== null;
+    return Boolean(localStorage.getItem('umami.disabled'));
   } catch {
     return false;
   }
