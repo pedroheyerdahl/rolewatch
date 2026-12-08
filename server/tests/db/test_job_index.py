@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -124,6 +125,40 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
     assert run["state"] == "complete"
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
+
+
+def test_a_stalled_workday_tenant_does_not_hold_up_other_sources(boards, monkeypatch):
+    workday_url = "https://slow.wd1.myworkdayjobs.com/wday/cxs/slow/Careers/jobs"
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", workday_url, "Slow", "workspace")
+        for number in range(3):  # Five boards in all, so they need more than the workday read's batch of four.
+            url = f"https://boards-api.greenhouse.io/v1/boards/extra{number}/jobs"
+            index_store.register_source(conn, "greenhouse", url, f"Extra {number}", "workspace")
+            boards.rows[url] = []
+    other_done, workday_read, recorded, others_finished = Event(), Event(), [], []
+
+    def read(source, **_):
+        if source["kind"] == "workday":
+            workday_read.set()
+            others_finished.append(other_done.wait(5))  # Times out when the other sources wait for this read.
+            return []
+        return index_crawl.collect(source)
+
+    saved = index_store.record_source_read
+
+    def record(run, source, *args, **kwargs):
+        step = saved(run, source, *args, **kwargs)
+        if source["kind"] != "workday":
+            recorded.append(source["id"])
+            if len(recorded) == 5:
+                other_done.set()
+        return step
+
+    monkeypatch.setattr(index_crawl, "read_source", read)
+    monkeypatch.setattr(index_store, "record_source_read", record)
+    crawl()
+    assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 6
+    assert workday_read.is_set() and others_finished == [True]
 
 
 def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):

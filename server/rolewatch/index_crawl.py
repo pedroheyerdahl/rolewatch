@@ -1,9 +1,11 @@
 """Read every active index source at the crawl slots with the existing board adapters."""
 from collections import defaultdict
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from datetime import datetime, timezone
-from threading import BoundedSemaphore, Lock
+from queue import Queue
+from threading import BoundedSemaphore, Event, Lock
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -80,6 +82,45 @@ def read_source(source, *, crawl_slot=None, detail_reads=None):
     return postings
 
 
+def read_lanes(sources, crawl_slot, detail_reads, check_cancelled):
+    """Read every source, yielding results as they finish.
+
+    Workday throttles per egress IP and per tenant, and a read can take minutes. Each proxy IP reads its own tenants
+    in a lane of its own, so a slow or throttled tenant holds up only its IP, and the other sources never wait for it.
+    """
+    groups = defaultdict(list)
+    for source in sources:
+        lane = source_http.egress_lane(source["url"]) if source["kind"] == "workday" else None
+        groups[lane, source["kind"] == "workday"].append(
+            (source, {"crawl_slot": crawl_slot, "detail_reads": detail_reads}))
+    results, stopped = Queue(), Event()
+
+    def cancelled():
+        if stopped.is_set():
+            raise CancelledError
+        check_cancelled()
+
+    def produce(checks):
+        try:
+            for result in collect_boards(checks, read_source, check_cancelled=cancelled):
+                results.put(result)
+        except BaseException as error:  # Handed to the consumer, which stops every lane.
+            results.put(error)
+        results.put(None)
+
+    with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
+        for checks in groups.values():
+            pool.submit(copy_context().run, produce, checks)
+        try:
+            for _ in range(len(groups)):
+                while (result := results.get()) is not None:
+                    if isinstance(result, BaseException):
+                        raise result
+                    yield result
+        finally:
+            stopped.set()
+
+
 def run_crawl(run):
     def check_cancelled():
         with db(control=True) as conn:
@@ -88,9 +129,8 @@ def run_crawl(run):
     with db(control=True) as conn:
         sources = index_store.crawl_sources(conn, run["id"])
     detail_reads = []
-    checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads}) for source in sources]
     totals = defaultdict(int)
-    for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
+    for source, duration_ms, postings, failure in read_lanes(sources, run["slot"], detail_reads, check_cancelled):
         error = None
         if failure is not None:
             error = f"{type(failure).__name__}: {str(failure)[:ERROR_DETAIL_LIMIT]}"
