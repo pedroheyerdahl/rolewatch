@@ -27,6 +27,10 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
   work. Prepare databases with `python -m rolewatch.pilot migrate`.
   `MIGRATIONS` in `store.py` lists the upgrades in order.
 
+Delegate read-only searching and file reading to the Haiku helpers in
+`.claude/agents/` (`Explore`, `reader`). Keep writing, review, and judgment
+on the main model.
+
 ## Design and Implementation
 
 - For UI changes, identify which screen owns the behavior. Reuse its state,

@@ -1,39 +1,35 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { landingPaths, withInviteSource } from '../../lib/public-site';
-import { LanguageMenu } from '../../components/locale-provider';
-import { translator, type Locale } from '../../lib/locale';
+import type { Locale } from '../../lib/locale';
 import { getLocale } from '../../lib/server-locale';
-import { publicMessages } from './public-messages';
 import { PublicFooter } from './public-footer';
+import { PublicHeader } from './public-header';
 
 export async function PublicInfo({
   children,
-  source,
+  campaign,
   guideLocale,
+  languageLinks,
+  signupHref,
 }: {
   children: ReactNode;
-  source?: string;
+  campaign: URLSearchParams;
   guideLocale?: Locale;
+  languageLinks?: Partial<Record<Locale, string>>;
+  signupHref?: string;
 }) {
   const locale = guideLocale ?? (await getLocale());
-  const t = translator(locale, publicMessages);
   return (
-    <div className="public-shell public-info">
-      <a className="skip-link" href="#public-content">
-        {t('Skip to content')}
-      </a>
-      <header className="public-header header-brand">
-        {!guideLocale && <LanguageMenu />}
-        <Link className="brand" href={withInviteSource(landingPaths[locale], source)}>
-          <span className="brand-mark" aria-hidden="true" />
-          Rolewatch
-        </Link>
-      </header>
+    <div className="public-info">
+      <PublicHeader
+        locale={locale}
+        campaign={campaign}
+        languageLinks={languageLinks}
+        signupHref={signupHref}
+      />
       <main id="public-content" tabIndex={-1}>
         {children}
       </main>
-      <PublicFooter source={source} locale={locale} />
+      <PublicFooter campaign={campaign} locale={locale} />
     </div>
   );
 }

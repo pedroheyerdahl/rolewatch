@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
 import { getLocale } from '../../../lib/server-locale';
+import { campaignPath, campaignQuery } from '../../../lib/public-site';
 import { PublicInfo } from '../public-info';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -17,8 +18,9 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function Privacy() {
+export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
   const locale = await getLocale();
+  const campaign = campaignQuery(await searchParams);
   const c = {
     en: {
       intro:
@@ -100,7 +102,7 @@ export default async function Privacy() {
     },
   }[locale];
   return (
-    <PublicInfo>
+    <PublicInfo campaign={campaign}>
       <h1>{translator(locale, publicMessages)('Privacy')}</h1>
       <p>{c.intro}</p>
       <section aria-labelledby="privacy-analytics">
@@ -125,7 +127,7 @@ export default async function Privacy() {
         <h2 id="privacy-choices">{c.choices}</h2>
         <p>{c.settings}</p>
         <p>
-          <Link href="/contact">{c.contact}</Link> {c.contactText}
+          <Link href={campaignPath('/contact', campaign)}>{c.contact}</Link> {c.contactText}
         </p>
       </section>
     </PublicInfo>

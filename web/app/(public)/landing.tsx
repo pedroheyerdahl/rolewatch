@@ -1,10 +1,8 @@
-import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
-import { LanguageMenu } from '../../components/locale-provider';
-import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../lib/auth-mode';
+import { openSignupEnabled, signupEntryPath } from '../../lib/auth-mode';
 import {
+  campaignPath,
   campaignQuery,
   encodeJsonLd,
   inviteRequestPath,
@@ -18,6 +16,7 @@ import { landingCopy } from './landing-copy';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
+import { canOpenWorkspace, PublicHeader } from './public-header';
 import './landing.css';
 
 export type LandingSearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -62,12 +61,11 @@ export default async function Landing({
   searchParams: LandingSearchParams;
 }) {
   const copy = landingCopy[locale];
-  const openWorkspace = !pilotEnabled() || Boolean((await withAuth()).user);
+  const openWorkspace = await canOpenWorkspace();
   const openSignup = openSignupEnabled();
   const query = await searchParams;
   const campaign = campaignQuery(query);
-  const registrationPath = signupEntryPath(campaign);
-  const campaignSuffix = campaign.size ? `?${campaign}` : '';
+  const registrationPath = signupEntryPath(campaign, 'landing');
   const source = inviteSource(query.utm_source);
   const requestingInvite = !openWorkspace && !openSignup;
   const landingEvent = openWorkspace
@@ -96,32 +94,18 @@ export default async function Landing({
           }),
         }}
       />
-      <a className="skip-link" href="#public-content">
-        {copy.skipLink}
-      </a>
-      <header className="public-header page-width">
-        <div className="header-brand">
-          <LanguageMenu landingQuery={campaignSuffix} />
-          <Link className="brand" href={landingPaths[locale]} prefetch={false}>
-            <span className="brand-mark" aria-hidden="true" />
-            Rolewatch
-          </Link>
-        </div>
-        <nav className="auth-links" aria-label={copy.account}>
-          {openWorkspace ? (
-            <LandingLink href={matchesDestination}>{copy.workspace}</LandingLink>
-          ) : (
-            <>
-              <Link href={withInviteSource('/sign-in', source)}>{copy.signIn}</Link>
-              {openSignup && (
-                <LandingLink href={registrationPath} event="signup-cta-clicked">
-                  {copy.signUp}
-                </LandingLink>
-              )}
-            </>
-          )}
-        </nav>
-      </header>
+      <PublicHeader
+        locale={locale}
+        campaign={campaign}
+        languageLinks={Object.fromEntries(
+          Object.entries(landingPaths).map(([language, path]) => [
+            language,
+            campaignPath(path, campaign),
+          ]),
+        )}
+        signupHref={registrationPath}
+        trackSignup
+      />
       <main id="public-content" tabIndex={-1}>
         <section className="hero" aria-labelledby="welcome-title">
           <LandingDotOrbit labels={copy.orbit} />
@@ -277,7 +261,7 @@ export default async function Landing({
           </LandingLink>
         </section>
       </main>
-      <PublicFooter source={source} locale={locale} />
+      <PublicFooter campaign={campaign} locale={locale} />
     </div>
   );
 }

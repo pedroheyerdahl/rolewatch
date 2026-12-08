@@ -4,14 +4,12 @@ import { useRouter } from 'next/navigation';
 import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'react';
 import {
   localeCookieHeader,
-  readLocale,
   translate,
   translator,
   type MessageValues,
   type Locale,
   type Messages,
 } from '../lib/locale';
-import { landingPaths } from '../lib/public-site';
 import { closePopup, Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 
@@ -45,33 +43,8 @@ export function useTranslateText(messages: Messages) {
   return (text: string, values?: MessageValues) => translate(locale, messages, text, values);
 }
 
-function rememberLocale(language: string) {
-  const locale = readLocale(language);
-  if (locale) document.cookie = localeCookieHeader(locale, window.location.protocol === 'https:');
-}
-
-export function LanguageLink({
-  href,
-  language,
-  children,
-  current,
-}: {
-  href: string;
-  language: string;
-  children: ReactNode;
-  current?: boolean;
-}) {
-  return (
-    <a
-      href={href}
-      hrefLang={language}
-      lang={language}
-      aria-current={current ? 'page' : undefined}
-      onClick={() => rememberLocale(language)}
-    >
-      {children}
-    </a>
-  );
+function rememberLocale(locale: Locale) {
+  document.cookie = localeCookieHeader(locale, window.location.protocol === 'https:');
 }
 
 function navigateLanguageOptions(event: KeyboardEvent<HTMLDetailsElement>) {
@@ -93,11 +66,13 @@ const languages = Object.keys(languageNames) as Locale[];
 
 export function LanguageMenu({
   account,
-  landingQuery,
-}: { account: true; landingQuery?: never } | { account?: never; landingQuery?: string }) {
+  links,
+}:
+  { account: true; links?: never } | { account?: never; links?: Partial<Record<Locale, string>> }) {
   const router = useRouter();
   const locale = useLocale();
   const languageLabel = translate(locale, languageMessages, 'Language');
+  const options = links ? languages.filter((language) => links[language]) : languages;
 
   return (
     <Popup
@@ -124,7 +99,8 @@ export function LanguageMenu({
         )}
       </summary>
       <ul className={account ? 'language-options' : 'popup-panel language-options'}>
-        {languages.map((language) => {
+        {options.map((language) => {
+          const href = links?.[language];
           const label = (
             <>
               <svg className="language-flag" aria-hidden="true" focusable="false">
@@ -135,14 +111,16 @@ export function LanguageMenu({
           );
           return (
             <li key={language}>
-              {landingQuery !== undefined ? (
-                <LanguageLink
-                  href={`${landingPaths[language]}${landingQuery}`}
-                  language={language}
-                  current={language === locale}
+              {href ? (
+                <a
+                  href={href}
+                  hrefLang={language}
+                  lang={language}
+                  aria-current={language === locale ? 'page' : undefined}
+                  onClick={() => rememberLocale(language)}
                 >
                   {label}
-                </LanguageLink>
+                </a>
               ) : (
                 <button
                   type="button"
