@@ -111,4 +111,5 @@ Places where two prompts in one batch touch the same file:
 | Remove per-user discovery at cutover | idx-5 | Recommended: remove it entirely, per the one-owner rule. The alternative is a smaller on-demand deep search. |
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |
-| Licensed sample vendor | idx-2b | TheirStack or Coresignal, bought fresh for the bench. |
+| Licensed sample vendor | idx-2b | Decided 2026-12-08: TheirStack, 7,600 jobs bought for the first scorecard. |
+| Audit panel in local languages | idx-5 | idx-2b's Google Jobs audit has fewer than 30 references in 13 of 19 countries: English queries return nothing in most non-English markets, and SerpApi rejected 24 searches. Follow-up agreed 2026-12-08: local-language family names and a valid location per country, plus a paid SerpApi plan for the weekly run. The cutover gate needs it. |

@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from . import index_store, source_http
+from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards
 from .store import db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
@@ -107,3 +108,7 @@ def crawl_tick(worker_id, *, now=None):
         return
     if totals is not None:
         event("index_crawl_completed", duration_ms=round((monotonic() - started) * 1000), **totals)
+        try:
+            index_coverage.after_crawl(run["id"])
+        except Exception as exc:
+            event("index_coverage_failed", level="warn", reason=failure_reason(exc))

@@ -21,7 +21,7 @@ from openai import ContentFilterFinishReasonError, LengthFinishReasonError
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
-from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
+from .config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
 from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db, workspace_blocked
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
@@ -136,7 +136,8 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject()) else maximum_cost
+        # The lifetime budget is per user. Global work is bounded by the daily provider limits.
+        reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT) else maximum_cost
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
@@ -166,7 +167,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
                 (workspace, INDEX_WORKSPACE_ID, provider, day)).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] >= limit
-            if shared_limit_reached or usage["workspace_calls"] >= max(1, limit // seats):
+            # Global work belongs to no seat, so only the shared limit bounds it.
+            seat_limit_reached = workspace != INDEX_WORKSPACE_ID and usage["workspace_calls"] >= max(1, limit // seats)
+            if shared_limit_reached or seat_limit_reached:
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(
                     f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",

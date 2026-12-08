@@ -256,3 +256,13 @@ def index_summary(conn):
                 WHERE s.run_id=(SELECT id FROM rolewatch_index.crawl_runs WHERE state='complete'
                                 ORDER BY slot DESC LIMIT 1))::int AS new_on_last_crawl
     """).fetchone()
+
+
+def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
+    conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,crawl_run_id,scorecard)
+                    VALUES (%s,%s,%s)""", (sample, crawl_run_id, Jsonb(scorecard)))
+
+
+def last_coverage_scorecard(conn, sample):
+    return conn.execute("""SELECT created_at FROM rolewatch_index.coverage_scorecards WHERE sample=%s
+                           ORDER BY created_at DESC LIMIT 1""", (sample,)).fetchone()
