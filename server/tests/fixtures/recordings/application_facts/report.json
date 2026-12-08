@@ -1,10 +1,10 @@
 {
   "header": {
     "target": "application_facts",
-    "revision": "df44cc14573909bcb01dac04ca6e9736028c2c6b",
+    "revision": "5c32d45a9ef002d063e400a6a3a170cf177659a6",
     "dataset": "tests/fixtures/posting_facts_eval.json",
     "dataset_version": "posting-facts-eval-v1",
-    "dataset_digest": "2d6c52f7c1e1e5dfeecf029f3d218fdb61d520d08d3bb8714a4bf3390f3bf0cb",
+    "dataset_digest": "0ca5668fdc446d59763822c734b19dd005f8347d19392d735fcb67596a584437",
     "split": [
       "challenge"
     ],
@@ -41,7 +41,7 @@
   },
   "panel": {
     "version": "posting-facts-eval-v1",
-    "digest": "2d6c52f7c1e1e5dfeecf029f3d218fdb61d520d08d3bb8714a4bf3390f3bf0cb"
+    "digest": "0ca5668fdc446d59763822c734b19dd005f8347d19392d735fcb67596a584437"
   },
   "items": [
     {
@@ -89,21 +89,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000355,
-          "latency_ms": 8500.785763000295,
+          "dollars": 0.000267,
+          "latency_ms": 4145.723313000417,
           "input_tokens": 1000,
-          "output_tokens": 510
+          "output_tokens": 334
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 1000,
-        "output_tokens": 510
+        "output_tokens": 334
       },
       "path": "application_requirements",
-      "cost_usd": 0.000355,
-      "latency_ms": 8500.785763000295,
-      "elapsed_ms": 2.14
+      "cost_usd": 0.000267,
+      "latency_ms": 4145.723313000417,
+      "elapsed_ms": 13.925
     },
     {
       "board_kind": "lever",
@@ -128,21 +128,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001237,
-          "latency_ms": 3186.9773049998003,
+          "dollars": 0.0001222,
+          "latency_ms": 1769.6145469999465,
           "input_tokens": 947,
-          "output_tokens": 58
+          "output_tokens": 55
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 947,
-        "output_tokens": 58
+        "output_tokens": 55
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001237,
-      "latency_ms": 3186.9773049998003,
-      "elapsed_ms": 1.115
+      "cost_usd": 0.0001222,
+      "latency_ms": 1769.6145469999465,
+      "elapsed_ms": 6.903
     },
     {
       "board_kind": "greenhouse",
@@ -209,21 +209,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0003818,
-          "latency_ms": 9076.788127999862,
+          "dollars": 0.0002758,
+          "latency_ms": 3617.9820920006023,
           "input_tokens": 1013,
-          "output_tokens": 561
+          "output_tokens": 349
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 1013,
-        "output_tokens": 561
+        "output_tokens": 349
       },
       "path": "application_requirements",
-      "cost_usd": 0.0003818,
-      "latency_ms": 9076.788127999862,
-      "elapsed_ms": 6.666
+      "cost_usd": 0.0002758,
+      "latency_ms": 3617.9820920006023,
+      "elapsed_ms": 2.646
     },
     {
       "board_kind": "greenhouse",
@@ -261,7 +261,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001452,
-          "latency_ms": 3675.9863219999716,
+          "latency_ms": 2546.9478180002625,
           "input_tokens": 922,
           "output_tokens": 106
         }
@@ -273,8 +273,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001452,
-      "latency_ms": 3675.9863219999716,
-      "elapsed_ms": 2.173
+      "latency_ms": 2546.9478180002625,
+      "elapsed_ms": 1.877
     },
     {
       "board_kind": "greenhouse",
@@ -303,7 +303,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.189
+      "elapsed_ms": 0.163
     },
     {
       "board_kind": "greenhouse",
@@ -332,7 +332,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.164
+      "elapsed_ms": 0.098
     },
     {
       "board_kind": "smartrecruiters",
@@ -361,7 +361,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.063
+      "elapsed_ms": 0.087
     },
     {
       "board_kind": "smartrecruiters",
@@ -390,7 +390,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.143
+      "elapsed_ms": 0.082
     },
     {
       "board_kind": "smartrecruiters",
@@ -419,7 +419,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.102
+      "elapsed_ms": 0.081
     },
     {
       "board_kind": "smartrecruiters",
@@ -448,7 +448,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.06
+      "elapsed_ms": 0.08
     },
     {
       "board_kind": "workday",
@@ -477,7 +477,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.058
+      "elapsed_ms": 0.128
     },
     {
       "board_kind": "workday",
@@ -506,7 +506,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.056
+      "elapsed_ms": 0.1
     },
     {
       "board_kind": "ashby",
@@ -553,21 +553,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002153,
-          "latency_ms": 4034.0789520000726,
+          "dollars": 0.0002068,
+          "latency_ms": 2592.2077010000066,
           "input_tokens": 963,
-          "output_tokens": 238
+          "output_tokens": 221
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 963,
-        "output_tokens": 238
+        "output_tokens": 221
       },
       "path": "application_requirements",
-      "cost_usd": 0.0002153,
-      "latency_ms": 4034.0789520000726,
-      "elapsed_ms": 2.391
+      "cost_usd": 0.0002068,
+      "latency_ms": 2592.2077010000066,
+      "elapsed_ms": 1.122
     },
     {
       "board_kind": "greenhouse",
@@ -592,21 +592,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001499,
-          "latency_ms": 2844.9488539999948,
+          "dollars": 0.0001534,
+          "latency_ms": 1974.1162120008084,
           "input_tokens": 959,
-          "output_tokens": 108
+          "output_tokens": 115
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 959,
-        "output_tokens": 108
+        "output_tokens": 115
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001499,
-      "latency_ms": 2844.9488539999948,
-      "elapsed_ms": 2.266
+      "cost_usd": 0.0001534,
+      "latency_ms": 1974.1162120008084,
+      "elapsed_ms": 6.531
     },
     {
       "board_kind": "greenhouse",
@@ -631,21 +631,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001409,
-          "latency_ms": 2502.195991000008,
+          "dollars": 0.0001454,
+          "latency_ms": 1794.4319280013588,
           "input_tokens": 959,
-          "output_tokens": 90
+          "output_tokens": 99
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 959,
-        "output_tokens": 90
+        "output_tokens": 99
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001409,
-      "latency_ms": 2502.195991000008,
-      "elapsed_ms": 5.871
+      "cost_usd": 0.0001454,
+      "latency_ms": 1794.4319280013588,
+      "elapsed_ms": 6.506
     },
     {
       "board_kind": "ashby",
@@ -693,7 +693,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001816,
-          "latency_ms": 3166.7443299998013,
+          "latency_ms": 1781.1150569996244,
           "input_tokens": 956,
           "output_tokens": 172
         }
@@ -705,8 +705,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001816,
-      "latency_ms": 3166.7443299998013,
-      "elapsed_ms": 2.071
+      "latency_ms": 1781.1150569996244,
+      "elapsed_ms": 3.465
     },
     {
       "board_kind": "ashby",
@@ -753,21 +753,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001801,
-          "latency_ms": 3317.578693000087,
+          "dollars": 0.0001786,
+          "latency_ms": 2108.2940209998924,
           "input_tokens": 956,
-          "output_tokens": 169
+          "output_tokens": 166
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 956,
-        "output_tokens": 169
+        "output_tokens": 166
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001801,
-      "latency_ms": 3317.578693000087,
-      "elapsed_ms": 2.503
+      "cost_usd": 0.0001786,
+      "latency_ms": 2108.2940209998924,
+      "elapsed_ms": 1.186
     },
     {
       "board_kind": "lever",
@@ -793,7 +793,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001069,
-          "latency_ms": 2229.3369049998546,
+          "latency_ms": 970.4709539983014,
           "input_tokens": 884,
           "output_tokens": 37
         }
@@ -805,8 +805,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001069,
-      "latency_ms": 2229.3369049998546,
-      "elapsed_ms": 8.628
+      "latency_ms": 970.4709539983014,
+      "elapsed_ms": 5.002
     },
     {
       "board_kind": "smartrecruiters",
@@ -835,7 +835,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.075
+      "elapsed_ms": 0.071
     },
     {
       "board_kind": "smartrecruiters",
@@ -864,7 +864,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.06
+      "elapsed_ms": 0.058
     },
     {
       "board_kind": "lever",
@@ -890,7 +890,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001062,
-          "latency_ms": 1540.9331969999585,
+          "latency_ms": 1362.288897000326,
           "input_tokens": 882,
           "output_tokens": 36
         }
@@ -902,8 +902,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001062,
-      "latency_ms": 1540.9331969999585,
-      "elapsed_ms": 3.942
+      "latency_ms": 1362.288897000326,
+      "elapsed_ms": 13.128
     },
     {
       "board_kind": "lever",
@@ -928,21 +928,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 2183.3913680002297,
+          "dollars": 0.0001057,
+          "latency_ms": 2646.76909300033,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 2183.3913680002297,
-      "elapsed_ms": 8.174
+      "cost_usd": 0.0001057,
+      "latency_ms": 2646.76909300033,
+      "elapsed_ms": 6.568
     },
     {
       "board_kind": "lever",
@@ -968,7 +968,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001063,
-          "latency_ms": 1856.5739109999413,
+          "latency_ms": 1302.1301400003722,
           "input_tokens": 883,
           "output_tokens": 36
         }
@@ -980,8 +980,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001063,
-      "latency_ms": 1856.5739109999413,
-      "elapsed_ms": 2.388
+      "latency_ms": 1302.1301400003722,
+      "elapsed_ms": 1.08
     },
     {
       "board_kind": "lever",
@@ -1006,21 +1006,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001058,
-          "latency_ms": 1453.0069540001023,
+          "dollars": 0.0001063,
+          "latency_ms": 1280.806577000476,
           "input_tokens": 883,
-          "output_tokens": 35
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 35
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001058,
-      "latency_ms": 1453.0069540001023,
-      "elapsed_ms": 4.472
+      "cost_usd": 0.0001063,
+      "latency_ms": 1280.806577000476,
+      "elapsed_ms": 1.843
     },
     {
       "board_kind": "lever",
@@ -1046,7 +1046,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001063,
-          "latency_ms": 2638.3807610000076,
+          "latency_ms": 1309.0450549989328,
           "input_tokens": 883,
           "output_tokens": 36
         }
@@ -1058,8 +1058,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001063,
-      "latency_ms": 2638.3807610000076,
-      "elapsed_ms": 1.034
+      "latency_ms": 1309.0450549989328,
+      "elapsed_ms": 1.886
     },
     {
       "board_kind": "greenhouse",
@@ -1084,21 +1084,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 2519.7455090001313,
+          "dollars": 0.0001067,
+          "latency_ms": 1016.7359540009784,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 2519.7455090001313,
-      "elapsed_ms": 5.775
+      "cost_usd": 0.0001067,
+      "latency_ms": 1016.7359540009784,
+      "elapsed_ms": 9.38
     },
     {
       "board_kind": "greenhouse",
@@ -1123,21 +1123,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 2689.1218189998654,
+          "dollars": 0.0001072,
+          "latency_ms": 1542.7302640000562,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 38
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 38
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 2689.1218189998654,
-      "elapsed_ms": 6.823
+      "cost_usd": 0.0001072,
+      "latency_ms": 1542.7302640000562,
+      "elapsed_ms": 0.682
     },
     {
       "board_kind": "ashby",
@@ -1174,21 +1174,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001494,
-          "latency_ms": 2448.0496589999348,
+          "dollars": 0.0001369,
+          "latency_ms": 1919.8717750005017,
           "input_tokens": 899,
-          "output_tokens": 119
+          "output_tokens": 94
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 899,
-        "output_tokens": 119
+        "output_tokens": 94
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001494,
-      "latency_ms": 2448.0496589999348,
-      "elapsed_ms": 2.099
+      "cost_usd": 0.0001369,
+      "latency_ms": 1919.8717750005017,
+      "elapsed_ms": 2.839
     },
     {
       "board_kind": "ashby",
@@ -1214,7 +1214,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001108,
-          "latency_ms": 2787.4900810002146,
+          "latency_ms": 1471.510669998679,
           "input_tokens": 888,
           "output_tokens": 44
         }
@@ -1226,11 +1226,11 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001108,
-      "latency_ms": 2787.4900810002146,
-      "elapsed_ms": 3.259
+      "latency_ms": 1471.510669998679,
+      "elapsed_ms": 0.989
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -1256,10 +1256,10 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.102
+      "elapsed_ms": 0.091
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -1285,7 +1285,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.06
+      "elapsed_ms": 0.08
     },
     {
       "board_kind": "lever",
@@ -1310,21 +1310,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 2315.5094659996394,
+          "dollars": 0.0001062,
+          "latency_ms": 1147.8347270003724,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 2315.5094659996394,
-      "elapsed_ms": 5.677
+      "cost_usd": 0.0001062,
+      "latency_ms": 1147.8347270003724,
+      "elapsed_ms": 2.539
     },
     {
       "board_kind": "lever",
@@ -1350,7 +1350,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001057,
-          "latency_ms": 3208.758192000005,
+          "latency_ms": 1110.9397669988539,
           "input_tokens": 882,
           "output_tokens": 35
         }
@@ -1362,8 +1362,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001057,
-      "latency_ms": 3208.758192000005,
-      "elapsed_ms": 3.628
+      "latency_ms": 1110.9397669988539,
+      "elapsed_ms": 0.674
     },
     {
       "board_kind": "lever",
@@ -1388,24 +1388,24 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 2225.477488999786,
+          "dollars": 0.0001062,
+          "latency_ms": 1205.9251099999528,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 2225.477488999786,
-      "elapsed_ms": 4.651
+      "cost_usd": 0.0001062,
+      "latency_ms": 1205.9251099999528,
+      "elapsed_ms": 2.112
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -1431,10 +1431,10 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.083
+      "elapsed_ms": 0.095
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -1460,7 +1460,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.072
+      "elapsed_ms": 0.084
     },
     {
       "board_kind": "lever",
@@ -1497,21 +1497,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001565,
-          "latency_ms": 3017.376327999955,
+          "dollars": 0.000157,
+          "latency_ms": 1790.3770170014468,
           "input_tokens": 895,
-          "output_tokens": 134
+          "output_tokens": 135
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 895,
-        "output_tokens": 134
+        "output_tokens": 135
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001565,
-      "latency_ms": 3017.376327999955,
-      "elapsed_ms": 4.595
+      "cost_usd": 0.000157,
+      "latency_ms": 1790.3770170014468,
+      "elapsed_ms": 3.626
     },
     {
       "board_kind": "lever",
@@ -1548,21 +1548,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001595,
-          "latency_ms": 3994.8099630000797,
+          "dollars": 0.0001515,
+          "latency_ms": 1675.0580850002734,
           "input_tokens": 895,
-          "output_tokens": 140
+          "output_tokens": 124
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 895,
-        "output_tokens": 140
+        "output_tokens": 124
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001595,
-      "latency_ms": 3994.8099630000797,
-      "elapsed_ms": 9.816
+      "cost_usd": 0.0001515,
+      "latency_ms": 1675.0580850002734,
+      "elapsed_ms": 3.727
     },
     {
       "board_kind": "greenhouse",
@@ -1599,21 +1599,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001358,
-          "latency_ms": 3655.0726309997117,
+          "dollars": 0.0001363,
+          "latency_ms": 1407.207059999564,
           "input_tokens": 898,
-          "output_tokens": 92
+          "output_tokens": 93
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 898,
-        "output_tokens": 92
+        "output_tokens": 93
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001358,
-      "latency_ms": 3655.0726309997117,
-      "elapsed_ms": 4.051
+      "cost_usd": 0.0001363,
+      "latency_ms": 1407.207059999564,
+      "elapsed_ms": 6.677
     },
     {
       "board_kind": "lever",
@@ -1638,21 +1638,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 7978.068900999915,
+          "dollars": 0.0001062,
+          "latency_ms": 1038.6483189995488,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 7978.068900999915,
-      "elapsed_ms": 4.268
+      "cost_usd": 0.0001062,
+      "latency_ms": 1038.6483189995488,
+      "elapsed_ms": 3.831
     },
     {
       "board_kind": "ashby",
@@ -1689,21 +1689,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001405,
-          "latency_ms": 3550.1045469995915,
+          "dollars": 0.0001315,
+          "latency_ms": 1281.454591999136,
           "input_tokens": 890,
-          "output_tokens": 103
+          "output_tokens": 85
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 890,
-        "output_tokens": 103
+        "output_tokens": 85
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001405,
-      "latency_ms": 3550.1045469995915,
-      "elapsed_ms": 3.958
+      "cost_usd": 0.0001315,
+      "latency_ms": 1281.454591999136,
+      "elapsed_ms": 2.173
     },
     {
       "board_kind": "ashby",
@@ -1728,21 +1728,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001095,
-          "latency_ms": 2992.3622249998516,
+          "dollars": 0.0001085,
+          "latency_ms": 1004.0847580003174,
           "input_tokens": 885,
-          "output_tokens": 42
+          "output_tokens": 40
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 885,
-        "output_tokens": 42
+        "output_tokens": 40
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001095,
-      "latency_ms": 2992.3622249998516,
-      "elapsed_ms": 3.585
+      "cost_usd": 0.0001085,
+      "latency_ms": 1004.0847580003174,
+      "elapsed_ms": 2.716
     },
     {
       "board_kind": "lever",
@@ -1768,7 +1768,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001064,
-          "latency_ms": 3001.868937999916,
+          "latency_ms": 970.0447449995409,
           "input_tokens": 884,
           "output_tokens": 36
         }
@@ -1780,8 +1780,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001064,
-      "latency_ms": 3001.868937999916,
-      "elapsed_ms": 4.863
+      "latency_ms": 970.0447449995409,
+      "elapsed_ms": 3.536
     },
     {
       "board_kind": "lever",
@@ -1806,21 +1806,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001069,
-          "latency_ms": 3708.473717999823,
+          "dollars": 9.94e-05,
+          "latency_ms": 986.9174289997318,
           "input_tokens": 884,
-          "output_tokens": 37
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 37
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001069,
-      "latency_ms": 3708.473717999823,
-      "elapsed_ms": 4.914
+      "cost_usd": 9.94e-05,
+      "latency_ms": 986.9174289997318,
+      "elapsed_ms": 3.586
     },
     {
       "board_kind": "lever",
@@ -1846,7 +1846,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 9.94e-05,
-          "latency_ms": 3590.308169999844,
+          "latency_ms": 1232.8279230005137,
           "input_tokens": 884,
           "output_tokens": 22
         }
@@ -1858,8 +1858,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 9.94e-05,
-      "latency_ms": 3590.308169999844,
-      "elapsed_ms": 5.607
+      "latency_ms": 1232.8279230005137,
+      "elapsed_ms": 3.754
     },
     {
       "board_kind": "lever",
@@ -1885,7 +1885,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 9.94e-05,
-          "latency_ms": 3045.978987000126,
+          "latency_ms": 944.5507489999727,
           "input_tokens": 884,
           "output_tokens": 22
         }
@@ -1897,8 +1897,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 9.94e-05,
-      "latency_ms": 3045.978987000126,
-      "elapsed_ms": 5.934
+      "latency_ms": 944.5507489999727,
+      "elapsed_ms": 4.36
     },
     {
       "board_kind": "lever",
@@ -1923,21 +1923,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 4136.972556999808,
+          "dollars": 9.92e-05,
+          "latency_ms": 1107.4144220001472,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 4136.972556999808,
-      "elapsed_ms": 2.19
+      "cost_usd": 9.92e-05,
+      "latency_ms": 1107.4144220001472,
+      "elapsed_ms": 4.279
     },
     {
       "board_kind": "lever",
@@ -1963,7 +1963,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001067,
-          "latency_ms": 3773.756314000366,
+          "latency_ms": 1044.749505001164,
           "input_tokens": 882,
           "output_tokens": 37
         }
@@ -1975,8 +1975,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001067,
-      "latency_ms": 3773.756314000366,
-      "elapsed_ms": 10.138
+      "latency_ms": 1044.749505001164,
+      "elapsed_ms": 5.936
     },
     {
       "board_kind": "lever",
@@ -2001,21 +2001,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.93e-05,
-          "latency_ms": 3733.132769000349,
+          "dollars": 0.0001068,
+          "latency_ms": 1183.5373929989146,
           "input_tokens": 883,
-          "output_tokens": 22
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 22
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 9.93e-05,
-      "latency_ms": 3733.132769000349,
-      "elapsed_ms": 5.057
+      "cost_usd": 0.0001068,
+      "latency_ms": 1183.5373929989146,
+      "elapsed_ms": 0.908
     },
     {
       "board_kind": "lever",
@@ -2040,21 +2040,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.93e-05,
-          "latency_ms": 3969.488509999792,
+          "dollars": 0.0001058,
+          "latency_ms": 1146.6471599997021,
           "input_tokens": 883,
-          "output_tokens": 22
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 22
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 9.93e-05,
-      "latency_ms": 3969.488509999792,
-      "elapsed_ms": 2.929
+      "cost_usd": 0.0001058,
+      "latency_ms": 1146.6471599997021,
+      "elapsed_ms": 2.137
     },
     {
       "board_kind": "lever",
@@ -2079,21 +2079,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 3175.1020869996864,
+          "dollars": 9.93e-05,
+          "latency_ms": 2125.926139000512,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 3175.1020869996864,
-      "elapsed_ms": 3.785
+      "cost_usd": 9.93e-05,
+      "latency_ms": 2125.926139000512,
+      "elapsed_ms": 2.465
     },
     {
       "board_kind": "lever",
@@ -2118,21 +2118,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 3768.7087780000184,
+          "dollars": 0.0001058,
+          "latency_ms": 1429.6262789994216,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 3768.7087780000184,
-      "elapsed_ms": 3.951
+      "cost_usd": 0.0001058,
+      "latency_ms": 1429.6262789994216,
+      "elapsed_ms": 8.107
     },
     {
       "board_kind": "lever",
@@ -2157,21 +2157,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 3375.7875129999775,
+          "dollars": 0.0001058,
+          "latency_ms": 1030.7978260007076,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 3375.7875129999775,
-      "elapsed_ms": 6.71
+      "cost_usd": 0.0001058,
+      "latency_ms": 1030.7978260007076,
+      "elapsed_ms": 2.414
     },
     {
       "board_kind": "lever",
@@ -2196,21 +2196,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 3370.2313489998232,
+          "dollars": 0.0001058,
+          "latency_ms": 1388.8374060006754,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 3370.2313489998232,
-      "elapsed_ms": 4.304
+      "cost_usd": 0.0001058,
+      "latency_ms": 1388.8374060006754,
+      "elapsed_ms": 2.227
     },
     {
       "board_kind": "lever",
@@ -2236,7 +2236,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001063,
-          "latency_ms": 2713.0250469999737,
+          "latency_ms": 1173.8216880003165,
           "input_tokens": 883,
           "output_tokens": 36
         }
@@ -2248,8 +2248,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001063,
-      "latency_ms": 2713.0250469999737,
-      "elapsed_ms": 8.855
+      "latency_ms": 1173.8216880003165,
+      "elapsed_ms": 2.544
     },
     {
       "board_kind": "lever",
@@ -2296,21 +2296,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0005065,
-          "latency_ms": 11303.894120999757,
+          "dollars": 0.000304,
+          "latency_ms": 3657.715688999815,
           "input_tokens": 1000,
-          "output_tokens": 813
+          "output_tokens": 408
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 1000,
-        "output_tokens": 813
+        "output_tokens": 408
       },
       "path": "application_requirements",
-      "cost_usd": 0.0005065,
-      "latency_ms": 11303.894120999757,
-      "elapsed_ms": 4.102
+      "cost_usd": 0.000304,
+      "latency_ms": 3657.715688999815,
+      "elapsed_ms": 10.881
     },
     {
       "board_kind": "lever",
@@ -2335,21 +2335,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001232,
-          "latency_ms": 3285.383174999879,
+          "dollars": 0.0001227,
+          "latency_ms": 1427.3630330008018,
           "input_tokens": 947,
-          "output_tokens": 57
+          "output_tokens": 56
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 947,
-        "output_tokens": 57
+        "output_tokens": 56
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001232,
-      "latency_ms": 3285.383174999879,
-      "elapsed_ms": 4.129
+      "cost_usd": 0.0001227,
+      "latency_ms": 1427.3630330008018,
+      "elapsed_ms": 1.838
     },
     {
       "board_kind": "greenhouse",
@@ -2416,21 +2416,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0003048,
-          "latency_ms": 7080.614401000275,
+          "dollars": 0.0003308,
+          "latency_ms": 3893.0041099993105,
           "input_tokens": 1013,
-          "output_tokens": 407
+          "output_tokens": 459
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 1013,
-        "output_tokens": 407
+        "output_tokens": 459
       },
       "path": "application_requirements",
-      "cost_usd": 0.0003048,
-      "latency_ms": 7080.614401000275,
-      "elapsed_ms": 7.318
+      "cost_usd": 0.0003308,
+      "latency_ms": 3893.0041099993105,
+      "elapsed_ms": 4.437
     },
     {
       "board_kind": "greenhouse",
@@ -2467,21 +2467,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001442,
-          "latency_ms": 3616.3953629998105,
+          "dollars": 0.0001472,
+          "latency_ms": 1260.0765189999947,
           "input_tokens": 922,
-          "output_tokens": 104
+          "output_tokens": 110
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 922,
-        "output_tokens": 104
+        "output_tokens": 110
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001442,
-      "latency_ms": 3616.3953629998105,
-      "elapsed_ms": 4.521
+      "cost_usd": 0.0001472,
+      "latency_ms": 1260.0765189999947,
+      "elapsed_ms": 0.786
     },
     {
       "board_kind": "greenhouse",
@@ -2510,7 +2510,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.073
+      "elapsed_ms": 0.1
     },
     {
       "board_kind": "greenhouse",
@@ -2539,7 +2539,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.064
+      "elapsed_ms": 0.061
     },
     {
       "board_kind": "smartrecruiters",
@@ -2568,7 +2568,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.059
+      "elapsed_ms": 0.056
     },
     {
       "board_kind": "smartrecruiters",
@@ -2597,7 +2597,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.055
+      "elapsed_ms": 0.054
     },
     {
       "board_kind": "smartrecruiters",
@@ -2626,7 +2626,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.053
+      "elapsed_ms": 0.058
     },
     {
       "board_kind": "smartrecruiters",
@@ -2655,7 +2655,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.053
+      "elapsed_ms": 0.066
     },
     {
       "board_kind": "workday",
@@ -2684,7 +2684,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.053
+      "elapsed_ms": 0.058
     },
     {
       "board_kind": "workday",
@@ -2713,7 +2713,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.052
+      "elapsed_ms": 0.057
     },
     {
       "board_kind": "ashby",
@@ -2760,21 +2760,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002273,
-          "latency_ms": 4444.627031999971,
+          "dollars": 0.0002168,
+          "latency_ms": 2552.645820998805,
           "input_tokens": 963,
-          "output_tokens": 262
+          "output_tokens": 241
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 963,
-        "output_tokens": 262
+        "output_tokens": 241
       },
       "path": "application_requirements",
-      "cost_usd": 0.0002273,
-      "latency_ms": 4444.627031999971,
-      "elapsed_ms": 4.962
+      "cost_usd": 0.0002168,
+      "latency_ms": 2552.645820998805,
+      "elapsed_ms": 4.7
     },
     {
       "board_kind": "greenhouse",
@@ -2799,21 +2799,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001379,
-          "latency_ms": 2506.993872000294,
+          "dollars": 0.0001394,
+          "latency_ms": 1810.450523000327,
           "input_tokens": 959,
-          "output_tokens": 84
+          "output_tokens": 87
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 959,
-        "output_tokens": 84
+        "output_tokens": 87
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001379,
-      "latency_ms": 2506.993872000294,
-      "elapsed_ms": 8.754
+      "cost_usd": 0.0001394,
+      "latency_ms": 1810.450523000327,
+      "elapsed_ms": 0.642
     },
     {
       "board_kind": "greenhouse",
@@ -2838,21 +2838,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001449,
-          "latency_ms": 2951.273847000266,
+          "dollars": 0.0001414,
+          "latency_ms": 1845.0845210008993,
           "input_tokens": 959,
-          "output_tokens": 98
+          "output_tokens": 91
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 959,
-        "output_tokens": 98
+        "output_tokens": 91
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001449,
-      "latency_ms": 2951.273847000266,
-      "elapsed_ms": 3.803
+      "cost_usd": 0.0001414,
+      "latency_ms": 1845.0845210008993,
+      "elapsed_ms": 4.249
     },
     {
       "board_kind": "ashby",
@@ -2899,21 +2899,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001751,
-          "latency_ms": 2919.4413929999428,
+          "dollars": 0.0001831,
+          "latency_ms": 1964.1223739999987,
           "input_tokens": 956,
-          "output_tokens": 159
+          "output_tokens": 175
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 956,
-        "output_tokens": 159
+        "output_tokens": 175
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001751,
-      "latency_ms": 2919.4413929999428,
-      "elapsed_ms": 3.587
+      "cost_usd": 0.0001831,
+      "latency_ms": 1964.1223739999987,
+      "elapsed_ms": 0.935
     },
     {
       "board_kind": "ashby",
@@ -2960,21 +2960,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001831,
-          "latency_ms": 3279.95306899993,
+          "dollars": 0.0001871,
+          "latency_ms": 2659.6441219990083,
           "input_tokens": 956,
-          "output_tokens": 175
+          "output_tokens": 183
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 956,
-        "output_tokens": 175
+        "output_tokens": 183
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001831,
-      "latency_ms": 3279.95306899993,
-      "elapsed_ms": 6.748
+      "cost_usd": 0.0001871,
+      "latency_ms": 2659.6441219990083,
+      "elapsed_ms": 0.735
     },
     {
       "board_kind": "lever",
@@ -2999,21 +2999,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001059,
-          "latency_ms": 3855.2634339998804,
+          "dollars": 9.94e-05,
+          "latency_ms": 945.1933360014664,
           "input_tokens": 884,
-          "output_tokens": 35
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 35
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001059,
-      "latency_ms": 3855.2634339998804,
-      "elapsed_ms": 6.344
+      "cost_usd": 9.94e-05,
+      "latency_ms": 945.1933360014664,
+      "elapsed_ms": 4.269
     },
     {
       "board_kind": "smartrecruiters",
@@ -3042,7 +3042,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.076
+      "elapsed_ms": 0.07
     },
     {
       "board_kind": "smartrecruiters",
@@ -3071,7 +3071,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.057
+      "elapsed_ms": 0.059
     },
     {
       "board_kind": "lever",
@@ -3096,21 +3096,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001067,
-          "latency_ms": 1943.1300309997823,
+          "dollars": 0.0001057,
+          "latency_ms": 927.7526740006579,
           "input_tokens": 882,
-          "output_tokens": 37
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 37
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001067,
-      "latency_ms": 1943.1300309997823,
-      "elapsed_ms": 1.394
+      "cost_usd": 0.0001057,
+      "latency_ms": 927.7526740006579,
+      "elapsed_ms": 9.564
     },
     {
       "board_kind": "lever",
@@ -3135,21 +3135,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 1885.516185999677,
+          "dollars": 0.0001067,
+          "latency_ms": 1055.4655630003253,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 1885.516185999677,
-      "elapsed_ms": 6.39
+      "cost_usd": 0.0001067,
+      "latency_ms": 1055.4655630003253,
+      "elapsed_ms": 1.876
     },
     {
       "board_kind": "lever",
@@ -3174,21 +3174,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 2245.0326630000745,
+          "dollars": 0.0001068,
+          "latency_ms": 1673.7808580001001,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 2245.0326630000745,
-      "elapsed_ms": 9.289
+      "cost_usd": 0.0001068,
+      "latency_ms": 1673.7808580001001,
+      "elapsed_ms": 2.237
     },
     {
       "board_kind": "lever",
@@ -3213,21 +3213,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.93e-05,
-          "latency_ms": 2199.8050560000593,
+          "dollars": 0.0001068,
+          "latency_ms": 1265.6470590009121,
           "input_tokens": 883,
-          "output_tokens": 22
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 22
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 9.93e-05,
-      "latency_ms": 2199.8050560000593,
-      "elapsed_ms": 4.608
+      "cost_usd": 0.0001068,
+      "latency_ms": 1265.6470590009121,
+      "elapsed_ms": 2.309
     },
     {
       "board_kind": "lever",
@@ -3252,21 +3252,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 2420.7581320001736,
+          "dollars": 0.0001063,
+          "latency_ms": 1289.5435509999515,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 2420.7581320001736,
-      "elapsed_ms": 1.281
+      "cost_usd": 0.0001063,
+      "latency_ms": 1289.5435509999515,
+      "elapsed_ms": 2.469
     },
     {
       "board_kind": "greenhouse",
@@ -3291,21 +3291,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001067,
-          "latency_ms": 4064.6446609998748,
+          "dollars": 0.0001057,
+          "latency_ms": 1321.5954700008297,
           "input_tokens": 882,
-          "output_tokens": 37
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 37
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001067,
-      "latency_ms": 4064.6446609998748,
-      "elapsed_ms": 3.961
+      "cost_usd": 0.0001057,
+      "latency_ms": 1321.5954700008297,
+      "elapsed_ms": 2.534
     },
     {
       "board_kind": "greenhouse",
@@ -3331,7 +3331,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001062,
-          "latency_ms": 2538.131099000111,
+          "latency_ms": 1249.976331999278,
           "input_tokens": 882,
           "output_tokens": 36
         }
@@ -3343,8 +3343,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001062,
-      "latency_ms": 2538.131099000111,
-      "elapsed_ms": 7.62
+      "latency_ms": 1249.976331999278,
+      "elapsed_ms": 2.206
     },
     {
       "board_kind": "ashby",
@@ -3382,7 +3382,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001364,
-          "latency_ms": 2579.344785000103,
+          "latency_ms": 1716.6997010008345,
           "input_tokens": 899,
           "output_tokens": 93
         }
@@ -3394,8 +3394,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001364,
-      "latency_ms": 2579.344785000103,
-      "elapsed_ms": 4.356
+      "latency_ms": 1716.6997010008345,
+      "elapsed_ms": 6.243
     },
     {
       "board_kind": "ashby",
@@ -3420,24 +3420,24 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001098,
-          "latency_ms": 2461.2670960000287,
+          "dollars": 0.0001088,
+          "latency_ms": 1206.8901040001947,
           "input_tokens": 888,
-          "output_tokens": 42
+          "output_tokens": 40
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 888,
-        "output_tokens": 42
+        "output_tokens": 40
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001098,
-      "latency_ms": 2461.2670960000287,
-      "elapsed_ms": 3.674
+      "cost_usd": 0.0001088,
+      "latency_ms": 1206.8901040001947,
+      "elapsed_ms": 2.099
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -3463,10 +3463,10 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.073
+      "elapsed_ms": 0.064
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -3492,7 +3492,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.088
+      "elapsed_ms": 0.055
     },
     {
       "board_kind": "lever",
@@ -3517,21 +3517,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 1530.2101970000876,
+          "dollars": 0.0001072,
+          "latency_ms": 2359.6992009988753,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 38
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 38
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 1530.2101970000876,
-      "elapsed_ms": 5.064
+      "cost_usd": 0.0001072,
+      "latency_ms": 2359.6992009988753,
+      "elapsed_ms": 0.637
     },
     {
       "board_kind": "lever",
@@ -3556,21 +3556,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 1484.4335699999647,
+          "dollars": 0.0001067,
+          "latency_ms": 1906.466818998524,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 1484.4335699999647,
-      "elapsed_ms": 5.296
+      "cost_usd": 0.0001067,
+      "latency_ms": 1906.466818998524,
+      "elapsed_ms": 2.586
     },
     {
       "board_kind": "lever",
@@ -3595,24 +3595,24 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001067,
-          "latency_ms": 1700.134835999961,
+          "dollars": 0.0001072,
+          "latency_ms": 1238.614868001605,
           "input_tokens": 882,
-          "output_tokens": 37
+          "output_tokens": 38
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 37
+        "output_tokens": 38
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001067,
-      "latency_ms": 1700.134835999961,
-      "elapsed_ms": 13.143
+      "cost_usd": 0.0001072,
+      "latency_ms": 1238.614868001605,
+      "elapsed_ms": 2.522
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -3638,10 +3638,10 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.18
+      "elapsed_ms": 0.077
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -3667,7 +3667,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.097
+      "elapsed_ms": 0.063
     },
     {
       "board_kind": "lever",
@@ -3704,21 +3704,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000158,
-          "latency_ms": 2810.308860999612,
+          "dollars": 0.0001725,
+          "latency_ms": 2541.138939999655,
           "input_tokens": 895,
-          "output_tokens": 137
+          "output_tokens": 166
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 895,
-        "output_tokens": 137
+        "output_tokens": 166
       },
       "path": "application_requirements",
-      "cost_usd": 0.000158,
-      "latency_ms": 2810.308860999612,
-      "elapsed_ms": 3.72
+      "cost_usd": 0.0001725,
+      "latency_ms": 2541.138939999655,
+      "elapsed_ms": 8.798
     },
     {
       "board_kind": "lever",
@@ -3755,21 +3755,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001585,
-          "latency_ms": 3039.945887000158,
+          "dollars": 0.00016,
+          "latency_ms": 3507.9215040004783,
           "input_tokens": 895,
-          "output_tokens": 138
+          "output_tokens": 141
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 895,
-        "output_tokens": 138
+        "output_tokens": 141
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001585,
-      "latency_ms": 3039.945887000158,
-      "elapsed_ms": 6.013
+      "cost_usd": 0.00016,
+      "latency_ms": 3507.9215040004783,
+      "elapsed_ms": 2.417
     },
     {
       "board_kind": "greenhouse",
@@ -3806,21 +3806,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001473,
-          "latency_ms": 3037.5667560001602,
+          "dollars": 0.0001348,
+          "latency_ms": 1616.6694470011862,
           "input_tokens": 898,
-          "output_tokens": 115
+          "output_tokens": 90
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 898,
-        "output_tokens": 115
+        "output_tokens": 90
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001473,
-      "latency_ms": 3037.5667560001602,
-      "elapsed_ms": 7.566
+      "cost_usd": 0.0001348,
+      "latency_ms": 1616.6694470011862,
+      "elapsed_ms": 2.405
     },
     {
       "board_kind": "lever",
@@ -3845,21 +3845,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 1324.9522510000133,
+          "dollars": 9.92e-05,
+          "latency_ms": 1032.2672790007346,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 1324.9522510000133,
-      "elapsed_ms": 15.801
+      "cost_usd": 9.92e-05,
+      "latency_ms": 1032.2672790007346,
+      "elapsed_ms": 2.424
     },
     {
       "board_kind": "ashby",
@@ -3896,21 +3896,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001385,
-          "latency_ms": 2909.463312999833,
+          "dollars": 0.0001345,
+          "latency_ms": 1530.0560209998366,
           "input_tokens": 890,
-          "output_tokens": 99
+          "output_tokens": 91
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 890,
-        "output_tokens": 99
+        "output_tokens": 91
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001385,
-      "latency_ms": 2909.463312999833,
-      "elapsed_ms": 6.979
+      "cost_usd": 0.0001345,
+      "latency_ms": 1530.0560209998366,
+      "elapsed_ms": 4.276
     },
     {
       "board_kind": "ashby",
@@ -3935,21 +3935,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001085,
-          "latency_ms": 2244.1429969999263,
+          "dollars": 0.0001155,
+          "latency_ms": 1791.893905001416,
           "input_tokens": 885,
-          "output_tokens": 40
+          "output_tokens": 54
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 885,
-        "output_tokens": 40
+        "output_tokens": 54
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001085,
-      "latency_ms": 2244.1429969999263,
-      "elapsed_ms": 2.639
+      "cost_usd": 0.0001155,
+      "latency_ms": 1791.893905001416,
+      "elapsed_ms": 2.585
     },
     {
       "board_kind": "lever",
@@ -3974,21 +3974,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001059,
-          "latency_ms": 2027.9951430002257,
+          "dollars": 0.0001069,
+          "latency_ms": 1204.1332730004797,
           "input_tokens": 884,
-          "output_tokens": 35
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 35
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001059,
-      "latency_ms": 2027.9951430002257,
-      "elapsed_ms": 6.699
+      "cost_usd": 0.0001069,
+      "latency_ms": 1204.1332730004797,
+      "elapsed_ms": 5.671
     },
     {
       "board_kind": "lever",
@@ -4013,21 +4013,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001064,
-          "latency_ms": 1823.98936699974,
+          "dollars": 0.0001069,
+          "latency_ms": 1338.1989549998252,
           "input_tokens": 884,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001064,
-      "latency_ms": 1823.98936699974,
-      "elapsed_ms": 3.054
+      "cost_usd": 0.0001069,
+      "latency_ms": 1338.1989549998252,
+      "elapsed_ms": 2.994
     },
     {
       "board_kind": "lever",
@@ -4052,21 +4052,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001074,
-          "latency_ms": 1769.611815999724,
+          "dollars": 9.94e-05,
+          "latency_ms": 925.4468509989238,
           "input_tokens": 884,
-          "output_tokens": 38
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 38
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001074,
-      "latency_ms": 1769.611815999724,
-      "elapsed_ms": 7.426
+      "cost_usd": 9.94e-05,
+      "latency_ms": 925.4468509989238,
+      "elapsed_ms": 6.658
     },
     {
       "board_kind": "lever",
@@ -4091,21 +4091,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001074,
-          "latency_ms": 1400.0383489997148,
+          "dollars": 9.94e-05,
+          "latency_ms": 1310.1372750006703,
           "input_tokens": 884,
-          "output_tokens": 38
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 38
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001074,
-      "latency_ms": 1400.0383489997148,
-      "elapsed_ms": 1.068
+      "cost_usd": 9.94e-05,
+      "latency_ms": 1310.1372750006703,
+      "elapsed_ms": 4.507
     },
     {
       "board_kind": "lever",
@@ -4131,7 +4131,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001062,
-          "latency_ms": 1742.9824820001159,
+          "latency_ms": 1618.9933519999613,
           "input_tokens": 882,
           "output_tokens": 36
         }
@@ -4143,8 +4143,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001062,
-      "latency_ms": 1742.9824820001159,
-      "elapsed_ms": 5.971
+      "latency_ms": 1618.9933519999613,
+      "elapsed_ms": 2.583
     },
     {
       "board_kind": "lever",
@@ -4170,7 +4170,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001062,
-          "latency_ms": 1688.7692989998868,
+          "latency_ms": 1700.1831359993957,
           "input_tokens": 882,
           "output_tokens": 36
         }
@@ -4182,8 +4182,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001062,
-      "latency_ms": 1688.7692989998868,
-      "elapsed_ms": 2.409
+      "latency_ms": 1700.1831359993957,
+      "elapsed_ms": 4.813
     },
     {
       "board_kind": "lever",
@@ -4208,21 +4208,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 1847.9923849999977,
+          "dollars": 0.0001063,
+          "latency_ms": 1476.1323190014082,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 1847.9923849999977,
-      "elapsed_ms": 7.257
+      "cost_usd": 0.0001063,
+      "latency_ms": 1476.1323190014082,
+      "elapsed_ms": 3.911
     },
     {
       "board_kind": "lever",
@@ -4247,21 +4247,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 1286.0482650003178,
+          "dollars": 0.0001058,
+          "latency_ms": 1063.9519439992,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 1286.0482650003178,
-      "elapsed_ms": 3.588
+      "cost_usd": 0.0001058,
+      "latency_ms": 1063.9519439992,
+      "elapsed_ms": 3.824
     },
     {
       "board_kind": "lever",
@@ -4286,21 +4286,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 1341.0848960002113,
+          "dollars": 9.93e-05,
+          "latency_ms": 2149.98057000048,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 1341.0848960002113,
-      "elapsed_ms": 6.397
+      "cost_usd": 9.93e-05,
+      "latency_ms": 2149.98057000048,
+      "elapsed_ms": 3.608
     },
     {
       "board_kind": "lever",
@@ -4325,21 +4325,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 1286.0880749999524,
+          "dollars": 0.0001063,
+          "latency_ms": 1579.206720000002,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 1286.0880749999524,
-      "elapsed_ms": 6.398
+      "cost_usd": 0.0001063,
+      "latency_ms": 1579.206720000002,
+      "elapsed_ms": 6.112
     },
     {
       "board_kind": "lever",
@@ -4364,21 +4364,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001073,
-          "latency_ms": 1329.0701010000703,
+          "dollars": 0.0001078,
+          "latency_ms": 2240.8634210005403,
           "input_tokens": 883,
-          "output_tokens": 38
+          "output_tokens": 39
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 38
+        "output_tokens": 39
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001073,
-      "latency_ms": 1329.0701010000703,
-      "elapsed_ms": 1.4
+      "cost_usd": 0.0001078,
+      "latency_ms": 2240.8634210005403,
+      "elapsed_ms": 4.489
     },
     {
       "board_kind": "lever",
@@ -4403,21 +4403,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 1452.2015719999217,
+          "dollars": 9.93e-05,
+          "latency_ms": 1242.606211999373,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 1452.2015719999217,
-      "elapsed_ms": 5.04
+      "cost_usd": 9.93e-05,
+      "latency_ms": 1242.606211999373,
+      "elapsed_ms": 9.008
     },
     {
       "board_kind": "lever",
@@ -4442,21 +4442,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 1519.2799660003402,
+          "dollars": 0.0001068,
+          "latency_ms": 1483.2117580008344,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 1519.2799660003402,
-      "elapsed_ms": 6.34
+      "cost_usd": 0.0001068,
+      "latency_ms": 1483.2117580008344,
+      "elapsed_ms": 0.801
     },
     {
       "board_kind": "lever",
@@ -4503,21 +4503,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000296,
-          "latency_ms": 5153.210753000167,
+          "dollars": 0.0002485,
+          "latency_ms": 3103.043705001255,
           "input_tokens": 1000,
-          "output_tokens": 392
+          "output_tokens": 297
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 1000,
-        "output_tokens": 392
+        "output_tokens": 297
       },
       "path": "application_requirements",
-      "cost_usd": 0.000296,
-      "latency_ms": 5153.210753000167,
-      "elapsed_ms": 3.705
+      "cost_usd": 0.0002485,
+      "latency_ms": 3103.043705001255,
+      "elapsed_ms": 1.022
     },
     {
       "board_kind": "lever",
@@ -4543,7 +4543,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001222,
-          "latency_ms": 1680.78942000011,
+          "latency_ms": 1308.8735439996526,
           "input_tokens": 947,
           "output_tokens": 55
         }
@@ -4555,8 +4555,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001222,
-      "latency_ms": 1680.78942000011,
-      "elapsed_ms": 7.334
+      "latency_ms": 1308.8735439996526,
+      "elapsed_ms": 8.435
     },
     {
       "board_kind": "greenhouse",
@@ -4623,21 +4623,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0003413,
-          "latency_ms": 5510.7528829998955,
+          "dollars": 0.0002748,
+          "latency_ms": 3202.6144939991354,
           "input_tokens": 1013,
-          "output_tokens": 480
+          "output_tokens": 347
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 1013,
-        "output_tokens": 480
+        "output_tokens": 347
       },
       "path": "application_requirements",
-      "cost_usd": 0.0003413,
-      "latency_ms": 5510.7528829998955,
-      "elapsed_ms": 4.946
+      "cost_usd": 0.0002748,
+      "latency_ms": 3202.6144939991354,
+      "elapsed_ms": 3.335
     },
     {
       "board_kind": "greenhouse",
@@ -4674,21 +4674,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001592,
-          "latency_ms": 2884.409583999968,
+          "dollars": 0.0001467,
+          "latency_ms": 1580.2178760004608,
           "input_tokens": 922,
-          "output_tokens": 134
+          "output_tokens": 109
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 922,
-        "output_tokens": 134
+        "output_tokens": 109
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001592,
-      "latency_ms": 2884.409583999968,
-      "elapsed_ms": 6.617
+      "cost_usd": 0.0001467,
+      "latency_ms": 1580.2178760004608,
+      "elapsed_ms": 0.948
     },
     {
       "board_kind": "greenhouse",
@@ -4717,7 +4717,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.119
+      "elapsed_ms": 0.071
     },
     {
       "board_kind": "greenhouse",
@@ -4746,7 +4746,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.087
+      "elapsed_ms": 0.059
     },
     {
       "board_kind": "smartrecruiters",
@@ -4775,7 +4775,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.123
+      "elapsed_ms": 0.063
     },
     {
       "board_kind": "smartrecruiters",
@@ -4804,7 +4804,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.08
+      "elapsed_ms": 0.144
     },
     {
       "board_kind": "smartrecruiters",
@@ -4833,7 +4833,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.085
+      "elapsed_ms": 0.063
     },
     {
       "board_kind": "smartrecruiters",
@@ -4862,7 +4862,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.075
+      "elapsed_ms": 0.082
     },
     {
       "board_kind": "workday",
@@ -4891,7 +4891,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.093
+      "elapsed_ms": 0.064
     },
     {
       "board_kind": "workday",
@@ -4920,7 +4920,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.078
+      "elapsed_ms": 0.058
     },
     {
       "board_kind": "ashby",
@@ -4967,21 +4967,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002203,
-          "latency_ms": 3827.138164000189,
+          "dollars": 0.0001938,
+          "latency_ms": 2052.2085030006565,
           "input_tokens": 963,
-          "output_tokens": 248
+          "output_tokens": 195
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 963,
-        "output_tokens": 248
+        "output_tokens": 195
       },
       "path": "application_requirements",
-      "cost_usd": 0.0002203,
-      "latency_ms": 3827.138164000189,
-      "elapsed_ms": 5.75
+      "cost_usd": 0.0001938,
+      "latency_ms": 2052.2085030006565,
+      "elapsed_ms": 4.417
     },
     {
       "board_kind": "greenhouse",
@@ -5006,21 +5006,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001394,
-          "latency_ms": 2270.6729229998928,
+          "dollars": 0.0001644,
+          "latency_ms": 3145.9191750000173,
           "input_tokens": 959,
-          "output_tokens": 87
+          "output_tokens": 137
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 959,
-        "output_tokens": 87
+        "output_tokens": 137
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001394,
-      "latency_ms": 2270.6729229998928,
-      "elapsed_ms": 6.584
+      "cost_usd": 0.0001644,
+      "latency_ms": 3145.9191750000173,
+      "elapsed_ms": 1.059
     },
     {
       "board_kind": "greenhouse",
@@ -5045,21 +5045,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001469,
-          "latency_ms": 1663.3506429998306,
+          "dollars": 0.0001419,
+          "latency_ms": 2761.09923399963,
           "input_tokens": 959,
-          "output_tokens": 102
+          "output_tokens": 92
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 959,
-        "output_tokens": 102
+        "output_tokens": 92
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001469,
-      "latency_ms": 1663.3506429998306,
-      "elapsed_ms": 3.998
+      "cost_usd": 0.0001419,
+      "latency_ms": 2761.09923399963,
+      "elapsed_ms": 1.729
     },
     {
       "board_kind": "ashby",
@@ -5107,7 +5107,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001806,
-          "latency_ms": 2335.9673039999507,
+          "latency_ms": 2483.9821580007992,
           "input_tokens": 956,
           "output_tokens": 170
         }
@@ -5119,8 +5119,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001806,
-      "latency_ms": 2335.9673039999507,
-      "elapsed_ms": 4.894
+      "latency_ms": 2483.9821580007992,
+      "elapsed_ms": 3.229
     },
     {
       "board_kind": "ashby",
@@ -5167,21 +5167,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001751,
-          "latency_ms": 2163.498075999996,
+          "dollars": 0.0001796,
+          "latency_ms": 2201.409073999457,
           "input_tokens": 956,
-          "output_tokens": 159
+          "output_tokens": 168
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 956,
-        "output_tokens": 159
+        "output_tokens": 168
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001751,
-      "latency_ms": 2163.498075999996,
-      "elapsed_ms": 7.974
+      "cost_usd": 0.0001796,
+      "latency_ms": 2201.409073999457,
+      "elapsed_ms": 4.906
     },
     {
       "board_kind": "lever",
@@ -5206,21 +5206,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.94e-05,
-          "latency_ms": 1389.2474270001003,
+          "dollars": 0.0001069,
+          "latency_ms": 982.112875999519,
           "input_tokens": 884,
-          "output_tokens": 22
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 22
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 9.94e-05,
-      "latency_ms": 1389.2474270001003,
-      "elapsed_ms": 3.654
+      "cost_usd": 0.0001069,
+      "latency_ms": 982.112875999519,
+      "elapsed_ms": 5.998
     },
     {
       "board_kind": "smartrecruiters",
@@ -5249,7 +5249,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.091
+      "elapsed_ms": 0.071
     },
     {
       "board_kind": "smartrecruiters",
@@ -5278,7 +5278,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.096
+      "elapsed_ms": 0.057
     },
     {
       "board_kind": "lever",
@@ -5304,7 +5304,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001062,
-          "latency_ms": 1491.2107850000211,
+          "latency_ms": 1040.7504650011106,
           "input_tokens": 882,
           "output_tokens": 36
         }
@@ -5316,8 +5316,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001062,
-      "latency_ms": 1491.2107850000211,
-      "elapsed_ms": 4.145
+      "latency_ms": 1040.7504650011106,
+      "elapsed_ms": 1.884
     },
     {
       "board_kind": "lever",
@@ -5342,21 +5342,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 2614.349607999884,
+          "dollars": 0.0001067,
+          "latency_ms": 1255.7649059999676,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 2614.349607999884,
-      "elapsed_ms": 2.0
+      "cost_usd": 0.0001067,
+      "latency_ms": 1255.7649059999676,
+      "elapsed_ms": 6.491
     },
     {
       "board_kind": "lever",
@@ -5381,21 +5381,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 2640.7022909997977,
+          "dollars": 0.0001073,
+          "latency_ms": 999.2167620002874,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 38
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 38
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 2640.7022909997977,
-      "elapsed_ms": 4.141
+      "cost_usd": 0.0001073,
+      "latency_ms": 999.2167620002874,
+      "elapsed_ms": 4.263
     },
     {
       "board_kind": "lever",
@@ -5420,21 +5420,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 3600.678260999757,
+          "dollars": 9.93e-05,
+          "latency_ms": 969.2849289986043,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 3600.678260999757,
-      "elapsed_ms": 5.29
+      "cost_usd": 9.93e-05,
+      "latency_ms": 969.2849289986043,
+      "elapsed_ms": 1.023
     },
     {
       "board_kind": "lever",
@@ -5460,7 +5460,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001063,
-          "latency_ms": 3159.213094000279,
+          "latency_ms": 1241.9396240002243,
           "input_tokens": 883,
           "output_tokens": 36
         }
@@ -5472,8 +5472,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001063,
-      "latency_ms": 3159.213094000279,
-      "elapsed_ms": 3.009
+      "latency_ms": 1241.9396240002243,
+      "elapsed_ms": 4.906
     },
     {
       "board_kind": "greenhouse",
@@ -5498,21 +5498,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 2036.6965949997393,
+          "dollars": 0.0001077,
+          "latency_ms": 1857.367658001749,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 39
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 39
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 2036.6965949997393,
-      "elapsed_ms": 7.842
+      "cost_usd": 0.0001077,
+      "latency_ms": 1857.367658001749,
+      "elapsed_ms": 5.427
     },
     {
       "board_kind": "greenhouse",
@@ -5537,21 +5537,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001102,
-          "latency_ms": 2343.7791850001304,
+          "dollars": 0.0001082,
+          "latency_ms": 2059.3383180003,
           "input_tokens": 882,
-          "output_tokens": 44
+          "output_tokens": 40
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 44
+        "output_tokens": 40
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001102,
-      "latency_ms": 2343.7791850001304,
-      "elapsed_ms": 3.603
+      "cost_usd": 0.0001082,
+      "latency_ms": 2059.3383180003,
+      "elapsed_ms": 2.048
     },
     {
       "board_kind": "ashby",
@@ -5588,21 +5588,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001414,
-          "latency_ms": 2743.5581300001104,
+          "dollars": 0.0001439,
+          "latency_ms": 1747.2163020011067,
           "input_tokens": 899,
-          "output_tokens": 103
+          "output_tokens": 108
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 899,
-        "output_tokens": 103
+        "output_tokens": 108
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001414,
-      "latency_ms": 2743.5581300001104,
-      "elapsed_ms": 4.642
+      "cost_usd": 0.0001439,
+      "latency_ms": 1747.2163020011067,
+      "elapsed_ms": 5.769
     },
     {
       "board_kind": "ashby",
@@ -5627,24 +5627,24 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001093,
-          "latency_ms": 2934.0282719999777,
+          "dollars": 0.0001118,
+          "latency_ms": 1424.447911000243,
           "input_tokens": 888,
-          "output_tokens": 41
+          "output_tokens": 46
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 888,
-        "output_tokens": 41
+        "output_tokens": 46
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001093,
-      "latency_ms": 2934.0282719999777,
-      "elapsed_ms": 2.438
+      "cost_usd": 0.0001118,
+      "latency_ms": 1424.447911000243,
+      "elapsed_ms": 3.927
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -5670,10 +5670,10 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.103
+      "elapsed_ms": 0.076
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -5699,7 +5699,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.061
+      "elapsed_ms": 0.059
     },
     {
       "board_kind": "lever",
@@ -5724,21 +5724,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 3518.05610800011,
+          "dollars": 0.0001057,
+          "latency_ms": 1387.6605099994777,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 3518.05610800011,
-      "elapsed_ms": 6.475
+      "cost_usd": 0.0001057,
+      "latency_ms": 1387.6605099994777,
+      "elapsed_ms": 4.96
     },
     {
       "board_kind": "lever",
@@ -5764,7 +5764,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001057,
-          "latency_ms": 2427.8095259996917,
+          "latency_ms": 1593.7303959999554,
           "input_tokens": 882,
           "output_tokens": 35
         }
@@ -5776,8 +5776,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001057,
-      "latency_ms": 2427.8095259996917,
-      "elapsed_ms": 3.453
+      "latency_ms": 1593.7303959999554,
+      "elapsed_ms": 0.895
     },
     {
       "board_kind": "lever",
@@ -5802,24 +5802,24 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001062,
-          "latency_ms": 2022.1042260000104,
+          "dollars": 0.0001067,
+          "latency_ms": 948.1753300005948,
           "input_tokens": 882,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001062,
-      "latency_ms": 2022.1042260000104,
-      "elapsed_ms": 3.418
+      "cost_usd": 0.0001067,
+      "latency_ms": 948.1753300005948,
+      "elapsed_ms": 3.752
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -5845,10 +5845,10 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.08
+      "elapsed_ms": 0.069
     },
     {
-      "board_kind": "job_posting",
+      "board_kind": "teamtailor",
       "form_state": "no_reader",
       "state": "unread",
       "cause": "no_reader",
@@ -5874,7 +5874,7 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.061
+      "elapsed_ms": 0.06
     },
     {
       "board_kind": "lever",
@@ -5911,21 +5911,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001645,
-          "latency_ms": 3155.9384860001956,
+          "dollars": 0.0001595,
+          "latency_ms": 1898.5988739987079,
           "input_tokens": 895,
-          "output_tokens": 150
+          "output_tokens": 140
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 895,
-        "output_tokens": 150
+        "output_tokens": 140
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001645,
-      "latency_ms": 3155.9384860001956,
-      "elapsed_ms": 8.663
+      "cost_usd": 0.0001595,
+      "latency_ms": 1898.5988739987079,
+      "elapsed_ms": 8.808
     },
     {
       "board_kind": "lever",
@@ -5962,21 +5962,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001965,
-          "latency_ms": 3366.870927999571,
+          "dollars": 0.000159,
+          "latency_ms": 2329.181265000443,
           "input_tokens": 895,
-          "output_tokens": 214
+          "output_tokens": 139
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 895,
-        "output_tokens": 214
+        "output_tokens": 139
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001965,
-      "latency_ms": 3366.870927999571,
-      "elapsed_ms": 6.567
+      "cost_usd": 0.000159,
+      "latency_ms": 2329.181265000443,
+      "elapsed_ms": 7.303
     },
     {
       "board_kind": "greenhouse",
@@ -6013,21 +6013,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001388,
-          "latency_ms": 2947.550417000002,
+          "dollars": 0.0001353,
+          "latency_ms": 2223.7522979994537,
           "input_tokens": 898,
-          "output_tokens": 98
+          "output_tokens": 91
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 898,
-        "output_tokens": 98
+        "output_tokens": 91
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001388,
-      "latency_ms": 2947.550417000002,
-      "elapsed_ms": 3.44
+      "cost_usd": 0.0001353,
+      "latency_ms": 2223.7522979994537,
+      "elapsed_ms": 7.748
     },
     {
       "board_kind": "lever",
@@ -6053,7 +6053,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001057,
-          "latency_ms": 2331.0174079997523,
+          "latency_ms": 1242.2890230009216,
           "input_tokens": 882,
           "output_tokens": 35
         }
@@ -6065,8 +6065,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001057,
-      "latency_ms": 2331.0174079997523,
-      "elapsed_ms": 1.194
+      "latency_ms": 1242.2890230009216,
+      "elapsed_ms": 3.461
     },
     {
       "board_kind": "ashby",
@@ -6103,21 +6103,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001395,
-          "latency_ms": 3385.819375999745,
+          "dollars": 0.0001385,
+          "latency_ms": 1617.2843980002654,
           "input_tokens": 890,
-          "output_tokens": 101
+          "output_tokens": 99
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 890,
-        "output_tokens": 101
+        "output_tokens": 99
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001395,
-      "latency_ms": 3385.819375999745,
-      "elapsed_ms": 6.785
+      "cost_usd": 0.0001385,
+      "latency_ms": 1617.2843980002654,
+      "elapsed_ms": 0.847
     },
     {
       "board_kind": "ashby",
@@ -6142,21 +6142,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001075,
-          "latency_ms": 2008.0562570001348,
+          "dollars": 0.0001085,
+          "latency_ms": 1117.7678910007671,
           "input_tokens": 885,
-          "output_tokens": 38
+          "output_tokens": 40
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 885,
-        "output_tokens": 38
+        "output_tokens": 40
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001075,
-      "latency_ms": 2008.0562570001348,
-      "elapsed_ms": 1.202
+      "cost_usd": 0.0001085,
+      "latency_ms": 1117.7678910007671,
+      "elapsed_ms": 4.592
     },
     {
       "board_kind": "lever",
@@ -6181,21 +6181,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001064,
-          "latency_ms": 2194.277091999993,
+          "dollars": 0.0001084,
+          "latency_ms": 1270.2508530001069,
           "input_tokens": 884,
-          "output_tokens": 36
+          "output_tokens": 40
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 36
+        "output_tokens": 40
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001064,
-      "latency_ms": 2194.277091999993,
-      "elapsed_ms": 10.696
+      "cost_usd": 0.0001084,
+      "latency_ms": 1270.2508530001069,
+      "elapsed_ms": 3.041
     },
     {
       "board_kind": "lever",
@@ -6220,21 +6220,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001064,
-          "latency_ms": 2422.1102540000174,
+          "dollars": 0.0001069,
+          "latency_ms": 1321.6603370001394,
           "input_tokens": 884,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001064,
-      "latency_ms": 2422.1102540000174,
-      "elapsed_ms": 2.492
+      "cost_usd": 0.0001069,
+      "latency_ms": 1321.6603370001394,
+      "elapsed_ms": 10.193
     },
     {
       "board_kind": "lever",
@@ -6259,21 +6259,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001079,
-          "latency_ms": 2269.621738999831,
+          "dollars": 9.94e-05,
+          "latency_ms": 918.1786489989463,
           "input_tokens": 884,
-          "output_tokens": 39
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 39
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001079,
-      "latency_ms": 2269.621738999831,
-      "elapsed_ms": 3.841
+      "cost_usd": 9.94e-05,
+      "latency_ms": 918.1786489989463,
+      "elapsed_ms": 2.92
     },
     {
       "board_kind": "lever",
@@ -6298,21 +6298,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001069,
-          "latency_ms": 2203.9442340001187,
+          "dollars": 9.94e-05,
+          "latency_ms": 1332.454367999162,
           "input_tokens": 884,
-          "output_tokens": 37
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 884,
-        "output_tokens": 37
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001069,
-      "latency_ms": 2203.9442340001187,
-      "elapsed_ms": 3.588
+      "cost_usd": 9.94e-05,
+      "latency_ms": 1332.454367999162,
+      "elapsed_ms": 3.352
     },
     {
       "board_kind": "lever",
@@ -6337,21 +6337,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001057,
-          "latency_ms": 1806.8120509997243,
+          "dollars": 0.0001062,
+          "latency_ms": 1250.101812000139,
           "input_tokens": 882,
-          "output_tokens": 35
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 882,
-        "output_tokens": 35
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001057,
-      "latency_ms": 1806.8120509997243,
-      "elapsed_ms": 3.54
+      "cost_usd": 0.0001062,
+      "latency_ms": 1250.101812000139,
+      "elapsed_ms": 1.459
     },
     {
       "board_kind": "lever",
@@ -6377,7 +6377,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001062,
-          "latency_ms": 2272.3832239998956,
+          "latency_ms": 1246.4148569997633,
           "input_tokens": 882,
           "output_tokens": 36
         }
@@ -6389,8 +6389,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001062,
-      "latency_ms": 2272.3832239998956,
-      "elapsed_ms": 3.508
+      "latency_ms": 1246.4148569997633,
+      "elapsed_ms": 3.435
     },
     {
       "board_kind": "lever",
@@ -6415,21 +6415,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.93e-05,
-          "latency_ms": 2376.3937449998593,
+          "dollars": 0.0001063,
+          "latency_ms": 980.7908689999749,
           "input_tokens": 883,
-          "output_tokens": 22
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 22
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 9.93e-05,
-      "latency_ms": 2376.3937449998593,
-      "elapsed_ms": 4.706
+      "cost_usd": 0.0001063,
+      "latency_ms": 980.7908689999749,
+      "elapsed_ms": 4.897
     },
     {
       "board_kind": "lever",
@@ -6454,21 +6454,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 2271.13242500036,
+          "dollars": 0.0001068,
+          "latency_ms": 905.704284001331,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 2271.13242500036,
-      "elapsed_ms": 6.097
+      "cost_usd": 0.0001068,
+      "latency_ms": 905.704284001331,
+      "elapsed_ms": 2.627
     },
     {
       "board_kind": "lever",
@@ -6493,21 +6493,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001063,
-          "latency_ms": 2099.8933730002136,
+          "dollars": 9.93e-05,
+          "latency_ms": 1574.9388669992186,
           "input_tokens": 883,
-          "output_tokens": 36
+          "output_tokens": 22
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 36
+        "output_tokens": 22
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001063,
-      "latency_ms": 2099.8933730002136,
-      "elapsed_ms": 3.784
+      "cost_usd": 9.93e-05,
+      "latency_ms": 1574.9388669992186,
+      "elapsed_ms": 4.399
     },
     {
       "board_kind": "lever",
@@ -6532,21 +6532,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.93e-05,
-          "latency_ms": 2208.37799300034,
+          "dollars": 0.0001068,
+          "latency_ms": 1193.426215000727,
           "input_tokens": 883,
-          "output_tokens": 22
+          "output_tokens": 37
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 22
+        "output_tokens": 37
       },
       "path": "application_requirements",
-      "cost_usd": 9.93e-05,
-      "latency_ms": 2208.37799300034,
-      "elapsed_ms": 5.107
+      "cost_usd": 0.0001068,
+      "latency_ms": 1193.426215000727,
+      "elapsed_ms": 2.614
     },
     {
       "board_kind": "lever",
@@ -6571,21 +6571,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 2040.6111499996769,
+          "dollars": 0.0001063,
+          "latency_ms": 1044.0664690013364,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 36
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 36
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 2040.6111499996769,
-      "elapsed_ms": 3.665
+      "cost_usd": 0.0001063,
+      "latency_ms": 1044.0664690013364,
+      "elapsed_ms": 2.479
     },
     {
       "board_kind": "lever",
@@ -6610,21 +6610,21 @@
           "provider": "openai",
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001068,
-          "latency_ms": 2622.6155300000755,
+          "dollars": 0.0001058,
+          "latency_ms": 1200.6411570000637,
           "input_tokens": 883,
-          "output_tokens": 37
+          "output_tokens": 35
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 883,
-        "output_tokens": 37
+        "output_tokens": 35
       },
       "path": "application_requirements",
-      "cost_usd": 0.0001068,
-      "latency_ms": 2622.6155300000755,
-      "elapsed_ms": 1.908
+      "cost_usd": 0.0001058,
+      "latency_ms": 1200.6411570000637,
+      "elapsed_ms": 1.999
     },
     {
       "board_kind": "lever",
@@ -6650,7 +6650,7 @@
           "step": "application_requirements",
           "model": "openai:gpt-6-luna",
           "dollars": 0.0001058,
-          "latency_ms": 2005.0042630000462,
+          "latency_ms": 1135.9831230001873,
           "input_tokens": 883,
           "output_tokens": 35
         }
@@ -6662,8 +6662,8 @@
       },
       "path": "application_requirements",
       "cost_usd": 0.0001058,
-      "latency_ms": 2005.0042630000462,
-      "elapsed_ms": 1.792
+      "latency_ms": 1135.9831230001873,
+      "elapsed_ms": 1.324
     }
   ],
   "quality": {
@@ -6684,11 +6684,6 @@
         "no_reader": 0,
         "read_failed": 2
       },
-      "job_posting": {
-        "read": 0,
-        "no_reader": 4,
-        "read_failed": 0
-      },
       "lever": {
         "read": 27,
         "no_reader": 0,
@@ -6697,6 +6692,11 @@
       "smartrecruiters": {
         "read": 0,
         "no_reader": 6,
+        "read_failed": 0
+      },
+      "teamtailor": {
+        "read": 0,
+        "no_reader": 4,
         "read_failed": 0
       },
       "workday": {
@@ -6721,19 +6721,22 @@
     "by_status": {
       "ok": 165
     },
-    "by_error": {}
+    "by_error": {},
+    "pairing_statuses": {
+      "comparable": 165
+    }
   },
   "cost": {
-    "usd": 0.0164415,
-    "usd_per_item": 9.964545454545455e-05,
-    "usd_per_1000_items": 0.09964545454545455,
+    "usd": 0.015831,
+    "usd_per_item": 9.594545454545456e-05,
+    "usd_per_1000_items": 0.09594545454545456,
     "estimated_spend_usd": 0.0,
     "unreported_live_cost_upper_bound_usd": 0.0,
     "live_calls": 0,
     "by_provider": {
       "openai": {
         "calls": 123,
-        "usd": 0.0164415,
+        "usd": 0.015831,
         "unpriced_calls": 0,
         "basis": "usage estimate"
       }
@@ -6741,7 +6744,7 @@
     "by_step": {
       "application_requirements": {
         "calls": 123,
-        "usd": 0.0164415,
+        "usd": 0.015831,
         "unpriced_calls": 0
       }
     }
@@ -6749,21 +6752,21 @@
   "latency": {
     "item": {
       "count": 165,
-      "p50_ms": 2229.3369049998546,
-      "p95_ms": 4136.972556999808
+      "p50_ms": 1242.2890230009216,
+      "p95_ms": 2761.09923399963
     },
     "by_step": {
       "application_requirements": {
         "count": 123,
-        "p50_ms": 2579.344785000103,
-        "p95_ms": 5153.210753000167
+        "p50_ms": 1387.6605099994777,
+        "p95_ms": 3145.9191750000173
       }
     },
     "by_path": {
       "application_requirements": {
         "count": 123,
-        "p50_ms": 2579.344785000103,
-        "p95_ms": 5153.210753000167
+        "p50_ms": 1387.6605099994777,
+        "p95_ms": 3145.9191750000173
       },
       "no provider call": {
         "count": 42,
@@ -6773,13 +6776,1185 @@
     },
     "wall_clock": {
       "count": 165,
-      "p50_ms": 3.665,
-      "p95_ms": 8.663
+      "p50_ms": 2.417,
+      "p95_ms": 8.798
     }
   },
   "downstream": {
     "outcomes": {},
     "forwarded": 0,
     "cost_usd": null
+  },
+  "comparison": {
+    "summary": {
+      "case_count": 165,
+      "comparable": 165,
+      "unavailable": 0,
+      "by_status": {
+        "comparable": 165
+      }
+    },
+    "items": [
+      {
+        "version": "incident-greenhouse-hybrid-location-label#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-hybrid-location-label#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-hybrid-location-label#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-remote-location-label#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-remote-location-label#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-remote-location-label#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-worksites-attendance-form#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-worksites-attendance-form#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-worksites-attendance-form#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-worksites-remote-latam-relocation-only#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-worksites-remote-latam-relocation-only#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-greenhouse-worksites-remote-latam-relocation-only#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-lever-remote-form-without-location-questions#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-lever-remote-form-without-location-questions#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-lever-remote-form-without-location-questions#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-lever-remote-us-residence-form#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-lever-remote-us-residence-form#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-lever-remote-us-residence-form#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-city-no-hiring-area#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-city-no-hiring-area#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-city-no-hiring-area#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-city-residence-in-description#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-city-residence-in-description#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-city-residence-in-description#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-flag-home-role-type#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-flag-home-role-type#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-flag-home-role-type#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-flag-hybrid-role-type#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-flag-hybrid-role-type#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-smartrecruiters-remote-flag-hybrid-role-type#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-workday-remote-location-without-country#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-workday-remote-location-without-country#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-workday-remote-location-without-country#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-workday-us-remote-location#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-workday-us-remote-location#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "incident-workday-us-remote-location#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-country-brazil#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-country-brazil#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-country-brazil#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-country-mexico#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-country-mexico#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-country-mexico#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-us-authorization-form#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-us-authorization-form#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-ashby-remote-us-authorization-form#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-greenhouse-remote-requisition-for-another-country#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-greenhouse-remote-requisition-for-another-country#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-greenhouse-remote-requisition-for-another-country#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-greenhouse-remote-requisition-for-brazil#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-greenhouse-remote-requisition-for-brazil#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "kept-greenhouse-remote-requisition-for-brazil#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-authorization-visa-question-description-states-residence#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-authorization-visa-question-description-states-residence#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-authorization-visa-question-description-states-residence#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-authorization-visa-question-form-only#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-authorization-visa-question-form-only#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-authorization-visa-question-form-only#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-blocked-employer#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-blocked-employer#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-blocked-employer#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-citizenship-question#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-citizenship-question#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-citizenship-question#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-declined-duty-mandatory#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-declined-duty-mandatory#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-declined-duty-mandatory#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-declined-duty-optional#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-declined-duty-optional#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-declined-duty-optional#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employer-hq-outside-regions#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employer-hq-outside-regions#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employer-hq-outside-regions#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employer-hq-research-deferred#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employer-hq-research-deferred#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employer-hq-research-deferred#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employment-type-internship#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employment-type-internship#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employment-type-internship#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employment-type-unstated#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employment-type-unstated#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-employment-type-unstated#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-local-payroll-contractor-route#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-local-payroll-contractor-route#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-local-payroll-contractor-route#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-local-payroll-required#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-local-payroll-required#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-local-payroll-required#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-missing-skill-preferred#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-missing-skill-preferred#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-missing-skill-preferred#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-missing-skill-required#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-missing-skill-required#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-missing-skill-required#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-ambiguous-range#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-ambiguous-range#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-ambiguous-range#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-below-minimum-for-all-markets#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-below-minimum-for-all-markets#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-below-minimum-for-all-markets#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-below-minimum-for-another-market#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-below-minimum-for-another-market#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-pay-below-minimum-for-another-market#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-posting-language-en#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-posting-language-en#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-posting-language-en#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-posting-language-pt#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-posting-language-pt#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-posting-language-pt#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-primary-work-mixed-work#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-primary-work-mixed-work#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-primary-work-mixed-work#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-primary-work-other-work#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-primary-work-other-work#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-primary-work-other-work#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-ranking-only-settings#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-ranking-only-settings#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-ranking-only-settings#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-required-language-fluent#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-required-language-fluent#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-required-language-fluent#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-required-language-no-level#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-required-language-no-level#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-required-language-no-level#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-applicant-countries-with-residence#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-applicant-countries-with-residence#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-applicant-countries-with-residence#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-applicant-countries-without-residence#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-applicant-countries-without-residence#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-applicant-countries-without-residence#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-board-and-description-description-offers-residence#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-board-and-description-description-offers-residence#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-board-and-description-description-offers-residence#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-board-and-description-description-silent#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-board-and-description-description-silent#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-board-and-description-description-silent#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-inside#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-inside#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-inside#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-outside#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-outside#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-outside#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-overlap-only#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-overlap-only#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residence-time-zone-overlap-only#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residency-question-asks-country#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residency-question-asks-country#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residency-question-asks-country#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residency-question-requires-country#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residency-question-requires-country#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-residency-question-requires-country#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-sponsorship-declined-in-description#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-sponsorship-declined-in-description#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-sponsorship-declined-in-description#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-form-asks-for-preferred-office#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-form-asks-for-preferred-office#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-form-asks-for-preferred-office#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-form-requires-listed-location#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-form-requires-listed-location#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-form-requires-listed-location#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-onsite-worksites#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-onsite-worksites#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-onsite-worksites#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-remote-first#1",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-remote-first#2",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      },
+      {
+        "version": "rule-work-arrangement-remote-first#3",
+        "status": "comparable",
+        "changed_fields": [],
+        "baseline_outcome": null,
+        "candidate_outcome": null
+      }
+    ],
+    "changed_cases": []
+  },
+  "gate": {
+    "verdict": "neutral",
+    "component_verdict": "neutral"
   }
 }

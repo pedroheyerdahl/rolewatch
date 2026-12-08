@@ -9,9 +9,11 @@ import pytest
 
 from rolewatch.criteria import SearchCriteria
 from rolewatch.posting_facts import UNREAD_CAUSES, ApplicationRequirement, PostingFacts
+from tests.citations import quotes_cited_fields, text_at
 
 ROOT = Path(__file__).resolve().parents[3]
-FIXTURE = json.loads((ROOT / "server/tests/fixtures/posting_facts_eval.json").read_text(encoding="utf-8"))
+FIXTURE_PATH = ROOT / "server/tests/fixtures/posting_facts_eval.json"
+FIXTURE = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 SPEC = (ROOT / "docs/AI_WORKFLOWS.md").read_text(encoding="utf-8")
 CASES = FIXTURE["cases"]
 
@@ -54,16 +56,18 @@ def first_column(table):
 SPEC_FIELDS = {name for cell in first_column(section("### 3.2 Posting facts")) for name in re.findall(r"`(\w+)`", cell)}
 
 
-def text_at(payload, ref):
-    value = payload
-    for key, index in re.findall(r"([^.\[\]]+)|\[(\d+)\]", ref):
-        value = value[key] if key else value[int(index)]
-    return value if isinstance(value, str) else json.dumps(value)
+def board_text(posting, ref):
+    # The employer is the name the board publishes the posting under.
+    return posting["employer"] if ref == "company" else text_at(posting["board"]["payload"], ref)
+
+
+def quoted_in_source(posting, item):
+    if item["source"] == "board_field":
+        return quotes_cited_fields(item, lambda ref: board_text(posting, ref))
+    return item["quote"] in source_text(posting, item)
 
 
 def source_text(posting, item):
-    if item["source"] == "board_field":
-        return text_at(posting["board"]["payload"], item["ref"])
     if item["source"] == "application_form":
         question = posting["application"]["questions"][int(re.fullmatch(r"questions\[(\d+)\]", item["ref"])[1])]
         return " ".join([question["text"], *question["options"]])
@@ -91,7 +95,20 @@ def test_expected_facts_validate_as_posting_facts_with_grounded_claims(case):
         field: fact["state"] for field, fact in expected.items()}
     for field, fact in expected.items():
         for item in fact.get("claims", []):
-            assert item["quote"] in source_text(case["posting"], item), (field, item["ref"])
+            assert quoted_in_source(case["posting"], item), (field, item["ref"])
+
+
+def test_board_facts_find_every_board_claim_and_no_other():
+    from argparse import Namespace
+
+    from rolewatch.evals.targets import posting_facts_board as target
+
+    quality = target.summary([{"id": case["id"], **target.score(case, target.run(case))}
+                              for case in target.cases(Namespace(dataset=FIXTURE_PATH))])
+    assert (quality["primary_errors"], quality["secondary_errors"], quality["failures"]) == (0, 0, {})
+    assert quality["primary_denominator"] == sum(item["source"] == "board_field" for case in CASES
+                                                 for fact in case["expected_facts"].values()
+                                                 for item in fact.get("claims", []))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
@@ -239,3 +256,12 @@ def test_sample_review_sheet_keeps_posting_text_from_becoming_a_spreadsheet_form
     row = next(csv.DictReader(review_sheet([case]).splitlines()))
     assert row["title"] == "' =posting text"
     assert row["remote_hiring_area"] == "Canada"
+
+
+def test_board_score_counts_a_repeated_claim_each_time():
+    from rolewatch.evals.targets import posting_facts_board as target
+
+    case = {"input": {"kind": "lever"}, "expected": {"employer": ["a", "a"]}}
+    assert target.score(case, {})["missed"] == {"employer": 2}
+    assert target.score({**case, "expected": {}}, {"employer": {"claims": [{"source": "board_field", "value": 1}] * 2}}
+                        )["wrong"] == {"employer": 2}

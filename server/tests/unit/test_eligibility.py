@@ -174,6 +174,25 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
     assert [evidence.source for evidence in result.evidence] == ["board_field", "board_field", "application_form"]
 
 
+@pytest.mark.parametrize("arrangements, claims, extra, outcome, unknown", [
+    # A location whose mode no source states may be worked on-site or hybrid, but it states no incompatible
+    # arrangement. A stated mode beside it, or an attendance requirement, excludes a remote-only search.
+    (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
+    (["remote"], [option(None, hiring_area=["BR"])], {}, "continue", ["work_arrangements"]),
+    (["remote"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "excluded", []),
+    (["remote"], [option(None, worksites=["Austin, TX"])],
+     {"application_requirements": fact(requirement("onsite_attendance"))}, "excluded", []),
+    (["hybrid", "onsite"], [option(None, worksites=["Austin, TX"])], {}, "continue", []),
+    (["hybrid"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
+    # Beside a stated incompatible mode, the location may still be worked in an allowed one.
+    (["hybrid"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "continue", ["work_arrangements"]),
+])
+def test_a_location_with_no_stated_mode_never_states_an_incompatible_arrangement(arrangements, claims, extra, outcome,
+                                                                                  unknown):
+    result = decide({"work_arrangements": arrangements}, work_options=fact(*claims), **extra)
+    assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
+
+
 def test_an_attendance_requirement_removes_a_stated_remote_option():
     result = decide(REMOTE_BR, work_options=fact(option("remote", "description")),
                     application_requirements=fact(requirement("onsite_attendance")))
