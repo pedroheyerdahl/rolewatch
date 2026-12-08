@@ -125,7 +125,7 @@ def check_unpaid_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
+def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_budget=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -142,14 +142,15 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
         # The lifetime budget is per user. Global work is bounded by the daily provider limits.
-        reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT) else maximum_cost
+        lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
+        reserved = maximum_cost if lifetime_limited or daily_budget is not None else Decimal(0)
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
             before_reserve(conn=conn)
         if check_claim := _provider_claim_check.get():
             check_claim(conn)
-        if reserved:
+        if lifetime_limited:
             totals = conn.execute("""SELECT
                     COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,
                     COALESCE(sum(reserved_dollars),0) AS held
@@ -164,6 +165,13 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
                     "Other requests are holding the remaining lifetime provider budget. Try again shortly.",
                     None, reason=LIFETIME_RESERVATION_PENDING,
                 )
+        if daily_budget is not None:
+            usage = conn.execute("""SELECT COALESCE(estimated_dollars,0) + unreported_dollars + reserved_dollars AS total
+                FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day=%s AND provider=%s""",
+                (workspace, day, provider)).fetchone()
+            if (usage["total"] if usage else 0) + reserved > daily_budget:
+                raise PaidUsageLimit("The daily provider budget is used up for this workspace.", day,
+                                     reason=f"daily_{provider}_budget")
         if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
@@ -415,14 +423,14 @@ def embedding_cost_upper_bound(model, texts):
     return sum(len(text.encode()) for text in texts) * EMBEDDING_TOKEN_RATES[model] / 1_000_000
 
 
-def invoke_embedding(model, texts, *, dimensions, step):
+def invoke_embedding(model, texts, *, dimensions, step, daily_budget=None):
     """Embed texts with one OpenAI request. Return the vectors and the recorded input cost."""
     rate = EMBEDDING_TOKEN_RATES[model]
     maximum_cost = embedding_cost_upper_bound(model, texts)
     observer = provider_observer.get()
 
     def invoke():
-        call = reserve_call("embedding", maximum_cost)
+        call = reserve_call("embedding", maximum_cost, daily_budget=daily_budget)
         started = monotonic()
         tokens = None
         try:

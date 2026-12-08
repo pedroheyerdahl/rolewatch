@@ -1,14 +1,17 @@
 import json
+from array import array
+from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
+from openai import OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_dedup, index_match, index_store, screening_runs, source_http, store
+from rolewatch import index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs, source_http, store
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 
@@ -59,7 +62,7 @@ def openings():
     return {row["title"]: row["state"] for row in index_rows("SELECT title,state FROM rolewatch_index.openings")}
 
 
-def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards, monkeypatch):
+def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     boards.rows[BOARD] = [listing(1), listing(2)]
     crawl()
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
@@ -83,16 +86,6 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards, monk
     assert source == {"consecutive_failures": 0, "last_yield": 1}
 
 
-    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
-    monkeypatch.setattr(index_match, "embed", lambda texts, **_: ([[1, 0] for _ in texts], 0))
-    boards.rows[BOARD].append(listing(2))
-    crawl(48)
-    assert openings()["Engineer 2"] == "open"
-    assert index_rows("""
-        SELECT o.title FROM rolewatch_index.openings o
-        JOIN rolewatch_index.embeddings e ON e.version = o.current_version
-    """) == [{"title": "Engineer 2"}]
-
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],
@@ -100,13 +93,13 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
                        "Data engineer": [1, 0], "Pipeline engineer": [-1, 0]}
     embedded = []
 
-    def embed(texts, **_):
+    def embed(_model, texts, **_):
         assert store.current_workspace_id() == INDEX_WORKSPACE_ID
         embedded.extend(texts)
         return [vectors_by_text[text] for text in texts], 0
 
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
-    monkeypatch.setattr(index_match, "embed", embed)
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
     crawl()
     opening, = index_rows("SELECT id FROM rolewatch_index.openings")
     brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
@@ -122,20 +115,76 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
 
-def test_retry_embeds_versions_left_by_a_failed_first_crawl(boards, monkeypatch):
-    boards.rows[BOARD] = [listing(1)]
+def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2)]
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_REQUEST_BYTES", 60)
+    embedded = []
+    fail = True
 
-    def provider_down(_texts):
-        raise OSError("Embedding provider unavailable")
+    def embed(_model, texts, **_):
+        text, = texts
+        if fail and embedded:
+            raise OpenAIError("Embedding provider unavailable")
+        embedded.append(text)
+        return [[1, 0]], 0
 
-    monkeypatch.setattr(index_match, "embed", provider_down)
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
     crawl()
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 0}]
-
-    monkeypatch.setattr(index_match, "embed", lambda texts: ([[1, 0] for _ in texts], 0))
-    crawl(12)
+    assert len(openings()) == 2
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
+    assert index_rows("""SELECT r.state, c.sample FROM rolewatch_index.crawl_runs r
+                         JOIN rolewatch_index.coverage_scorecards c ON c.crawl_run_id=r.id
+                         WHERE c.sample='user_finds'""") == [{"state": "complete", "sample": "user_finds"}]
+
+    fail = False
+    crawl(12)
+    assert sorted(embedded) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
+
+
+def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    crawl()
+    boards.rows[BOARD].pop()
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0.000001")
+    now = SLOT
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(paid_usage, "datetime", Clock)
+    requested = []
+
+    def create(*, input, dimensions, **_):
+        text, = input
+        requested.append(text)
+        vector = b64encode(array("f", [1.0] * dimensions).tobytes()).decode()
+        return SimpleNamespace(data=[SimpleNamespace(index=0, embedding=vector)],
+                               usage=SimpleNamespace(prompt_tokens=len(text.encode())))
+
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: SimpleNamespace(embeddings=SimpleNamespace(create=create)))
+    crawl(12)
+    crawl(24)
+    assert len(requested) == 1
+    now += timedelta(days=1)
+    crawl(36)
+    assert sorted(requested) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
+    assert openings()["Engineer 3"] == "closed"
+
+    now += timedelta(days=1)
+    boards.rows[BOARD].append(listing(3))
+    crawl(48)
+    assert requested[-1] == "Engineer 3\nBuild data pipelines."
+    assert openings()["Engineer 3"] == "open"
+    assert index_rows("""SELECT DISTINCT pg_typeof(embedding)::text AS type,
+                         pg_column_size(embedding) AS bytes FROM rolewatch_index.embeddings""") == [
+        {"type": "halfvec", "bytes": 1032},
+    ]
 
 
 def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatch):

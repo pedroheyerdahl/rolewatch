@@ -605,9 +605,6 @@ def _refresh_openings(conn, opening_ids):
         )
         UPDATE rolewatch_index.openings o SET
             current_version=COALESCE(latest.version,o.current_version),
-            current_version_since=CASE WHEN latest.present
-                AND (o.state <> 'open' OR o.current_version IS DISTINCT FROM latest.version) THEN now()
-                ELSE o.current_version_since END,
             title=COALESCE(latest.posting->>'title',o.title),
             employer=COALESCE(latest.posting->>'company',o.employer),
             last_seen=GREATEST(o.last_seen,latest.last_seen),

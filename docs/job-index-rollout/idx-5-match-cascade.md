@@ -52,6 +52,8 @@ Let a workspace run take its candidates from the index through the [matching cas
 
 From the shadow records, once the positive set holds at least 200 openings from at least 5 workspaces: recall at each stage boundary with its interval, every positive `check` dropped, title triage losses and savings, screened-visible openings per run from each path, cost per first run and per repeat run, and p95 match latency. Each figure is judged against its gate in the matching design. Set `INDEX_TITLE_TRIAGE` by its gate in this pull request or in a follow-up with this prefix.
 
+Compare cuts of 1,000, 2,000, and 5,000 candidates after the fact checks on the same shadow cohort. Report which positives each cut misses, recall at the screening handoff, and first-run and repeat-run screening cost and p95 latency. Use that comparison to justify the proposed candidate budget before cutover.
+
 ## Owner actions
 
 **Before merge**

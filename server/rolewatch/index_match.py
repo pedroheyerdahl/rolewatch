@@ -1,14 +1,16 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
-import argparse
+import os
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
+from openai import OpenAIError
 from psycopg import sql
 
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .paid_usage import bind_provider_claim_check, embedding_cost_upper_bound, invoke_embedding
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, invoke_embedding
 from .store import bind_workspace, db
+from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 512
@@ -57,20 +59,22 @@ def query_vectors(brief, engine):
     return embed(texts, step=QUERY_STEP)[0] if any(texts) else []
 
 
-def embed(texts, *, step=EMBEDDING_STEP):
-    batches, batch, size = [], [], 0
+def _embedding_batches(texts):
+    batch, size = [], 0
     for text in texts:
         encoded = text.encode()[:EMBEDDING_INPUT_BYTES]
         if size + len(encoded) > EMBEDDING_REQUEST_BYTES:
-            batches.append(batch)
+            yield batch
             batch, size = [], 0
         batch.append(encoded.decode(errors="ignore"))
         size += len(encoded)
     if batch:
-        batches.append(batch)
+        yield batch
 
+
+def embed(texts, *, step=EMBEDDING_STEP):
     vectors, cost = [], Decimal(0)
-    for batch in batches:
+    for batch in _embedding_batches(texts):
         embedded, amount = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=step)
         vectors.extend(embedded)
         cost += amount
@@ -81,53 +85,73 @@ def vector_text(vector):
     return "[" + ",".join(map(str, vector)) + "]"
 
 
-def _versions_to_embed(conn, after, since):
-    # A saved version can become current again without the crawl saving a new version.
-    postings = sql.SQL(OPEN_POSTINGS) if since is None else sql.SQL("""
-        SELECT version, posting FROM rolewatch_index.posting_versions WHERE seen_at >= %(since)s
-        UNION ALL
-        SELECT version, posting FROM ({reactivated}) p
-    """).format(reactivated=sql.SQL(OPEN_POSTINGS) + sql.SQL(" AND o.current_version_since >= %(since)s"))
-    page_key = sql.Identifier("id" if since is None else "version")
-    return conn.execute(sql.SQL("""
-        SELECT DISTINCT ON (p.{key}) p.{key} AS page_key, p.version, p.posting
-        FROM ({postings}) p
-        LEFT JOIN rolewatch_index.embeddings e ON e.version = p.version AND e.model = %(model)s
-        WHERE p.{key} > %(after)s AND e.version IS NULL
-        ORDER BY p.{key} LIMIT %(limit)s
-    """).format(postings=postings, key=page_key), {
-        "after": after, "since": since, "model": embedding_model(), "limit": EMBEDDING_BATCH,
+def _versions_to_embed(conn, after, model):
+    return conn.execute("""
+        WITH pending AS MATERIALIZED (
+            SELECT o.id, o.current_version AS version
+            FROM rolewatch_index.openings o
+            WHERE o.state = 'open' AND o.id > %(after)s AND NOT EXISTS (
+                SELECT FROM rolewatch_index.embeddings e WHERE e.version = o.current_version AND e.model = %(model)s
+            )
+            ORDER BY o.id LIMIT %(limit)s
+        )
+        SELECT p.id, p.version, v.posting
+        FROM pending p JOIN rolewatch_index.posting_versions v ON (v.opening_id, v.version) = (p.id, p.version)
+        ORDER BY p.id
+    """, {
+        "after": after, "model": model, "limit": EMBEDDING_BATCH,
     }).fetchall()
 
 
-def embed_openings(*, since=None, check_cancelled=lambda: None, max_usd=None):
-    """Return the count and cost of embedding missing versions, saving each batch before it advances."""
-    after, total = (0 if since is None else ""), 0
-    model, cost = embedding_model(), Decimal(0)
+def embed_openings(check_cancelled):
+    """Fill missing current embeddings for open postings, saving each request before advancing."""
+    try:
+        daily_budget = Decimal(os.getenv("INDEX_EMBEDDING_DAILY_USD", "1.00"))
+        if not daily_budget.is_finite() or daily_budget < 0:
+            raise InvalidOperation
+    except InvalidOperation:
+        event("index_embedding_failed", level="warn", reason="invalid_daily_budget")
+        return 0
+    if not daily_budget:
+        return 0
+
+    after, total = 0, 0
+    model = embedding_model()
     with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
         while True:
             check_cancelled()
             with db(control=True) as conn:
-                page = _versions_to_embed(conn, after, since)
+                page = _versions_to_embed(conn, after, model)
             if not page:
-                return total, cost
+                return total
             rows = {row["version"]: row["posting"] for row in page}
+            versions = list(rows)
             texts = [opening_text(posting, EMBEDDING_TEXT_CHARS) for posting in rows.values()]
-            if max_usd is not None and cost + embedding_cost_upper_bound(EMBEDDING_MODEL, texts) > max_usd:
-                raise RuntimeError(f"Embedding budget exhausted after {total} versions and ${cost:.4f}.")
-            vectors, batch_cost = embed(texts)
-            cost += batch_cost
-            check_cancelled()
-            with db(control=True) as conn, conn.cursor() as cur:
-                cur.executemany("""
-                    INSERT INTO rolewatch_index.embeddings (version, model, embedding)
-                    VALUES (%s, %s, %s::vector)
-                    ON CONFLICT (version) DO UPDATE SET model = excluded.model, embedding = excluded.embedding
-                    WHERE rolewatch_index.embeddings.model <> excluded.model
-                """, [(version, model, vector_text(vector))
-                      for version, vector in zip(rows, vectors, strict=True)])
-            after = page[-1]["page_key"]
-            total += len(rows)
+            offset = 0
+            for batch in _embedding_batches(texts):
+                check_cancelled()
+                try:
+                    vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
+                                                  step=EMBEDDING_STEP, daily_budget=daily_budget)
+                except PaidUsageLimit as exc:
+                    event("index_embedding_deferred", reason=exc.reason, embedded=total)
+                    return total
+                except OpenAIError as exc:
+                    event("index_embedding_failed", level="warn", reason=failure_reason(exc), embedded=total)
+                    return total
+                check_cancelled()
+                end = offset + len(batch)
+                with db(control=True) as conn, conn.cursor() as cur:
+                    cur.executemany("""
+                        INSERT INTO rolewatch_index.embeddings (version, model, embedding)
+                        VALUES (%s, %s, %s::halfvec)
+                        ON CONFLICT (version) DO UPDATE SET model = excluded.model, embedding = excluded.embedding
+                        WHERE rolewatch_index.embeddings.model <> excluded.model
+                    """, [(version, model, vector_text(vector))
+                          for version, vector in zip(versions[offset:end], vectors, strict=True)])
+                total += len(batch)
+                offset = end
+            after = page[-1]["id"]
 
 
 def rank_legs(engine, limit, dense, lexical):
@@ -146,7 +170,7 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
     def dense(depth):
         if not vectors:
             return []
-        distances = sql.SQL(", ").join(sql.SQL("embedding <=> {}::vector").format(sql.Placeholder(f"v{i}"))
+        distances = sql.SQL(", ").join(sql.SQL("embedding <=> {}::halfvec").format(sql.Placeholder(f"v{i}"))
                                        for i in range(len(vectors)))
         rows = conn.execute(sql.SQL("""
             SELECT id, 1 - least({distances}) AS score
@@ -188,22 +212,3 @@ def rank(brief, limit, opening_ids=None):
               "chars": EMBEDDING_TEXT_CHARS}
     with db(control=True, read_snapshot=True) as conn:
         return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("embed",))
-    parser.add_argument("--max-usd", help="Stop before the next batch could exceed this total.")
-    args = parser.parse_args()
-    try:
-        max_usd = Decimal(args.max_usd) if args.max_usd is not None else None
-        if max_usd is not None and (not max_usd.is_finite() or max_usd < 0):
-            raise InvalidOperation
-    except InvalidOperation:
-        parser.error("--max-usd must be a finite nonnegative amount.")
-    count, cost = embed_openings(max_usd=max_usd)
-    print(f"Embedded {count} posting versions with {embedding_model()} for ${cost:.4f}.")
-
-
-if __name__ == "__main__":
-    main()

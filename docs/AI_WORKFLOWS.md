@@ -309,12 +309,13 @@ These are product contracts over the screening result, checked through the worke
 
 ### 5.11 Index matching
 
-**Contract.** The crawl embeds the posting title and the configured start of its
-description once per version. Matching embeds only the Search Brief's titles
-and target work, and returns a scored list of open index IDs. It keeps the
-ranking independent of eligibility and screening.
+**Contract.** Each crawl fills missing embeddings for current open postings
+under the daily spend cap. It embeds the title and the configured start of the
+description, and stores one half-precision vector per version. Matching embeds
+only the Search Brief's titles and target work, and returns a scored list of
+open index IDs. The ranker accepts the pool that eligibility rules leave.
 
-**Benchmark.** Target `index_match` measures exact cosine ranking, per-title
+**Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same
 frozen index. It reports recall and labeled precision at multiple depths, query
 latency, and provider spend. The private panel combines openings the owner

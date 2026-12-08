@@ -90,7 +90,7 @@ def run(case):
     filtered = case["board_eligibility"]
     eligible_ids = set(filtered["opening_ids"]) if filtered is not None else None
     with store.db(control=True) as conn:
-        conn.execute("""CREATE TEMP TABLE match_snapshot (id bigint, title text, description text, embedding vector)
+        conn.execute("""CREATE TEMP TABLE match_snapshot (id bigint, title text, description text, embedding halfvec)
                         ON COMMIT DROP""")
         _fill_snapshot(conn, case["postings"], chars, case["retry"], eligible_ids)
         for _ in range(QUERY_REPEATS):

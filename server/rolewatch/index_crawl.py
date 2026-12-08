@@ -216,13 +216,7 @@ def run_crawl(run):
         _add_step(totals, read_changes(run, source))
     totals.update(index_dedup.dedup_new_openings(check_cancelled))
     if model_configured():
-        with db(control=True) as conn:
-            previous = conn.execute("""
-                SELECT coalesce(max(finished_at) FILTER (WHERE state = 'complete'), min(started_at)) AS since
-                FROM rolewatch_index.crawl_runs WHERE slot <= %s
-            """, (run["slot"],)).fetchone()["since"]
-        totals["embedded"], _ = index_match.embed_openings(
-            since=previous, check_cancelled=check_cancelled)
+        totals["embedded"] = index_match.embed_openings(check_cancelled)
     return dict(totals)
 
 

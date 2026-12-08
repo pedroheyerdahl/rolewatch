@@ -329,17 +329,16 @@ existing records behave until then.
 
 The hosted Postgres image must provide pgvector, and the database administrator
 must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
-before the first embedding migration. After the API has migrated and the worker
-runs the new release, use Railway SSH on the worker to fill older open versions.
+before the first embedding migration. Deploy between the 02:00 and 14:00 São
+Paulo crawl slots once the current crawl has cleared.
 
-```sh
-python -m rolewatch.index_match embed --max-usd "$remaining_budget_usd"
-```
-
-Set the cap from the remaining rollout budget and refresh the live opening count before starting.
-Start between the 02:00 and 14:00 São Paulo crawl slots and confirm no crawl
-is running or queued. The command commits each batch and skips saved versions
-if interrupted. Crawls embed their own new versions.
+Each crawl saves embeddings as `halfvec` for open postings still missing an
+embedding for their current version. The worker's `INDEX_EMBEDDING_DAILY_USD`
+defaults to `1.00` and resets at midnight UTC. Set it to `0` to pause embedding.
+The cap covers reported spend and reserves an upper bound for requests without
+reported usage. Each successful batch is committed. When the cap is reached or
+OpenAI returns an error, the crawl still completes and records its coverage
+scorecard. The next crawl retries any open postings still missing embeddings.
 
 ## Backups and recovery
 
@@ -356,7 +355,7 @@ backups older than 26 hours. Each month and before changing or removing importan
 data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
 The command requires a local Docker Unix socket and restores into an isolated,
-disposable PostgreSQL 16 container. It checks a read and write under the
+disposable PostgreSQL 16 container with pgvector installed. It checks a read and write under the
 restored workspace role. Use `--require-history` for production
 backups with known application history. For a new workspace, omit it to
 report what the backup contains even if nobody has applied yet. Record the

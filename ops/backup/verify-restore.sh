@@ -51,8 +51,13 @@ docker_local exec "$container" psql -X -q -U postgres -v ON_ERROR_STOP=1 \
     -c 'GRANT rolewatch_workspace TO rolewatch_restore WITH INHERIT FALSE, SET TRUE' \
     -c 'CREATE DATABASE rolewatch_restore OWNER rolewatch_restore'
 
+# pgvector needs a superuser to install it. The restore role can use the types,
+# but cannot restore the extension owner's comment.
+docker_local exec "$container" psql -X -q -U postgres -d rolewatch_restore -v ON_ERROR_STOP=1 \
+    -c 'CREATE EXTENSION vector'
+
 if ! docker_local exec -i "$container" pg_restore -U rolewatch_restore -d rolewatch_restore \
-    --exit-on-error --no-owner < "$1"; then
+    --exit-on-error --no-owner --no-comments < "$1"; then
     printf 'Restoring the backup into disposable PostgreSQL failed\n' >&2
     exit 1
 fi
