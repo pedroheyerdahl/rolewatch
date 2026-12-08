@@ -43,6 +43,7 @@ def workday_http(monkeypatch):
     monkeypatch.setattr(source_http, "time", lambda: 0)
     monkeypatch.setattr(workday, "sleep", advance)
     monkeypatch.setattr(workday, "_workday_ready_at", defaultdict(float))
+    monkeypatch.setattr(workday, "_lane_ready_at", defaultdict(float))
     monkeypatch.setattr(source_http, "PROXY_OPENERS", ())
     return responses, calls, advance
 
@@ -112,30 +113,31 @@ def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypa
     ([{}, {}], [100.0, 105.0], 60),
     ([{"Retry-After": "120"}], [100.0], 120),
 ], ids=["repeated-429s", "long-retry-after"])
-def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, request_times, cooldown):
+def test_workday_cooldown_pauses_only_the_throttled_tenant(workday_http, rate_limits, request_times, cooldown):
     responses, calls, advance = workday_http
-    responses.extend([*rate_limits, None, None])
+    responses.extend([*rate_limits, None, None, None])
 
     with pytest.raises(HTTPError, match="Workday rate limited") as initial:
         workday.fetch_json(_WORKDAY_LIST)
-    with pytest.raises(HTTPError, match="Workday rate limited") as second:
-        workday.fetch_json(_WORKDAY_DETAIL)
-    assert initial.value.code == second.value.code == 429
-    assert source_http.fetch_json(_ASHBY_LIST) == {}
-    assert [at for _, _, at in calls] == [*request_times, request_times[-1]]
-    advance(cooldown - 1)
-    with pytest.raises(HTTPError, match="Workday rate limited"):
-        workday.fetch_json(_WORKDAY_DETAIL)
-    advance(1)
+    assert initial.value.code == 429
+    assert [at for _, _, at in calls] == request_times
+    # Another tenant on the same egress waits only for the lane's request interval.
     assert workday.fetch_json(_WORKDAY_DETAIL) == {}
-    assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + cooldown)
+    assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + 0.5)
+    assert source_http.fetch_json(_ASHBY_LIST) == {}
+    advance(cooldown - 2)
+    with pytest.raises(HTTPError, match="Workday rate limited"):
+        workday.fetch_json(_WORKDAY_LIST)
+    advance(2)
+    assert workday.fetch_json(_WORKDAY_LIST) == {}
+    assert calls[-1][0] == "first.wd1.myworkdayjobs.com"
 
 
-def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday_http, capsys):
+def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, capsys):
     responses, calls, _ = workday_http
     cooldown = {"Retry-After": "60"}
     opening = b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'
-    responses.extend([cooldown, b"[]", opening, opening, opening, cooldown])
+    responses.extend([cooldown, opening, opening, opening, b"[]", cooldown])
     checks = []
     for index in range(4):
         url = f"https://fixture{index}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
@@ -146,9 +148,9 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     with telemetry.context(run_id="test-run", workspace_id="test-workspace"):
         results = list(collector.collect_boards(checks, collector.collect))
 
-    assert calls[1] == ("api.lever.co", "GET", 100.0)
-    assert calls[2][2] == 160.0
-    assert calls[-1][0] == calls[0][0]
+    # The other tenants keep the lane's pace instead of waiting out the throttled tenant's cooldown.
+    assert [at for host, _, at in calls[:4] if host.endswith("myworkdayjobs.com")] == [100.0, 100.5, 101.0, 101.5]
+    assert calls[-1] == (calls[0][0], "GET", 160.0)
     assert sum(len(postings) for _, _, postings, _ in results) == 3
     failures = [failure for _, _, _, failure in results if failure is not None]
     assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
@@ -923,10 +925,10 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
     assert list(workday.tenant_sites(urls)) == [
         ("nvidia.wd5.myworkdayjobs.com", ["https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs"]),
         ("gone.wd1.myworkdayjobs.com", []), ("next.wd1.myworkdayjobs.com", [])]
-    # The tenant after the throttled one waits out its cooldown and is read.
+    # The tenant after the throttled one is read at the lane's pace, not after the throttled tenant's cooldown.
     assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2,
                                               "next.wd1.myworkdayjobs.com"]
-    assert calls[-1][2] - calls[-2][2] >= 60
+    assert calls[-1][2] - calls[-2][2] == 0.5
 
 
 def test_each_known_posting_is_reread_once_every_refresh_cycle_of_crawls():
@@ -983,19 +985,3 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
 def test_egress_proxy_accepts_urls_and_webshare_list_lines():
     assert source_http.proxy_url("http://u:p@1.2.3.4:6000") == "http://u:p@1.2.3.4:6000"
     assert source_http.proxy_url("1.2.3.4:6000:u:p:x") == "http://u:p:x@1.2.3.4:6000"
-
-
-def test_workday_cooldown_on_one_proxy_does_not_hold_tenants_on_another(workday_http, monkeypatch):
-    from types import SimpleNamespace
-
-    responses, calls, _ = workday_http
-    proxy = SimpleNamespace(open=source_http.OPENER.open)
-    monkeypatch.setattr(source_http, "PROXY_OPENERS", (proxy, proxy))
-    hosts = {source_http.egress_lane(f"https://t{n}.wd1.myworkdayjobs.com/"): f"t{n}.wd1.myworkdayjobs.com"
-             for n in range(20)}
-    responses.extend([{"Retry-After": "60"}, b"{}"])
-
-    with pytest.raises(workday.WorkdayRateLimited):
-        workday.fetch_json(f"https://{hosts[0]}/wday/cxs/t/Careers/jobs")
-    assert workday.fetch_json(f"https://{hosts[1]}/wday/cxs/t/Careers/jobs") == {}
-    assert calls[1][2] == calls[0][2]  # The other proxy's tenant did not wait out the cooldown.
