@@ -2,6 +2,7 @@ import pytest
 from langchain_core.exceptions import ModelRefusalError
 
 from rolewatch import index_dedup
+from rolewatch.evals.targets import index_dedup as panel
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
@@ -135,8 +136,6 @@ def test_explicit_workplace_conflicts_block_identical_postings(model, first, sec
     calls = model("same")
     left = {**posting(), "workplace": first}
     right = {**posting(sources=(2,)), "workplace": second}
-    from rolewatch.evals.targets import index_dedup as panel
-
     case = {"input": {"first": left, "second": right}, "expected": expected}
     assert panel.score(case, panel.run(case))["failed_checks"] == []
     assert calls == []

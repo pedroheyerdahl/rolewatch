@@ -396,7 +396,7 @@ def index_conn(conn):
 def list_posting(conn, url, posting):
     source = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (url,)).fetchone()["id"]
     opening_id, _, _ = index_store.upsert_posting(conn, source, posting)
-    index_store._mark_present(conn, source, [opening_id])
+    index_store._refresh_openings(conn, [opening_id])
     return opening_id
 
 
@@ -405,9 +405,9 @@ def index_state(conn, opening_id):
         SELECT o.state,o.merged_into,o.identity_keys,
                ARRAY(SELECT v.posting->>'key' FROM rolewatch_index.posting_versions v
                      WHERE v.opening_id=o.id ORDER BY 1) AS postings,
-               ARRAY(SELECT s.url FROM rolewatch_index.opening_sources os
-                     JOIN rolewatch_index.sources s ON s.id=os.source_id
-                     WHERE os.opening_id=o.id AND os.present ORDER BY 1) AS sources
+               ARRAY(SELECT DISTINCT s.url FROM rolewatch_index.posting_presence p
+                     JOIN rolewatch_index.sources s ON s.id=p.source_id
+                     WHERE p.opening_id=o.id AND p.present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o WHERE o.id=%s""", (opening_id,)).fetchone()
 
 
@@ -470,12 +470,13 @@ def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index
         ["custom:1"], ["custom:2"], ["custom:3"]]
 
 
-def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
-    def claim(slot):
-        with store.db(control=True) as conn:
-            index_store.queue_crawl(conn, slot)
-            return index_store.claim_crawl(conn, uuid4())
+def claim(slot):
+    with store.db(control=True) as conn:
+        index_store.queue_crawl(conn, slot)
+        return index_store.claim_crawl(conn, uuid4())
 
+
+def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     run = claim(SLOT)
     index_store.record_source_read(run, {"id": sources[BOARD]}, [index_posting(1)], complete=True)
@@ -486,7 +487,7 @@ def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     bridge = index_posting(6, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
     index_store.record_source_read(claim(SLOT + timedelta(hours=12)), {"id": sources[BOARD]},
                                    [index_posting(5, url=index_posting(2)["url"]), bridge], complete=True)
-    links = index_rows("""SELECT o.state,ARRAY(SELECT source_id FROM rolewatch_index.opening_sources
+    links = index_rows("""SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
                                                 WHERE opening_id=o.id AND present ORDER BY 1) AS sources
                           FROM rolewatch_index.openings o ORDER BY o.id""")
     assert links == [{"state": "open", "sources": sorted(sources.values())}, {"state": "merged", "sources": []}]
@@ -496,11 +497,6 @@ def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
 
 
 def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
-    def claim(slot):
-        with store.db(control=True) as conn:
-            index_store.queue_crawl(conn, slot)
-            return index_store.claim_crawl(conn, uuid4())
-
     sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     source = sources[BOARD]
     run = claim(SLOT)

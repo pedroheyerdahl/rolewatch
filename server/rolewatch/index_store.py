@@ -184,7 +184,7 @@ def upsert_posting(conn, source_id, posting):
     keys = sorted(_posting_keys(posting))
     # The raw payload carries display markup and fetch metadata, so it does not define a version.
     version = digest({key: value for key, value in posting.items() if key != "raw"})
-    matches = conn.execute("""SELECT id,current_version,identity_keys FROM rolewatch_index.openings
+    matches = conn.execute("""SELECT id,identity_keys FROM rolewatch_index.openings
                               WHERE identity_keys && %s AND state<>'merged' ORDER BY id FOR UPDATE""",
                            (keys,)).fetchall()
     if len(matches) > 1:
@@ -218,7 +218,7 @@ def upsert_posting(conn, source_id, posting):
     if new_opening:
         opening = conn.execute("""
             INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at)
-            VALUES (%s,%s,%s,%s,%s) RETURNING id,current_version,identity_keys
+            VALUES (%s,%s,%s,%s,%s) RETURNING id,identity_keys
         """, (keys, posting["title"], posting["company"], version, published)).fetchone()
     conn.execute("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
                     VALUES (%s,%s,%s,%s) ON CONFLICT (source_id,posting_key) DO UPDATE
@@ -241,33 +241,28 @@ def upsert_posting(conn, source_id, posting):
     return opening["id"], new_opening, new_version and not new_opening
 
 
-def _mark_present(conn, source_id, opening_ids):
-    conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id)
-                    SELECT unnest(%s::bigint[]),%s
-                    ON CONFLICT (opening_id,source_id) DO UPDATE SET last_seen=now(),present=true""",
-                 (opening_ids, source_id))
-    _refresh_openings(conn, opening_ids)
-
-
-def close_absent(conn, source_id, present_ids, posting_keys):
+def close_absent(conn, source_id, listed_keys, present_ids, read_keys):
     """Close openings a complete read no longer lists. Returns the count, or None when held for review."""
-    linked = conn.execute("""SELECT os.opening_id FROM rolewatch_index.opening_sources os
-                             JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
-                             WHERE os.source_id=%s AND os.present""", (source_id,)).fetchall()
-    absent = [row["opening_id"] for row in linked if row["opening_id"] not in present_ids]
+    # Only openings the source listed before this read count, so new ones cannot dilute the closure share.
+    linked = {row["opening_id"] for row in conn.execute("""
+        SELECT p.opening_id FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
+        WHERE p.source_id=%s AND p.posting_key=ANY(%s)""", (source_id, listed_keys))}
+    absent = sorted(linked - present_ids)
     if absent and len(absent) > MAX_CLOSURE_SHARE * len(linked):
         conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
         return None
-    conn.execute("""UPDATE rolewatch_index.opening_sources SET present=false
-                    WHERE source_id=%s AND opening_id=ANY(%s)""", (source_id, absent))
     conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
-                    WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, posting_keys))
+                    WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
     return _refresh_openings(conn, absent)
 
 
 def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None):
     """Save one source read of a crawl and its step in one transaction."""
     with db(control=True) as conn:
+        listed = [row["posting_key"] for row in conn.execute("""
+            SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present""",
+            (source["id"],))] if complete else []
         new_openings, new_versions = 0, 0
         for posting in postings:
             _, opened, versioned = upsert_posting(conn, source["id"], posting)
@@ -278,9 +273,8 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
         present = {row["opening_id"] for row in conn.execute("""
             SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence
             WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], keys))}
-        # Close before linking this read's new openings, so they cannot dilute the closure share.
-        closed = close_absent(conn, source["id"], present, keys) if complete else 0
-        _mark_present(conn, source["id"], sorted(present))
+        closed = close_absent(conn, source["id"], listed, present, keys) if complete else 0
+        _refresh_openings(conn, sorted(present))
         if complete:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=now(),
                                 last_yield=%s,updated_at=now() WHERE id=%s""", (len(present), source["id"]))
@@ -344,12 +338,6 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
           AND v.opening_id=%s
     """, (into_id, opening_id))
     conn.execute("UPDATE rolewatch_index.posting_presence SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
-    conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,last_seen,present)
-                    SELECT %s,source_id,last_seen,present FROM rolewatch_index.opening_sources WHERE opening_id=%s
-                    ON CONFLICT (opening_id,source_id) DO UPDATE SET
-                        last_seen=GREATEST(opening_sources.last_seen,EXCLUDED.last_seen),
-                        present=opening_sources.present OR EXCLUDED.present""", (into_id, opening_id))
-    conn.execute("DELETE FROM rolewatch_index.opening_sources WHERE opening_id=%s", (opening_id,))
     conn.execute("""UPDATE rolewatch_index.openings o SET
                         identity_keys=ARRAY(SELECT DISTINCT unnest(o.identity_keys || n.identity_keys) ORDER BY 1),
                         last_seen=GREATEST(o.last_seen,n.last_seen),
@@ -418,13 +406,6 @@ def unmerge_opening(conn, opening_id):
     """, (opening_id, into_id, merge["posting_keys"])).fetchall()
     conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
                     WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
-    # Rebuild both links from the latest source observations for their own posting keys.
-    conn.execute("DELETE FROM rolewatch_index.opening_sources WHERE opening_id=ANY(%s)",
-                 ([opening_id, into_id],))
-    conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,last_seen,present)
-                    SELECT opening_id,source_id,max(last_seen),bool_or(present)
-                    FROM rolewatch_index.posting_presence
-                    WHERE opening_id=ANY(%s) GROUP BY opening_id,source_id""", ([opening_id, into_id],))
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
     kept = {key for row in conn.execute("SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s",
                                         (into_id,)) for key in _posting_keys(row["posting"])}
@@ -450,11 +431,10 @@ def employer_openings(conn, employer, closed_within):
     """One employer's openings a new opening could repeat: open, recently closed, or not yet compared."""
     return conn.execute(f"""
         SELECT o.id,o.title,o.dedup_checked_at IS NULL AS pending,
-               ARRAY(SELECT source_id FROM rolewatch_index.opening_sources
+               ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
         WHERE {COMPANY_NAME_KEY_SQL.format('o.employer')}=%s AND o.state<>'merged'
-          AND cardinality(o.identity_keys)>0
           AND (o.state='open' OR o.closed_at>now()-%s OR o.dedup_checked_at IS NULL)
         ORDER BY o.id""", (employer, closed_within)).fetchall()
 

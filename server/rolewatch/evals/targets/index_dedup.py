@@ -69,8 +69,8 @@ def build(per_band, seed=0):
     with store.db(control=True, read_snapshot=True) as conn:
         employers = conn.execute(f"""
             SELECT {COMPANY_NAME_KEY_SQL.format('o.employer')} AS employer,
-                   count(DISTINCT os.source_id)>1 AS boards
-            FROM rolewatch_index.openings o JOIN rolewatch_index.opening_sources os ON os.opening_id=o.id
+                   count(DISTINCT p.source_id)>1 AS boards
+            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
             WHERE o.state<>'merged' GROUP BY 1 ORDER BY 1""").fetchall()
         random.Random(seed).shuffle(employers)
         # Employers on several boards come first, since only they yield pairs from two boards in one crawl.
