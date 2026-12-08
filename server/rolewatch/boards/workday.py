@@ -112,7 +112,9 @@ def tenant_sites(urls):
     hosts = dict.fromkeys(host for url in urls if (host := urlsplit(url).hostname) and _WORKDAY_HOST.fullmatch(host))
     for host in hosts:
         try:
-            robots = _fetch_workday(source_http.build_request(f"https://{host}/robots.txt", "text/plain"), 25)
+            # Each tenant waits out a cooldown another tenant set, instead of being skipped unread.
+            robots = request_context(None, retry=True).run(
+                _fetch_workday, source_http.build_request(f"https://{host}/robots.txt", "text/plain"), 25)
         except (OSError, ValueError):
             yield host, []  # A tenant that is gone, throttled or unreadable registers nothing this harvest.
             continue

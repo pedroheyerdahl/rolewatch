@@ -908,15 +908,18 @@ def test_workday_tenant_discovery_registers_each_career_site_in_robots():
 
 def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw(workday_http):
     responses, calls, _ = workday_http
-    responses.extend([ENTERPRISE["workday_robots"].encode(), {"Retry-After": "0"}, {"Retry-After": "0"}])
+    responses.extend([ENTERPRISE["workday_robots"].encode(), {"Retry-After": "0"}, {"Retry-After": "0"}, b""])
     urls = ["https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/Engineer_JR1",
             "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "https://example.com/careers",
-            "https://gone.wd1.myworkdayjobs.com/External"]
+            "https://gone.wd1.myworkdayjobs.com/External", "https://next.wd1.myworkdayjobs.com/External"]
 
     assert list(workday.tenant_sites(urls)) == [
         ("nvidia.wd5.myworkdayjobs.com", ["https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs"]),
-        ("gone.wd1.myworkdayjobs.com", [])]
-    assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2]
+        ("gone.wd1.myworkdayjobs.com", []), ("next.wd1.myworkdayjobs.com", [])]
+    # The tenant after the throttled one waits out its cooldown and is read.
+    assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2,
+                                              "next.wd1.myworkdayjobs.com"]
+    assert calls[-1][2] - calls[-2][2] >= 60
 
 
 def test_each_known_posting_is_reread_once_every_refresh_cycle_of_crawls():
