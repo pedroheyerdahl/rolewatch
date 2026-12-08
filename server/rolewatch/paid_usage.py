@@ -104,6 +104,7 @@ class PaidUsageLimit(Exception):
 
 
 _provider_claim_check = ContextVar("provider_claim_check", default=None)
+_step_budget = ContextVar("step_budget", default=None)
 
 
 @contextmanager
@@ -113,6 +114,22 @@ def bind_provider_claim_check(check):
         yield
     finally:
         _provider_claim_check.reset(token)
+
+
+@contextmanager
+def bind_step_budget(step, dollars):
+    token = _step_budget.set((step, dollars))
+    try:
+        yield
+    finally:
+        _step_budget.reset(token)
+
+
+def step_spend(conn, workspace_id, step):
+    return conn.execute("""SELECT COALESCE(sum(spent_dollars),0) AS spent
+        FROM rolewatch_control.provider_step_usage
+        WHERE workspace_id=%s AND step=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
+        (workspace_id, step)).fetchone()["spent"]
 
 
 def check_unpaid_provider_access():
@@ -125,7 +142,7 @@ def check_unpaid_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_budget=None):
+def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_budget=None, step_budget=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -141,9 +158,8 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        # The lifetime budget is per user. Global work is bounded by the daily provider limits.
         lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
-        reserved = maximum_cost if lifetime_limited or daily_budget is not None else Decimal(0)
+        reserved = maximum_cost if lifetime_limited or daily_budget is not None or step_budget else Decimal(0)
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
@@ -188,6 +204,17 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
                     f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",
                     day, reason=f"{scope}_{provider}",
                 )
+        if step_budget:
+            step, dollars = step_budget
+            held = conn.execute("""INSERT INTO rolewatch_control.provider_step_usage
+                (workspace_id,day,provider,step,held_dollars)
+                SELECT %s,%s,%s,%s,%s WHERE %s<=%s
+                ON CONFLICT (workspace_id,day,provider,step) DO UPDATE
+                SET held_dollars=provider_step_usage.held_dollars+excluded.held_dollars
+                WHERE provider_step_usage.spent_dollars+provider_step_usage.held_dollars+excluded.held_dollars<=%s
+                RETURNING 1""", (workspace, day, provider, step, maximum_cost, maximum_cost, dollars, dollars)).fetchone()
+            if held is None:
+                raise PaidUsageLimit(f"Daily budget reached for {step}.", day, reason="step_budget")
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls,reserved_dollars)
             VALUES (%s,%s,%s,1,%s) ON CONFLICT (workspace_id,day,provider)
             DO UPDATE SET calls=provider_usage.calls+1,
@@ -196,7 +223,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
     return workspace, day, provider, reserved
 
 
-def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
+def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, step_budget=None):
     workspace, day, provider, reserved = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
     if not (reserved or input_tokens or output_tokens) and cost is None:
@@ -204,6 +231,11 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
     # A completed attempt without usage can still be billed at up to its reservation.
     unreported = reserved if cost is None else Decimal(0)
     with db() as conn:
+        if step_budget:
+            conn.execute("""UPDATE rolewatch_control.provider_step_usage
+                SET held_dollars=held_dollars-%s, spent_dollars=spent_dollars+%s
+                WHERE workspace_id=%s AND day=%s AND provider=%s AND step=%s""",
+                (reserved, unreported if cost is None else cost, workspace, day, provider, step_budget[0]))
         conn.execute("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,
             reserved_dollars=reserved_dollars-%s,
@@ -336,9 +368,11 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     maximum_cost = max(_openai_cost(name, upper_usage) for name in priced_models)
     observer = provider_observer.get()
     measured = {}
+    budget = _step_budget.get()
+    step_options = {"step_budget": budget} if budget and budget[0] == step else {}
 
     def invoke():
-        call = reserve_call("openai", maximum_cost)
+        call = reserve_call("openai", maximum_cost, **step_options)
         usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
         try:
             if usage is None:
@@ -354,7 +388,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
                 usage.usage_metadata[error.completion.model or ""] = filtered_usage
             raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
         except LengthFinishReasonError as error:
-            if observer is not None and not usage.usage_metadata and (tokens := _completion_usage(error.completion)):
+            if usage is not None and not usage.usage_metadata and (tokens := _completion_usage(error.completion)):
                 usage.usage_metadata[error.completion.model or ""] = tokens
             raise
         finally:
@@ -367,7 +401,8 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
                              if (cost := _openai_cost(name, tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
                 if call is not None:
-                    record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
+                    record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens,
+                                 estimated_dollars=estimated_dollars, **step_options)
                 if reported:
                     measured.update(input_tokens=input_tokens, output_tokens=output_tokens, dollars=estimated_dollars)
                     event("openai_input_usage", provider="openai", step=step,

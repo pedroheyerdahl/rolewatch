@@ -6,8 +6,11 @@ from time import monotonic
 
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
 from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
+from .boards.facts import board_facts
+from .posting_facts import Fact, PostingFacts, WorkOption, merge
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
@@ -174,10 +177,11 @@ def check_crawl_claim(conn, run, *, lock=False):
         raise CancelledError
 
 
-def finish_crawl(conn, run, state):
+def finish_crawl(conn, run, state, summary=None):
     check_crawl_claim(conn, run, lock=True)
-    conn.execute("""UPDATE rolewatch_index.crawl_runs SET state=%s,finished_at=now(),claim_id=NULL,lease_expires_at=NULL
-                    WHERE id=%s""", (state, run["id"]))
+    conn.execute("""UPDATE rolewatch_index.crawl_runs
+                    SET state=%s,finished_at=now(),claim_id=NULL,lease_expires_at=NULL,summary=%s
+                    WHERE id=%s""", (state, None if summary is None else Jsonb(summary), run["id"]))
 
 
 def crawl_sources(conn, run):
@@ -667,6 +671,60 @@ def index_summary(conn):
                 WHERE s.run_id=(SELECT id FROM rolewatch_index.crawl_runs WHERE state='complete' AND source_ids IS NULL
                                 ORDER BY slot DESC LIMIT 1))::int AS new_on_last_crawl
     """).fetchone()
+
+
+def needs_description_facts(facts: PostingFacts) -> bool:
+    """Whether the current evidence leaves the mode or hiring area undetermined."""
+    modes = {claim.value.mode for claim in facts.work_options.claims}
+    # Eligibility combines location claims for the same work mode.
+    placed_modes = {claim.value.mode for claim in facts.work_options.claims if claim.value.hiring_area}
+    return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
+
+
+def index_posting_facts(board: PostingFacts, description: PostingFacts | None) -> PostingFacts:
+    """Board work options are provisional until the description can confirm or expand them."""
+    if description is None:
+        return board.model_copy(update={"work_options": Fact[WorkOption](unread_cause="deferred")})
+    return merge(board, description)
+
+
+def index_facts_rows(conn, step_digest):
+    """Stream the open index's current versions and the matching reads in newest-version order."""
+    with conn.cursor("index_facts_rows") as cursor:
+        # Match description_facts.read_key, including the separator between the two JSON strings.
+        # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
+        cursor.execute("""
+            SELECT v.opening_id,v.version,s.kind,v.posting-'description' AS posting,
+                   content.read_digest,f.facts
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            JOIN rolewatch_index.sources s ON s.id=v.source_id
+            CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(
+                json_build_array(v.posting->>'title', v.posting->>'description')::text,'UTF8')), 'hex') AS read_digest) content
+            LEFT JOIN LATERAL (
+                SELECT facts FROM rolewatch_index.saved_facts
+                WHERE step_digest=%s AND read_digest=content.read_digest LIMIT 1
+            ) f ON true
+            WHERE o.state='open'
+            ORDER BY v.seen_at DESC,v.opening_id DESC
+        """, (step_digest,))
+        for row in cursor:
+            posting = row["posting"]
+            board = board_facts(row["kind"], posting.get("raw"), posting)
+            try:
+                description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
+            except ValidationError:
+                description = None
+            yield row, board, description
+
+
+def posting_for_facts(conn, opening_id, version):
+    row = conn.execute("""
+        SELECT v.posting FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        WHERE o.id=%s AND v.version=%s AND o.state='open'
+    """, (opening_id, version)).fetchone()
+    return row["posting"] if row else None
 
 
 def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):

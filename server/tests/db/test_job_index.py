@@ -2,6 +2,8 @@ import json
 from array import array
 from base64 import b64encode
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -11,9 +13,13 @@ from openai import OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs, source_http, store
+from rolewatch import (description_facts, index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs,
+                       source_http, store)
+from rolewatch.boards.facts import board_facts
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.eligibility import Settings, check
+from rolewatch.posting_facts import PostingFacts
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -1119,3 +1125,120 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, mon
     # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
     assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
                                                               "rejected_earlier": 1}
+
+
+@pytest.fixture
+def facts_boards(boards, monkeypatch):
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0")
+    return boards
+
+
+def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(facts_boards, monkeypatch):
+    title = 'Ingénieur "données"'
+    facts_boards.rows[BOARD] = [listing(1, title=title), listing(2, title=title)]
+    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "1")
+    calls = []
+
+    def extract(posting):
+        assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        calls.append(posting["title"])
+        return PostingFacts()
+
+    monkeypatch.setattr(description_facts, "extract", extract)
+    crawl()
+    assert calls == [title]
+
+    crawl(12)
+    assert calls == [title]
+
+    monkeypatch.setattr(description_facts, "ENGINE", "test-new-engine")
+    crawl(24)
+    assert calls == [title, title]
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
+
+
+def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand(disposable_database, monkeypatch):
+    cases = json.loads((Path(__file__).parents[1] / "fixtures/posting_facts_eval.json").read_text())["cases"]
+    payloads = {row["id"]: row["posting"]["board"]["payload"] for row in cases if row["posting"].get("board")}
+    greenhouse = payloads["incident-greenhouse-worksites-attendance-form"]
+    lever = payloads["incident-lever-remote-form-without-location-questions"]
+    ashby = payloads["kept-ashby-remote-country-brazil"]
+    description = "This position is remote anywhere in the United States or Brazil."
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    examples = [
+        ("greenhouse", BOARD, {**greenhouse, "location": {"name": ""}}, False),
+        ("lever", "https://api.lever.co/v0/postings/acme", lever, False),
+        ("greenhouse", BOARD, {**greenhouse, "location": {"name": "Onsite - Austin, TX"}}, True),
+        ("ashby", "https://api.ashbyhq.com/posting-api/job-board/acme",
+         {**ashby, "location": "United States", "address": {"postalAddress": {"addressCountry": "United States"}}}, True),
+    ]
+    with store.db(control=True) as conn:
+        for number, (kind, url, raw, would_exclude) in enumerate(examples, 1):
+            index_store.register_source(conn, kind, url, "Acme", "workspace")
+            posting = index_posting(number, title=f"Engineer {number}", raw=raw, description=description)
+            list_posting(conn, url, posting)
+            facts = board_facts(kind, raw, posting)
+            if would_exclude:
+                assert check(facts, settings).outcome == "excluded"
+                deferred = index_store.index_posting_facts(facts, None)
+                assert check(deferred, settings).outcome == "continue"
+                assert deferred.work_options.unread_cause == "deferred"
+
+    calls = []
+
+    def extract(posting):
+        calls.append(posting["title"])
+        return PostingFacts.model_validate({"work_options": {"claims": [
+            {"value": {"mode": "remote", "hiring_area": ["US", "BR"]},
+             "source": "description", "ref": "description", "quote": posting["description"]}
+        ]}})
+
+    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "1")
+    monkeypatch.setattr(index_crawl, "INDEX_FACTS_CONCURRENCY", 1)
+    monkeypatch.setattr(description_facts, "extract", extract)
+    summary = index_crawl.run_index_facts()
+    assert calls == ["Engineer 2", "Engineer 1", "Engineer 4", "Engineer 3"]
+    assert summary["flagged_share"] == 0
+    with store.db(control=True) as conn:
+        for _, board, saved in index_store.index_facts_rows(
+            conn, index_crawl.ai_steps.digests((description_facts.STEP,))[description_facts.STEP]
+        ):
+            assert check(index_store.index_posting_facts(board, saved), settings).outcome == "continue"
+
+
+def test_crawl_caps_concurrent_description_reads_using_only_step_spend(facts_boards, monkeypatch):
+    facts_boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Workplace missing."),
+                                listing(3, content="Board-tagged.", location={"name": "Remote - Canada"})]
+    budget = Decimal("0.15")
+    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", str(budget))
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        prior = paid_usage.reserve_call("openai", Decimal("2"))
+        paid_usage.record_usage(prior, estimated_dollars=Decimal("2"))
+
+    calls = []
+
+    class Model:
+        def invoke(self, messages, config):
+            calls.append(messages[-1][1])
+            assert config["configurable"]["rolewatch_openai_request"] == "budgeted"
+            # This reservation uses a separate transaction while the model call is still holding budget.
+            with pytest.raises(paid_usage.PaidUsageLimit, match="Daily budget reached"):
+                paid_usage.reserve_call("openai", Decimal("0.10"), step_budget=(description_facts.STEP, budget))
+            config["callbacks"][0].usage_metadata["gpt-6.1-terra"] = {
+                "input_tokens": 1, "output_tokens": 16_000, "total_tokens": 16_001,
+            }
+
+    def extract(posting):
+        paid_usage.invoke_openai(Model(), "Read the posting.", posting["description"], step=description_facts.STEP)
+        return PostingFacts()
+
+    monkeypatch.setattr(description_facts, "extract", extract)
+    crawl()
+    assert calls == ["Workplace missing."]
+    ledger, = index_rows("SELECT spent_dollars, held_dollars FROM rolewatch_control.provider_step_usage")
+    assert ledger == {"spent_dollars": Decimal("0.080001"), "held_dollars": Decimal(0)}
+    row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
+    assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 2
+    crawl(12)
+    assert calls == ["Workplace missing."]

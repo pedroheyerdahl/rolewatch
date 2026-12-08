@@ -1,10 +1,13 @@
 """Read every active index source at the crawl slots with the existing board adapters, or a chosen subset on demand."""
 import argparse
+import json
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timezone
+from decimal import Decimal
+from itertools import islice
 from queue import Full, Queue
 from threading import BoundedSemaphore, Condition, Event, Thread
 from time import monotonic
@@ -13,11 +16,11 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zlib import crc32
 
-from . import index_dedup, index_match, index_store, source_http
+from . import ai_steps, description_facts, index_dedup, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS
-from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
-from .config import model_configured
+from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, model_configured
+from .evals.targets import index_coverage
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -38,6 +41,10 @@ KNOWN_DETAIL_REFRESH_CRAWLS = 10
 INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
+INDEX_FACTS_CONCURRENCY = 8
+INDEX_FACTS_LOCK = 111925
+# Observed mean on 100 distinct reads from the restored index, for backlog estimates.
+DESCRIPTION_FACTS_COST = Decimal("0.00118")
 
 # Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
 _known_reads = BoundedSemaphore(4)
@@ -240,6 +247,91 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
+def scan_index_facts(conn, step_digest, check_cancelled, *, queue=False):
+    counts = defaultdict(lambda: Counter(open=0, flagged=0, unread=0))
+    undetermined, board_tagged = {}, {}
+    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest)):
+        if number % 500 == 0:
+            check_cancelled()
+        count = counts[row["kind"]]
+        count["open"] += 1
+        count["unread"] += description is None
+        count["flagged"] += index_store.needs_description_facts(
+            index_store.index_posting_facts(board, description)
+        )
+        if queue and description is None:
+            # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
+            target = undetermined if index_store.needs_description_facts(board) else board_tagged
+            target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+    return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
+                                   if key not in undetermined})
+
+
+def read_index_facts(step_digest, backlogs, check_cancelled):
+    def read(candidate):
+        read_digest, (opening_id, version) = candidate
+        check_cancelled()
+        if store.saved_posting_facts(step_digest, read_digest) is not None:
+            return
+        with db(control=True) as conn:
+            posting = index_store.posting_for_facts(conn, opening_id, version)
+        if posting is None:
+            return
+        try:
+            facts = description_facts.extract(posting)
+        except paid_usage.PaidUsageLimit as limit:
+            return limit
+        except CancelledError:
+            raise
+        except Exception as exc:
+            event("index_description_facts_failed", level="warn", opening_id=opening_id, reason=failure_reason(exc))
+            return
+        store.save_posting_facts(step_digest, description_facts.read_key(posting), facts)
+
+    with ThreadPoolExecutor(max_workers=INDEX_FACTS_CONCURRENCY) as pool:
+        for backlog in backlogs:
+            pending = iter(backlog.items())
+            while batch := list(islice(pending, INDEX_FACTS_CONCURRENCY)):
+                tasks = [pool.submit(copy_context().run, read, candidate) for candidate in batch]
+                for candidate, limit in zip(batch, [task.result() for task in tasks], strict=True):
+                    # Retrying a refused hold can use what the settled requests did not spend.
+                    if limit is not None and (limit.reason != "step_budget" or read(candidate) is not None):
+                        return
+
+
+def run_index_facts(check_cancelled=store.check_worker_stopping, *, announce=None):
+    """Fill current-digest misses under the same budget in crawls and explicit backlog runs."""
+    budget = index_facts_daily_usd()
+    enabled = budget > 0 and model_configured()
+    step = description_facts.STEP
+    step_digest = ai_steps.digests((step,))[step]
+    with db(control=True) as conn:
+        locked = bool(enabled or announce) and conn.execute(
+            "SELECT pg_try_advisory_xact_lock(%s) AS held", (INDEX_FACTS_LOCK,)
+        ).fetchone()["held"]
+        counts, backlogs = scan_index_facts(conn, step_digest, check_cancelled, queue=locked)
+        if announce:
+            if locked:
+                count = sum(map(len, backlogs))
+                announce(f"{count:,} description reads due. "
+                         f"Estimated full cost ${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
+                if budget and not enabled:
+                    raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
+            else:
+                announce("Another process is reading index description facts.")
+        if enabled and any(backlogs):
+            with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.bind_step_budget(step, budget):
+                read_index_facts(step_digest, backlogs, check_cancelled)
+            counts, _ = scan_index_facts(conn, step_digest, check_cancelled)
+        total = sum(counts.values(), Counter())
+        return {
+            "flagged_share": total["flagged"] / total["open"] if total["open"] else None,
+            "by_source_kind": {kind: dict(count, flagged_share=count["flagged"] / count["open"])
+                               for kind, count in counts.items()},
+            "daily_spend_usd": float(paid_usage.step_spend(conn, INDEX_WORKSPACE_ID, step)),
+        }
+
+
 def run_crawl(run):
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
@@ -281,6 +373,8 @@ def run_crawl(run):
     totals.update(index_dedup.dedup_new_openings(check_cancelled))
     if model_configured():
         totals["embedded"] = index_match.embed_openings(check_cancelled)
+    with paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)):
+        totals["description_facts"] = run_index_facts(check_cancelled)
     return dict(totals)
 
 
@@ -318,7 +412,7 @@ def finish(run):
         totals = None
     try:
         with db(control=True) as conn:
-            index_store.finish_crawl(conn, run, "failed" if totals is None else "complete")
+            index_store.finish_crawl(conn, run, "failed" if totals is None else "complete", totals)
     except CancelledError:
         return None
     if totals is None:
@@ -364,7 +458,12 @@ def main(argv=None):
                                                                      "Repeatable.")
     parser.add_argument("--source", action="append", type=int, default=[], help="A source ID. Repeatable.")
     parser.add_argument("--limit", type=int, help="Crawl at most this many of the matching sources, chosen at random.")
+    parser.add_argument("command", nargs="?", choices=("facts-backlog",))
     args = parser.parse_args(argv)
+    if args.command == "facts-backlog":
+        with connection_pool() as pool, bind_connection_pool(pool):
+            print(json.dumps(run_index_facts(announce=lambda line: print(line, flush=True)), indent=2))
+        return
     if not (args.kind or args.host or args.source or args.limit):
         parser.error("choose sources with --kind, --host, --source or --limit")
     with connection_pool(max_size=INDEX_WRITERS + 8) as pool, bind_connection_pool(pool):

@@ -2,6 +2,7 @@
 
 import os
 from contextvars import ContextVar
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 LOCAL_SUBJECT = "rolewatch:local"
@@ -46,6 +47,17 @@ def model_configured():
     if (providers := replay_providers.get()) is not None:
         return "openai" in providers
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
+
+def index_facts_daily_usd() -> Decimal:
+    value = os.getenv("INDEX_FACTS_DAILY_USD", "" if pilot_enabled() else "0")
+    try:
+        budget = Decimal(value)
+    except InvalidOperation:
+        budget = Decimal(-1)
+    if not budget.is_finite() or budget < 0:
+        raise RuntimeError("Set INDEX_FACTS_DAILY_USD to a nonnegative dollar amount")
+    return budget
 
 
 def jev_api_key():
