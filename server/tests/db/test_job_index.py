@@ -435,16 +435,21 @@ def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(board
         index_store.save_coverage_scorecard(conn, "user_finds", {"misses": [
             {"employer": "Initech", "url": "https://initech.example/jobs/1"},
             # The index reads Acme's board, so its miss is a crawl failure and costs no search.
-            {"employer": "Acme", "url": f"{ACME_JOB}9"}]})
+            {"employer": "Acme", "url": f"{ACME_JOB}9"},
+            # A miss on a board the index lacks names that board, so it costs no search either.
+            {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})
+    boards.rows["https://boards-api.greenhouse.io/v1/boards/newco/jobs"] = [listing(3)]
     source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
     assert exa_search.queries == ["Initech careers"]
+    assert index_rows("SELECT employer FROM rolewatch_index.sources WHERE origin='discovery'") == [{"employer": "newco"}]
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.discovery_employers SET retry_at=now()")
     source_discovery.run_day("discovery-2026-12-10", Decimal("5"))
     assert exa_search.queries == ["Initech careers"] * 2
     assert index_rows("""SELECT attempts, retry_at > now() + interval '3 days' AS doubled
-                         FROM rolewatch_index.discovery_employers""") == [{"attempts": 2, "doubled": True}]
+                         FROM rolewatch_index.discovery_employers WHERE employer='Initech'""") == [
+        {"attempts": 2, "doubled": True}]
 
 
 @pytest.fixture

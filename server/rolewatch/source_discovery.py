@@ -115,13 +115,19 @@ def search(query, scope, results):
     return pages, links
 
 
+def _boards_named(label, urls, site_urls):
+    """The boards the URLs name, and the hosts of site_urls off the ATS hosts as sites to look for job sitemaps on."""
+    boards, listed = boards_in(urls, label)
+    for url in site_urls:
+        if not ats_lead(url) and (site := site_candidate(urlsplit(url).hostname)):
+            boards.setdefault(site["url"], site)
+    return boards, listed
+
+
 def _candidates(label, query, scope, results):
     pages, links = search(query, scope, results)
-    boards, listed = boards_in([page["url"] for page in pages] + links, label)
-    if scope != "ats":
-        for page in pages:
-            if not ats_lead(page["url"]) and (site := site_candidate(urlsplit(page["url"]).hostname)):
-                boards.setdefault(site["url"], site)
+    urls = [page["url"] for page in pages]
+    boards, listed = _boards_named(label, urls + links, urls if scope != "ats" else ())
     return {"query": query, "scope": scope, "results": len(pages), "boards": boards, "listed": listed}
 
 
@@ -142,11 +148,12 @@ def due_employers():
     return list(employers.values())
 
 
-def run_round(label, searches, report):
-    """Run the searches in order, validate every candidate they name, and record what each added.
+def run_round(label, searches, report, named=({}, frozenset())):
+    """Run the searches in order, validate every candidate they name along with the named boards and listed sites, and
+    record what each search added.
 
-    Returns how many searches ran or failed for good, and why discovery stops: True when the budget or a daily limit is reached, the
-    search error when Exa refuses further searches for now, else False."""
+    Returns how many searches ran or failed for good, and why discovery stops: True when the budget or a daily limit
+    is reached, the search error when Exa refuses further searches for now, else False."""
     done, attempted, stop, halted = [], 0, False, None
     for query, scope, results in searches:
         check_worker_stopping()
@@ -164,7 +171,7 @@ def run_round(label, searches, report):
                 break
             event("source_discovery_search_failed", level="warn", reason=failure_reason(error))
             attempted += 1
-    boards, listed = {}, set()
+    boards, listed = dict(named[0]), set(named[1])
     for item in done:
         boards |= item["boards"]
         listed |= item["listed"]
@@ -187,10 +194,17 @@ def discover(label):
     report = defaultdict(Counter)
     while employers := due_employers():
         batch = employers[:EMPLOYERS_PER_ROUND]
+        # A miss on an unknown ATS board names its board, and one on an employer's own page names a site. Both are
+        # free. Only employers with neither cost a search for their careers page.
+        urls = [employer["url"] for employer in batch]
+        boards, listed = _boards_named(label, urls, urls)
+        unnamed = [employer for employer in batch if not candidate_board(employer["url"])]
         searched, stop = run_round(label, [(f"{employer['employer']} careers", "employer", EMPLOYER_RESULTS)
-                                           for employer in batch], report)
+                                           for employer in unnamed], report, (boards, listed))
         with db(control=True) as conn:
-            index_store.record_employer_lookups(conn, batch[:searched], EMPLOYER_BACKOFF_DAYS)
+            index_store.record_employer_lookups(
+                conn, [employer for employer in batch if employer not in unnamed] + unnamed[:searched],
+                EMPLOYER_BACKOFF_DAYS)
         if isinstance(stop, Exception):
             raise stop
         if stop:
