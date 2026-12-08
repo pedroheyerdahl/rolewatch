@@ -437,6 +437,16 @@ def test_feed_and_employer_postings_take_over_as_each_source_changes(jobstream, 
     assert openings()["Engineer 7"] == "closed"
 
 
+def test_a_feed_ad_whose_link_changes_to_another_requisition_merges_no_employer_openings(jobstream, boards):
+    boards.rows[BOARD] = [listing(7), listing(9)]
+    crawl()
+    jobstream.window = [{**jobstream.linked, "application_details": {"url": f"{ACME_JOB}9"}}]
+    crawl(12)
+    assert {title: state for title, state in openings().items() if title.startswith("Engineer")} == {
+        "Engineer 7": "open", "Engineer 9": "open"}
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.opening_merges") == [{"n": 0}]
+
+
 @pytest.mark.parametrize("late", [None, "employer", "feed"])
 def test_a_verified_direct_link_resolves_to_one_opening(jobstream, boards, late):
     from rolewatch.boards.common import plain
@@ -499,20 +509,24 @@ def test_an_employer_posting_two_feed_ads_link_joins_neither(jobstream, boards):
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.opening_merges") == [{"n": 0}]
 
 
-def test_a_feed_removal_keeps_other_live_ads_for_the_opening(jobstream):
-    from rolewatch.boards.common import plain
-
+def test_a_feed_removal_keeps_other_live_ads_for_the_opening(jobstream, boards):
+    # Both ads link Acme's posting 7, so both join its opening, the only one the feed lists.
+    boards.rows[BOARD] = [listing(7)]
     sibling = {**jobstream.linked, "id": str(int(jobstream.linked["id"]) + 1_000_000), "headline": "New feed copy"}
-    jobstream.snapshot = json.dumps([jobstream.linked, sibling, jobstream.other, jobstream.unlinked]).encode()
+    jobstream.snapshot = json.dumps([jobstream.linked, sibling]).encode()
     crawl()
-    jobstream.window = [{"id": sibling["id"], "removed": True}]
+    feed_ads = lambda: [row["posting_key"].rsplit(":", 1)[1] for row in index_rows(
+        """SELECT p.posting_key FROM rolewatch_index.posting_presence p
+           JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.title='Engineer 7'
+           WHERE p.posting_key LIKE 'jobtech:%%' AND p.present ORDER BY 1""")]
+    assert feed_ads() == sorted((jobstream.linked["id"], sibling["id"]))
+    # One window updates one ad and removes the other, and the next window replays the removal.
+    jobstream.window = [{**jobstream.linked, "headline": "Updated"}, {"id": sibling["id"], "removed": True}]
     crawl(12)
-
-    assert openings()[plain(jobstream.linked["headline"])] == "open"
-    assert "New feed copy" not in openings()
-    jobstream.window = [{"id": jobstream.linked["id"], "removed": True}]
+    jobstream.window = [{"id": sibling["id"], "removed": True}]
     crawl(24)
-    assert openings()[plain(jobstream.linked["headline"])] == "closed"
+    assert feed_ads() == [jobstream.linked["id"]] and openings()["Engineer 7"] == "open"
+    assert feed_source()["state"] == "active"  # A replayed removal is not counted again, so it pauses nothing.
 
 
 def test_a_change_feed_window_applies_changes_and_closes_the_ads_it_removes(jobstream):

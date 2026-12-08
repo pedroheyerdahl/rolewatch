@@ -1114,8 +1114,9 @@ class _Trickle:
 
 
 def test_jobstream_first_read_streams_the_snapshot_in_batches(monkeypatch):
-    # A malformed ad is skipped rather than failing the read.
-    ads = [{"id": None, "headline": "Broken"}, *SERVICES["jobtech"]["window"][:3]]
+    # A malformed or titleless ad is skipped rather than failing the read.
+    ads = [{"id": None, "headline": "Broken"}, {**SERVICES["jobtech"]["window"][0], "id": "1", "headline": " "},
+           *SERVICES["jobtech"]["window"][:3]]
 
     @contextmanager
     def open_response(request, timeout):
@@ -1126,11 +1127,11 @@ def test_jobstream_first_read_streams_the_snapshot_in_batches(monkeypatch):
     monkeypatch.setattr(source_http, "open_response", open_response)
     monkeypatch.setattr(jobtech, "SNAPSHOT_BATCH", 2)
     batches = _changes(None)
-    assert [len(postings) for postings, _, _ in batches] == [1, 2, 0]
+    assert [len(postings) for postings, _, _ in batches] == [0, 2, 1]
     # A whole listing reports no removals. Only its last batch reads through, so a snapshot cut short is read again.
     assert all(removed is None for _, removed, _ in batches)
     assert [through is None for _, _, through in batches] == [True, True, False]
-    assert [posting["raw"]["id"] for postings, _, _ in batches for posting in postings] == [ad["id"] for ad in ads[1:]]
+    assert [posting["raw"]["id"] for postings, _, _ in batches for posting in postings] == [ad["id"] for ad in ads[2:]]
 
 
 @pytest.mark.parametrize("body", [b"", b'[{"id": "1"}', b'{"hits": []}', b'[{"id": "1" "x"}' + b" " * 40])

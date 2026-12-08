@@ -364,15 +364,15 @@ def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
     As for a board read, a batch that would close most of what the source lists is held: the source is paused and
     closes nothing, since a feed reporting a mass removal is more likely broken than right."""
     removed = sorted(set(removed_keys) - set(read_keys))
+    # Only ads still present count, so a removal the overlapping window replays is not counted twice.
     gone = _listed_openings(conn, source_id, removed) - present_ids
-    if not gone:
-        return 0, False
-    listed = conn.execute("""SELECT count(DISTINCT p.opening_id) AS n FROM rolewatch_index.posting_presence p
-                             JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-                             WHERE p.source_id=%s AND p.present""", (source_id,)).fetchone()["n"]
-    if len(gone) > MAX_CLOSURE_SHARE * listed:
+    if gone and len(gone) > MAX_CLOSURE_SHARE * conn.execute("""
+            SELECT count(DISTINCT p.opening_id) AS n FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
+            WHERE p.source_id=%s AND p.present""", (source_id,)).fetchone()["n"]:
         _pause(conn, source_id)
         return 0, True
+    # Every removed ad is marked absent, also when another ad keeps its opening open.
     return close_absent(conn, source_id, [], present_ids, read_keys, gone_keys=removed)
 
 

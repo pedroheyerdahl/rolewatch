@@ -21,4 +21,6 @@ def test_shared_form_does_not_merge_distinct_web_or_feed_openings(form, prefix):
     second = {**first, 'key': f'{prefix}2', 'url': 'https://acme.com/jobs/2'}
     assert set(identity_keys(first)).isdisjoint(identity_keys(second))
     ats = 'https://jobs.lever.co/acme/exact'
-    assert set(identity_keys({**first, 'application_url': ats})) & set(identity_keys({'url': ats}))
+    # A feed ad's link joins the employer posting only through the index's publisher lookup, never as an alias.
+    assert bool(set(identity_keys({**first, 'application_url': ats})) & set(identity_keys({'url': ats}))) is (
+        prefix == "web:")

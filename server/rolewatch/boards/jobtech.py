@@ -47,7 +47,8 @@ def _published(value):
 
 def _ads(rows):
     """Map each valid ad. One malformed ad is skipped and counted, so it cannot stall the feed."""
-    ads = [_ad(row) for row in rows if isinstance(row, dict) and str(row.get("id") or "").isdecimal()]
+    ads = [_ad(row) for row in rows if isinstance(row, dict) and str(row.get("id") or "").isdecimal()
+           and isinstance(row.get("headline"), str) and row["headline"].strip()]
     if skipped := len(rows) - len(ads):
         event("feed_rows_skipped", level="warn", kind="jobtech", seen=skipped)
     return ads
