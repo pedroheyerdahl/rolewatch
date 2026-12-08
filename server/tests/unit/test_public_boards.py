@@ -276,7 +276,7 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
 
 
 # Trimmed public payloads saved from live boards. Closed openings are absent from the feed, or listed with a
-# detail that is gone or reports the opening closed.
+# status or detail that reports the opening closed.
 ATS_FEEDS = json.loads((Path(__file__).parents[1] / "fixtures" / "ats_feeds.json").read_text())
 
 
@@ -349,6 +349,16 @@ def test_bamboohr_detail_without_a_status_is_not_a_closure(monkeypatch):
     del payload["result"]["jobOpening"]["jobOpeningStatus"]
     # The other listed opening reports itself filled, so the read has nothing to keep and fails outright.
     with pytest.raises(ValueError, match="Invalid BambooHR opening response"):
+        _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+
+
+@pytest.mark.parametrize("change", ["gone", "foreign_link"])
+def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monkeypatch, change):
+    case = next(case for case in ATS_FEEDS if case["kind"] == "rippling")
+    detail = next(url for url in case["responses"] if "/platform/api/" in url)
+    payload = 404 if change == "gone" else {
+        **case["responses"][detail], "url": "https://ats.rippling.com/other/jobs/" + detail.rsplit("/", 1)[1]}
+    with pytest.raises((HTTPError, ValueError)):
         _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
 
 

@@ -399,32 +399,11 @@
        }
       ],
       "language": "en-US"
-     },
-     {
-      "id": "e60956f5-2292-415f-9c66-2351e3660b24",
-      "name": "Power Engineer, Energy Storage ",
-      "url": "https://ats.rippling.com/dlb-associates/jobs/e60956f5-2292-415f-9c66-2351e3660b24",
-      "department": {
-       "name": "All Open Roles",
-       "displayName": "All Open Roles"
-      },
-      "locations": [
-       {
-        "name": "Remote (United States)",
-        "country": "United States",
-        "countryCode": "US",
-        "state": null,
-        "stateCode": null,
-        "city": null,
-        "workplaceType": "REMOTE"
-       }
-      ],
-      "language": "en-US"
      }
     ],
     "page": 0,
     "pageSize": 100,
-    "totalItems": 2,
+    "totalItems": 1,
     "totalPages": 1
    },
    "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586": {
@@ -467,8 +446,7 @@
     "companyName": "DLB Associates",
     "unlistedFromSearch": false,
     "jsonLd": null
-   },
-   "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs/e60956f5-2292-415f-9c66-2351e3660b24": 404
+   }
   },
   "closed": "https://ats.rippling.com/dlb-associates/jobs/e60956f5-2292-415f-9c66-2351e3660b24"
  }

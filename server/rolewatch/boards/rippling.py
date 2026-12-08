@@ -1,10 +1,9 @@
 """Rippling career-site listings and opening details."""
 import re
-from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 
 from .. import source_http
-from .common import SITE_SLUG, Adapter, format_description, pages, range_pay
+from .common import SITE_SLUG, Adapter, format_description, match_opening, opening_path, pages, range_pay, url_parts
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _BOARD = re.compile(rf"/platform/api/ats/v1/board/({SITE_SLUG})/jobs/?")
@@ -29,14 +28,13 @@ def _targets(source, exact, *, exact_only):
 
 def _detail(source, row):
     req = row["id"]
-    try:
-        job = source_http.fetch_json(f"{source['url']}/{req}")
-    except HTTPError as exc:
-        if exc.code in (404, 410):
-            return None
-        raise
+    # The listing just named this opening, so a missing detail is a failed read, not a closure.
+    job = source_http.fetch_json(f"{source['url']}/{req}")
     description = job.get("description") if isinstance(job, dict) else None
-    if not isinstance(description, dict) or job.get("uuid") != req or not job.get("name") or not job.get("url"):
+    parts = url_parts(job.get("url")) if isinstance(job, dict) else None
+    lead = match_opening(ADAPTER, parts, opening_path(parts)) if parts else None
+    if (not isinstance(description, dict) or job.get("uuid") != req or not job.get("name")
+            or not lead or lead[1].casefold() != source["url"].casefold() or lead[2] != req):
         raise ValueError("Invalid Rippling opening details")
     locations = row["locations"]
     workplaces = {item.get("workplaceType") for item in locations}

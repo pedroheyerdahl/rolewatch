@@ -1,6 +1,5 @@
 """BambooHR career-site listings and opening details."""
 import re
-from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from .. import source_http
@@ -30,13 +29,10 @@ def location(raw):
 def _detail(source, row):
     req = str(row["id"])
     host = urlsplit(source["url"]).hostname
-    try:
-        payload = source_http.fetch_json(f"https://{host}/careers/{req}/detail")
-    except HTTPError as exc:
-        if exc.code in (404, 410):
-            return None
-        raise
-    job = (payload.get("result") or {}).get("jobOpening") if isinstance(payload, dict) else None
+    # The listing just named this opening, so a missing detail is a failed read. Only a reported status closes it.
+    payload = source_http.fetch_json(f"https://{host}/careers/{req}/detail")
+    result = payload.get("result") if isinstance(payload, dict) else None
+    job = result.get("jobOpening") if isinstance(result, dict) else None
     if not isinstance(job, dict) or not isinstance(job.get("jobOpeningStatus"), str):
         raise ValueError("Invalid BambooHR opening response")
     if job.get("jobOpeningStatus") != "Open":
