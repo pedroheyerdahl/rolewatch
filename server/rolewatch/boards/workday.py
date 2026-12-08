@@ -1,6 +1,7 @@
 """Workday listings, opening details, and shared request pacing."""
 import json
 import re
+from collections import defaultdict
 from contextvars import ContextVar, copy_context
 from threading import Lock
 from time import monotonic, sleep
@@ -17,15 +18,15 @@ _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({SITE_SLUG})(/job/(?:[^/?#]+/)*[^/?#]+)")
 
-# Share one Workday request slot across tenants and workspace workers.
-_WORKDAY_LOCK = Lock()
+# Tenants and workspace workers share one Workday request slot per egress IP.
+_WORKDAY_LOCKS = {lane: Lock() for lane in (None, *range(len(source_http.PROXY_OPENERS)))}
 _WORKDAY_INTERVAL = 0.5
 _WORKDAY_INLINE_RETRY = 15
 _WORKDAY_COOLDOWN = 60
 _WORKDAY_RETRY_WINDOW = 60  # One cooldown: production retries after a second one never succeeded.
 _workday_retry_until = ContextVar("workday_retry_until", default=0.0)
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
-_workday_ready_at = 0.0
+_workday_ready_at = defaultdict(float)  # Keyed by egress lane, and written only under that lane's lock.
 
 
 class WorkdayRateLimited(HTTPError):
@@ -35,17 +36,17 @@ class WorkdayRateLimited(HTTPError):
 
 
 def _fetch_workday(request, timeout):
-    global _workday_ready_at
+    lane = source_http.egress_lane(request.full_url)
     check_cancelled = _check_cancelled.get()
     retrying = False
     while True:
-        with _WORKDAY_LOCK:
+        with _WORKDAY_LOCKS[lane]:
             if check_cancelled:
                 check_cancelled()
-            wait = _workday_ready_at - monotonic()
+            wait = _workday_ready_at[lane] - monotonic()
             inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
             if wait <= 0:
-                _workday_ready_at = monotonic() + _WORKDAY_INTERVAL
+                _workday_ready_at[lane] = monotonic() + _WORKDAY_INTERVAL
                 try:
                     return source_http.read_response(request, timeout)
                 except HTTPError as error:
@@ -55,12 +56,12 @@ def _fetch_workday(request, timeout):
                     with error:
                         delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
                     wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
-                    _workday_ready_at = monotonic() + wait
+                    _workday_ready_at[lane] = monotonic() + wait
                     if retrying:
                         break
                     retrying = True
                     continue
-            if wait > inline_wait and (retrying or _workday_ready_at > _workday_retry_until.get()):
+            if wait > inline_wait and (retrying or _workday_ready_at[lane] > _workday_retry_until.get()):
                 break
         # Release the shared request slot while waiting and allow a cancelled run to leave early.
         sleep(min(wait, 1) if check_cancelled else wait)
