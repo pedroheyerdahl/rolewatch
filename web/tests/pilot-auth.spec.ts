@@ -836,9 +836,11 @@ test.describe('open signup', () => {
     await expect.poll(() => page.evaluate(() => Reflect.get(window, 'flagAtUmamiLoad'))).toBe('1');
 
     await expect(page).toHaveURL('/');
+    await expect(page.getByRole('status')).toHaveText('Analytics off for this browser.');
 
     await page.goto('/?analytics=on');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('umami.disabled'))).toBeNull();
+    await expect(page.getByRole('status')).toHaveText('Analytics on for this browser.');
   });
 });
 
