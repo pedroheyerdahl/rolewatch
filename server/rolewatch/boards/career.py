@@ -21,6 +21,10 @@ class MissingPostingSchema(ValueError):
     pass
 
 
+class PageWithoutPosting(ValueError):
+    """A page that answers but publishes no one complete posting: not proof that a posting it held is gone."""
+
+
 def teamtailor_board_host(host):
     return _KEYRUS_BOARD_HOST if host == _KEYRUS_CAREERS_HOST else host
 
@@ -58,13 +62,27 @@ class JobBoardHTML(HTMLParser):
             self.scripts.append(data)
 
 
-def _structured_job_detail(source, path, *, suffix="", identify=None):
-    host = teamtailor_public_host(urlsplit(source["url"]).hostname)
-    url = f"https://{host}{path}{suffix}"
+def _schema_items(data):
+    if isinstance(data, list):
+        for item in data:
+            yield from _schema_items(item)
+    elif isinstance(data, dict):
+        yield data
+        yield from _schema_items(data.get("@graph"))
+
+
+def _is_job_posting(item):
+    kind = item.get("@type")
+    return kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind)
+
+
+def page_job_postings(url):
+    """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
     try:
         html = source_http.fetch(url, "text/html").decode("utf-8", errors="replace")
     except HTTPError as exc:
         if exc.code in (404, 410):
+            exc.close()
             return None
         raise
     parser = JobBoardHTML()
@@ -75,8 +93,24 @@ def _structured_job_detail(source, path, *, suffix="", identify=None):
             data = json.loads(script)
         except ValueError:
             continue
-        if isinstance(data, dict) and data.get("@type") == "JobPosting":
-            jobs.append(data)
+        jobs += [item for item in _schema_items(data) if _is_job_posting(item)]
+    # SEO plugins can repeat a page's posting inside their @graph. Keep the fuller copy.
+    postings = {}
+    for job in jobs:
+        identifier = job.get("identifier")
+        same = json.dumps([job.get("title"), job.get("datePosted"),
+                           identifier.get("value") if isinstance(identifier, dict) else identifier], default=str)
+        if len(job) > len(postings.get(same, {})):
+            postings[same] = job
+    return list(postings.values())
+
+
+def _structured_job_detail(source, path, *, suffix="", identify=None):
+    host = teamtailor_public_host(urlsplit(source["url"]).hostname)
+    url = f"https://{host}{path}{suffix}"
+    jobs = page_job_postings(url)
+    if jobs is None:
+        return None
     if not jobs and source["kind"] == "teamtailor":
         raise MissingPostingSchema("Invalid teamtailor posting details")
     if len(jobs) != 1:
@@ -90,7 +124,7 @@ def _structured_job(source, url, job, *, identify=None, requisitions=None):
     lead = match_opening(ADAPTERS[kind], parts, opening_path(parts)) if parts else None
     if requisitions is not None and (not lead or lead[1] != source["url"] or lead[2] not in requisitions):
         return None
-    if not lead or lead[1] != source["url"] or not isinstance(job, dict) or job.get("@type") != "JobPosting":
+    if not lead or lead[1] != source["url"] or not isinstance(job, dict) or not _is_job_posting(job):
         raise ValueError(f"Invalid {kind} posting details")
     req = lead[2]
     identifier = job.get("identifier")
@@ -107,12 +141,18 @@ def _structured_job(source, url, job, *, identify=None, requisitions=None):
     return schema_posting(job, req, url)
 
 
+def employer_name(value):
+    """A hiringOrganization's name, given as an Organization or as plain text."""
+    name = value.get("name") if isinstance(value, dict) else value
+    return " ".join(name.split()) if isinstance(name, str) else ""
+
+
 def schema_posting(job, req, url):
     """Map a validated JobPosting to the raw row every structured-data adapter returns."""
     requirements = job.get("applicantLocationRequirements") or []
     if isinstance(requirements, dict):
         requirements = [requirements]
-    places = [item.get("name") for item in requirements if isinstance(item, dict) and item.get("name")]
+    places = [item["name"] for item in requirements if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]]
     screening = list(places)
     locations = job.get("jobLocation") or []
     if isinstance(locations, dict):
@@ -125,7 +165,7 @@ def schema_posting(job, req, url):
                 if label:
                     places.append(label)
     return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
-            "company": job.get("hiringOrganization"), "place_labels": places, "screening_locations": screening,
+            "company": employer_name(job.get("hiringOrganization")), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,
             "first_published": job.get("datePosted"), "baseSalary": job.get("baseSalary"),
             "employmentType": job.get("employmentType")}
@@ -198,7 +238,7 @@ def _career_board(kind, host, index, name, id_pattern, *, suffix="", allow_slug=
         return value.casefold()
 
     return Adapter(
-        ((host,), re.compile(rf"/({index})/?"), ""), lead=lead, salary=_salary,
+        ((host,), re.compile(rf"/({index})/?"), ""), lead=lead, salary=schema_salary,
         detail_targets=partial(_index_targets, suffix=suffix),
         fetch_detail=partial(_structured_job_detail, suffix=suffix, identify=posting_identifier),
     )
@@ -238,7 +278,7 @@ def structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
-def _salary(raw):
+def schema_salary(raw):
     return structured_salary(raw.get("baseSalary"))
 
 
@@ -246,12 +286,12 @@ ADAPTERS = {
     "strider": Adapter(
         (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
         opening=(r"/jobs/[a-z0-9-]+-(?P<req>[0-9a-f]{8})", "https://{host}/jobs", "Strider"),
-        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=_salary,
+        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=schema_salary,
     ),
     "teamtailor": Adapter(
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
         lead=_teamtailor_opening,
-        read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=_salary,
+        read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=schema_salary,
         search_domains=(_TEAMTAILOR_DOMAIN,),
     ),
     "agileengine": _career_board("agileengine", "join.agileengine.com", "open-positions", "AgileEngine", r"id\d+",

@@ -738,7 +738,7 @@ MAPPINGS = {
     "breezy": breezy, "codelitt": labels, "smartrecruiters": smartrecruiters, "strider": job_posting,
     "teamtailor": job_posting, "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
     "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
-    "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {},
+    "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
     # A page verified on an employer site, saved by web_postings.verify_pages with its employer and location.
     "web": labels,
 }

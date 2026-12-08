@@ -176,6 +176,10 @@ class Adapter:
     fetch_detail: Callable | None = None
     # Maps a detail target to its requisition, so a crawl can reuse details it already holds.
     target_requisition: Callable = lambda _source, target: target
+    # Caps details read for requisitions the crawl does not hold, so a large site is read over several crawls.
+    new_detail_limit: int | None = None
+    # A held posting this returns True for is read again instead of reused.
+    expired: Callable = lambda _raw: False
     # The board's identity is in its query, as on SuccessFactors' career?company= pages.
     query_route: bool = False
 

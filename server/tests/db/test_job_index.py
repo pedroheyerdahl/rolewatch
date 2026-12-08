@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
@@ -124,6 +125,14 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
     assert run["state"] == "complete"
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
+
+
+def test_crawl_takes_each_host_in_turn_so_one_host_cannot_fill_every_slot(boards):
+    lever = "https://api.lever.co/v0/postings/initech"
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "lever", lever, "Initech", "workspace")
+        order = [source["url"] for source in index_store.crawl_sources(conn, 0)]
+    assert order == [BOARD, lever, OTHER_BOARD]
 
 
 def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
@@ -257,8 +266,6 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
 
 
 def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_crawl(boards, monkeypatch):
-    from urllib.error import HTTPError
-
     from rolewatch import index_harvest
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
@@ -281,11 +288,12 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     boards.reads.clear()
     assert index_harvest.harvest("CC-MAIN-2026-47")["greenhouse"] == {
         "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
-    assert boards.reads == [board("flaky")]
+    # It is read once more at the end of the harvest.
+    assert boards.reads == [board("flaky")] * 2
     # A later crawl that sees a rejected board again reads it again.
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-03")
-    assert sorted(boards.reads) == [board("broken"), board("flaky"), board("gone")]
+    assert sorted(boards.reads) == [board("broken"), board("flaky"), board("flaky"), board("gone")]
 
 
 def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_reading_them(boards, monkeypatch):
@@ -308,3 +316,79 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     assert probed == captured[:1] and boards.reads == []  # One URL per host.
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
+
+
+CAREERS = "https://werkenbij.vanderzee.nl"
+AGGREGATOR = "https://dewolffwerkt.nl"
+
+
+@pytest.fixture
+def sites(disposable_database, jsonld_site):
+    return jsonld_site
+
+
+def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_aggregator_ads_as_leads(sites,
+                                                                                                         monkeypatch):
+    from rolewatch.boards import jsonld
+
+    planner = f"{CAREERS}/vacatures/planner/"
+    sites.pages[planner] = sites.pages[planner].replace('"title": "Planner"',
+                                                        '"title": "Planner", "validThrough": "2027-01-31"')
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
+                                    "harvest")
+        index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
+                                    "harvest", aggregator=True)
+    crawl()
+    assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
+    assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
+        "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
+
+    # Past their validThrough, known postings are read again and close, even when they are most of the site.
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 2, 1, tzinfo=tz)
+
+    monkeypatch.setattr(jsonld, "datetime", Later)
+    sites.reads.clear()
+    crawl(12)
+    assert openings() == {"Chauffeur CE": "closed", "Planner": "closed", "Heftruckchauffeur": "open"}
+    assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s",
+                      f"{CAREERS}/vacature-sitemap.xml") == [{"state": "active"}]
+    # Known leads and pages found without a posting are not read again.
+    assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
+                or url.endswith(("/magazijnmedewerker/", "/teamleider/", "/vervuld/"))]
+
+    # A known page that answers without its markup keeps its opening, and a gone aggregator ad drops its lead.
+    sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
+    gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
+    sites.pages[gone_ad] = 410
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: True)
+    crawl(24)
+    assert openings()["Heftruckchauffeur"] == "open"
+    assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
+
+    # A failed sitemap read closes nothing.
+    sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
+    crawl(36)
+    assert openings()["Heftruckchauffeur"] == "open"
+
+
+def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, monkeypatch):
+    from rolewatch import index_harvest
+
+    sites.pages["https://geblokkeerd.nl/robots.txt"] = 403
+    monkeypatch.setattr(index_harvest, "wdc_domains", lambda release: [
+        "werkenbij.vanderzee.nl", "dewolffwerkt.nl", "geblokkeerd.nl", "indeed.co.uk", "myworkdayjobs.com", "co.uk"])
+    assert index_harvest.run_harvest("WDC-2024-12") == {"jsonld": {
+        "candidates": 3, "validated": 2, "new": 2, "blocked": 1}}
+    assert index_rows("SELECT url,employer,aggregator FROM rolewatch_index.sources ORDER BY url") == [
+        {"url": f"{AGGREGATOR}/job_listing-sitemap.xml", "employer": "dewolffwerkt.nl", "aggregator": True},
+        {"url": f"{CAREERS}/vacature-sitemap.xml", "employer": "Van der Zee Logistiek", "aggregator": False}]
+    assert index_rows("SELECT url,reason FROM rolewatch_index.harvest_rejections") == [
+        {"url": "https://geblokkeerd.nl", "reason": "blocked"}]
+    # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
+    assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
+                                                              "rejected_earlier": 1}

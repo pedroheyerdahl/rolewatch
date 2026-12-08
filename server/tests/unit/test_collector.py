@@ -205,11 +205,14 @@ def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market
     assert "Brazil - Remote: up to USD 160000 per year" in posting["description"]
 
 
-def test_board_requests_are_never_redirected_off_the_allowlisted_host():
-    from rolewatch.source_http import OPENER, _NoRedirect
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "169.254.169.254", "10.0.0.1", "[::1]", "[::ffff:127.0.0.1]"])
+def test_board_requests_stay_on_public_hosts(host):
+    from rolewatch.source_http import OPENER, _NoRedirect, fetch
 
     handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None
+    with pytest.raises(OSError, match="non-public"):
+        fetch(f"https://{host}/", "text/html", timeout=3)
 
 
 def test_structured_facts_preserve_lever_and_ashby_location_scope():
@@ -254,7 +257,7 @@ def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
 
     monkeypatch.setattr(index_crawl, "monotonic", lambda: clock[0])
     monkeypatch.setattr(index_crawl, "sleep", sleep)
-    monkeypatch.setattr(index_crawl, "_host_ready_at", index_crawl.defaultdict(float))
+    monkeypatch.setattr(index_crawl, "_host_ready_at", {})
     url = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
     with pytest.raises(HTTPError), index_crawl.host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)
@@ -351,3 +354,44 @@ def test_harvest_reads_an_index_file_again_when_its_stream_ends_early(monkeypatc
     monkeypatch.setattr(source_http.OPENER, "open", lambda *_, **__: next(streams))
     monkeypatch.setattr(index_harvest, "sleep", lambda _: None)
     assert index_harvest._read("https://data.commoncrawl.org/cluster.idx", list, stream=True) == [b"a\n", b"b\n"]
+
+
+def test_harvest_takes_the_newest_wdc_release_and_skips_years_not_yet_published(monkeypatch):
+    from datetime import datetime
+    from urllib.error import HTTPError
+
+    from rolewatch import index_harvest
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 8, tzinfo=tz)
+
+    def read(url, parse, **_options):
+        if "/2024-12/" not in url:
+            raise HTTPError(url, 403, "Forbidden", {}, None)  # The server's answer for an unpublished release.
+        return parse(b"p")
+
+    monkeypatch.setattr(index_harvest, "datetime", Now)
+    monkeypatch.setattr(index_harvest, "_read", read)
+    assert index_harvest.newest_wdc_release() == "WDC-2024-12"
+
+
+def test_a_slow_board_holds_only_its_own_slot():
+    from threading import Event
+
+    from rolewatch import collector
+
+    third_started = Event()
+
+    def read(source):
+        if source["name"] == "slow":
+            assert third_started.wait(5), "the third board waited for the slow one"
+        if source["name"] == "third":
+            third_started.set()
+        return []
+
+    checks = [({"name": name, "kind": "greenhouse"}, {}) for name in ("slow", "quick", "third")]
+    results = list(collector.collect_boards(checks, read, concurrency=2))
+    assert sorted((source["name"], failure) for source, _, _, failure in results) == [
+        ("quick", None), ("slow", None), ("third", None)]
