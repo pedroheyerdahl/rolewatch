@@ -28,14 +28,14 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | | [3e. Verification](3e-verification.md) | Page reader and preferred-employer targets | Failure path only | \$4 | Confirm about 40 lead labels |
 | | [3f. Profile workflows](3f-profile-workflows.md) | Résumé, suggestion, and skill analysis targets | Data only | \$1 | Merge |
 | **4** | [4a. Screening structure](4a-screening-structure.md) | Policy without model calls, shared confirmation, one rules table | Neutral on the default route | \$2 | Merge |
-| | 4b. Preferred lead ranking | Retired. [idx-5](../job-index-rollout/idx-5-cutover.md) removes preferred-employer selection. | | \$0 | None |
+| | 4b. Preferred lead ranking | Retired. [idx-6](../job-index-rollout/idx-6-cutover.md) removes preferred-employer selection. | | \$0 | None |
 | | [4c. Title escalation](4c-title-escalation.md) | Experiment: Jev decides titles, Luna takes the uncertain ones | Behavior-changing | \$2 | Gate decision |
-| | 4d. Discovery lead scoring | Retired. [idx-5](../job-index-rollout/idx-5-cutover.md) removes the per-user planner. | | \$0 | None |
+| | 4d. Discovery lead scoring | Retired. [idx-6](../job-index-rollout/idx-6-cutover.md) removes the per-user planner. | | \$0 | None |
 | **5** | [5a. Facts contract and policy](5a-facts-contract.md) | The typed `PostingFacts` record and the one `check` function, with no callers yet | Neutral | \$0 | Merge |
 | | [5b. Cases and funnel data](5b-cases-and-funnel-data.md) | Incident set with forms and twins, private fact sample, funnel measurements | Data only | \$0 | Database restore, reported postings, 60 fact labels |
 | **6** | [6a. Board facts](6a-board-facts.md) | Every adapter turns board fields into facts | Neutral | \$0 | Merge |
 | | [6b. Application facts](6b-application-facts.md) | Structured form readers for five boards and one narrow classification step | Neutral | \$1 | Merge |
-| | [6c. Description facts](6c-description-facts.md) | One user-independent extraction step with quotes checked in code | Neutral | \$3 | Merge |
+| | [6c. Description facts](6c-description-facts.md) | One user-independent extraction step with quotes checked in code, and the table that saves facts per posting version | Neutral | \$3 | Merge |
 | **7** | [7. The funnel](7-funnel.md) | Screening becomes the funnel. The old route is deleted. | Behavior-changing | \$12 | Adjudicate, decide, deploy |
 | **8** | [8a. Fit on facts](8a-fit-on-facts.md) | Experiment: the fit step reads facts in place of the description | Behavior-changing | \$3 | Gate decision |
 | | [8b. Fact stage engines](8b-fact-stage-engines.md) | Experiment: Jev for the closed questions in the fact stages | Behavior-changing | \$3 | Gate decision per stage |
@@ -60,11 +60,11 @@ Batch 7 stands alone because it uses the sealed sample, which can be used once.
 
 ## Running alongside the job index rollout
 
-The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run independently, and the few links between them are listed in its README. The index stores the same facts record, so 6a maps every index source kind to board facts, block 7 saves the application and description facts once per posting version for every workspace, and idx-4c filters index candidates with `check`. [Running alongside the AI workflow rollout](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) lists those links. Three changes here follow from it:
+The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run independently, and the few links between them are listed in its README. The index uses the same facts record, so 6a maps every index source kind to board facts, 6c's table saves application and description facts once per posting version for every workspace and for the index, idx-4c runs 6c's extraction at index time where board facts leave a match fact unread, and idx-5 applies `check` to index candidates. [Running alongside the AI workflow rollout](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) lists those links. Three changes here follow from it:
 
-- **4b and 4d are retired.** They tune preferred-employer selection and the per-user planner, which idx-5 deletes.
-- **3d keeps the current search budget.** Its benchmarks merge, and `discovery_run` becomes the baseline that idx-5's cutover gate compares against. A budget change would be tuning code that has a removal date.
-- **9 leaves discovery to idx-5.** Cleanup corrects the architecture docs for screening, title triage, and evaluation. idx-5 rewrites discovery.
+- **4b and 4d are retired.** They tune preferred-employer selection and the per-user planner, which idx-6 deletes.
+- **3d keeps the current search budget.** Its benchmarks merge, and `discovery_run` becomes the baseline that idx-6's cutover gate compares against. A budget change would be tuning code that has a removal date.
+- **9 leaves discovery to idx-6.** Cleanup corrects the architecture docs for screening, title triage, and evaluation. idx-6 rewrites discovery.
 
 ## Merging a batch
 
