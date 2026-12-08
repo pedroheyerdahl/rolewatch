@@ -30,8 +30,18 @@ OPENER = build_opener(_NoRedirect())
 # that reads many tenants. Fixed-IP proxies reach them, and each host keeps one proxy.
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
                    "oraclecloud.com")
-PROXY_OPENERS = tuple(build_opener(_NoRedirect(), ProxyHandler({"https": url}))
-                      for url in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
+
+
+def proxy_url(line):
+    """A proxy URL from either a URL or the ip:port:username:password line Webshare's list download gives."""
+    if "@" in line:
+        return line
+    host, port, user, password = line.split(":", 3)
+    return f"http://{user}:{password}@{host}:{port}"
+
+
+PROXY_OPENERS = tuple(build_opener(_NoRedirect(), ProxyHandler({"https": proxy_url(line)}))
+                      for line in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
 
 
 def egress_lane(url):

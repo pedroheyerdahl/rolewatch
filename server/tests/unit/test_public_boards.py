@@ -972,6 +972,11 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
     assert lanes == {0, 1}
 
 
+def test_egress_proxy_accepts_urls_and_webshare_list_lines():
+    assert source_http.proxy_url("http://u:p@1.2.3.4:6000") == "http://u:p@1.2.3.4:6000"
+    assert source_http.proxy_url("1.2.3.4:6000:u:p:x") == "http://u:p:x@1.2.3.4:6000"
+
+
 def test_workday_cooldown_on_one_proxy_does_not_hold_tenants_on_another(workday_http, monkeypatch):
     from types import SimpleNamespace
 
