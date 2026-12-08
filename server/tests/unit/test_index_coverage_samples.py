@@ -1,4 +1,7 @@
 import json
+from types import SimpleNamespace
+
+import pytest
 
 from rolewatch import job_search_apis
 from rolewatch.evals import recordings
@@ -52,3 +55,26 @@ def test_capture_recapture_pairs_each_opening_once():
 def test_fallback_location_matches_whole_places():
     assert index_coverage._location_agrees("York, England", "Leeds, England | York, England")
     assert not index_coverage._location_agrees("York, England", "New York, NY, USA")
+
+
+def test_an_audit_with_a_failed_cell_is_incomplete(monkeypatch, tmp_path):
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB", "US"))
+    monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("nurse",))
+
+    def read_response(request, **_):
+        if "gl=us" in request.full_url:
+            raise OSError("SerpApi unavailable")
+        return json.dumps({"jobs_results": [{"title": "Nurse", "company_name": "NHS Trust",
+                                             "apply_options": [{"link": "https://nhs.example/jobs/1"}]}]})
+
+    monkeypatch.setattr(job_search_apis, "read_response", read_response)
+    built = index_coverage.write_sample("audit", tmp_path / "panel", tmp_path / "cache", max_usd=1)
+    assert built["references_by_country"] == {"GB": 1, "US": 0} and built["complete"] is False
+
+
+def test_cases_reject_an_unknown_sample(tmp_path):
+    (tmp_path / "cases.json").write_text(json.dumps({"references": [{"sample": "../escape", "url": "x"}]}))
+    with pytest.raises(ValueError, match="Unknown sample"):
+        list(index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))

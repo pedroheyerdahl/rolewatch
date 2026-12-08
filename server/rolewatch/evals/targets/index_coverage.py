@@ -8,7 +8,6 @@ from functools import partial
 from itertools import combinations
 from pathlib import Path
 from statistics import median
-from tempfile import TemporaryDirectory
 
 from ... import index_store, job_search_apis, store
 from ...boards import ats_lead
@@ -103,6 +102,8 @@ def cases(args):
     for path in paths:
         data = json.loads(path.read_text(encoding="utf-8"))
         for ref in data["references"]:
+            if ref["sample"] not in SAMPLES:
+                raise ValueError(f"Unknown sample {ref['sample']!r} in {path}.")
             yield {"id": f"{ref['sample']}:{store.digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
                    "split": "test", "input": ref, "expected": {}, "steps": (), "providers": ()}
 
@@ -332,7 +333,9 @@ def build(sample):
         return licensed_references(), {}
     if not job_search_apis.serpapi_configured():
         raise ValueError("Set SERPAPI_API_KEY.")
-    references, cells, complete = audit_references()
+    references, cells, finished = audit_references()
+    # A failed search leaves its cell unmeasured, so the panel is complete only when every cell answered.
+    complete = finished and not any("error" in cell for cell in cells)
     per_country = defaultdict(int)
     for cell in cells:
         per_country[cell["country"]] += cell["references"]
@@ -354,12 +357,9 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
                 references, notes = build(sample)
             finally:
                 provider_observer.reset(token)
-        with TemporaryDirectory(dir=destination.parent, prefix=".index-coverage-") as directory:
-            staged = Path(directory)
-            Recorder.save(staged / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
+        # Publish inside the locked directory. The atomic write never leaves a partial cases.json.
+        Recorder.save(destination / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
                                                   "references": references, **notes}, indent=2)
-            destination.rmdir()
-            staged.rename(destination)
     return {"sample": sample, "references": len(references), "provider_calls": len(calls.calls),
             "spent_usd": float(recorder.spent + recorder.unreported), **notes}
 
