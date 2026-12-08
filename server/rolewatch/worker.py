@@ -17,7 +17,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import graph, index_crawl, index_store, screening_runs
+from . import graph, index_crawl, index_harvest, index_store, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
@@ -603,7 +603,7 @@ def deliver_emails(invite_admin):
 def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = crawl = final_attempt = None
+    maintenance = email_delivery = crawl = harvest = final_attempt = None
     last_tick = None
     while True:
         for active in (active_runs, active_assessments):
@@ -626,6 +626,10 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
                 if crawl is not None:
                     crawl.result()
                 crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id)
+            if harvest is None or harvest.done():
+                if harvest is not None:
+                    harvest.result()
+                harvest = runs.submit(copy_context().run, index_harvest.harvest_tick)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
@@ -667,7 +671,7 @@ def main():
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 3) as runs,
+              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 4) as runs,
               stop_worker_work_on_exit()):
             worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails)
     except Exception as exc:
