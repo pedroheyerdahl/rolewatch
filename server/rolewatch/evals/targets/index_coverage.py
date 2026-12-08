@@ -78,7 +78,7 @@ def lookup(conn, ref):
         candidates = conn.execute("""
             SELECT o.id,o.state,o.first_seen,v.posting->>'location' AS location FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) ORDER BY o.id
+            WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) AND o.state<>'merged' ORDER BY o.id
         """, (ref["employer"], ref["title"])).fetchall()
         match = next((row for row in candidates if _location_agrees(ref["location"], row["location"])), None)
         matched_by = "employer_title"

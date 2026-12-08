@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from zlib import crc32
 
-from . import index_store, source_http
+from . import index_dedup, index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards
@@ -114,7 +114,7 @@ def run_crawl(run):
             totals[field] += step[field]
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
     totals["detail_reads"] = sum(detail_reads)
-    return dict(totals)
+    return dict(totals) | index_dedup.dedup_new_openings(check_cancelled)
 
 
 def crawl_tick(worker_id, *, now=None):
