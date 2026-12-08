@@ -9,16 +9,21 @@ from uuid import UUID
 from psycopg import sql
 
 from ... import graph
-from ...config import exa_configured, screening_engine
+from ...boards import ats_lead
+from ...boards.application import Form
+from ...config import exa_configured
+from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB
-from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
+from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, board_kind, db, digest, posting_board_facts,
+                      profile_data, replay_workspace_id)
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
 from ..screening_sample import sample_rows, write_sample
+from .application_facts import stored_form
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
-                   "primary_work", "screening_criterion"}
+                   "primary_work", "screening_criterion", "screening_stage", "unknowns"}
 EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
@@ -59,16 +64,6 @@ def decision_evidence(decision, *, include_profile_question=False):
     return None if decision is None else {key: value for key, value in decision.items() if key in fields}
 
 
-def _restore_archived_pay(graph_input, *, saved_profile):
-    posting, profile = graph_input["posting"], graph_input["profile"]
-    if not posting.get("salary_cap") and (maximum := posting.get("salary_usd_max")) is not None:
-        posting = {**posting, "salary_cap": {"currency": "USD", "annual_maximum": maximum}}
-    criteria = profile.get("criteria", {})
-    if saved_profile and "pay_currency" not in criteria and criteria.get("salary_minimum"):
-        profile = {**profile, "criteria": {**criteria, "pay_currency": "USD"}}
-    return {**graph_input, "posting": posting, "profile": profile}
-
-
 def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
@@ -88,7 +83,43 @@ def replay_summary(rows):
             "history_size": len(rows)}
 
 
+def panel_posting(case_id, posting):
+    """A fixture posting as versioning saves it: the facts its board states, read once."""
+    posting = {"company": posting.get("employer", "Example employer"), "url": f"https://example.test/jobs/{case_id}",
+               **posting, "key": case_id}
+    board = posting.pop("board", None) or {"kind": "web", "payload": {}}
+    return {**posting, "board_facts": posting_board_facts(board["kind"], board["payload"], posting)}
+
+
+def incident_rows(case, profiles):
+    """One row for each profile the incident set decides the posting for."""
+    for expected in case["expected"]:
+        decision = {"outcome": expected["outcome"]}
+        if criterion := expected.get("criterion"):
+            decision["screening_criterion"] = criterion
+        if "unknowns" in expected:
+            decision["unknowns"] = expected["unknowns"]
+        yield {"id": f"{case['id']}--{expected['profile']}" if len(case["expected"]) > 1 else case["id"],
+               "profile": profiles[expected["profile"]], "expected": decision}
+
+
+def legacy_rows(case, profiles):
+    expected = case.get("expected")
+    if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
+            or expected.keys() - EXPECTED_FIELDS
+            or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
+        raise ValueError(f"Case {case['id']} needs supported expectation fields and an outcome of visible or excluded.")
+    evidence = expected.get("evidence", [])
+    if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
+            or not all(isinstance(group, list) and group and all(isinstance(text, str) and text.strip() for text in group)
+                       for group in evidence)):
+        raise ValueError(f"Case {case['id']} needs nonempty evidence groups for an exclusion, with at least one excerpt per group.")
+    profile = profiles.get(case.get("profile")) if isinstance(case.get("profile"), str) else None
+    yield {"id": case["id"], "profile": profile, "expected": expected}
+
+
 def fixture_panel(path):
+    """The screening panel, the challenge set, or the incident set, whose cases list an expectation per profile."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]:
         raise ValueError("Fixture panel needs a version.")
@@ -101,28 +132,29 @@ def fixture_panel(path):
         if not isinstance(case_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", case_id) or case_id in seen:
             raise ValueError("Fixture cases need unique lowercase IDs.")
         seen.add(case_id)
-        profile_name = case.get("profile")
-        profile = profiles.get(profile_name) if isinstance(profile_name, str) else None
         posting = case.get("posting")
-        if (not isinstance(profile, dict) or not isinstance(posting, dict)
+        if (not isinstance(posting, dict)
                 or not all(isinstance(posting.get(field), str) and posting[field].strip() for field in ("title", "description"))):
-            raise ValueError(f"Case {case_id} needs a known profile and a posting title and description.")
-        expected = case.get("expected")
-        if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
-                or expected.keys() - EXPECTED_FIELDS
-                or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
-            raise ValueError(f"Case {case_id} needs supported expectation fields and an outcome of visible or excluded.")
-        evidence = expected.get("evidence", [])
-        if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
-                or not all(isinstance(group, list) and group and all(isinstance(text, str) and text.strip() for text in group)
-                           for group in evidence)):
-            raise ValueError(f"Case {case_id} needs nonempty evidence groups for an exclusion, with at least one excerpt per group.")
-        posting = {"company": "Example employer", "url": f"https://example.test/jobs/{case_id}",
-                   **posting, "key": case_id}
-        rows.append({"version": case_id, "label": "consider" if expected["outcome"] == "visible" else "skip",
-                     "expected": expected, "stratum": None, "input": {"posting": posting, "profile": profile},
-                     "group": case.get("group"), "split": case.get("split")})
+            raise ValueError(f"Case {case_id} needs a posting title and description.")
+        posting = panel_posting(case_id, posting)
+        for row in (incident_rows if isinstance(case.get("expected"), list) else legacy_rows)(case, profiles):
+            if not isinstance(row["profile"], dict):
+                raise ValueError(f"Case {case_id} needs a known profile.")
+            rows.append({"version": row["id"], "label": "consider" if row["expected"]["outcome"] == "visible" else "skip",
+                         "expected": row["expected"], "stratum": None,
+                         "input": {"posting": posting, "profile": row["profile"]},
+                         "group": case.get("group"), "split": case.get("split")})
     return {"version": data["version"], "digest": digest(data)}, rows
+
+
+def unknown_mismatches(expected, actual):
+    """Expected unknowns name the setting and its fact state or unread cause. Any unread fact of that setting counts."""
+    found = {}
+    for unknown in actual or ():
+        found.setdefault(unknown["criterion"], set()).add(unknown.get("unread_cause") or unknown["state"])
+    missing = [item for item in expected if item["reason"] not in found.get(item["setting"], ())]
+    extra = sorted(found.keys() - {item["setting"] for item in expected})
+    return {"missing": missing, "unexpected": extra} if missing or extra else None
 
 
 def fixture_score(item):
@@ -132,7 +164,10 @@ def fixture_score(item):
     screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
     actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
     expected = item["expected"]
-    mismatches = {field: actual.get(field) for field, value in expected.items() if field != "evidence" and actual.get(field) != value}
+    mismatches = {field: actual.get(field) for field, value in expected.items()
+                  if field not in ("evidence", "unknowns") and actual.get(field) != value}
+    if "unknowns" in expected and (problem := unknown_mismatches(expected["unknowns"], actual.get("unknowns"))):
+        mismatches["unknowns"] = problem
     if actual["outcome"] == expected["outcome"] and (groups := expected.get("evidence")):
         quotes = [" ".join(evidence["quote"].casefold().split()) for evidence in actual.get("evidence", [])]
         missing = [group for group in groups if not any(
@@ -144,10 +179,9 @@ def fixture_score(item):
     return mismatches
 
 
-GRAPH_STEPS = ("screening_assessment", "pay_confirmation", "preference_confirmation",
-               "requirement_confirmation", "qualification_confirmation", "remote_option_confirmation")
-RESEARCH_STEPS = ("eligibility_research", "eligibility_followup", "application_boundary_confirmation")
-JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
+FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
+FACT_STEPS = ("application_requirements", "description_facts", "research_facts")
+SEARCH_STEPS = ("eligibility_research",)
 
 
 def build(args):
@@ -156,13 +190,33 @@ def build(args):
         write_sample(args.build, conn, workspace, args)
 
 
+BOARD_POSTINGS = "SELECT a.version, j.posting FROM assessments a JOIN jobs j ON j.id=a.job_id WHERE a.version=ANY(%s)"
+
+
+def with_board_facts(workspace, rows):
+    """Envelopes saved before board facts read them from the job's current board payload."""
+    missing = [row["version"] for row in rows if row["input"] and "board_facts" not in row["input"]["posting"]]
+    if not missing:
+        return rows
+    with bind_workspace(workspace), db() as conn:
+        jobs = {row["version"]: row["posting"] for row in conn.execute(BOARD_POSTINGS, (missing,))}
+    for row in rows:
+        if row["version"] not in missing:
+            continue
+        if job := jobs.get(row["version"]):
+            posting = row["input"]["posting"]
+            facts = posting_board_facts(board_kind(job, ats_lead(job.get("url", ""))), job.get("raw") or {}, posting)
+            row["input"] = {**row["input"], "posting": {**posting, "board_facts": facts}}
+        else:
+            row["replayable"] = False
+    return rows
+
+
 def cases(args):
     if args.baseline_report is not None and not args.dataset:
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
                    for item in args.baseline_report["items"]):
             raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
-    recorded_route = getattr(args, "recorded_route", None)
-    route = screening_engine(default="luna" if recorded_route in (None, "screening") else recorded_route)
     workspace = None
     sample = bool(args.dataset and args.dataset.is_dir())
     if sample:
@@ -174,6 +228,7 @@ def cases(args):
             raise ValueError("Pass --workspace for paid runs on a frozen sample.")
         if args.workspace is not None and args.workspace != workspace:
             raise ValueError("--workspace does not match the frozen sample.")
+        rows = with_board_facts(workspace, rows)
         panel, profile = None, None
     elif args.dataset:
         if args.current_brief or args.workspace is not None:
@@ -185,19 +240,18 @@ def cases(args):
         with bind_workspace(workspace), db() as conn:
             rows = conn.execute(REPLAY_ROWS).fetchall()
             profile = profile_data(conn) if args.current_brief else None
+        rows = with_board_facts(workspace, rows)
         if not rows and not args.baseline:
             raise ValueError("No labeled decisions have a comparable screening.")
         panel = None
 
-    allow_research = panel is None
-    steps = (*GRAPH_STEPS, *RESEARCH_STEPS) if allow_research else GRAPH_STEPS
-    providers = ("openai", "ats_form") if allow_research else ("openai",)
-    if allow_research and exa_configured():
-        providers = (*providers, "exa")
-    if route == "jev":
-        steps = (*JEV_STEPS, *steps)
-        providers = ("jev", *providers)
-    compiled = graph.build_graph(allow_research=allow_research)
+    # A fixture holds its form and first-party pages. Saved traffic reads them again.
+    steps, providers = (*FACT_STEPS, *FIT_STEPS), ("openai",)
+    if panel is None:
+        steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form")
+        if exa_configured():
+            providers = (*providers, "exa")
+    compiled = graph.build_graph()
     for row in rows:
         envelope = row["input"]
         group = row.get("group")
@@ -208,13 +262,31 @@ def cases(args):
         yield {**row, "id": row["version"], "input": envelope, "profile_is_historical": profile is None,
                "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
-               "compiled": compiled, "workspace": workspace, "policy": POLICY, "route": route,
+               "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
                "report_fields": report_fields(row)}
 
 
+def fixture_attempt(posting):
+    """The form and pages a fixture saved, in place of reading them again."""
+    application, research = posting.get("application"), posting.get("research")
+
+    def read_form(_url):
+        return stored_form(application) if application else Form(state="no_reader")
+
+    def search(_posting, **_needs):
+        if research is None or research["state"] != "read":
+            if research is not None and research.get("cause") == "deferred":
+                raise PaidUsageLimit("The fixture's research was deferred.", None, reason="shared_exa")
+            return None, None
+        return tuple(research["pages"]), None
+
+    return graph.ScreeningAttempt(read_form=read_form, research=search)
+
+
 def run(case):
-    envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
-    return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
+    envelope = case["input"]
+    attempt = fixture_attempt(envelope["posting"]) if case.get("fixture") else graph.ScreeningAttempt()
+    return case["compiled"].invoke({"input": envelope}, context=attempt)
 
 
 def report_fields(case):
@@ -313,16 +385,8 @@ def markdown_details(report, _amount, _whole):
 def configure(args, recorded):
     if args.max_calls is None and args.dataset and args.dataset.is_file():
         args.max_calls = 120
-    if args.mode != "replay":
-        return
-    if "providers" in recorded:
-        if args.recorded_route is None:
-            args.recorded_route = "jev" if "jev" in recorded["providers"] else "luna"
-    elif not (args.dataset and args.dataset.is_file()):
+    if args.mode == "replay" and "providers" not in recorded and not (args.dataset and args.dataset.is_file()):
         raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
-
-
-LEGACY_ROUTE = "luna"
 
 
 def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
@@ -358,37 +422,3 @@ def gate_verdict(component, *, saved, report, baseline, evidence, before, after,
             ) and exceeds_quality_allowance(before, after, case_count):
                 verdict = "reject"
     return {"verdict": verdict, "component_verdict": component}
-
-
-def node_cases(args, fixture, steps, providers, *, after_gate=False):
-    if args.workspace is not None or args.current_brief:
-        raise ValueError("Screening nodes use saved inputs. Omit --workspace and --current-brief.")
-    path = args.dataset or Path(__file__).resolve().parents[3] / "tests" / "fixtures" / fixture
-    panel, rows = fixture_panel(path)
-    for row in rows:
-        envelope = row["input"]
-        if after_gate and graph.facts_gate(envelope["posting"], envelope["profile"]):
-            continue
-        yield {**row, "id": row["version"], "panel": panel, "steps": steps, "providers": providers,
-               "report_fields": {"current": "unavailable"}}
-
-
-def proposed_card(envelope, draft):
-    """Score what a model proposed before confirmation, using the production grounding rules."""
-    if draft.findings is None:
-        return draft.card
-    posting, profile = envelope["posting"], envelope["profile"]
-    criteria = graph.screening_context(posting, profile)["search_criteria"]
-    proposals, maximum = graph.exclusion_proposals(draft.card, draft.findings, posting, profile, criteria, draft.facts)
-    answers = dict.fromkeys(range(len(proposals)), True)
-    card = graph.decide(draft.card, draft.findings, posting["description"], criteria["salary_minimum"],
-                        proposals, answers, maximum)
-    sources = graph.posting_sources(posting)
-    remote_only = (None, False) if draft.from_jev else graph.remote_only_arrangement(criteria, sources[0])
-    return graph.eligibility_result(card, draft.findings.eligibility, criteria, sources, posting["description"],
-                                    remote_only=remote_only, early_screening=draft.from_jev)
-
-
-def score_node(case, card, **outcome):
-    scored = {"result": decision_evidence(card, include_profile_question=True), "current": card["outcome"]}
-    return {**scored, **outcome, "failed_checks": fixture_score({**scored, "expected": case["expected"]}) or {}}

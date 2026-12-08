@@ -20,11 +20,11 @@ from psycopg.types.json import Jsonb
 from . import graph, index_crawl, index_harvest, index_store, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
+from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import ScreeningAttempt, build_graph, screening_call_guard, screening_result, triage_titles
+from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
@@ -34,7 +34,7 @@ from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_conne
                     check_run_cancelled, connection_pool, db, digest,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    saved_criteria, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    save_posting_facts, saved_criteria, saved_posting_facts, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -343,19 +343,9 @@ def process_run(run):
 
 
 def process_assessment(task, graph, *, attempt):
-    state = {"input": task["input"]}
-    if (saved := task.get("result")) and saved.get("screening_completion_pending"):
-        state["early_card"] = saved
-        state["screening_issues"] = saved.get("screening_issues", [])
-    output = graph.invoke(state, context=attempt)
-    data = screening_result(output)
-    for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
-        if key in output:
-            data[key] = output[key]
+    output = graph.invoke({"input": task["input"]}, context=attempt)
     with db() as conn:
-        screening_runs.record_assessment_result(
-            conn, task, data, issues=output.get("screening_issues", ()), deferral=output.get("screening_deferral"),
-        )
+        screening_runs.record_assessment_result(conn, task, output["result"], issues=output.get("screening_issues", ()))
 
 
 def assess(task, graph):
@@ -366,7 +356,8 @@ def assess(task, graph):
     token = screening_call_guard.set(
         partial(screening_runs.reserve_screening_call, task),
     )
-    attempt = ScreeningAttempt(partial(screening_runs.save_screening_checkpoint, task))
+    attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
+                               saved_facts=FactStore(saved_posting_facts, save_posting_facts))
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
@@ -380,7 +371,7 @@ def assess(task, graph):
     except Exception as exc:
         with db() as conn:
             screening_runs.record_assessment_failure(
-                conn, task, exc, issues=attempt.issues, draft_result=attempt.failed_confirmation,
+                conn, task, exc, issues=attempt.issues, draft_result=attempt.draft_result,
             )
     finally:
         screening_call_guard.reset(token)
@@ -660,8 +651,6 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
-    if screening_engine() == "jev" and not jev_api_key():
-        raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

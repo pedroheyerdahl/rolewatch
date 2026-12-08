@@ -44,7 +44,6 @@ export const adminMessages = {
   'Open signup': ['Cadastro aberto', 'Registro abierto'],
   'OpenAI calls today': ['Chamadas à OpenAI hoje', 'Llamadas a OpenAI hoy'],
   'Exa calls today': ['Chamadas à Exa hoje', 'Llamadas a Exa hoy'],
-  'Jev calls today': ['Chamadas ao Jev hoje', 'Llamadas a Jev hoy'],
   'Job index': ['Índice de vagas', 'Índice de empleos'],
   'Active index sources': ['Fontes ativas no índice', 'Fuentes activas en el índice'],
   'Paused index sources': ['Fontes pausadas no índice', 'Fuentes en pausa en el índice'],

@@ -254,8 +254,6 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, targ
     same_latency = (saved.get("latency", {}).get("item", {}).get("p95_ms")
                     == report.get("latency", {}).get("item", {}).get("p95_ms"))
     routes = [arm.get("route") for arm in (previous_header, header)]
-    if legacy_route := getattr(target, "LEGACY_ROUTE", None):
-        routes = [legacy_route if route == header["target"] else route for route in routes]
     neutral = (not comparison["changed_cases"] and same_cost and same_latency
                and routes[0] == routes[1]
                and all(header.get(field) == previous_header.get(field)

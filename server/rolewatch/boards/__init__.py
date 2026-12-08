@@ -1,11 +1,10 @@
-"""Supported job boards, posting identity, and structured posting facts."""
+"""Supported job boards and posting identity. `facts.py` reads each board's fields as posting facts."""
 import re
-from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, jsonld, oracle, personio, pinpoint,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
-from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, employment_terms, https_parts,
+from .common import (SITE_SLUG, employment_terms, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
 ADAPTERS = {
@@ -155,164 +154,11 @@ def _board_index(url):
     raise ValueError("Use a supported company board or a job link from that board, such as Greenhouse, Lever, or Ashby.")
 
 
-def structured_source_facts(kind, raw):
-    """Preserve structured source evidence without equating worksites to hiring areas."""
-    facts = {}
-    add = partial(add_source_fact, facts)
-    place = partial(add_place_fact, facts)
-    mode = partial(add_workplace_fact, facts)
-
-    if kind in ("ashby", "lever", "workable"):
-        mode("workplaceType", raw.get("workplaceType"))
-    for key in ("employmentType", "typeOfEmployment", "timeType"):
-        add("employment", key, raw.get(key))
-    if kind == "lever":
-        categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
-        place("worksites", "categories.location, country", categories.get("location"), raw.get("country"))
-        for index, label in enumerate(categories.get("allLocations") or []):
-            if label != categories.get("location"):
-                place("worksites", f"categories.allLocations[{index}]", label)
-        add("employment", "categories.commitment", categories.get("commitment"))
-        add("pay", "salaryRange", raw.get("salaryRange"))
-    elif kind == "ashby":
-        for index, item in enumerate([raw, *(raw.get("secondaryLocations") or [])]):
-            if not isinstance(item, dict):
-                continue
-            postal = feeds.ashby_address(item)
-            path = "address.postalAddress" if index == 0 else f"secondaryLocations[{index - 1}].address"
-            place("worksites", path, item.get("location"), postal.get("addressCountry"),
-                  postal.get("addressRegion"), postal.get("addressLocality"))
-        add("pay", "compensation", raw.get("compensation"))
-    elif kind == "greenhouse":
-        location = raw.get("location") or {}
-        if isinstance(location, dict):
-            place("worksites", "location.name", location.get("name"))
-        for index, field in enumerate(raw.get("metadata") or []):
-            if isinstance(field, dict) and str(field.get("name", "")).strip().casefold() == "workplace type":
-                mode(f"metadata[{index}].value", field.get("value"))
-        _set_greenhouse_pay_fact(facts, raw.get("pay_input_ranges"))
-    elif kind == "workday":
-        info = raw.get("jobPostingInfo") or {}
-        if isinstance(info, dict):
-            workday.location_fields(info, facts)
-    elif kind == "oracle":
-        job = raw.get("requisition") or {}
-        if isinstance(job, dict):
-            place("worksites", "PrimaryLocation, PrimaryLocationCountry", job.get("PrimaryLocation"),
-                  job.get("PrimaryLocationCountry"))
-            for index, location in enumerate(job.get("secondaryLocations") or []):
-                if isinstance(location, dict):
-                    place("worksites", f"secondaryLocations[{index}]", location.get("Name"), location.get("CountryCode"))
-            mode("WorkplaceType", job.get("WorkplaceType"))
-    elif kind == "taleo":
-        for index, label in enumerate(raw.get("place_labels") or []):
-            place("worksites", f"requisitionList.column[locations][{index}]", label)
-    elif kind == "smartrecruiters":
-        location = raw.get("location") or {}
-        if isinstance(location, dict):
-            place("worksites", "location", location.get("fullLocation"), location.get("country"),
-                  location.get("region"), location.get("city"))
-            if location.get("hybrid") is True:
-                add("workplace", "location.hybrid", "hybrid")
-            elif location.get("remote") is True:
-                add("workplace", "location.remote", "remote")
-    elif kind == "breezy":
-        for index, location in enumerate(raw.get("locations") or [raw.get("location")]):
-            if isinstance(location, dict):
-                country = location.get("country") or {}
-                place("worksites", f"locations[{index}]", location.get("name"),
-                      country.get("name") if isinstance(country, dict) else None)
-    elif kind == "workable":
-        for index, location in enumerate(raw.get("locations") or []):
-            if isinstance(location, dict):
-                place("worksites", f"locations[{index}]", country=location.get("country"),
-                      region=location.get("region"), city=location.get("city"))
-    elif kind == "recruitee":
-        for index, location in enumerate(raw.get("locations") or []):
-            if isinstance(location, dict):
-                place("worksites", f"locations[{index}]", location.get("name"), location.get("country"),
-                      location.get("state"), location.get("city"))
-        for field, value in (("remote", "remote"), ("hybrid", "hybrid"), ("on_site", "onsite")):
-            if raw.get(field) is True:
-                mode(field, value)
-        add("pay", "salary", recruitee.pay(raw))
-    elif kind == "personio":
-        place("worksites", "office", raw.get("office"))
-        for index, office in enumerate(raw.get("additionalOffices") or []):
-            place("worksites", f"additionalOffices[{index}]", office)
-        add("pay", "salaryInformation", raw.get("salaryInformation"))
-    elif kind == "pinpoint":
-        location = raw.get("location") or {}
-        if isinstance(location, dict):
-            place("worksites", "location", location.get("name"), region=location.get("province"), city=location.get("city"))
-        mode("workplace_type", raw.get("workplace_type"))
-        add("pay", "compensation", pinpoint.pay(raw))
-    elif kind == "bamboohr":
-        path, city, region, country = bamboohr.location(raw)
-        place("worksites", path, country=country, region=region, city=city)
-        if raw.get("isRemote") is True:
-            mode("isRemote", "remote")
-        else:
-            mode("locationType", bamboohr.WORKPLACES.get(str(raw.get("locationType"))))
-        add("pay", "compensation", raw.get("compensation"))
-    elif kind == "rippling":
-        for index, location in enumerate(raw.get("locations") or []):
-            place("worksites", f"locations[{index}]", location.get("name"), location.get("country"),
-                  location.get("state"), location.get("city"))
-            mode(f"locations[{index}].workplaceType", location.get("workplaceType"))
-        if not raw.get("locations"):
-            for index, label in enumerate(raw.get("workLocations") or []):
-                place("worksites", f"workLocations[{index}]", label)
-        add("pay", "payRangeDetails", rippling.pay_ranges(raw))
-    elif kind == "jobtech":
-        address = raw.get("workplace_address") if isinstance(raw.get("workplace_address"), dict) else {}
-        place("worksites", "workplace_address", jobtech.places(raw)[0], address.get("country"), address.get("region"),
-              address.get("city") or address.get("municipality"))
-        for field, label in jobtech.employment(raw):
-            add("employment", f"{field}.label", label)
-        add("pay", "salary_description", raw.get("salary_description"))
-    elif kind == "forem":
-        # The country is the two-letter NUTS code among the regions.
-        country = next((code for code in raw.get("lieuxtravailregionnuts") or []
-                        if isinstance(code, str) and len(code) == 2), None)
-        towns = forem.localities(raw)
-        for index, label in enumerate(towns or forem.places(raw)):
-            place("worksites", f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, country)
-        add("employment", "typecontrat", raw.get("typecontrat"))
-        add("employment", "regimetravail", raw.get("regimetravail"))
-    elif isinstance(job := raw.get("jobPosting"), dict):
-        for group, field in (("worksites", "jobLocation"), ("applicant_locations", "applicantLocationRequirements")):
-            values = job.get(field) or []
-            for index, location in enumerate(values if isinstance(values, list) else [values]):
-                if not isinstance(location, dict):
-                    continue
-                address = location.get("address") or {}
-                if not isinstance(address, dict):
-                    address = {}
-                place(group, f"jobPosting.{field}[{index}]", location.get("name"), address.get("addressCountry"),
-                      address.get("addressRegion"), address.get("addressLocality"))
-        if job.get("jobLocationType") == "TELECOMMUTE":
-            add("workplace", "jobPosting.jobLocationType", "remote")
-        add("pay", "jobPosting.baseSalary", job.get("baseSalary"))
-    return facts
-
-
-def _set_greenhouse_pay_fact(facts, ranges):
-    facts.pop("pay", None)
-    add_source_fact(facts, "pay", "pay_input_ranges", ranges)
-
-
 def with_greenhouse_pay(posting, ranges, *, salary=None):
     raw = {**(posting.get("raw") or {}), "pay_input_ranges": ranges}
-    facts = posting.get("source_facts")
-    if facts is None:
-        facts = structured_source_facts("greenhouse", raw)
-    else:
-        facts = dict(facts)
-        _set_greenhouse_pay_fact(facts, ranges)
     if salary is None:
         salary, _ = ADAPTERS["greenhouse"].salary(raw)
-    return {**posting, "raw": raw, "salary": salary, "source_facts": facts}
+    return {**posting, "raw": raw, "salary": salary}
 
 
 def posting_employment(raw):

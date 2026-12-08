@@ -29,11 +29,8 @@ STAGE_FIELDS = {
         "employment_types", "excluded_posting_languages", "exclude_local_payroll", "work_arrangements", "residence",
     ),
     "page_reader": ("titles", "skills", "avoid", "residence"),
-    "screening": (
-        "titles", "skills", "avoid", "avoid_required_duties", "residence", "authorized", "employer_locations",
-        "employment_types", "work_arrangements", "excluded_posting_languages", "exclude_local_payroll",
-        "salary_minimum", "salary_target", "pay_currency", "languages", "missing_skills",
-    ),
+    # The fit step judges the work and the profile. `check` applies every other setting in code.
+    "fit": ("titles", "skills", "avoid", "avoid_required_duties", "languages", "missing_skills"),
 }
 # Each saved setting: the eligibility.py rule that checks it, or the step outside the funnel that owns it,
 # and the PostingFacts fields it is compared with.
@@ -168,8 +165,6 @@ def allowed_work_arrangements(criteria: dict) -> list[WorkArrangement]:
 
 def stage_brief(criteria: dict, stage: str) -> dict:
     """Project normalized criteria and any supplied profile settings in payload order."""
-    if stage == "screening":
-        criteria = criteria | LEGACY_SCREENING_DEFAULTS
     return {field: criteria[field] for field in STAGE_FIELDS[stage] if field in criteria}
 
 

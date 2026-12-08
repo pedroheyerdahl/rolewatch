@@ -22,7 +22,7 @@ from ...paid_usage import provider_observer
 from ...queues import JOBS, LOCATION_SCOPE, TO_REVIEW
 from ..recordings import CaseStopped, Recorder
 from ..scorecard import completed
-from .screening import GRAPH_STEPS, RESEARCH_STEPS
+from .screening import FACT_STEPS, FIT_STEPS, SEARCH_STEPS
 
 
 CAPTURE_ROOT = Path(__file__).resolve().parents[4] / "data/evals/discovery-planner"
@@ -30,7 +30,7 @@ CAPTURE_ROOT = Path(__file__).resolve().parents[4] / "data/evals/discovery-plann
 HAS_IMPACT_GATE = False
 
 STEPS = ("discovery_planner", "discovery_search", "offer_lookup", "page_fetch", "page_reader",
-         *GRAPH_STEPS, *RESEARCH_STEPS)
+         *FACT_STEPS, *FIT_STEPS, *SEARCH_STEPS)
 _MIGRATION_LOCK = Lock()
 
 

@@ -215,33 +215,16 @@ def test_board_requests_stay_on_public_hosts(host):
         fetch(f"https://{host}/", "text/html", timeout=3)
 
 
-def test_structured_facts_preserve_lever_and_ashby_location_scope():
+def test_lever_and_ashby_postings_keep_their_workplace_and_secondary_locations():
     lever = {"id": "1", "title": "Engineer", "hostedUrl": "https://jobs.lever.co/acme/1",
              "country": "AR", "categories": {"location": "Buenos Aires"}, "workplaceType": "hybrid"}
     normalized = _normalize({"kind": "lever", "url": "https://api.lever.co/v0/postings/acme", "name": "Acme"}, lever)
-    assert {"value": {"label": "Buenos Aires", "country": "AR"}, "source": "categories.location, country"} in normalized["source_facts"]["worksites"]
     assert normalized["workplace"] == "hybrid"
     ashby = {"id": "2", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/acme/2",
              "location": "Remote", "address": {"postalAddress": {"addressCountry": "US"}},
              "secondaryLocations": [{"location": "São Paulo", "address": {"addressCountry": "BR"}}]}
     normalized = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/acme", "name": "Acme"}, ashby)
     assert "São Paulo, BR" in normalized["location"]
-    assert {"value": {"label": "São Paulo", "country": "BR"}, "source": "secondaryLocations[0].address"} in normalized["source_facts"]["worksites"]
-    assert "applicant_locations" not in normalized["source_facts"]
-
-
-def test_structured_careers_fields_keep_remote_eligibility_separate_from_office():
-    raw = {"id": "1", "title": "Engineer", "url": "https://www.onstrider.com/jobs/engineer-12345678",
-           "jobPosting": {"jobLocationType": "TELECOMMUTE", "jobLocation": {
-               "address": {"addressLocality": "New York", "addressCountry": "US"}},
-               "applicantLocationRequirements": [{"name": "Brazil"}],
-               "baseSalary": {"currency": "USD", "value": {"minValue": 100000, "unitText": "YEAR"}}}}
-    source = {"kind": "strider", "url": "https://www.onstrider.com/jobs", "name": "Strider"}
-    facts = _normalize(source, raw)["source_facts"]
-    assert facts["worksites"][0]["value"] == {"city": "New York", "country": "US"}
-    assert facts["applicant_locations"][0]["value"] == {"label": "Brazil"}
-    assert facts["workplace"][0]["value"] == "remote"
-    assert facts["pay"][0]["value"]["currency"] == "USD"
 
 
 def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):

@@ -11,8 +11,10 @@ from .config import OPENAI_MODEL
 from .countries import country_code
 from .paid_usage import invoke_openai, structured_model
 from .posting_facts import AUTHORIZATION_KINDS, ApplicationRequirement, Claim, Fact, PostingFacts
+from .store import digest
 
 MODEL = OPENAI_MODEL
+STEP = "application_requirements"
 # The step's one engine, a model call. A second engine adds a mapping from this name to its function.
 ENGINE = "luna"
 RequirementKind = ApplicationRequirement.model_fields["kind"].annotation
@@ -82,7 +84,7 @@ def _classify(questions: list[Question]) -> FormRequirements:
     payload = {"questions": [{"id": question.id, "label": question.label, "options": question.options}
                              for question in questions]}
     model = structured_model(MODEL, FormRequirements, PROMPT)
-    reply = invoke_openai(model, PROMPT, payload, step="application_requirements")
+    reply = invoke_openai(model, PROMPT, payload, step=STEP)
     if reply is None:
         raise ValueError("The application requirements reply was empty")
     return reply
@@ -131,6 +133,11 @@ def requirements(questions: list[Question]) -> dict[str, list[ApplicationRequire
                 kept[(value.kind, value.country)] = value
         found[item.id] = list(kept.values())
     return found
+
+
+def read_key(form: Form) -> str:
+    """What the step reads: the form's questions. Forms with the same questions share one saved read."""
+    return digest([question.model_dump() for question in form.questions])
 
 
 def application_facts(form: Form) -> PostingFacts:

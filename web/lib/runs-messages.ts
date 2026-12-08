@@ -31,7 +31,6 @@ export const runsMessages = {
     'Verifique a cobrança da OpenAI',
     'Revisa la facturación de OpenAI',
   ],
-  'Jev billing needs attention': ['Verifique a cobrança do Jev', 'Revisa la facturación de Jev'],
   'Daily screening limit reached': [
     'Limite diário de triagem atingido',
     'Límite diario de filtrado alcanzado',
@@ -43,11 +42,6 @@ export const runsMessages = {
   'Shared OpenAI limit reached': [
     'Limite compartilhado da OpenAI atingido',
     'Límite compartido de OpenAI alcanzado',
-  ],
-  'Your Jev allowance is used up': ['Sua cota do Jev se esgotou', 'Has agotado tu cuota de Jev'],
-  'Shared Jev limit reached': [
-    'Limite compartilhado do Jev atingido',
-    'Límite compartido de Jev alcanzado',
   ],
   'Daily recheck limit reached for this run': [
     'Limite diário de reverificação desta busca atingido',
@@ -98,17 +92,13 @@ export const runsMessages = {
       'As vagas avaliadas foram salvas. Algumas verificações de remuneração ou elegibilidade ficaram pendentes devido à cobrança do provedor.',
       'Se guardaron las ofertas filtradas. Algunas comprobaciones de sueldo o elegibilidad quedaron pendientes por la facturación del proveedor.',
     ],
-  'Screening continued through Luna while Jev was unavailable.': [
-    'A triagem continuou com Luna enquanto Jev estava indisponível.',
-    'El filtrado continuó con Luna mientras Jev no estaba disponible.',
-  ],
   'New titles will be checked on the next board refresh after the daily limit resets.': [
     'Novos títulos serão verificados na próxima atualização do mural após a renovação do limite diário.',
     'Los títulos nuevos se verificarán en la siguiente actualización del portal cuando se restablezca el límite diario.',
   ],
-  'Pending jobs are saved. Select Resume screening once {provider} billing is restored.': [
-    'As vagas pendentes foram salvas. Selecione Retomar triagem quando a cobrança de {provider} for regularizada.',
-    'Se guardaron las ofertas pendientes. Selecciona Reanudar filtrado cuando se resuelva la facturación de {provider}.',
+  'Pending jobs are saved. Select Resume screening once OpenAI billing is restored.': [
+    'As vagas pendentes foram salvas. Selecione Retomar triagem quando a cobrança da OpenAI for regularizada.',
+    'Se guardaron las ofertas pendientes. Selecciona Reanudar filtrado cuando se resuelva la facturación de OpenAI.',
   ],
   '{count} job waiting. Rolewatch will retry automatically after': [
     '{count} vaga pendente. O Rolewatch tentará novamente após',

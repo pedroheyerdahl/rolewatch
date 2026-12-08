@@ -164,7 +164,7 @@ def replay_settings(args):
         cache_header = read_json(report).get("header", {})
         if (cache_header.get("shared_replies", cache_header.get("mode") == "cache")
                 and cache_header.get("target") == args.target):
-            return metadata | {key: cache_header[key] for key in ("route", "providers", "overrides")
+            return metadata | {key: cache_header[key] for key in ("providers", "overrides")
                                if key in cache_header}
     return metadata or header
 
@@ -172,7 +172,6 @@ def replay_settings(args):
 def run(args, target, baseline, evidence):
     thresholds = scorecard.promotion_thresholds(evidence)
     recorded = replay_settings(args) if args.mode == "replay" else {}
-    args.recorded_route = recorded.get("route")
     if configure := getattr(target, "configure", None):
         configure(args, recorded)
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
@@ -201,7 +200,6 @@ def run(args, target, baseline, evidence):
             if args.mode in ("record", "cache"):
                 args.directory = private_path(args.directory)
         panel = cases[0].get("panel") if cases else None
-        route = cases[0].get("route") if cases else None
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
@@ -219,7 +217,7 @@ def run(args, target, baseline, evidence):
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
                             shared_replies=shared_replies, private=traffic_sample and args.mode in ("record", "cache"))
-        with recorder.capture(providers, route=route, overrides=overrides, allow_recording_seed=True):
+        with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
             rows = run_cases(target, cases, args, baseline, recorder)
 
     header = {
@@ -230,7 +228,7 @@ def run(args, target, baseline, evidence):
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
         ),
         "split": sorted({case["split"] for case in cases}), "mode": args.mode,
-        "route": route or args.target,
+        "route": args.target,
         "policy": cases[0].get("policy") if cases else None,
         "models": models, "overrides": overrides,
         "step_digests": step_digests, "providers": sorted(providers),

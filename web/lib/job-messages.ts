@@ -26,6 +26,49 @@ export const jobMessages = {
   ],
   'Before applying': ['Antes de se candidatar', 'Antes de postularte'],
   'Things to confirm': ['Pontos a confirmar', 'Puntos por confirmar'],
+  'the employer': ['a empresa', 'la empresa'],
+  'the posting language': ['o idioma da vaga', 'el idioma de la oferta'],
+  'the employment type': ['o tipo de contratação', 'el tipo de contratación'],
+  'the pay': ['a remuneração', 'el sueldo'],
+  'the work arrangement': ['o modelo de trabalho', 'la modalidad de trabajo'],
+  'where the role hires': ['onde a vaga contrata', 'dónde contrata la oferta'],
+  'the work authorization it needs': [
+    'a autorização de trabalho exigida',
+    'la autorización de trabajo que exige',
+  ],
+  'whether it hires through local payroll': [
+    'se contrata pela folha de pagamento local',
+    'si contrata mediante nómina local',
+  ],
+  'where the employer is based': ['onde fica a sede da empresa', 'dónde tiene su sede la empresa'],
+  'The posting does not say {settings}.': [
+    'A vaga não informa {settings}.',
+    'La oferta no indica {settings}.',
+  ],
+  'The posting is unclear about {settings}.': [
+    'A vaga não deixa claro {settings}.',
+    'La oferta no deja claro {settings}.',
+  ],
+  'The posting and its sources disagree about {settings}.': [
+    'A vaga e suas fontes divergem sobre {settings}.',
+    'La oferta y sus fuentes no coinciden sobre {settings}.',
+  ],
+  'Rolewatch has not checked {settings} yet.': [
+    'O Rolewatch ainda não verificou {settings}.',
+    'Rolewatch aún no ha verificado {settings}.',
+  ],
+  'Rolewatch will check {settings} after the daily limit resets.': [
+    'O Rolewatch vai verificar {settings} quando o limite diário for renovado.',
+    'Rolewatch verificará {settings} cuando se restablezca el límite diario.',
+  ],
+  'Rolewatch could not read {settings} from this posting.': [
+    'O Rolewatch não conseguiu ler {settings} nesta vaga.',
+    'Rolewatch no pudo leer {settings} en esta oferta.',
+  ],
+  'Rolewatch cannot read {settings} from this site.': [
+    'O Rolewatch não consegue ler {settings} neste site.',
+    'Rolewatch no puede leer {settings} en este sitio.',
+  ],
   'Relevant experience': ['Experiência relevante', 'Experiencia relevante'],
   'Work location source': ['Fonte do local de trabalho', 'Fuente del lugar de trabajo'],
   'Employer headquarters': ['Sede da empresa', 'Sede de la empresa'],
@@ -162,6 +205,10 @@ export const jobMessages = {
   Requirements: ['Requisitos', 'Requisitos'],
   Pay: ['Remuneração', 'Remuneración'],
   'Location eligibility': ['Elegibilidade por localização', 'Elegibilidad por ubicación'],
+  'Job board details': ['Dados do site de vagas', 'Datos del portal de empleo'],
+  'Application form': ['Formulário de candidatura', 'Formulario de postulación'],
+  'Job description': ['Descrição da vaga', 'Descripción de la oferta'],
+  'Employer research': ['Pesquisa sobre a empresa', 'Investigación sobre la empresa'],
   'Eligibility rules': ['Regras de elegibilidade', 'Reglas de elegibilidad'],
   'Fit assessment': ['Avaliação de compatibilidade', 'Evaluación de compatibilidad'],
   'Independent verification': ['Verificação independente', 'Verificación independiente'],
@@ -289,9 +336,9 @@ export const jobMessages = {
     'As vagas de {company} estão ocultas da caixa de entrada e das descartadas na triagem.',
     'Los empleos de {company} están ocultos de la bandeja de entrada y de los descartados.',
   ],
-  '{provider} billing paused screening. Your queued jobs are saved.': [
-    'A cobrança de {provider} pausou a triagem. Suas vagas na fila estão salvas.',
-    'La facturación de {provider} pausó la selección. Tus empleos en cola están guardados.',
+  'OpenAI billing paused screening. Your queued jobs are saved.': [
+    'A cobrança da OpenAI pausou a triagem. Suas vagas na fila estão salvas.',
+    'La facturación de OpenAI pausó la selección. Tus empleos en cola están guardados.',
   ],
   'to resume after billing is restored.': [
     'para retomar depois que a cobrança for restabelecida.',

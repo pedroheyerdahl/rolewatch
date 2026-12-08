@@ -56,6 +56,7 @@ export type JobDetail = JobRow & {
   evidence: Evidence[];
   profile_facts: Fact[];
   uncertainties: string[];
+  unknowns: Unknown[];
   review_question: string | null;
   profile_question?: { experience: string; quote: string } | null;
   role_level: { level: RoleLevel; quote: string; matches_target: boolean } | null;
@@ -68,15 +69,17 @@ export type JobDetail = JobRow & {
     screening_stage: string | null;
   } | null;
 };
+/** A setting screening could not decide, with the state of the fact it needs. */
+export type Unknown = {
+  criterion: string;
+  fact: string;
+  state: 'stated' | 'unstated' | 'unread';
+  unread_cause: 'not_run' | 'deferred' | 'read_failed' | 'no_reader' | null;
+  disagreement: boolean;
+};
 export type ScreeningBudgetReason =
-  | 'account_screening'
-  | 'account_openai'
-  | 'shared_openai'
-  | 'account_jev'
-  | 'shared_jev'
-  | 'run_rechecks'
-  | 'unknown';
-type BillingIssue = 'exa_billing' | 'openai_billing' | 'jev_billing';
+  'account_screening' | 'account_openai' | 'shared_openai' | 'run_rechecks' | 'unknown';
+type BillingIssue = 'exa_billing' | 'openai_billing';
 
 export type Run = {
   id: string;
@@ -139,7 +142,6 @@ export type RunSummary = {
   multiple_cancel_targets?: boolean;
   onboarding?: OnboardingStatus;
   screening_billing_blocked?: boolean;
-  screening_billing_issue?: 'jev_billing';
   watching: boolean;
   polling: boolean;
   inbox_revision: string;

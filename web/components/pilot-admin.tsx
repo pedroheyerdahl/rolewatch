@@ -49,7 +49,7 @@ type AdminOverview = {
   workspace_limit: number | null;
   invitations?: (PendingInvitation & { email_sent_at: string | null; source?: string | null })[];
   invite_requests?: { email: string; requested_at: string; source?: string | null }[];
-  providers: { openai: Usage; exa: Usage; jev?: Usage };
+  providers: { openai: Usage; exa: Usage };
   index?: {
     active_sources: number;
     paused_sources: number;
@@ -386,12 +386,6 @@ export function PilotAdmin() {
               <dt>{t('Exa calls today')}</dt>
               <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
             </div>
-            {data.providers.jev && (
-              <div>
-                <dt>{t('Jev calls today')}</dt>
-                <dd>{limit(data.providers.jev.calls, data.providers.jev.limit)}</dd>
-              </div>
-            )}
           </dl>
           {data.index && (
             <dl className="pilot-admin-limits" aria-label={t('Job index')}>

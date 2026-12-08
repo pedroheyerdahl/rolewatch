@@ -18,7 +18,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from .telemetry import EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
+from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
@@ -34,7 +34,7 @@ from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, PRELIMINARY_SCREENING, QUESTION_FACT_ID, REVIEW_PENDING,
+                     NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
@@ -367,8 +367,7 @@ JOB_CARD_COLUMNS = f"""
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        {POSTING_STATUS} AS posting_status,
        j.posting->>'application_url' AS application_url,
-       CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error')
-                 AND NOT COALESCE({PRELIMINARY_SCREENING},false) THEN a.state
+       CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT},
@@ -587,7 +586,8 @@ def job_detail(conn, job_id):
     matches_target = job.pop("matches_target_level")
     role_level = {**result["role_level"], "matches_target": matches_target} if matches_target is not None else None
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
-            "uncertainties": result.get("uncertainties", []), "role_level": role_level}
+            "uncertainties": result.get("uncertainties", []), "unknowns": result.get("unknowns", []),
+            "role_level": role_level}
 
 
 def record_decision(conn, job_id, version, action, source, reason, evidence):
@@ -862,9 +862,9 @@ RUN_WAITING_FOR_RECHECKS = f"""(r.state='screening' AND COALESCE((
 ),false))"""
 RUN_BLOCKS_START = f"""r.state IN ('running','queued','screening')
     AND NOT {RUN_WAITING_FOR_RECHECKS}"""
-SCREENING_BILLING_BLOCKED = f"state='paused' AND error IN ('{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}')"
+SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}') THEN error END,
+    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
     CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
     SELECT s.name,issue.error,issue.category,s.stage
@@ -1181,8 +1181,8 @@ def latest_run(include_onboarding: bool = False):
                    (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
                     OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
                         AS polling,
-                   (SELECT error FROM runs WHERE %s AND kind IN ('search','live','rescreen')
-                       AND {SCREENING_BILLING_BLOCKED} ORDER BY created_at DESC LIMIT 1) AS screening_billing_issue
+                   (%s AND EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen')
+                       AND {SCREENING_BILLING_BLOCKED})) AS screening_billing_blocked
             FROM inbox_revision i
             LEFT JOIN (SELECT id,created_at,finished_at,state {RECENT_RUNS} LIMIT 1) r ON true
             LEFT JOIN cancel_target ON true
@@ -1192,7 +1192,7 @@ def latest_run(include_onboarding: bool = False):
         search_in_progress = row.pop("search_in_progress")
         full_search_completed = row.pop("full_search_completed")
         pending_assessments = row.pop("pending_assessments")
-        billing_issue = row.pop("screening_billing_issue")
+        billing_blocked = row.pop("screening_billing_blocked")
         summary = {"active_run_id": active_run_id,
                    "watching": bool(active_run_id or multiple_cancel_targets or pending_assessments),
                    "search_in_progress": search_in_progress, "full_search_completed": full_search_completed,
@@ -1208,9 +1208,7 @@ def latest_run(include_onboarding: bool = False):
             """).fetchone()
             summary["latest_search"] = latest_search
             summary["search_running"] = latest_search.pop("search_running") if latest_search else False
-            summary["screening_billing_blocked"] = bool(billing_issue)
-            if billing_issue == JEV_QUOTA_ERROR:
-                summary["screening_billing_issue"] = billing_issue
+            summary["screening_billing_blocked"] = bool(billing_blocked)
             summary["onboarding"] = inbox_onboarding(conn)
         return summary
 
@@ -1238,7 +1236,7 @@ def runs(active_only: bool = False):
         UNION {active_runs}
     """
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
-    budget_reasons = [ACCOUNT_SCREENING, "account_openai", "shared_openai", "account_jev", "shared_jev", RUN_RECHECKS]
+    budget_reasons = [ACCOUNT_SCREENING, "account_openai", "shared_openai", RUN_RECHECKS]
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,

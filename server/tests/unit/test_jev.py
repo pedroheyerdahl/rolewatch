@@ -6,65 +6,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import graph, jev, paid_usage, worker
-
-
-def test_jev_can_restore_a_draft_with_more_preference_findings_than_luna_returns():
-    eligibility = graph.Eligibility(employer=graph.EmployerFinding(country=None, quote=None, source=None))
-    findings = graph.ScreeningFindings(eligibility=eligibility)
-    findings.preference_conflicts = [
-        graph.PreferenceConflict(kind="missing_skill", preference=f"Skill {index}", quote=f"Skill {index} is required.")
-        for index in range(6)
-    ]
-    assert graph.ScreeningFindings.model_validate(findings.model_dump()) == findings
-
-
-@pytest.mark.parametrize(("option_status", "employer_locations", "expected"), [
-    ("eligible", [], "needs_review"),
-    ("unknown", [], "needs_review"),
-    ("unknown", ["BR"], "excluded"),
-])
-def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatch, option_status, employer_locations, expected):
-    quote = "This opening can be worked remotely from Brazil."
-    headquarters = "Our company headquarters are in Canada."
-    posting = {"url": "https://jobs.example.com/engineer", "title": "Data Engineer", "company": "Example",
-               "location": "Remote US", "description": f"{quote}\n\n{headquarters}"}
-    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"],
-                            "employer_locations": employer_locations}}
-
-    def evaluate(state, questions, _key, *, step):
-        assert step == "early_exclusion"
-        passage = next(key for key, text in state["passages"].items() if text == quote)
-        picks = {"work": "ambiguous", "option_remote": option_status, "option_remote_quote": passage}
-        if employer_locations:
-            picks.update(employer="CA", employer_quote=next(
-                key for key, text in state["passages"].items() if text == headquarters
-            ))
-        return {name: {"probability": 0} if question["type"] == "boolean" else {
-            "choice": (choice := picks.get(name, "no_evidence")),
-            "probabilities": {candidate: int(candidate == choice) for candidate in question["criteria"]},
-        } for name, question in questions.items()}
-
-    monkeypatch.setattr(jev, "evaluate", evaluate)
-    draft = jev.assess_posting(posting, profile, "fixture")
-    state = {"input": {"posting": posting, "profile": profile}, "draft": draft}
-    decision = graph.confirm(state, jev_key="fixture")["decision"]
-    assert (decision["location_scope"], decision["outcome"]) == ("unknown", expected)
-
-
-def test_shadow_postings_keep_completed_rows_when_budget_runs_out(monkeypatch):
-    limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
-    assess = Mock(side_effect=[graph.AssessmentDraft({"outcome": "needs_review"}, from_jev=True), limit])
-    monkeypatch.setattr(jev, "assess_posting", assess)
-    posting = {"title": "Engineer", "url": "https://example.test/job", "description": "Build data services."}
-    sample = [{"job_id": name, "input": {"posting": posting, "profile": {}}, "result": {"outcome": "plausible"}}
-              for name in ("first", "second", "third")]
-
-    report = jev.compare_postings(sample, "fixture")
-
-    assert [row["job_id"] for row in report["decisions"]] == ["first"]
-    assert report["failures"] == [{"job_id": "second", "reason": "shared_jev"}]
-    assert assess.call_count == 2
+from rolewatch import jev, paid_usage, worker
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):

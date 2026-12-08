@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field, create_model
 from .config import OPENAI_MODEL
 from .countries import COUNTRIES, COUNTRY_CODES_BY_NAME, country_code
 from .criteria import EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, EmploymentType, WorkArrangement
-from .graph import matching_posting_quote
 from .paid_usage import invoke_openai, structured_model
 from .posting_facts import ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement, WorkOption
-from .screening_facts import currency_code, quoted_amount, quoted_pay_terms
+from .screening_facts import currency_code, matching_posting_quote, quoted_amount, quoted_pay_terms
+from .store import digest
 from .telemetry import event
 
 MODEL = OPENAI_MODEL
@@ -260,6 +260,11 @@ ENGINES = {"luna": read_with_model}
 def read(posting) -> tuple[PostingFacts, Counter]:
     """The grounded facts, and the quotes dropped per field. A failed call raises."""
     return ground(ENGINES[ENGINE](posting), posting["description"])
+
+
+def read_key(posting) -> str:
+    """What the step reads: the title and the description. Versions with the same text share one saved read."""
+    return digest([posting["title"], posting["description"]])
 
 
 def extract(posting) -> PostingFacts:
