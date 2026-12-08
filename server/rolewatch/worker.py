@@ -28,7 +28,7 @@ from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guar
 from .invitation_email import send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
-from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
+from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, connection_pool, db, digest,
@@ -319,7 +319,7 @@ def process_run(run):
             if run["kind"] == "search":
                 jobs.extend(conn.execute(f"""
                     SELECT j.id {open_assessments} AND {old_policy_match}
-                    ORDER BY CASE WHEN a.input#>'{{profile,criteria,work_arrangements}}' = '["remote"]'::jsonb
+                    ORDER BY CASE WHEN {SCREENING_INPUT}#>'{{profile,criteria,work_arrangements}}' = '["remote"]'::jsonb
                                        AND (j.posting->>'workplace' IN ('hybrid','onsite')
                                             OR a.result#>>'{{work_location,arrangement}}' IN ('hybrid','onsite'))
                                   THEN 0 ELSE 1 END, j.id

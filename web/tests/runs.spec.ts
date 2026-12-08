@@ -365,12 +365,9 @@ test('runs explain partial results and report failed checks without employer det
             { name: 'Screening follow-up', category: 'account_lifetime', error: null },
             ...[
               'model_refusal',
-              'screening_confirmation_unavailable',
-              'pay_confirmation_deferred',
-              'pay_confirmation_unavailable',
-              'eligibility_followup_deferred',
-              'eligibility_followup_unavailable',
-              'early_exclusion_unavailable',
+              'application_facts_unavailable',
+              'description_facts_unavailable',
+              'research_facts_unavailable',
               'employer_research_unavailable',
             ].map((category) => ({ name: 'Screening follow-up', category, error: null })),
             {
@@ -393,12 +390,9 @@ test('runs explain partial results and report failed checks without employer det
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
   for (const label of [
     'The model could not assess an opening',
-    'A mandatory screening check was unavailable',
-    'Pay confirmation was deferred',
-    'Pay confirmation was unavailable',
-    'Eligibility follow-up was deferred',
-    'Eligibility follow-up was unavailable',
-    'The initial screening check was unavailable',
+    'The application form could not be read',
+    'The job description could not be read',
+    'Employer pages could not be read',
     'Employer research was unavailable',
   ]) {
     await expect(issues.getByText(`${label} (1)`, { exact: true })).toBeVisible();

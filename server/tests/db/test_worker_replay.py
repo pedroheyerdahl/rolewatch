@@ -21,6 +21,7 @@ from tests.search_fixtures import POSTING, expire_claims, process_next
 from rolewatch import screening_runs
 from rolewatch import api, description_facts, discovery_leads, exa_client, graph, store, worker
 from rolewatch.posting_facts import PostingFacts
+from rolewatch.queues import SCREENING_INPUT
 from rolewatch.config import OPENAI_MODEL
 from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
@@ -478,13 +479,15 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             run_id = store.enqueue_run(conn, "rescreen")
             assert store.version_posting(conn, POSTING, DEMO_PROFILE, run_id)
             store.record_presence(conn, "fixture", [job_id])
-            prior = conn.execute("SELECT version,input FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+            prior = conn.execute(f"SELECT version,{SCREENING_INPUT} AS input FROM assessments a WHERE job_id=%s",
+                                 (job_id,)).fetchone()
             screening_runs.settle_run(conn, run_id, collected=True)
 
         assert process_next(pool)
         with store.db() as conn:
-            assessments = conn.execute("""SELECT a.*, j.current_version, j.previous_assessment_version
-                FROM assessments a JOIN jobs j ON j.id=a.job_id WHERE a.job_id=%s""", (job_id,)).fetchall()
+            assessments = conn.execute(f"""SELECT a.*, {SCREENING_INPUT} AS input, j.current_version,
+                j.previous_assessment_version FROM assessments a JOIN jobs j ON j.id=a.job_id WHERE a.job_id=%s""",
+                                       (job_id,)).fetchall()
             saved = next(a for a in assessments if a["version"] == prior["version"])
             queued = next(a for a in assessments if a["version"] != prior["version"])
             assert saved["state"] == "superseded"
@@ -1023,8 +1026,9 @@ def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_da
         processing.result(timeout=10)
 
     with store.db() as conn:
-        second = conn.execute("""SELECT a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
-                                 WHERE j.id=%s""", (store.posting_id(postings[1]),)).fetchone()
+        second = conn.execute(f"""SELECT {SCREENING_INPUT} AS input FROM jobs j
+                                  JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""",
+                              (store.posting_id(postings[1]),)).fetchone()
         assert second["input"]["profile"]["criteria"]["salary_minimum"] == 90000
         assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {"new_versions": 2}
         assert conn.execute("SELECT count(*) AS count FROM job_sources WHERE on_board").fetchone()["count"] == 2

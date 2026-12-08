@@ -13,7 +13,7 @@ from ...boards import ats_lead
 from ...boards.application import Form
 from ...config import exa_configured
 from ...paid_usage import PaidUsageLimit
-from ...queues import CANONICAL_JOB
+from ...queues import CANONICAL_JOB, SCREENING_INPUT
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, board_kind, db, digest, posting_board_facts,
                       profile_data, replay_workspace_id)
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
@@ -43,7 +43,7 @@ WITH decisions AS (
 SELECT d.label, screening.stratum, screening.version, screening.input, screening.result AS original_result
 FROM decisions d
 JOIN LATERAL (
-   SELECT a.version, a.input, a.result,
+   SELECT a.version, {SCREENING_INPUT} AS input, a.result,
           CASE WHEN COALESCE(a.result->>'location_scope', a.input->'posting'->>'location_scope')='excluded'
                  OR a.result->>'outcome'='excluded' THEN 'excluded' ELSE 'inbox' END AS stratum
    FROM assessments a JOIN runs r ON r.id=a.run_id

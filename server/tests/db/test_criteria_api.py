@@ -12,6 +12,7 @@ from tests.search_fixtures import claim_test_assessments, expire_claims, process
 
 from rolewatch import api, description_facts, graph, screening_runs, worker
 from rolewatch.posting_facts import PostingFacts
+from rolewatch.queues import SCREENING_INPUT
 from rolewatch.criteria import SearchCriteria
 
 TEXT = """Skills
@@ -327,7 +328,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkey
     assert process_next(None)
     job = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assert job['current_version'] != before
-    queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
+    queued = conn.execute(f'SELECT state,{SCREENING_INPUT} AS input FROM assessments a WHERE version=%s',
                           (job['current_version'],)).fetchone()
     assert queued['state'] == 'queued'
     assert queued['input']['profile']['criteria']['employment_types'] == ['full-time']
@@ -412,8 +413,8 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(w
         assert client.get("/api/criteria").json()["salary_minimum"] == 90000
 
     with store.db() as conn:
-        current = conn.execute("""SELECT input FROM jobs j JOIN assessments a ON a.version=j.current_version
-                                  WHERE j.id=%s""", (second_job,)).fetchone()
+        current = conn.execute(f"""SELECT {SCREENING_INPUT} AS input FROM jobs j
+                                   JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""", (second_job,)).fetchone()
         assert conn.execute("SELECT status FROM jobs WHERE id=%s", (first_job,)).fetchone()["status"] == "Submitted"
         assert current["input"]["profile"]["criteria"]["salary_minimum"] == 90000
 
@@ -447,8 +448,8 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, mo
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
         assert process_next(None)
-    current = conn.execute("""SELECT a.version, a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
-                              WHERE j.id=%s""", (job_id,)).fetchone()
+    current = conn.execute(f"""SELECT a.version, a.state, {SCREENING_INPUT} AS input FROM jobs j
+                               JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
     if rescreen:
         effective = current["input"]["profile"]["criteria"]

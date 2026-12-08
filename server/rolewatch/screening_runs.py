@@ -10,7 +10,8 @@ from psycopg.types.json import Jsonb
 from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
+from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID,
+                     SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
@@ -138,7 +139,7 @@ def claim_run(conn, worker_id):
 
 def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     """Take one assessment per workspace before taking a second from any."""
-    return conn.execute(f"""
+    tasks = conn.execute(f"""
         WITH eligible AS (
             SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at
             FROM assessments a
@@ -174,7 +175,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             FROM batch b
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
-            RETURNING a.*,b.attempts+1 AS attempt,b.recheck,b.position
+            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
@@ -182,6 +183,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
         SELECT * FROM claimed ORDER BY position
     """, {"worker_id": worker_id, "lease": LEASE_DURATION,
           "max_attempts": MAX_ATTEMPTS, "slots": slots, "idle": slots == CONCURRENT_ASSESSMENTS}).fetchall()
+    return [{**task, "input": task.pop("screening_input")} for task in tasks]
 
 
 def renew_leases(conn, worker_id):

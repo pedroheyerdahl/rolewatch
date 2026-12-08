@@ -152,29 +152,17 @@ export const runsMessages = {
     'O modelo não conseguiu avaliar uma vaga',
     'El modelo no pudo evaluar una vacante',
   ],
-  'A mandatory screening check was unavailable': [
-    'Uma verificação obrigatória de triagem não pôde ser feita',
-    'No se pudo realizar una verificación obligatoria de evaluación',
+  'The application form could not be read': [
+    'Não foi possível ler o formulário de candidatura',
+    'No se pudo leer el formulario de postulación',
   ],
-  'Pay confirmation was deferred': [
-    'A confirmação salarial foi adiada',
-    'Se aplazó la confirmación salarial',
+  'The job description could not be read': [
+    'Não foi possível ler a descrição da vaga',
+    'No se pudo leer la descripción de la vacante',
   ],
-  'Pay confirmation was unavailable': [
-    'A confirmação salarial estava indisponível',
-    'La confirmación salarial no estaba disponible',
-  ],
-  'Eligibility follow-up was deferred': [
-    'A verificação complementar de elegibilidade foi adiada',
-    'Se aplazó la verificación adicional de elegibilidad',
-  ],
-  'Eligibility follow-up was unavailable': [
-    'A verificação complementar de elegibilidade estava indisponível',
-    'La verificación adicional de elegibilidad no estaba disponible',
-  ],
-  'The initial screening check was unavailable': [
-    'A verificação inicial de triagem estava indisponível',
-    'La verificación inicial de evaluación no estaba disponible',
+  'Employer pages could not be read': [
+    'Não foi possível ler as páginas da empresa',
+    'No se pudieron leer las páginas de la empresa',
   ],
   'Employer research was unavailable': [
     'A pesquisa sobre a empresa estava indisponível',

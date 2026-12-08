@@ -24,6 +24,11 @@ INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
 AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
 LOCATION_SCOPE = "a.result->>'location_scope'"
+# An assessment saves its profile once per workspace, by digest, instead of a copy in every input.
+PROFILE_DIGEST = "encode(sha256(convert_to(({})::text,'UTF8')),'hex')"
+# The input the screening graph reads: the saved envelope with its profile.
+SCREENING_INPUT = """(a.input - 'profile_digest' || jsonb_build_object('profile', (
+    SELECT p.profile FROM screening_profiles p WHERE p.workspace_id=a.workspace_id AND p.digest=a.input->>'profile_digest')))"""
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NOT_BLOCKED = f"""NOT EXISTS (
     SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}

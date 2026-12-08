@@ -29,7 +29,7 @@ from .migrations import (consolidate, coverage_bench, enterprise_sites, first_ma
                          jsonld_sites, posting_click, product_feedback, registry_harvest, run_steps, saved_facts,
                          screening_funnel, work_leases)
 from .posting_facts import PostingFacts
-from .queues import COMPANY_NAME_KEY_SQL
+from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
@@ -813,12 +813,20 @@ def assessment_version(posting, profile, policy):
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
+    """Queue the assessment. Its input names the profile by digest; the profile is saved once per workspace."""
+    profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
     return conn.execute(
-        """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
+        f"""WITH profile AS (
+               INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s) ON CONFLICT DO NOTHING
+           )
+           INSERT INTO assessments(version,job_id,run_id,input)
+           VALUES (%(version)s,%(job_id)s,%(run_id)s,%(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}))
            ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
                input=COALESCE(assessments.input,excluded.input)
-           WHERE assessments.state=ANY(%s) RETURNING version""",
-        (version, job_id, run_id, Jsonb(envelope), list(RETRYABLE_ASSESSMENT_STATES)),
+           WHERE assessments.state=ANY(%(retryable)s) RETURNING version""",
+        {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
+         "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
+         "retryable": list(RETRYABLE_ASSESSMENT_STATES)},
     ).fetchone() is not None
 
 
@@ -906,10 +914,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             return retry
     if current:
         known_versions = (current["current_version"], current["previous_assessment_version"])
-        saved_assessments = conn.execute("""SELECT version,input,state,result FROM assessments
+        saved_assessments = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
                                 WHERE job_id=%s AND (input->>'policy'=%s OR review IS NOT NULL)
                                 AND (version IN (%s,%s) AND state IN ('queued','running','complete','review')
-                                     OR state='complete' AND input#>>'{profile,criteria,salary_target}' IS NOT NULL
+                                     OR state='complete' AND {SCREENING_INPUT}#>>'{{profile,criteria,salary_target}}' IS NOT NULL
                                          AND input->'posting'=%s)
                                 ORDER BY (version=%s) DESC,(version=%s) DESC,(review IS NOT NULL) DESC,version""",
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()

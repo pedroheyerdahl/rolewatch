@@ -569,6 +569,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     from langchain_openai import ChatOpenAI
     from rolewatch import description_facts, graph, paid_usage, store
     from rolewatch.posting_facts import PostingFacts
+    from rolewatch.queues import SCREENING_INPUT
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     # The description states nothing about location, so only the fit step calls the model.
@@ -615,7 +616,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert process_next(pool)
 
     if recorded:
-        saved, = conn.execute("SELECT input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
+        saved, = conn.execute(f"SELECT {SCREENING_INPUT} AS input FROM assessments a WHERE job_id=%s", (job_id,)).fetchall()
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         with paid_usage.replay_provider_calls(replay, providers={"openai"}):
             output = worker.SCREENING_GRAPH.invoke(saved)
