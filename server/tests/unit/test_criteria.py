@@ -1,6 +1,6 @@
 import pytest
 
-from rolewatch.criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, STAGE_FIELDS, SearchCriteria, criteria_from
+from rolewatch.criteria import LEGACY_SCREENING_DEFAULTS, NON_FUNNEL_OWNERS, SETTING_FACTS, STAGE_FIELDS, SearchCriteria, criteria_from
 from rolewatch.eligibility import RULES, Settings
 from rolewatch.posting_facts import PostingFacts
 
@@ -10,7 +10,7 @@ PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], 
 
 
 def test_each_saved_setting_has_a_fact_and_rule_or_an_owner():
-    settings = Settings.model_fields.keys() | {"languages", "missing_skills"}
+    settings = Settings.model_fields.keys() | set(STAGE_FIELDS["screening"]) - LEGACY_SCREENING_DEFAULTS.keys()
     assert not (unmapped := settings - SETTING_FACTS.keys()), f"Settings without a rule: {', '.join(sorted(unmapped))}"
     for setting, (rule, fields) in SETTING_FACTS.items():
         assert rule in NON_FUNNEL_OWNERS or rule in RULE_NAMES, f"{setting} names a missing rule: {rule}"

@@ -171,7 +171,7 @@ board facts ─► check ─► application facts ─► check ─► descriptio
 | 2. Application facts | Requirements the application form asks about: authorization, visa, citizenship, residency, relocation, attendance | A form reader per board, then one narrow classification of the questions | A free read and one small model call |
 | 3. Description facts | Everything the prose states: work options and their hiring areas, employment and payroll terms, pay, level, duties, skills, and the work the role owns | One extraction step over the description, with every quote checked in code | One model call per posting version, shared by all users |
 | 4. Research facts | Facts the posting leaves unstated and a setting needs, such as headquarters or a remote option's hiring area | First-party retrieval | Paid, and rare |
-| 5. Fit | Whether the work is the target work, declined duties, missing skills, the fit narrative, and at most one profile question | A model step that receives the facts, the brief, and the profile | The largest call, on the fewest openings |
+| 5. Fit | Whether the work is the target work, declined duties, missing skills, required languages the profile contradicts, the fit narrative, and at most one profile question | A model step that receives the facts, the brief, and the profile | The largest call, on the fewest openings |
 
 Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user, and it receives facts in place of the raw description wherever the benchmark shows that holds quality.
 
@@ -251,7 +251,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 - `check` is the only place a hard setting is applied. It is pure code and calls no model.
 - A fact stage's result is saved with the posting version, so it runs once.
-- `fit` handles what needs judgment about the user: target work, declined duties, missing skills, the narrative, and the question. A proposed exclusion from `fit` is confirmed against its quoted statement before it applies.
+- `fit` handles what needs judgment about the user: target work, declined duties, missing skills, required languages the profile contradicts, the narrative, and the question. A proposed exclusion from `fit` is confirmed against its quoted statement before it applies.
 - Each stage is one step with its own engine constant, so a stage can move between Luna, Jev, or code without touching another.
 
 **Benchmark.** One target per fact stage, one for `check`, one for `fit`, and the composed `screening`.

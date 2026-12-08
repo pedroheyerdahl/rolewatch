@@ -254,3 +254,16 @@ def test_merge_keeps_every_claim_and_resolves_each_state():
             merged.employer.state) == ("stated", "unread", "unread", "unstated")
     assert merged.pay.unread_cause == "not_run"
     assert Fact().state == "unstated"
+
+
+def test_merge_keeps_a_pending_cause_whatever_the_order():
+    form = PostingFacts.model_validate({"application_requirements": fact(unread_cause="no_reader")})
+    description = PostingFacts.model_validate({"application_requirements": fact(unread_cause="not_run")})
+    for records in ((form, description), (description, form)):
+        assert merge(*records).application_requirements.unread_cause == "not_run"
+
+
+@pytest.mark.parametrize("value", ["pt-BR", "PT", "Portuguese"])
+def test_a_posting_language_uses_the_setting_code(value):
+    with pytest.raises(ValueError):
+        PostingFacts.model_validate({"language": fact(claim(value))})

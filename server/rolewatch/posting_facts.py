@@ -3,12 +3,12 @@
 The record describes the posting only. It holds nothing about a user, so one record serves every workspace.
 """
 from decimal import Decimal
-from typing import Annotated, Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar, get_args
 
 from pydantic import AfterValidator, BaseModel, Field, computed_field, field_validator
 
 from .countries import COUNTRIES
-from .criteria import EmploymentType, RoleLevel, WorkArrangement
+from .criteria import EmploymentType, PostingLanguage, RoleLevel, WorkArrangement
 
 
 def known_country(code: str) -> str:
@@ -19,7 +19,9 @@ def known_country(code: str) -> str:
 
 Country = Annotated[str, AfterValidator(known_country)]
 FactState = Literal["stated", "unstated", "unread"]
-UnreadCause = Literal["no_reader", "read_failed", "deferred", "not_run"]
+UnreadCause = Literal["not_run", "deferred", "read_failed", "no_reader"]
+# A cause a later stage can still clear outranks a final one when sources differ.
+UNREAD_CAUSES = get_args(UnreadCause)
 SourceKind = Literal["board_field", "application_form", "description", "research"]
 T = TypeVar("T")
 
@@ -79,7 +81,7 @@ class Fact(BaseModel, Generic[T]):
 
 class PostingFacts(BaseModel):
     employer: Fact[str] = Fact()
-    language: Fact[str] = Fact()
+    language: Fact[PostingLanguage] = Fact()
     employment_types: Fact[EmploymentType] = Fact()
     pay: Fact[PayRange] = Fact()
     work_options: Fact[WorkOption] = Fact()
@@ -101,6 +103,7 @@ def merge(*records: PostingFacts) -> PostingFacts:
         facts = [getattr(record, name) for record in records]
         merged[name] = {
             "claims": [claim for fact in facts for claim in fact.claims],
-            "unread_cause": next((fact.unread_cause for fact in facts if fact.unread_cause), None),
+            "unread_cause": min((fact.unread_cause for fact in facts if fact.unread_cause),
+                                key=UNREAD_CAUSES.index, default=None),
         }
     return PostingFacts.model_validate(merged)
