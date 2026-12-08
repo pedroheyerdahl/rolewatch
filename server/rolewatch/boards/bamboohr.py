@@ -37,7 +37,7 @@ def _detail(source, row):
             return None
         raise
     job = (payload.get("result") or {}).get("jobOpening") if isinstance(payload, dict) else None
-    if not isinstance(job, dict):
+    if not isinstance(job, dict) or not isinstance(job.get("jobOpeningStatus"), str):
         raise ValueError("Invalid BambooHR opening response")
     if job.get("jobOpeningStatus") != "Open":
         return None

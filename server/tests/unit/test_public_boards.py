@@ -342,6 +342,16 @@ def test_personio_malformed_feed_is_a_board_read_failure(monkeypatch):
         collector.collect({"kind": "personio", "url": "https://acme.jobs.personio.de/xml", "name": "Acme"})
 
 
+def test_bamboohr_detail_without_a_status_is_not_a_closure(monkeypatch):
+    case = next(case for case in ATS_FEEDS if case["kind"] == "bamboohr")
+    detail = next(url for url in case["responses"] if url.endswith("/detail"))
+    payload = json.loads(json.dumps(case["responses"][detail]))
+    del payload["result"]["jobOpening"]["jobOpeningStatus"]
+    # The other listed opening reports itself filled, so the read has nothing to keep and fails outright.
+    with pytest.raises(ValueError, match="Invalid BambooHR opening response"):
+        _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+
+
 def test_bamboohr_remote_flag_outranks_location_type():
     facts = structured_source_facts("bamboohr", {"isRemote": True, "locationType": "0",
                                                  "atsLocation": {"country": "Canada"}})
