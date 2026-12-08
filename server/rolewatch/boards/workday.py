@@ -19,7 +19,7 @@ _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({SITE_SLUG})(/job/(?:[^/?#]+/)*[^/?#]+)")
 
 # Tenants and workspace workers share one Workday request slot per egress IP.
-_WORKDAY_LOCKS = {lane: Lock() for lane in (None, *range(len(source_http.PROXY_OPENERS)))}
+_WORKDAY_LOCKS = {}
 _WORKDAY_INTERVAL = 0.5
 _WORKDAY_INLINE_RETRY = 15
 _WORKDAY_COOLDOWN = 60
@@ -40,7 +40,7 @@ def _fetch_workday(request, timeout):
     check_cancelled = _check_cancelled.get()
     retrying = False
     while True:
-        with _WORKDAY_LOCKS[lane]:
+        with _WORKDAY_LOCKS.setdefault(lane, Lock()):  # setdefault is atomic, so a lane gets one lock.
             if check_cancelled:
                 check_cancelled()
             wait = _workday_ready_at[lane] - monotonic()

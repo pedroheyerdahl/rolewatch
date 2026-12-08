@@ -973,13 +973,11 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
 
 
 def test_workday_cooldown_on_one_proxy_does_not_hold_tenants_on_another(workday_http, monkeypatch):
-    from threading import Lock
     from types import SimpleNamespace
 
     responses, calls, _ = workday_http
     proxy = SimpleNamespace(open=source_http.OPENER.open)
     monkeypatch.setattr(source_http, "PROXY_OPENERS", (proxy, proxy))
-    monkeypatch.setattr(workday, "_WORKDAY_LOCKS", {lane: Lock() for lane in (None, 0, 1)})
     hosts = {source_http.egress_lane(f"https://t{n}.wd1.myworkdayjobs.com/"): f"t{n}.wd1.myworkdayjobs.com"
              for n in range(20)}
     responses.extend([{"Retry-After": "60"}, b"{}"])

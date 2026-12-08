@@ -31,7 +31,7 @@ OPENER = build_opener(_NoRedirect())
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
                    "oraclecloud.com")
 PROXY_OPENERS = tuple(build_opener(_NoRedirect(), ProxyHandler({"https": url}))
-                      for url in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").replace(",", " ").split())
+                      for url in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
 
 
 def egress_lane(url):
