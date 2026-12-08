@@ -41,7 +41,7 @@ Let a workspace run take its candidates from the index through the [matching cas
 - A database test shows an opening `check` excludes on saved facts is skipped and one with an unread fact is kept.
 - A test shows the step still returns `MATCH_CANDIDATES` openings when `check` drops a whole page, and that a second match over an unchanged index sends no candidate to screening, in `live` and in `shadow` mode.
 - A test shows an edit to the profile or settings makes an unchanged candidate set screen again in both modes, and an unrelated edit does not.
-- A test shows an opening whose board facts alone would exclude it on mode stays when its description facts are unread.
+- A test shows an opening whose board facts alone would exclude it on mode or hiring area stays when its description facts are unread, including a remote opening tagged US-only for a workspace in Brazil.
 - A test shows index candidates are split by the title batch cap and that a failed batch passes its titles through.
 - A test shows a shadow dry run charges no paid call to the person's workspace.
 - A database test shows a candidate already in the workspace is reused with its decisions preserved.
