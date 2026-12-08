@@ -1,7 +1,7 @@
 'use client';
 
 import Script from 'next/script';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   campaignKeys,
   campaignQuery,
@@ -20,6 +20,7 @@ const guideReceiptLifetime = 60 * 60 * 1000;
 declare global {
   interface Window {
     umami?: { track: (event: string) => void };
+    analyticsChoice?: 'on' | 'off';
   }
 }
 
@@ -196,11 +197,34 @@ export function LandingLink({
   );
 }
 
-export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
+// Confirms the ?analytics=on|off link, which otherwise just shows the landing page.
+function AnalyticsChoiceNotice({ messages }: { messages: { off: string; on: string } }) {
+  const [choice, setChoice] = useState<'on' | 'off'>();
+  useEffect(() => {
+    const read = () => setChoice(window.analyticsChoice);
+    read();
+    window.addEventListener('analytics-choice', read);
+    return () => window.removeEventListener('analytics-choice', read);
+  }, []);
+  return choice ? (
+    <p className="notice" role="status">
+      {messages[choice]}
+    </p>
+  ) : null;
+}
+
+export function LandingAnalytics({
+  websiteId,
+  messages,
+}: {
+  websiteId?: string;
+  messages?: { off: string; on: string };
+}) {
   if (!websiteId) return null;
 
   return (
     <>
+      {messages && <AnalyticsChoiceNotice messages={messages} />}
       <Script id="umami-landing-config">{`
         // Opt a browser out of (or back into) analytics: /?analytics=off or /?analytics=on.
         try {
@@ -211,6 +235,8 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
             const clean = new URL(location.href);
             clean.searchParams.delete('analytics');
             history.replaceState(history.state, '', clean);
+            window.analyticsChoice = choice;
+            window.dispatchEvent(new Event('analytics-choice'));
           }
         } catch {
           // Storage can be blocked; analytics then stays as the browser allows.

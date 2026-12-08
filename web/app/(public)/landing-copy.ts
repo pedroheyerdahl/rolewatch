@@ -20,6 +20,7 @@ type LandingCopy = {
   signUp: string;
   requestInvite: string;
   findMatches: string;
+  analyticsChoice: { off: string; on: string };
   inviteNote: string;
   hero: string;
   intro: string;
@@ -57,6 +58,10 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     signUp: 'Sign up',
     requestInvite: 'Request an invite',
     findMatches: 'Start my search',
+    analyticsChoice: {
+      off: 'Analytics off for this browser.',
+      on: 'Analytics on for this browser.',
+    },
     inviteNote: 'Invite-only during the pilot.',
     hero: 'Spend less time looking for jobs.',
     intro:
@@ -148,6 +153,10 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     signUp: 'Criar conta',
     requestInvite: 'Pedir um convite',
     findMatches: 'Começar minha busca',
+    analyticsChoice: {
+      off: 'Análises desativadas neste navegador.',
+      on: 'Análises ativadas neste navegador.',
+    },
     inviteNote: 'Acesso por convite durante o piloto.',
     hero: 'Encontre as vagas certas, aqui ou lá fora.',
     intro:
@@ -245,6 +254,10 @@ export const landingCopy: Record<LandingLocale, LandingCopy> = {
     signUp: 'Crear cuenta',
     requestInvite: 'Solicitar una invitación',
     findMatches: 'Empezar mi búsqueda',
+    analyticsChoice: {
+      off: 'Analíticas desactivadas en este navegador.',
+      on: 'Analíticas activadas en este navegador.',
+    },
     inviteNote: 'Acceso por invitación durante la fase piloto.',
     hero: 'Dedica menos tiempo a buscar empleo.',
     intro:
