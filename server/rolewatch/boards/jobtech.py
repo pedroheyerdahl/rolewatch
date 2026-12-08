@@ -51,7 +51,9 @@ def _ad(row):
         **row,
         # The formatted copy repeats the text as HTML.
         "description": {key: value for key, value in description.items() if key != "text_formatted"},
-        "title": row.get("headline"), "url": row.get("webpage_url"), "application_url": application.get("url"),
+        "title": row.get("headline"), "application_url": application.get("url"),
+        # Platsbanken's page for the ad, which is also its webpage_url.
+        "url": f"https://arbetsformedlingen.se/platsbanken/annonser/{identifier}",
         "company": {"name": employer.get("name") or employer.get("workplace")},
         "first_published": _published(row.get("publication_date")),
     }

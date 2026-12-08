@@ -32,7 +32,8 @@ def _read_board(source):
         # The export keeps some offers past their last day of publication.
         if str(row.get("datefindiffusion") or "9999") < today:
             continue
-        offers.append({**row, "id": identifier, "title": title, "url": row.get("url"),
+        offers.append({**row, "id": identifier, "title": title,
+                       "url": f"https://www.leforem.be/recherche-offres/offre-detail/{identifier}",
                        "company": {"name": row.get("nomemployeur")}, "first_published": row.get("datedebutdiffusion")})
     return offers
 
