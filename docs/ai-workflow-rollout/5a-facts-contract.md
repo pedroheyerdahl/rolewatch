@@ -7,7 +7,7 @@
 | Starts after | Batch 4 is merged |
 | Class | Neutral. New modules with no callers. |
 | Paid runs | None |
-| Needs the owner | Confirm the three rules under Owner actions |
+| Needs the owner | Merge. The three rules under Owner actions are confirmed. |
 
 ## Goal
 
@@ -32,13 +32,13 @@ Define the one typed record of posting facts and the one function that applies t
    - `Check` has `outcome` (`excluded` or `continue`), `criterion`, `evidence` (the claims that decided it), `needs` (the names of facts a setting still requires that are not stated), and `unknowns` (each unresolved setting with the fact state and cause behind it).
    - Implement every hard rule in section 2.2, in the table's order, so the deciding criterion is always the first that applies. Each rule is one small function named for its setting.
    - Work options: drop options whose mode is not allowed, then rule out options by hiring area and time-zone range, then exclude when modes are stated and none remains. Apply the disagreement rule from section 2.2.
-   - Authorization: a requirement of kind `work_authorization`, `citizenship`, or `sponsorship_declined` for country X excludes unless X is the residence country or a saved permission.
+   - Authorization: a requirement of kind `work_authorization`, `citizenship`, or `sponsorship_declined` for country X sets X as the hiring area of every work option whose hiring area is unstated, and excludes unless X is the residence country or a saved permission. A hiring area the posting states outright for an option is kept, and the disagreement rule applies to it.
    - Time zones: add one table of UTC offsets per country next to `countries.json`. A country that spans several zones is inside a range when any of its zones is.
 3. **Settings map.** In `criteria.py`, add `SETTING_FACTS`: each saved setting mapped to its fact fields and rule name, or to the non-funnel owner (title triage, discovery, fit, ranking). A unit test fails when a field of `SearchCriteria`, or a profile setting screening uses, is missing from it, and when a rule named there does not exist in `eligibility.py`.
 4. **Tests** in `server/tests/unit/test_eligibility.py`, table-driven, with hand-written facts and no model:
    - For every rule, one case that excludes and a twin that stays.
    - Each unknown reason: unstated, each unread cause, and sources that disagree.
-   - These shapes, written as facts: a board label that says hybrid for a remote-only search. Two named worksites, no remote option, and a form requiring work at a listed location. A form requiring United States work authorization for a Brazil resident with no permissions, and the same form for a resident who holds United States authorization. A remote option with no stated hiring area and no form reader. A remote option whose description offers work from the residence country while a board field lists another country.
+   - These shapes, written as facts: a board label that says hybrid for a remote-only search. Two named worksites, no remote option, and a form requiring work at a listed location. A form requiring United States work authorization for a Brazil resident with no permissions, and the same form for a resident who holds United States authorization. A remote option with no stated hiring area and no form reader, which stays visible. The same remote option with a form that asks about a United States visa, which is excluded. The same form next to a description that offers remote work from the residence country, which stays visible. A remote option whose description offers work from the residence country while a board field lists another country.
    - `check` called three times on the same input returns equal results.
 
 ## Leave alone
@@ -61,10 +61,10 @@ The list of rules with the section 2.2 row each implements, and any row that cou
 
 **Before merge**
 
-- Confirm three rules, which the tests encode:
-    1. A posting or application that requires authorization, a visa, or citizenship for a country hires in that country.
-    2. For a remote-only search, a posting that names worksites and never offers remote work is excluded.
-    3. A remote option whose hiring area no source states stays visible, with the reason shown.
+- None. The owner confirmed these three rules, which the tests encode:
+    1. A posting or application that asks about authorization, a visa, sponsorship, or citizenship for a country hires in that country. Confirmed.
+    2. For a remote-only search, a posting that names worksites and never offers remote work is excluded. Confirmed.
+    3. A remote option whose hiring area no source states takes the country of any such question as its hiring area. With no such question it stays visible, with the reason shown. Confirmed.
 
 **After merge**
 

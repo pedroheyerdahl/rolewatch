@@ -24,7 +24,8 @@ Read the application form of any posting as structured questions, and turn the q
 1. **Structured forms.** `read_form(target) -> Form`. A `Form` has `state` (`read`, `no_reader`, or `read_failed`) and `questions`, each with an ID, label, required flag, and options. Keep the three existing readers on this shape.
 2. **More readers.** Add SmartRecruiters and Workday, reading only what an applicant can see without signing in.
 3. **Step `application_requirements`.** Input: the questions of one form and nothing else. Output: for each question, a `kind` from the `ApplicationRequirement` kinds or `none`, and a `country` or null. One request per form. List the step in `ai_steps` with its own model constant and an engine constant set to `luna`.
-   - Code keeps a requirement only when its question is required, or when its options leave no answer that avoids the requirement.
+   - A question about work authorization, a visa, sponsorship, or citizenship for a country is a requirement whether or not the form marks it required, because asking it shows where the role hires. Record the required flag on the claim.
+   - For the other kinds, code keeps a requirement only when its question is required, or when its options leave no answer that avoids it.
    - A country comes from the question or its options. Named visa types identify their country through one small table in code.
 4. **`application_facts(form) -> PostingFacts`.** Claims have source `application_form`, the question ID as `ref`, and the question text as `quote`. A form that was not read leaves the fact `unread` with its cause. A form read with no such question leaves it `unstated`.
 5. **Target `application_facts`.** Cases are the forms in the incident set. Score requirements missed, requirements invented, wrong countries, and agreement across three runs. Record the panel and commit it.

@@ -31,7 +31,7 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | | 4b. Preferred lead ranking | Retired. [idx-5](../job-index-rollout/idx-5-cutover.md) removes preferred-employer selection. | | \$0 | None |
 | | [4c. Title escalation](4c-title-escalation.md) | Experiment: Jev decides titles, Luna takes the uncertain ones | Behavior-changing | \$2 | Gate decision |
 | | 4d. Discovery lead scoring | Retired. [idx-5](../job-index-rollout/idx-5-cutover.md) removes the per-user planner. | | \$0 | None |
-| **5** | [5a. Facts contract and policy](5a-facts-contract.md) | The typed `PostingFacts` record and the one `check` function, with no callers yet | Neutral | \$0 | Confirm three rules |
+| **5** | [5a. Facts contract and policy](5a-facts-contract.md) | The typed `PostingFacts` record and the one `check` function, with no callers yet | Neutral | \$0 | Merge |
 | | [5b. Cases and funnel data](5b-cases-and-funnel-data.md) | Incident set with forms and twins, private fact sample, funnel measurements | Data only | \$0 | Database restore, reported postings, 60 fact labels |
 | **6** | [6a. Board facts](6a-board-facts.md) | Every adapter turns board fields into facts | Neutral | \$0 | Merge |
 | | [6b. Application facts](6b-application-facts.md) | Structured form readers for five boards and one narrow classification step | Neutral | \$1 | Merge |
@@ -120,7 +120,7 @@ Prompts 4c and 8a to 8d are experiments. Each tests one candidate against the ba
 | Record promotion thresholds before measurement | Before each default-change experiment | Use the confirmed thresholds in the [impact gate](../AI_WORKFLOWS.md#76-impact-gate) and the [4c adoption rule](4c-title-escalation.md#adopt-when). Agree the gain and p95 ceiling for other targets before opening their holdouts. |
 | Evaluation keys with spending caps | Batch 2 | One each for OpenAI, Vercel AI Gateway, and Exa, separate from production keys. |
 | Preserve private evaluation inputs | Before removing a worktree or restarting | Copy private datasets, confirmed labels, and reply caches to the primary checkout’s ignored `data/evals/` directory. Verify the copies before removing the originals. Keep the sealed `screening-sample` closed until block 7. |
-| Confirm the three eligibility rules | Batch 5 | Listed under Owner actions in [5a](5a-facts-contract.md#owner-actions): an authorization or visa requirement means the role hires in that country, named worksites with no remote option exclude a remote-only search, and a remote option with no stated hiring area stays visible with the reason. |
+| The three eligibility rules | Confirmed | Listed under Owner actions in [5a](5a-facts-contract.md#owner-actions): a question about authorization or a visa means the role hires in that country, named worksites with no remote option exclude a remote-only search, and a remote option with no stated hiring area takes the country of such a question or, without one, stays visible with the reason. |
 | Report wrongly shown postings | Batch 5 | Give 5b the URL of every posting that reached an inbox wrongly. Each becomes an incident case with a twin. |
 | Hold screening changes | Until block 7 merges | No screening policy change and no workspace cleanup. A new miss goes into the incident set. |
 | Finish verification follow-up | On the next hosted search with a page-reader call and when rebuilding verification data | The developer owns the [open 3e checks](3e-verification.md#open-follow-up). Batch 4 and Batch 5 can proceed independently. |
