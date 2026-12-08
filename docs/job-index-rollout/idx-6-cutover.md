@@ -24,7 +24,8 @@ Make the index the only way runs find openings and remove per-user discovery, it
 1. **Gate.** Cut over only when all of these hold. Otherwise stop and report.
    - Coverage: in each of the last 10 consecutive `user_finds` scorecards, and on at least 500 openings per-user discovery verified, the index holds at least 95% of them.
    - Matching: the end-to-end recall, no-wrong-drops, and cost gates in the matching design pass on idx-5's evidence.
-   - Yield: shadow runs found at least as many screened-visible openings per run as discovery, at lower cost per run.
+   - Yield: shadow runs found at least as many of the independently labeled positives in the inbox as discovery, at lower cost per run.
+   - Total spend: provider spend over the same period at the observed run volume, with source discovery, description facts, and embeddings included, is at most today's discovery spend, or the owner decides to accept the difference.
 2. **Re-measure the defaults on index traffic.** The screening funnel was tuned on board and discovery traffic. Index candidates arrive ranked and already checked, and many have their description facts saved, so far fewer end at an early stage. Before switching, build a fresh sample of index candidates with the screening sample builder, rerun the composed `screening` scorecard on it, report the share of candidates each funnel stage ends, and keep or switch each default by the impact gate. idx-5 already decided title triage on index traffic. Record the scorecard in the pull request.
 3. **Switch.** `INDEX_MATCH_MODE` defaults to `live`. Full searches and scheduled runs run the match step and watched-board refresh. Remove the `shadow` and `off` modes.
 4. **Remove.** Delete the per-user planner, its prompts, Exa search budget, Jobgether and Hacker News lead paths (their sources move into the registry if idx-4a has not already added them), preferred-employer selection, `DISCOVERY_MAX_*`, the writes to `discovery_leads`, the related eval targets and recordings, and their tests. A preferred company becomes a registry source: adding one in Settings registers its careers source.
@@ -43,7 +44,7 @@ Make the index the only way runs find openings and remove per-user discovery, it
 
 ## Impact evidence
 
-The gate figures, the final shadow comparison, the screening scorecard on index traffic with the default each stage keeps, and the change in provider spend per run.
+The gate figures, the final shadow comparison, the screening scorecard on index traffic with the default each stage keeps, and the change in provider spend per run and in total over the period.
 
 ## Owner actions
 

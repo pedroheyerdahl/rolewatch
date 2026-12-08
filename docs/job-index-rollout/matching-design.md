@@ -83,8 +83,10 @@ The gates are recorded before the measurement that applies them:
 | Per-title vectors | idx-3a | The same rule against the single brief vector |
 | Facts coverage | idx-4c | Among open openings, the share for which `needs_description_facts` still holds falls below 5% within the daily budget |
 | No wrong drops | idx-5 | Every positive `check` drops is explained by a stated fact that the person's current settings exclude. A drop that traces to a wrong fact stops the prompt |
-| End-to-end recall | idx-5, idx-6 | Recall at the cut is at least 90% on at least 200 positives from at least 5 workspaces |
+| Recall at the cut | idx-5 | At least 90% on at least 200 positives from at least 5 workspaces. This shows where losses happen |
+| End-to-end recall | idx-5, idx-6 | At least 90% of independently labeled positives (applied, or labeled by hand from the sample builder, not chosen by screening) reach the inbox visible. Yield counts only those |
 | Title triage on index traffic | idx-5 | Kept only if it drops no positive and saves more screening spend than it costs |
+| Total spend | idx-6 | Index spend (source discovery, description facts, embeddings) plus workspace spend over the same period at the observed run volume is at most today's discovery spend, or the owner accepts the difference |
 | Cost | idx-6 | At the smallest `MATCH_CANDIDATES` that meets the recall gate, a first run costs less than \$1.50 and a repeat run less than today's median search |
 
 ## Cost per search

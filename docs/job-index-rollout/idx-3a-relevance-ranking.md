@@ -23,7 +23,7 @@ Build the relevance stage of the [matching cascade](matching-design.md) and the 
 ## Build
 
 1. **Start from the draft.** Branch `idx-3a-relevance-ranking` from `main` and bring over from `a9e1bf86` only the embedding provider function, the embeddings table and its migration with its `MIGRATIONS` entry, `embed_openings`, and the `embed` CLI. Leave out `7b465812`, the shadow wiring, and every change to `worker.py` and `graph.py`. idx-5 rebuilds the run wiring from that history.
-2. **Embeddings.** One vector per posting version, written by the crawl after a version is saved, with step `index_embedding` listed in `ai_steps`. The model, dimension, and the number of description characters are named constants. Global work binds the index workspace.
+2. **Embeddings.** One vector per posting version, written by the crawl after a version is saved, with step `index_embedding` listed in `ai_steps`. The model, dimension, and the number of description characters are named constants, and the character count is chosen by measurement: the bench reports recall at the current count, half, and double, and the smallest count that loses no recall at 1,000 is kept, so each embedding sends the least text that holds quality. Global work binds the index workspace.
 3. **Ranking.** `rank(brief, limit, opening_ids=None)` in `server/rolewatch/index_match.py` returns opening IDs with their scores, best first, over open openings or the given subset. Its engine constant `RANKING_ENGINE` selects one of:
    - `dense`: cosine similarity to one embedding of the brief's target work. The default.
    - `dense_per_title`: the best similarity over one embedding per target title.

@@ -22,7 +22,7 @@ Know, for every open opening, the facts `check` needs to rule it out: each work 
 
 ## Build
 
-1. **Which versions.** After the crawl saves a new posting version, compute its board facts. The version needs description facts when board facts leave a work option's mode or hiring area undetermined: it has no `work_options` claim, or it has a remote or hybrid option with no `hiring_area`. Board facts mark an unpublished field `unstated`, not `unread`, so the test reads claims and never state. Application requirements are read at screening and are not part of this test. One function in `index_store.py`, `needs_description_facts(facts)`, holds the predicate, and the backlog command, the coverage report, and the 5% gate all call it.
+1. **Which versions.** After the crawl saves a new posting version, compute its board facts. The version needs description facts when board facts leave a work option's mode or hiring area undetermined: it has no `work_options` claim, it has a remote or hybrid option with no `hiring_area`, or no option on it offers remote work, because a description can offer a mode the board tag omits (the December 8 audit found 14 of 414 board-mode exclusions where it did). The last case is queued after the others under the same budget. Board facts mark an unpublished field `unstated`, not `unread`, so the test reads claims and never state. Application requirements are read at screening and are not part of this test. One function in `index_store.py`, `needs_description_facts(facts)`, holds the predicate, and the backlog command, the coverage report, and the 5% gate all call it.
 2. **Extraction.** Call 6c's `extract` through its saved-facts read, so a version whose content digest was already read is never read again, and save the result with 6c's write function. Use 6c's step, prompt, model, and grouping as they are. Global work binds the index workspace.
 3. **Budget.** `INDEX_FACTS_DAILY_USD`, read from the environment with no default in hosted mode, It counts only this step's spend: the day's usage of the `description_facts` step on the index workspace's ledger, plus a hold for calls in flight. Discovery and dedup spend on the same OpenAI row therefore never starves it, and concurrent workers cannot overshoot it. Add a per-step sum to the ledger read if it lacks one. Work goes newest version first. A version past the budget is retried on the next crawl and, until then, its facts stay `unread` with cause `deferred`, which `check` keeps.
 4. **Backlog and re-reads.** A command in `index_crawl.py` runs the same path over open openings for which the predicate holds and no result is saved under the current step digest, under the same budget, and prints the count and estimated cost before it starts. A change to 6c's step digest (prompt, model, engine, or grouping) makes every such opening due again, so a result saved under an old digest never counts as read. The crawl requeues them newest first under the same budget.
@@ -37,6 +37,7 @@ Know, for every open opening, the facts `check` needs to rule it out: each work 
 ## Done when
 
 - A database test on real payloads of Greenhouse, Lever, and Ashby shows a version whose board facts state a mode and a hiring area makes no extraction call, a version with no workplace field makes one, and a remote version with no hiring area makes one.
+- A database test shows a version tagged onsite by its board with a description offering remote is flagged, and that `check` run on its board facts alone before the description is read leaves it `unread`, not excluded.
 - A database test shows a changed step digest makes a saved version due again.
 - A database test shows two versions with the same content digest make one call.
 - A test shows the crawl stops extracting at the budget and leaves the rest `unread` with cause `deferred`.
@@ -66,6 +67,7 @@ On the restored index: the share of open openings the predicate flags before and
 
 ## Stop and report if
 
+- Sending only the title and the sentences around location, work mode, and hiring terms loses no fact on the 6c sample versus the full description. Run both on the sample and keep the shorter input only if the scorecard matches. Otherwise keep the full description and say so.
 - 6c's scorecard shows a cost per version at which the daily new versions alone exceed the proposed budget. Report the figure and the share of versions that need extraction.
 - On a sample of 100 extracted versions checked by hand, more than 2 state a hiring area or mode the description does not support.
 - A change to 6c's step would re-read more openings than a week of the budget covers. Report the count and cost.
