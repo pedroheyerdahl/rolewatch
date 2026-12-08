@@ -650,7 +650,7 @@
   align-items: center;
   font-size: var(--text-control);
 }
-.application-actions[data-inbox-review] > .job-status-field {
+.application-actions[data-confirming] > .job-status-field {
   flex-basis: 100%;
 }
 .job-detail .application-actions:has(+ .company-actions) {
@@ -690,19 +690,8 @@
   color: var(--muted);
   font-size: var(--text-meta);
 }
-.application-text-action {
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.application-text-action:enabled:hover {
-  color: var(--ink);
+.job-detail-heading .tag + .application-click-status {
+  margin-inline-start: 0;
 }
 .company-actions {
   margin-inline-start: -8px;
@@ -954,7 +943,6 @@ blockquote {
   .job-detail .job-status-field select {
     min-height: 44px;
   }
-  .job-detail .application-text-action,
   .job-detail .application-confirmation-actions > button {
     min-width: 44px;
   }
@@ -979,7 +967,7 @@ blockquote {
     width: 100%;
   }
   .workspace[data-application-view] .application-actions > .button-link,
-  .job-detail .application-actions[data-inbox-review] > .button-link {
+  .job-detail .application-actions[data-confirming] > .button-link {
     width: auto;
   }
   .job-company-menu > summary {

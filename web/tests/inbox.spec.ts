@@ -59,12 +59,7 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
   await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
     expect(route.request().postDataJSON()).toEqual({ action: 'dismiss' });
     job.application_prompt_dismissed = true;
-    return route.fulfill({
-      json: {
-        posting_clicked_at: job.posting_clicked_at,
-        application_prompt_dismissed: job.application_prompt_dismissed,
-      },
-    });
+    return route.fulfill({ json: { saved: true } });
   });
 
   await page.goto('/inbox');
@@ -87,8 +82,10 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
 
   await page.reload();
   await card.click();
-  await expect(detail.getByText('Clicked Apply', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Opened job post', { exact: true })).toBeVisible();
   await expect(question).toHaveCount(0);
+  await expect(jobPost).toHaveClass('button-link');
+  await expect(skip).toHaveClass('quiet');
   await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeVisible();
 });
 

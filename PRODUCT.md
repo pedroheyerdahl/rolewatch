@@ -77,6 +77,7 @@ location, pay, and reasons for the match easy to scan on desktop and mobile.
 **View job post** opens the original posting and asks whether the user applied.
 Users can confirm an application there or use **Mark applied**. They can also
 skip a role with an optional reason and restore skipped or screened-out roles.
+When a saved decision is reversed, the inbox asks again after a new posting visit.
 Carry those decisions across searches and reposts. Use them alongside feedback
 to improve future matching.
 

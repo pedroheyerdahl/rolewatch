@@ -180,8 +180,9 @@ export function SelectedJob({
   }, []);
 
   const loadedId = job?.id;
-  const inReview = job?.status === NOT_APPLIED && !job.screened_out;
-  const clickedPosting = inInbox && inReview && Boolean(job.posting_clicked_at);
+  const unacted = job?.status === NOT_APPLIED;
+  const inReview = unacted && !job.screened_out;
+  const canConfirmApplication = inInbox && inReview;
   useEffect(() => {
     if (window.matchMedia(MOBILE_WORKSPACE).matches) {
       if (actionError) window.scrollTo(0, 0);
@@ -223,8 +224,8 @@ export function SelectedJob({
               {(!applicationView || job.posting_status || isClosedApplication(job.status)) && (
                 <StatusBadge job={job} />
               )}
-              {clickedPosting && (
-                <span className="application-click-status">{t('Clicked Apply')}</span>
+              {canConfirmApplication && job.posting_clicked_at && (
+                <span className="application-click-status">{t('Opened job post')}</span>
               )}
             </>
           )
@@ -237,8 +238,9 @@ export function SelectedJob({
             job={job}
             inInbox={inInbox}
             applicationView={applicationView}
+            unacted={unacted}
             inReview={inReview}
-            clickedPosting={clickedPosting}
+            canConfirmApplication={canConfirmApplication}
             busy={busy}
             pendingAction={pendingAction}
             actionFeedback={actionFeedback}
@@ -261,8 +263,9 @@ function JobPanel({
   job,
   inInbox,
   applicationView,
+  unacted,
   inReview,
-  clickedPosting,
+  canConfirmApplication,
   busy,
   pendingAction,
   actionFeedback,
@@ -276,8 +279,9 @@ function JobPanel({
   job: JobDetail;
   inInbox: boolean;
   applicationView: boolean;
+  unacted: boolean;
   inReview: boolean;
-  clickedPosting: boolean;
+  canConfirmApplication: boolean;
   busy: boolean;
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
@@ -295,27 +299,22 @@ function JobPanel({
   const dialog = useRef<HTMLDialogElement>(null);
   const postingLink = useRef<HTMLAnchorElement>(null);
   const applicationQuestion = useRef<HTMLHeadingElement>(null);
+  const keyboardOpen = useRef(false);
   const applicationQuestionId = useId();
   const queryClient = useQueryClient();
   const postingClick = useMutation({
     mutationFn: async (action: 'open' | 'dismiss') => {
-      const click = await send<
-        Pick<JobDetail, 'posting_clicked_at' | 'application_prompt_dismissed'>
-      >(`jobs/${job.id}/posting-click`, 'PATCH', { action });
-      const jobKey = ['job', job.id];
-      await queryClient.cancelQueries({ queryKey: jobKey });
-      queryClient.setQueryData<JobDetail>(
-        jobKey,
-        (current) =>
-          current && {
-            ...current,
-            posting_clicked_at: click.posting_clicked_at,
-            application_prompt_dismissed:
-              current.application_prompt_dismissed || click.application_prompt_dismissed,
-          },
-      );
+      try {
+        await send(`jobs/${job.id}/posting-click`, 'PATCH', { action });
+      } finally {
+        await queryClient.invalidateQueries({ queryKey: ['job', job.id] });
+      }
     },
   });
+  const resetPostingClick = postingClick.reset;
+  useEffect(() => {
+    if (!canConfirmApplication) resetPostingClick();
+  }, [canConfirmApplication, resetPostingClick]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Discard dialog state when the saved job version changes.
     setPending(null);
@@ -334,20 +333,22 @@ function JobPanel({
   }
   const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
-  const unacted = job.status === NOT_APPLIED;
-  const canConfirmApplication = inInbox && inReview;
-  const askIfApplied = clickedPosting && !job.application_prompt_dismissed;
+  const askIfApplied =
+    canConfirmApplication && Boolean(job.posting_clicked_at) && !job.application_prompt_dismissed;
   useEffect(() => {
-    if (
-      askIfApplied &&
-      document.activeElement === postingLink.current &&
-      postingLink.current?.matches(':focus-visible')
-    ) {
-      applicationQuestion.current?.focus({ preventScroll: true });
+    if (askIfApplied && keyboardOpen.current) {
+      keyboardOpen.current = false;
+      if (
+        document.activeElement === postingLink.current ||
+        document.activeElement === document.body
+      ) {
+        applicationQuestion.current?.focus({ preventScroll: true });
+      }
     }
   }, [askIfApplied]);
-  function recordPostingClick() {
-    if (canConfirmApplication && !clickedPosting && !postingClick.isPending) {
+  function recordPostingClick(keyboard = false) {
+    if (canConfirmApplication && !job.posting_clicked_at && !postingClick.isPending) {
+      keyboardOpen.current = keyboard;
       postingClick.mutate('open');
     }
   }
@@ -538,7 +539,7 @@ function JobPanel({
       )}
       <div
         className="application-actions"
-        data-inbox-review={canConfirmApplication || undefined}
+        data-confirming={askIfApplied || undefined}
         aria-label={t('Application actions')}
       >
         {applicationView && statusPicker}
@@ -579,12 +580,12 @@ function JobPanel({
           <a
             ref={postingLink}
             className={
-              canRestore || applicationView || clickedPosting ? 'button-link quiet' : 'button-link'
+              canRestore || applicationView || askIfApplied ? 'button-link quiet' : 'button-link'
             }
             href={job.posting_url}
             target="_blank"
             rel="noreferrer"
-            onClick={recordPostingClick}
+            onClick={(event) => recordPostingClick(event.detail === 0)}
             onAuxClick={(event) => {
               if (event.button === 1) recordPostingClick();
             }}
@@ -595,14 +596,6 @@ function JobPanel({
         )}
         {inReview && (
           <>
-            <button
-              className={canConfirmApplication ? 'application-text-action' : 'quiet'}
-              disabled={busy}
-              aria-busy={pendingAction === 'skip' || undefined}
-              onClick={() => prompt('skip')}
-            >
-              {t('Skip')}
-            </button>
             {!askIfApplied && (
               <button
                 className="quiet"
@@ -613,6 +606,14 @@ function JobPanel({
                 {t('Mark applied')}
               </button>
             )}
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'skip' || undefined}
+              onClick={() => prompt('skip')}
+            >
+              {t('Skip')}
+            </button>
           </>
         )}
         {!inInbox && closingOutcome && (

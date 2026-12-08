@@ -727,18 +727,20 @@ def review(job_id: str, request: ReviewRequest):
 @app.patch("/api/jobs/{job_id}/posting-click")
 def update_posting_click(job_id: str, request: PostingClickRequest):
     with db() as conn:
-        click = conn.execute(f"""
-            UPDATE jobs j
-            SET posting_clicked_at = CASE WHEN %(action)s='open'
-                THEN COALESCE(j.posting_clicked_at, now()) ELSE j.posting_clicked_at END,
-                application_prompt_dismissed = j.application_prompt_dismissed
-                    OR (%(action)s='dismiss' AND j.posting_clicked_at IS NOT NULL)
-            WHERE j.id=%(id)s AND {CANONICAL_JOB}
-            RETURNING posting_clicked_at, application_prompt_dismissed
-        """, {"id": job_id, "action": request.action}).fetchone()
-    if not click:
-        raise HTTPException(404, "Job not found")
-    return click
+        if request.action == "open":
+            updated = conn.execute(f"""
+                UPDATE jobs j SET posting_clicked_at=COALESCE(j.posting_clicked_at, now())
+                WHERE j.id=%s AND {CANONICAL_JOB} AND j.status='Not applied yet'
+            """, (job_id,))
+        else:
+            updated = conn.execute(f"""
+                UPDATE jobs j SET application_prompt_dismissed=true
+                WHERE j.id=%s AND {CANONICAL_JOB} AND j.status='Not applied yet'
+                  AND j.posting_clicked_at IS NOT NULL
+            """, (job_id,))
+        if not updated.rowcount:
+            raise HTTPException(404, "Job not found")
+    return {"saved": True}
 
 
 # Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.
