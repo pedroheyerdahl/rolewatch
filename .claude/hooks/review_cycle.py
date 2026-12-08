@@ -5,19 +5,20 @@ The first attempt to open a pull request, or to mark a draft ready, is blocked
 with the first review prompt. Each later prompt arrives only when the same chat
 finishes its reply, the way a person would send the next one. The cycle ends
 with a completion line naming the reviewed code (its git tree). Pull request
-calls then pass until the code changes. CI enforces the result: it fails a pull
-request unless its body has the line and the named tree belongs to one of the
-pull request's commits.
+calls for this branch then pass until the code changes. CI enforces the result:
+it fails a pull request unless its body has the line naming its head (or, after
+it reached reviewers, one of its commits).
 
   review_cycle.py hook               PreToolUse/Stop hook for Claude Code and Codex
   review_cycle.py next               the prompts, one per call, for agents without hooks
-  review_cycle.py check BASE HEAD    CI: verify the PR body on stdin
+  review_cycle.py check ACTION BASE HEAD   CI: verify the PR body on stdin
 """
 
 import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -98,6 +99,15 @@ def opens_or_readies_pr(tool_name, tool_input):
     )
 
 
+def is_ready_call(tool_name, tool_input):
+    if tool_name == "Bash":
+        command = str(tool_input.get("command", ""))
+        return bool(
+            re.search(r"\bgh\s+pr\s+ready\b|ready_for_review|ReadyForReview", command)
+        )
+    return tool_name.endswith("update_pull_request")
+
+
 def run(cwd, *args, env=None):
     result = subprocess.run(
         args, cwd=cwd, capture_output=True, text=True, check=False, env=env
@@ -140,13 +150,70 @@ def hand_out(state_file, state, branch, cwd):
     return message
 
 
-def gate(session, cwd):
+def origin_repo(cwd):
+    url = run(cwd, "git", "remote", "get-url", "origin") or ""
+    match = re.search(r"[/:]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+    return match.group(1) if match else None
+
+
+def ready_target(tool_name, tool_input, cwd):
+    """(repo, branch, number) a ready call names; parts it leaves out are None."""
+    if tool_name != "Bash":
+        owner, repo = tool_input.get("owner"), tool_input.get("repo")
+        number = tool_input.get("pullNumber") or tool_input.get("pull_number")
+        return f"{owner}/{repo}" if owner and repo else None, None, number
+    command = tool_input.get("command", "")
+    if match := re.search(r"repos/([^/\s]+/[^/\s]+)/pulls/(\d+)/ccr/", command):
+        return match.group(1), None, match.group(2)
+    tokens = shlex.split(command)
+    rest = tokens[tokens.index("ready") + 1 :] if "ready" in tokens else []
+    repo = next((b for a, b in zip(rest, rest[1:]) if a in ("--repo", "-R")), None)
+    args = [
+        t
+        for i, t in enumerate(rest)
+        if not t.startswith("-") and (i == 0 or rest[i - 1] not in ("--repo", "-R"))
+    ]
+    if not args:
+        return repo, None, None
+    if match := re.search(r"github\.com/([^/]+/[^/]+)/pull/(\d+)", args[0]):
+        return match.group(1), None, match.group(2)
+    if args[0].lstrip("#").isdigit():
+        return repo, None, args[0].lstrip("#")
+    return repo, args[0], None
+
+
+def ready_mismatch(tool_name, tool_input, cwd, branch):
+    """Why a ready call targets something other than this branch's PR, or None."""
+    if "markPullRequestReadyForReview" in str(tool_input.get("command", "")):
+        return "Mark the pull request ready with `gh pr ready` from its branch."
+    here = origin_repo(cwd)
+    repo, ref, number = ready_target(tool_name, tool_input, cwd)
+    repo = repo or here
+    if number:
+        pull = run(
+            cwd, "gh", "api", f"repos/{repo}/pulls/{number}", "--jq", ".head.ref"
+        )
+        ref = pull or f"#{number}"
+    if repo == here and ref in (None, branch):
+        return None
+    return (
+        f"{repo} {ref or '(current pull request)'} is not this branch's pull "
+        f"request ({here} {branch}). "
+        "Switch to its branch and run the review there."
+    )
+
+
+def gate(event, cwd):
     """PreToolUse on a pull request call: a blocking message, or None to allow."""
     state_file, state, branch = load(cwd)
     if branch is None:
         return None
+    session = event.get("session_id")
+    tool_name, tool_input = event.get("tool_name", ""), event.get("tool_input") or {}
     cycle = state.get(branch)
     if cycle and cycle.get("reviewed") == content_id(cwd):
+        if is_ready_call(tool_name, tool_input):
+            return ready_mismatch(tool_name, tool_input, cwd, branch)
         return None
     if cycle and cycle["session"] == session and "reviewed" not in cycle:
         return "Finish what you were asked and reply first."
@@ -167,19 +234,37 @@ def hook():
             print(json.dumps({"decision": "block", "reason": message}))
         return 0
     if opens_or_readies_pr(event.get("tool_name", ""), event.get("tool_input") or {}):
-        if message := gate(session, cwd):
+        if message := gate(event, cwd):
             print(message, file=sys.stderr)
             return 2
     return 0
 
 
-def check(base, head):
-    """CI: the body's line must name the tree of one of the pull request's commits."""
+def check(action, base, head):
+    """CI: the body's line must name the reviewed tree.
+
+    When the pull request is handed to reviewers (opened, reopened or marked
+    ready, or the line is newly added or changed), the tree must be the head's.
+    Later pushes from the review loop may move past it, as long as the tree
+    still belongs to one of the pull request's commits.
+    """
     match = MARKER_LINE.search(sys.stdin.read())
-    trees = (run(".", "git", "log", "--format=%T", f"{base}..{head}") or "").split()
+    old = MARKER_LINE.search(os.environ.get("OLD_BODY", ""))
+    handoff = action != "synchronize" and not (
+        action == "edited" and old and match and old.group(1) == match.group(1)
+    )
+    if handoff:
+        trees = [run(".", "git", "rev-parse", f"{head}^{{tree}}")]
+    else:
+        trees = (run(".", "git", "log", "--format=%T", f"{base}..{head}") or "").split()
     if match and match.group(1) in trees:
         return 0
-    problem = "names code that is not in this pull request" if match else "is missing"
+    if not match:
+        problem = "is missing"
+    elif handoff:
+        problem = "names code other than this pull request's latest commit"
+    else:
+        problem = "names code that is not in this pull request"
     print(
         f"The `{MARKER} <tree>` line {problem}. Run `python3 .claude/hooks/"
         "review_cycle.py next`, do what it prints and reply, and repeat until it"
@@ -202,8 +287,8 @@ def main():
             or finish(state[branch]["reviewed"])
         )
         return 0
-    if command == "check" and len(sys.argv) == 4:
-        return check(sys.argv[2], sys.argv[3])
+    if command == "check" and len(sys.argv) == 5:
+        return check(*sys.argv[2:])
     print(__doc__, file=sys.stderr)
     return 64
 

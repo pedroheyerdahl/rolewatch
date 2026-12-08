@@ -21,6 +21,8 @@ jobs:
       - name: Require a completed review cycle for this pull request's code
         env:
           BODY: ${{ github.event.pull_request.body }}
+          OLD_BODY: ${{ github.event.changes.body.from }}
+          ACTION: ${{ github.event.action }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: printf '%s' "$BODY" | python3 .claude/hooks/review_cycle.py check "$BASE_SHA" "$HEAD_SHA"
+        run: printf '%s' "$BODY" | python3 .claude/hooks/review_cycle.py check "$ACTION" "$BASE_SHA" "$HEAD_SHA"
