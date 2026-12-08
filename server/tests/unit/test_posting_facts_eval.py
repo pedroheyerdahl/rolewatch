@@ -232,3 +232,20 @@ def test_production_exclusions_name_the_setting_they_applied():
         "missing_skills"
     assert production_criterion({"reason": "Other work.", "primary_work": "other"}) == "skills"
     assert production_criterion({"reason": "Something else."}) == "unattributed"
+
+
+@pytest.mark.parametrize(("facts", "criteria", "expected"), [
+    # A stated hiring area that omits the residence ends the posting, whatever permissions are saved.
+    ({"applicant_locations": [{"value": {"country": "US"}}]}, {"residence": "BR", "authorized": ["US"]}, "residence"),
+    # A region the code cannot resolve to countries states no hiring area.
+    ({"applicant_locations": [{"value": {"label": "Latin America"}}]}, {"residence": "BR"}, None),
+    # A Workday mode scoped to the primary worksite is not a posting-wide mode.
+    ({"workplace": [{"value": "hybrid", "scope": "primary_worksite"}]}, {"work_arrangements": ["remote"]}, None),
+    ({"workplace": [{"value": "hybrid"}]}, {"work_arrangements": ["remote"]}, "work_arrangements"),
+])
+def test_board_stage_reads_board_fields_the_way_production_does(facts, criteria, expected):
+    from rolewatch.evals.posting_facts_sample import board_exclusion, board_facts
+
+    row = {"kind": "workday", "posting": {"company": "Example", "raw": {}, "source_facts": facts},
+           "criteria": criteria, "blocked": []}
+    assert board_exclusion(row, board_facts(row)) == expected

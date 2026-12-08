@@ -20,6 +20,7 @@ from ..boards.application import application_source, application_target
 from ..countries import COUNTRIES, country_code
 from ..graph import ARRANGEMENT_CONFLICT_REASON
 from ..criteria import BELOW_MINIMUM_REASON
+from ..config import OPENAI_MODEL
 from ..paid_usage import OPENAI_TOKEN_RATES
 from .recordings import Recorder, private_path
 
@@ -56,12 +57,16 @@ FROM assessments a
 JOIN runs r ON r.workspace_id=a.workspace_id AND r.id=a.run_id
 JOIN jobs j ON j.workspace_id=a.workspace_id AND j.id=a.job_id
 WHERE a.state='complete' AND r.created_at >= %(since)s AND jsonb_typeof(j.posting->'raw')='object'
-  AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
+  AND j.duplicate_of IS NULL AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
 ORDER BY a.workspace_id, a.job_id, r.created_at DESC, a.version DESC
 """
 
 
 # Sample
+
+
+def normalized(text):
+    return " ".join((text or "").casefold().split())
 
 
 def draw(rows, *, size, seed):
@@ -77,7 +82,7 @@ def draw(rows, *, size, seed):
         for queue in queues:
             while queue:
                 row = queue.pop(0)
-                employer = " ".join(row["company"].casefold().split())
+                employer = normalized(row["company"])
                 if employers[employer] < EMPLOYER_CAP:
                     employers[employer] += 1
                     chosen.append(row)
@@ -104,7 +109,12 @@ def source_facts(row):
 
 
 def board_modes(row):
-    modes = {item["value"] for item in source_facts(row).get("workplace", []) if item.get("value")}
+    """Posting-wide modes. A Workday mode scoped to the primary worksite says nothing about the other locations,
+    so production ignores the board mode then (graph.remote_only_arrangement), and so does this."""
+    workplace = source_facts(row).get("workplace", [])
+    if any(item.get("scope") for item in workplace):
+        return set()
+    modes = {item["value"] for item in workplace if item.get("value")}
     return modes | ({row["posting"]["workplace"]} if row["posting"].get("workplace") else set())
 
 
@@ -216,10 +226,9 @@ def residence_name(criteria):
 
 def board_facts(row):
     facts, raw = source_facts(row), row["posting"]["raw"]
-    countries = set()
-    for item in facts.get("applicant_locations", []):
-        value = item["value"]
-        countries.add(country_code(value.get("country")) or country_code(value.get("label")) or value.get("label"))
+    # Like graph.applicant_country_conflict, a hiring area is stated only when every row names a country.
+    countries = [country_code(item["value"].get("country")) or country_code(item["value"].get("label"))
+                 for item in facts.get("applicant_locations", []) if isinstance(item["value"], dict)]
     language = raw.get("language")
     return {
         "employer": bool((row["posting"].get("company") or "").strip()),
@@ -228,14 +237,14 @@ def board_facts(row):
         "pay": row["posting"].get("salary_cap") is not None,
         "work_options.mode": board_modes(row),
         "work_options.worksites": bool(facts.get("worksites")),
-        "work_options.hiring_area": countries,
+        "work_options.hiring_area": set(countries) if countries and all(countries) else set(),
     }
 
 
 def board_exclusion(row, facts):
     """The criterion board fields alone would exclude on, under the posting's saved settings, or None."""
-    criteria, employer = row["criteria"] or {}, " ".join((row["posting"].get("company") or "").casefold().split())
-    if employer and employer in {" ".join(name.casefold().split()) for name in row["blocked"]}:
+    criteria, employer = row["criteria"] or {}, normalized(row["posting"].get("company"))
+    if employer and employer in {normalized(name) for name in row["blocked"]}:
         return "blocked_employers"
     excluded_languages = set(criteria.get("excluded_posting_languages") or ())
     if facts["language"] and row["posting"]["raw"]["language"]["code"].split("-")[0] in excluded_languages:
@@ -245,27 +254,35 @@ def board_exclusion(row, facts):
         return "employment_types"
     if facts["work_options.mode"] and not facts["work_options.mode"] & allowed_modes(criteria):
         return "work_arrangements"
+    # Section 2.2: a stated hiring area must include the residence. Saved permissions count only for an area
+    # implied by an authorization question, which board fields never state.
     residence = criteria.get("residence")
-    allowed = {residence, *(criteria.get("authorized") or ())}
-    if facts["work_options.hiring_area"] and residence and not facts["work_options.hiring_area"] & allowed:
+    if facts["work_options.hiring_area"] and residence and residence not in facts["work_options.hiring_area"]:
         return "residence"
     return None
 
 
-def normalized(text):
-    return " ".join((text or "").casefold().split())
-
-
-def description_mode(row):
-    """The mode production read from a quote in the description, when it cited one."""
+def description_location(row):
+    """The work location production read from a quote in the description, when it cited one."""
     location = row["result"].get("work_location") or {}
     quote = normalized((location.get("evidence") or {}).get("quote"))
     if location.get("arrangement") and quote and quote in normalized(row["posting"].get("description")):
-        return location["arrangement"]
-    return None
+        return location
+    return {}
 
 
-def form_stage(result, posting):
+def description_mode(row):
+    return description_location(row).get("arrangement")
+
+
+def description_countries(row):
+    """The remote hiring countries production read from the description, when every place is a country."""
+    location = description_location(row)
+    countries = [country_code(place) for place in location.get("places") or ()]
+    return set(countries) if location.get("arrangement") == "remote" and countries and all(countries) else set()
+
+
+def form_stage(result):
     """Whether production cited the application form for its exclusion."""
     urls = {item.get("source_url") or "" for item in result.get("evidence") or [] if isinstance(item, dict)}
     # The form reader's URLs: Ashby .../application, Lever .../apply, Greenhouse ...?questions=true.
@@ -285,7 +302,7 @@ def funnel_stage(row, facts):
     criterion = production_criterion(result)
     if criterion in FIT_CRITERIA or criterion == "unattributed":
         return "fit"
-    if form_stage(result, row["posting"]):
+    if form_stage(result):
         return "application"
     if criterion == "employer_locations":
         return "research"
@@ -293,10 +310,9 @@ def funnel_stage(row, facts):
 
 
 def dollars(result):
-    rates = OPENAI_TOKEN_RATES.get((result.get("screening_model") or "openai:gpt-6-luna").split(":")[-1])
-    if not rates:
-        return None
-    # Cached input is not recorded per assessment, so every input token is priced at the full rate.
+    # Every screening model call is OPENAI_MODEL; the recorded tokens are those calls whatever screening_model
+    # names. Jev's own cost is not priced. Cached input is not recorded, so all input is full rate.
+    rates = OPENAI_TOKEN_RATES[OPENAI_MODEL.split(":")[-1]]
     return (Decimal(result.get("input_tokens") or 0) * rates[0]
             + Decimal(result.get("output_tokens") or 0) * rates[3]) / 1_000_000
 
@@ -330,8 +346,11 @@ def measure(rows):
         for field, value in facts.items():
             supply[kind][field] += bool(value)
         if facts["work_options.mode"] and (mode := description_mode(row)):
-            contradictions["compared"] += 1
-            contradictions["contradicted"] += mode not in facts["work_options.mode"]
+            contradictions[(kind, "mode", "compared")] += 1
+            contradictions[(kind, "mode", "contradicted")] += mode not in facts["work_options.mode"]
+        if facts["work_options.hiring_area"] and (countries := description_countries(row)):
+            contradictions[(kind, "hiring_area", "compared")] += 1
+            contradictions[(kind, "hiring_area", "contradicted")] += not countries & facts["work_options.hiring_area"]
         if facts["work_options.mode"] and not facts["work_options.mode"] & allowed_modes(row["criteria"] or {}):
             board_mode_exclusions["board_excludes"] += 1
             contradicted = description_mode(row) in allowed_modes(row["criteria"] or {})
@@ -345,7 +364,7 @@ def measure(rows):
         bucket["calls"] += result.get("model_calls") or 0
         bucket["input"] += result.get("input_tokens") or 0
         bucket["output"] += result.get("output_tokens") or 0
-        bucket["usd"] += dollars(result) or 0
+        bucket["usd"] += dollars(result)
     return {"totals": totals, "excluded_by": excluded_by, "unknown_location": unknown_location, "supply": supply,
             "contradictions": contradictions, "board_mode_exclusions": board_mode_exclusions, "stages": stages,
             "readers": readers, "cost": cost}
@@ -391,12 +410,20 @@ def render(scope, data):
         cells = " | ".join(f"{counts[field] / counts['postings']:.0%}" for field in FIELDS)
         lines.append(f"| {kind} | {counts['postings']:,} | {cells} |")
     contradictions, exclusions = data["contradictions"], data["board_mode_exclusions"]
-    lines += ["", f"Board mode contradicted by a description quote production cited: "
-                  f"{share(contradictions['contradicted'], contradictions['compared'])} of postings where both exist. "
-                  f"Of the postings a board mode would exclude, the description offers a saved mode in "
-                  f"{share(exclusions['description_allows'], exclusions['board_excludes'])}. Production kept "
-                  f"{share(exclusions['kept_visible'], exclusions['board_excludes'])} visible, "
-                  f"{exclusions['description_allows_kept']:,} of them with that description quote.", "",
+    lines += ["", "**Board fact contradicted by a description quote production cited, where both exist**", "",
+              "| Board kind | `work_options.mode` | `work_options.hiring_area` |", "|---|---|---|"]
+    for kind in sorted({key[0] for key in contradictions}) + [None]:
+        cells = [share(sum(n for (k, f, c), n in contradictions.items() if f == field and c == "contradicted"
+                           and kind in (None, k)),
+                       sum(n for (k, f, c), n in contradictions.items() if f == field and c == "compared"
+                           and kind in (None, k)))
+                 for field in ("mode", "hiring_area")]
+        lines.append(f"| {kind or 'all'} | {cells[0]} | {cells[1]} |")
+    lines += ["", "Employer, language, employment type and pay have no cited description quote to compare with.", "",
+              f"Of the postings a board mode would exclude, the description offers a saved mode in "
+              f"{share(exclusions['description_allows'], exclusions['board_excludes'])}. Production kept "
+              f"{share(exclusions['kept_visible'], exclusions['board_excludes'])} visible, "
+              f"{exclusions['description_allows_kept']:,} of them with that description quote.", "",
               f"Postings on a board with a form reader: {share(data['readers']['reader'], totals['screened'])}.", "",
               "**Cost of screening today, per posting**", "",
               "| Outcome | Postings | Model calls | Input tokens | Output tokens | Model cost (upper bound) |",
@@ -434,18 +461,19 @@ def report(conn, *, since, sample=None):
             "markdown": "\n".join(sections)}
 
 
-def write_report(markdown, *, since):
+def write_report(markdown, *, since, sample=None):
     """Replace the measured section of results/5b.md and keep the written analysis above it."""
     analysis = REPORT.read_text(encoding="utf-8").split(MEASURED, 1)[0] if REPORT.exists() else "# 5b. Cases and funnel data\n\n"
+    build = f" --build {sample}" if sample else ""
     REPORT.write_text(f"{analysis}{MEASURED}\n\nGenerated by `python -m rolewatch.evals.posting_facts_sample --report "
-                      f"--since {since.isoformat()}`. Each posting counts once, with its latest finished screening "
+                      f"--since {since.isoformat()}{build}`. Each posting counts once, with its latest finished screening "
                       f"from a run on or after {since.isoformat()}.\n\n{markdown}", encoding="utf-8")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build the private posting-facts sample or the 5b funnel report.")
     parser.add_argument("--build", type=Path, metavar="DIR", help="Sample directory under data/evals/.")
-    parser.add_argument("--report", action="store_true", help="Print the funnel measurements as Markdown.")
+    parser.add_argument("--report", action="store_true", help="Rewrite the measured section of results/5b.md. With --build, add the sample's form reads.")
     parser.add_argument("--workspace", action="append", default=[], metavar="UUID",
                         help="Draw only from this workspace. Repeat for several. Default: every workspace.")
     parser.add_argument("--size", type=int, default=200)
@@ -461,7 +489,7 @@ def main(argv=None):
                 sample = json.loads(sample_path.read_text(encoding="utf-8")) if sample_path and sample_path.exists() else None
                 since = datetime.combine(args.since, time(), timezone.utc)
                 measured = report(conn, since=since, sample=sample)
-                write_report(measured["markdown"], since=args.since)
+                write_report(measured["markdown"], since=args.since, sample=sample and args.build)
                 print(json.dumps({key: value for key, value in measured.items() if key != "markdown"}))
             elif args.build:
                 print(json.dumps(build(conn, args.build, workspaces=args.workspace, size=args.size, seed=args.seed),
