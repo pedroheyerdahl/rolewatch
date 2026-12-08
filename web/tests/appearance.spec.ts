@@ -174,7 +174,6 @@ test('switches workspace language and keeps it across pages and reloads', async 
   await expect(page.getByRole('heading', { name: 'Candidaturas', exact: true })).toBeVisible();
   await page.goto('/contact');
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
-  await expect(page.getByLabel('Idioma', { exact: true })).toHaveValue('es');
   await expect(page.getByRole('heading', { name: 'Contacto' })).toBeVisible();
   await page.getByRole('button', { name: 'Enviar comentarios' }).click();
   await expect(

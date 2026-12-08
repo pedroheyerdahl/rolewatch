@@ -1,4 +1,4 @@
-import { LanguagePicker } from '../../../components/locale-provider';
+import { LanguageMenu } from '../../../components/locale-provider';
 import { translator } from '../../../lib/locale';
 import { getLocale } from '../../../lib/server-locale';
 import { publicMessages } from '../public-messages';
@@ -137,12 +137,12 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
       <a className="skip-link" href="#public-content">
         {t('Skip to content')}
       </a>
-      <header className="public-header">
+      <header className="public-header header-brand">
+        <LanguageMenu />
         <a className="brand" href={landingPaths[locale]}>
           <span className="brand-mark" aria-hidden="true" />
           Rolewatch
         </a>
-        <LanguagePicker />
       </header>
       <main id="public-content" className="sign-in" tabIndex={-1}>
         <div className="sign-in-panel">
