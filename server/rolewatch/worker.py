@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from . import graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, source_discovery_daily_sources, source_discovery_daily_usd, validate_pilot_limits
+from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, source_discovery_daily_usd, validate_pilot_limits
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -670,9 +670,7 @@ def main():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     if screening_engine() == "jev" and not jev_api_key():
         raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
-    # Fail at start on a malformed budget or source cap, not on each discovery check.
-    source_discovery_daily_usd()
-    source_discovery_daily_sources()
+    source_discovery_daily_usd()  # Fail at start on a malformed budget, not on each discovery check.
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

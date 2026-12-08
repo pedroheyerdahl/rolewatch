@@ -17,8 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
 from .boards import ats_lead
-from .config import (INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured,
-                     source_discovery_daily_sources, source_discovery_daily_usd)
+from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
 from .index_harvest import boards_in, candidate_board, harvest_domains, register_boards, site_candidate
 from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
 from .store import bind_workspace, check_worker_stopping, db
@@ -209,25 +208,13 @@ def run_round(label, searches, report):
     return attempted, halted or stop
 
 
-def _at_source_cap():
-    """Whether today's new sources reached the daily cap. Checked between rounds, so a day can pass it by one round."""
-    with db(control=True) as conn:
-        reached = index_store.discovered_today(conn) >= (cap := source_discovery_daily_sources())
-    if reached:
-        event("source_discovery_stopped", reason="daily_sources", sources=cap)
-    return reached
-
-
 def discover(label):
-    """One day's discovery: bench misses first, then planned searches, until the budget, the daily source cap, or the
-    plan runs out.
+    """One day's discovery: bench misses first, then planned searches, until the budget or the plan runs out.
 
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
     employers = due_employers()
     for start in range(0, len(employers), EMPLOYERS_PER_ROUND):
-        if _at_source_cap():
-            return report
         batch = employers[start:start + EMPLOYERS_PER_ROUND]
         # The board or site a miss's own link names is read first, since that is free. Only employers it does not
         # resolve cost a search for their careers page.
@@ -245,7 +232,7 @@ def discover(label):
             raise stop
         if stop:
             return report
-    while not _at_source_cap():
+    while True:
         try:
             queries = plan_queries()
         except PaidUsageLimit as error:
@@ -258,7 +245,6 @@ def discover(label):
             raise stop
         if stop:
             return report
-    return report
 
 
 def run_day(label, dollars):

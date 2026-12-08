@@ -95,14 +95,6 @@ def positive_limit(name):
     return limit
 
 
-# Each new source adds index storage on every crawl after, so discovery also stops at a daily count of new sources.
-SOURCE_DISCOVERY_DAILY_SOURCES = 1_000
-
-
-def source_discovery_daily_sources():
-    return positive_limit("SOURCE_DISCOVERY_DAILY_SOURCES") or SOURCE_DISCOVERY_DAILY_SOURCES
-
-
 def open_signup_cap():
     return positive_limit("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
 
