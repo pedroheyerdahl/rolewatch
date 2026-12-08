@@ -307,6 +307,16 @@ These are product contracts over the screening result, checked through the worke
 
 **Parameters to tune first.** `DEDUP_DIFFERENT`, the title floor, and the description characters shown to the model.
 
+### 5.11 Source discovery
+
+**Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery adds sources the index lacks: boards on the supported ATS hosts and employers' own careers sites. It looks for sources, never for jobs, because every source it adds is read on every crawl after. A registered source that publishes no jobs is the primary error. A day that ends with budget left while searches still add sources is the secondary error.
+
+**Structure.** Bench misses come first. For each employer in the latest `user_finds` and `audit` misses whose board the index does not read, one Exa search for its careers page names candidates, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
+
+**Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added once, and reports spend, searches, sources added and yielding, openings, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
+
+**Parameters to tune first.** The daily budget, `QUERIES_PER_PLAN`, and the share of `ats` and `web` searches the plan returns.
+
 ## 6. Tooling
 
 Each tool is assigned the job it does better than hand-written code.
