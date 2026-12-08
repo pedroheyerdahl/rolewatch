@@ -27,6 +27,39 @@ _CURRENCY_SUFFIX = re.compile(
 )
 
 
+def _amount_value(amount):
+    number = amount["number"]
+    decimal = re.search(r"[.,](\d{1,2})$", number)
+    whole = number[:decimal.start()] if decimal else number
+    normalized = re.sub(r"\D", "", whole) + ("." + decimal[1] if decimal else "")
+    return Decimal(normalized) * _PAY_SCALE.get((amount["scale"] or "").strip().casefold(), 1)
+
+
+def quoted_amount(text, quote):
+    """The value of the one amount the text writes, such as 120,000 or $95k, when the quote writes it whole.
+
+    A part of one, such as 90 for 90,000, is none.
+    """
+    written = [amount[0] for amount in _PAY_AMOUNT.finditer(text)]
+    if len(written) != 1:
+        return None
+    return next((_amount_value(amount) for amount in _PAY_AMOUNT.finditer(quote) if amount[0] == written[0]), None)
+
+
+def currency_code(marker):
+    """The ISO code a written currency marker names. A bare dollar sign reads as USD.
+
+    A range written with a bare dollar sign still keeps no period, because `quoted_pay_terms` verifies only an
+    explicit marker, so it never decides a salary setting.
+    """
+    marker = marker.strip()
+    if re.fullmatch(r"[A-Z]{3}", marker):
+        return marker
+    if marker == "$":
+        return "USD"
+    return next((code for code, pattern in _CURRENCY_MARKERS.items() if re.fullmatch(pattern, marker, re.I)), None)
+
+
 def _quoted_maximum(quote, currency):
     marker = rf"\b{re.escape(currency)}\b"
     if currency in _CURRENCY_MARKERS:
@@ -53,13 +86,7 @@ def _quoted_maximum(quote, currency):
             between = quote[amounts[0].end():amounts[1].start()]
             if not re.fullmatch(rf"\s*(?:{marker})?\s*(?:[-–—]|to|and)\s*(?:{marker})?\s*\$?\s*", between, re.I):
                 return None
-    values = []
-    for amount in amounts:
-        number = amount["number"]
-        decimal = re.search(r"[.,](\d{1,2})$", number)
-        whole = number[:decimal.start()] if decimal else number
-        normalized = re.sub(r"\D", "", whole) + ("." + decimal[1] if decimal else "")
-        values.append(Decimal(normalized) * _PAY_SCALE.get((amount["scale"] or "").strip().casefold(), 1))
+    values = [_amount_value(amount) for amount in amounts]
     if values[0] <= 0 or values[-1] < values[0]:
         return None
     return amounts[-1][0], values[-1]

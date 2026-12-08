@@ -16,6 +16,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
+from pydantic import ValidationError
 
 from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      structured_source_facts, validate_source, with_greenhouse_pay)
@@ -24,7 +25,8 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from .migrations import (consolidate, coverage_bench, enterprise_sites, first_matches_email, job_index, jsonld_sites,
-                         posting_click, product_feedback, registry_harvest, run_steps, work_leases)
+                         posting_click, product_feedback, registry_harvest, run_steps, saved_facts, work_leases)
+from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -35,7 +37,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
               (16, enterprise_sites.migrate), (17, posting_click.migrate),
               (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
-              (20, jsonld_sites.migrate))
+              (20, jsonld_sites.migrate),
+              (22, saved_facts.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -165,6 +168,27 @@ def workspace_id_for_subject(auth_subject: str) -> UUID | None:
         if row["blocked_at"] is not None:
             raise WorkspaceBlocked
         return row["id"]
+
+
+def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | None:
+    """The facts a step saved for what it read, or None when none match both digests or the saved JSON no longer fits."""
+    with db(control=True) as conn:
+        row = conn.execute("SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                           (step_digest, read_digest)).fetchone()
+    if row is None:
+        return None
+    try:
+        return PostingFacts.model_validate(row["facts"])
+    except ValidationError:
+        return None
+
+
+def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts) -> None:
+    """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
+    with db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
+                        ON CONFLICT (step_digest, read_digest) DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
+                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
 
 
 @contextmanager

@@ -30,6 +30,16 @@ STEPS = {
     "remote_option_confirmation": (
         "graph.REMOTE_OPTION_PROMPT", "graph.PreferenceConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),
+    "description_facts": (
+        "description_facts.INSTRUCTIONS", "description_facts.RULES", "description_facts.Reading",
+        "description_facts.MODEL", "description_facts.ENGINE", "description_facts.EXTRACTION_GROUPING",
+        # The rules code checks every value against. A saved result is valid only while they are unchanged.
+        "description_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.REQUIREMENT_WORDS",
+        "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS",
+        "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE", "description_facts.TIME_ZONE",
+        "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS", "description_facts.PREFERRED_WORDS",
+        "description_facts.REQUIRED_WORDS",
+    ),
     "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
     "discovery_planner": (
         "discovery.PROMPT", "discovery._FEEDBACK_PROMPT", "discovery.DiscoveryStep", "discovery.PLANNER_MODEL",

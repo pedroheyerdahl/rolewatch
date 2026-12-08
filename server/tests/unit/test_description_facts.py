@@ -1,0 +1,463 @@
+import json
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from rolewatch import description_facts
+from rolewatch.evals import __main__ as cli
+from rolewatch.evals.posting_facts_sample import SAMPLE_VERSION
+from rolewatch.evals.targets import description_facts as target
+from rolewatch.evals.recordings import Recorder
+
+POSTING = {
+    "title": "Senior Data Engineer",
+    "description": "You own our batch pipelines and the warehouse.\n"
+                   "Fully remote within Brazil or Mexico.\n"
+                   "Candidates must already be authorized to work in the United States.\n"
+                   "Pay: USD 90,000 - 120,000 per year.\n"
+                   "Compensation: $5,000 - $7,000 per month.\n"
+                   "For hires in LATAM the range is USD 60,000 - 80,000 per year.\n"
+                   "Contract rate: USD 10,000 - 20,000.\n"
+                   "For US-based hires the range is USD 60,000 - 80,000 per year.\n"
+                   "Hires in Brazil earn USD 60,000 - 80,000 per year.\n"
+                   "Join us: USD 60,000 - 80,000 per year.\n"
+                   "Salário: R$ 10.000 - R$ 15.000 por mês.\n"
+                   "We may sponsor visas for strong candidates.\n"
+                   "We are unable to sponsor visas.",
+}
+
+
+def empty_reading(**groups):
+    reading = {"work_options": [], "application_requirements": [],
+               "employment": {"employment_types": [], "local_payroll_only": None}, "pay": [],
+               "required_languages": [], "role_level": None,
+               "duties_and_skills": {"statements": []},
+               "primary_work": []}
+    return description_facts.Reading.model_validate(reading | groups)
+
+
+def option(mode, quote, hiring_area=None, **fields):
+    return {"mode": mode, "hiring_area": hiring_area, "worksites": [],
+            "attendance": None, "utc_range": None, "zone_words": None, "quote": quote} | fields
+
+
+def requirement(kind, country, quote):
+    return {"kind": kind, "country": country, "quote": quote}
+
+
+def pay(quote, *, minimum, maximum, currency, market=None):
+    return {"minimum": minimum, "maximum": maximum, "currency": currency, "market": market, "quote": quote}
+
+
+@pytest.mark.parametrize("grouping, calls", [("single", 1), ("per_group", len(description_facts.GROUPS))])
+def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, grouping, calls):
+    requests = []
+
+    def reply(model, prompt, payload, *, step):
+        requests.append((model.schema, payload, step))
+        groups = model.schema.model_fields.keys()
+        return model.schema.model_validate({name: empty_reading().model_dump()[name] for name in groups})
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setattr(description_facts, "EXTRACTION_GROUPING", grouping)
+    monkeypatch.setattr(description_facts, "invoke_openai", reply)
+
+    facts = description_facts.extract(POSTING)
+
+    assert len(requests) == calls
+    for schema, payload, step in requests:
+        assert step == "description_facts"
+        # Nothing from the user's criteria or profile reaches the model.
+        assert payload.keys() == {"title", "description"}
+    assert {name for schema, _, _ in requests for name in schema.model_fields} == description_facts.GROUPS.keys()
+    # A group the model leaves empty is unstated.
+    assert {getattr(facts, name).state for name in type(facts).model_fields} == {"unstated"}
+
+
+def test_a_failed_reply_raises_so_the_caller_can_retry(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setattr(description_facts, "invoke_openai", lambda *args, **kwargs: None)
+    with pytest.raises(ValueError):
+        description_facts.extract(POSTING)
+
+
+def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
+    reading = empty_reading(
+        work_options=[option("remote", "fully remote within  brazil or mexico.", hiring_area=["Brazil", "Mexico"]),
+                      option("onsite", "Work from our Austin office.", hiring_area=None, worksites=["Austin"])],
+        application_requirements=[requirement("work_authorization", "the United States",
+                                              "authorized to work in the United States")],
+        primary_work=[{"quote": "You own our batch pipelines and the warehouse."}],
+    )
+
+    facts, dropped = description_facts.ground(reading, POSTING["description"])
+
+    [remote] = facts.work_options.claims
+    assert remote.value.hiring_area == ["BR", "MX"]
+    assert remote.quote == "Fully remote within Brazil or Mexico."
+    assert (remote.source, remote.ref) == ("description", "description")
+    assert facts.application_requirements.claims[0].value.country == "US"
+    assert facts.primary_work.claims[0].value.text == "You own our batch pipelines and the warehouse."
+    assert dropped == {"work_options": 1}
+
+
+def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
+    description = "Fully remote within Brazil or LATAM."
+    reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brazil", "LATAM"])])
+    facts, _ = description_facts.ground(reading, description)
+    assert facts.work_options.claims[0].value.hiring_area is None
+
+
+@pytest.mark.parametrize("utc_range, zone_words, expected", [
+    ([-6, -3], "UTC-6 and UTC-3", (-6, -3)),
+    # The words must name a zone or an offset, and be words of the quote.
+    ([-6, -3], "Brazil", None),
+    ([-6, -3], "UTC-9", None),
+    # A range that crosses the date line is not one code can compare.
+    ([10, -3], "UTC-6 and UTC-3", None),
+])
+def test_a_time_zone_range_stays_only_beside_words_that_name_a_zone(utc_range, zone_words, expected):
+    description = "Fully remote within Brazil, living between UTC-6 and UTC-3."
+    reading = empty_reading(work_options=[option("remote", description, utc_range=utc_range, zone_words=zone_words)])
+    facts, _ = description_facts.ground(reading, description)
+    assert facts.work_options.claims[0].value.located_utc_range == expected
+
+
+WORKDAY = ("Fully remote within Brazil.\n"
+           "Remote with core hours 9-5 EST.\n"
+           "Remote anywhere in the United States.\n"
+           "Trabalho em home office.\n"
+           "We are open to hiring a Remote Employee.\n"
+           "This role is fully remote in Brazil, with annual pay of USD 100,000.\n"
+           "Compensation\n"
+           "Remote (Regardless of Location): $286,200 - $326,700\n"
+           "Benefits\n"
+           "Work from anywhere perk.")
+
+
+@pytest.mark.parametrize("claim, expected", [
+    # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
+    (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
+    (option("remote", "Work from anywhere perk."), None),
+    # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
+    (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
+    # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.
+    (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["Brazil"]), ("remote", None)),
+    (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["anywhere"]), ("remote", None)),
+    (option("remote", "Fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
+    # A time zone beside a number is no pay, and a place that holds an anywhere word is not anywhere.
+    (option("remote", "Remote with core hours 9-5 EST."), ("remote", None)),
+    (option("remote", "Remote anywhere in the United States.", hiring_area=["anywhere in the United States"]),
+     ("remote", None)),
+    (option("remote", "Trabalho em home office."), ("remote", None)),
+    # A sentence that states the mode and a pay amount is still a work option, unlike a short pay label.
+    (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
+     ("remote", ["BR"])),
+])
+def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
+    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
+    assert not dropped
+    if expected is None:
+        assert facts.work_options.state == "unstated"
+        return
+    [found] = facts.work_options.claims
+    assert (found.value.mode, found.value.hiring_area) == expected
+
+
+AUTHORIZED = "Candidates must already be authorized to work in the United States."
+
+
+@pytest.mark.parametrize("claim, expected", [
+    (requirement("work_authorization", "United States", AUTHORIZED), ("work_authorization", "US")),
+    # A declined sponsorship needs no place, and needs a word that says no.
+    (requirement("sponsorship_declined", None, "We are unable to sponsor visas."), ("sponsorship_declined", None)),
+    (requirement("sponsorship_declined", None, "We may sponsor visas for strong candidates."), None),
+    # No requirement wording of its kind in the quote.
+    (requirement("residency", "United States", AUTHORIZED), None),
+    # No place in the quote.
+    (requirement("work_authorization", "Canada", AUTHORIZED), None),
+    (requirement("work_authorization", None, AUTHORIZED), None),
+])
+def test_an_application_requirement_needs_its_wording_and_place_in_the_quote(claim, expected):
+    facts, _ = description_facts.ground(empty_reading(application_requirements=[claim]), POSTING["description"])
+    found = [(item.value.kind, item.value.country) for item in facts.application_requirements.claims]
+    assert found == ([expected] if expected else [])
+
+
+def test_a_language_level_is_a_word_of_the_quote_and_a_preferred_or_absent_language_is_no_claim():
+    quote = "German is required, fluent in speech."
+    readings = [{"language": "German", "level": "required", "quote": quote},
+                {"language": "German", "level": "fluent", "quote": quote},
+                {"language": "French", "level": None, "quote": quote},
+                {"language": "English", "level": None, "quote": "English is a plus."}]
+    facts, _ = description_facts.ground(empty_reading(required_languages=readings), quote + "\nEnglish is a plus.")
+    assert [claim.value.text for claim in facts.required_languages.claims] == ["German", "German, fluent"]
+
+
+def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
+    quote = "Contract rate: USD 10,000 - 20,000."
+    reading = empty_reading(employment={"employment_types": [
+        {"type": "internship", "quote": quote}, {"type": "contract", "quote": quote}],
+        "local_payroll_only": {"local_payroll_only": True, "quote": quote}})
+    facts, _ = description_facts.ground(reading, POSTING["description"])
+    assert [claim.value for claim in facts.employment_types.claims] == ["contract"]
+    assert facts.local_payroll_only.state == "unstated"
+
+
+# The incident set covers ranges whose period and market code verifies. These are the readings it does not hold.
+@pytest.mark.parametrize("claim, expected", [
+    # Code reads the period from the quote, so the model returns none.
+    (pay("Pay: USD 90,000 - 120,000 per year.", minimum="90,000", maximum="120,000", currency="USD"),
+     {"minimum": Decimal(90000), "maximum": Decimal(120000), "currency": "USD", "period": "annual", "market": None}),
+    # A quote that states no period leaves it unset, so check shows the range as unverified.
+    (pay("Contract rate: USD 10,000 - 20,000.", minimum="10,000", maximum="20,000", currency="USD"),
+     {"minimum": Decimal(10000), "maximum": Decimal(20000), "currency": "USD", "period": None, "market": None}),
+    # An amount that is only part of one in the quote is not kept.
+    (pay("Pay: USD 90,000 - 120,000 per year.", minimum="90", maximum="120,000", currency="USD"),
+     {"minimum": None, "maximum": Decimal(120000), "currency": "USD", "period": "annual", "market": None}),
+    # An amount copied with its currency marker is still the amount the quote writes.
+    (pay("Pay: USD 90,000 - 120,000 per year.", minimum="USD 90,000", maximum="USD 120,000", currency="USD"),
+     {"minimum": Decimal(90000), "maximum": Decimal(120000), "currency": "USD", "period": "annual", "market": None}),
+    # A bare dollar sign reads as USD, and only an explicit marker verifies the period.
+    (pay("Compensation: $5,000 - $7,000 per month.", minimum="5,000", maximum="7,000", currency="$"),
+     {"minimum": Decimal(5000), "maximum": Decimal(7000), "currency": "USD", "period": None, "market": None}),
+    # A market that code cannot map to countries leaves the range unverified.
+    (pay("For hires in LATAM the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
+         currency="USD", market=["LATAM"]),
+     {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": None, "market": None}),
+    # A model copies the market with the words around it, and code reads the place inside.
+    *[(pay("For US-based hires the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
+           currency="USD", market=[market]),
+       {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": "annual",
+        "market": ["US"]}) for market in ("US", "US-based", "US-based hires")],
+    # A market the model leaves out while the quote names one cannot be read as every market, so the range stays
+    # unverified. A quote that names no market is global.
+    *[(pay(quote, minimum="60,000", maximum="80,000", currency="USD"),
+        {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": None, "market": None})
+      for quote in ("For US-based hires the range is USD 60,000 - 80,000 per year.",
+                    "Hires in Brazil earn USD 60,000 - 80,000 per year.",
+                    "For hires in LATAM the range is USD 60,000 - 80,000 per year.")],
+    (pay("Join us: USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000", currency="USD"),
+     {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": "annual", "market": None}),
+    # A market the quote does not write is not stated, so it neither verifies nor blocks the period.
+    (pay("Pay: USD 90,000 - 120,000 per year.", minimum="90,000", maximum="120,000", currency="USD",
+         market=["anywhere"]),
+     {"minimum": Decimal(90000), "maximum": Decimal(120000), "currency": "USD", "period": "annual", "market": None}),
+    # PayRange needs a currency, so a range whose currency the quote does not write is no claim.
+    (pay("Pay: USD 90,000 - 120,000 per year.", minimum="90,000", maximum="120,000", currency="EUR"), None),
+    # A bare dollar sign is not the one in "R$", and amounts out of order are no range.
+    (pay("Salário: R$ 10.000 - R$ 15.000 por mês.", minimum="10.000", maximum="15.000", currency="$"), None),
+    (pay("Salário: R$ 10.000 - R$ 15.000 por mês.", minimum="10.000", maximum="15.000", currency="R$"),
+     {"minimum": Decimal(10000), "maximum": Decimal(15000), "currency": "BRL", "period": None, "market": None}),
+    (pay("Pay: USD 90,000 - 120,000 per year.", minimum="120,000", maximum="90,000", currency="USD"), None),
+])
+def test_pay_keeps_the_period_only_when_code_finds_it_in_the_quote(claim, expected):
+    facts, dropped = description_facts.ground(empty_reading(pay=[claim]), POSTING["description"])
+    assert not dropped
+    if expected is None:
+        assert facts.pay.state == "unstated"
+        return
+    assert facts.pay.claims[0].value.model_dump() == expected
+
+
+def anywhere(quote):
+    """The anywhere phrase the quote holds, as the model copies it."""
+    return next((word for word in description_facts.ANYWHERE_PHRASES if description_facts.in_quote(word, quote)), "")
+
+
+def places(codes, quote):
+    """Each country as the quote writes it. A country the quote does not name is left out, as a model would."""
+    words = [(code, [description_facts.COUNTRIES["names"][code], code, "U.S."]) for code in codes or []]
+    found = [next((word for word in options if description_facts.in_quote(word, quote)
+                   and description_facts.country(word) == code), None) for code, options in words]
+    return [word for word in found if word]
+
+
+def scripted_reading(case):
+    """A reply that states every description claim the incident set expects."""
+    reading = empty_reading().model_dump()
+    for field, fact in case["expected_facts"].items():
+        for claim in fact.get("claims", []):
+            value, quote = claim["value"], claim["quote"]
+            if claim["source"] != "description":
+                continue
+            if field == "work_options":
+                area = value["hiring_area"]
+                names = places(area, quote) if isinstance(area, list) else []
+                reading[field].append(option(
+                    value["mode"], quote, hiring_area=[anywhere(quote)] if area == "anywhere" else names,
+                    worksites=value["worksites"], attendance=value["attendance"], utc_range=value["located_utc_range"],
+                    zone_words=quote[:40].rsplit(" ", 1)[0] if value["located_utc_range"] else None))
+            elif field == "application_requirements":
+                name = next(iter(places([value["country"]], quote)), None)
+                reading[field].append(requirement(value["kind"], name, quote))
+            elif field == "required_languages":
+                language, _, level = value["text"].partition(", ")
+                reading[field].append({"language": language, "level": level or None, "quote": quote})
+            elif field == "local_payroll_only":
+                reading["employment"][field] = {
+                    field: value, "quote": quote}
+            elif field == "pay":
+                amounts = {name: f"{value[name]:,}" if value[name] else None for name in ("minimum", "maximum")}
+                reading[field].append(pay(quote, **amounts, currency="USD" if "USD" in quote else "$",
+                                          market=places(value["market"], quote) or None))
+            elif field == "role_level":
+                reading[field] = {"quote": quote}
+            elif field == "primary_work":
+                reading[field].append({"quote": quote})
+            else:
+                reading["duties_and_skills"]["statements"].append(
+                    {"kind": "duty" if field == "mandatory_duties" else "skill", "marker": None, "quote": quote})
+    return reading
+
+
+def test_target_scores_the_incident_set_and_run_agreement_through_the_cli(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    fixture = json.loads((cli.Path(__file__).parents[1] / "fixtures/posting_facts_eval.json").read_text())
+    by_id = {case["id"]: case for case in fixture["cases"]}
+    dispatch = Recorder.dispatch
+
+    def scripted_reply(self, calls, measurement, maximum, live_call):
+        def reply():
+            case = by_id[calls.case_id.partition("#")[0]]
+            reading = scripted_reading(case)
+            # The model adds a statement it cannot quote in one case, and changes its answer on a repeat.
+            if case["id"] == "rule-declined-duty-optional":
+                reading["primary_work"].append({"quote": "You also mentor the analytics team."})
+                if calls.case_id.endswith("#2"):
+                    reading["duties_and_skills"]["statements"].append(
+                        {"kind": "skill", "marker": None, "quote": "Joining the on-call rotation is optional."})
+            return {"parsed": reading, "raw": None, "raw_parsed_model": False, "parsing_error": None,
+                    "raised": False, "dollars": 0.0004, "latency_ms": 900, "input_tokens": 1000,
+                    "output_tokens": 200}
+        return dispatch(self, calls, measurement, maximum, reply)
+
+    monkeypatch.setattr(Recorder, "dispatch", scripted_reply)
+    recording, report = tmp_path / "recording", tmp_path / "recording" / "report.json"
+    assert cli.main(["description_facts", "--record", str(recording), "--repeat", "3", "--out", str(report)]) == 0
+
+    result = json.loads(report.read_text())
+    quality = result["quality"]
+    assert result["header"]["dataset"] == "tests/fixtures/posting_facts_eval.json"
+    assert result["coverage"]["completed"] == 3 * len(fixture["cases"])
+    # The references state some facts the quote cannot back: a country the quote spells in another language
+    # ("Brasil"), a country named in another sentence than the declined sponsorship, and modes the quote only implies
+    # ("You can live between UTC-8 and UTC-6"). Code leaves those unstated, so they read as missed, and the first two
+    # as a wrong value where the reference has a country.
+    assert quality["primary_errors"] == 6
+    assert {case.partition("#")[0] for case in quality["cases_with_wrong_fact"]} == {
+        "rule-posting-language-pt", "rule-sponsorship-declined-in-description"}
+    assert {name for name, field in quality["by_field"].items() if field["wrong"]} == {
+        "application_requirements", "work_options"}
+    assert quality["by_field"]["primary_work"]["dropped_quotes"] == 3
+    assert quality["agreement"]["duties_and_skills"]["differing"] == ["rule-declined-duty-optional"]
+    assert quality["agreement"]["work_options"]["share"] == 1
+    assert quality["tokens_per_posting"] == {"input_tokens": 1000, "output_tokens": 200}
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    replay = tmp_path / "replay.json"
+    assert cli.main(["description_facts", "--dataset", result["header"]["dataset"], "--replay", str(recording),
+                     "--baseline", str(report), "--repeat", "3", "--out", str(replay)]) == 0
+    assert json.loads(replay.read_text())["comparison"]["changed_cases"] == []
+
+    # A reply cache serves every repeat of a case the same reply, so it cannot measure agreement.
+    with pytest.raises(SystemExit):
+        cli.main(["description_facts", "--cache", str(tmp_path / "cache"), "--repeat", "3", "--max-usd", "0",
+                  "--out", str(tmp_path / "cached.json")])
+
+
+DUTIES = ("Responsibilities\n"
+          "As a Principal AI Engineer you own the agents, and you join customer demos a few times a quarter.\n"
+          "Requirements\n"
+          "- Three years of production Kotlin.\n"
+          "- On-call one week in six.\n"
+          "Nice to have: Rust.\n"
+          "Joining the guild is optional.\n"
+          "Native fluency in Spanish is required.")
+
+
+def statement(kind, quote, marker=None):
+    return {"kind": kind, "marker": marker, "quote": quote}
+
+
+def test_code_decides_the_duty_and_skill_bucket_from_the_marker_words_and_keeps_one_quote_per_sentence():
+    reading = empty_reading(duties_and_skills={"statements": [
+        # No marker: a description of the work, not a required duty or skill.
+        statement("duty", "you own the agents"),
+        statement("skill", "Three years of production Kotlin.", "Requirements"),
+        statement("duty", "On-call one week in six.", "Requirements"),
+        statement("skill", "Rust", "Nice to have"),
+        statement("duty", "Joining the guild is optional.", "optional"),
+        statement("skill", "Spanish is required"),
+        # A fragment of a sentence already reported widens to the same sentence and counts once.
+        statement("skill", "Native fluency in Spanish"),
+    ]}, role_level={"quote": "As a Principal AI Engineer you own the agents"},
+        primary_work=[{"quote": "you own the agents"}, {"quote": "you join customer demos a few times a quarter"}])
+
+    facts, dropped = description_facts.ground(reading, DUTIES)
+
+    texts = {name: [claim.quote for claim in getattr(facts, name).claims]
+             for name in ("mandatory_duties", "required_skills", "preferred_skills", "primary_work")}
+    assert texts["mandatory_duties"] == ["On-call one week in six."]
+    assert texts["required_skills"] == ["Three years of production Kotlin.", "Native fluency in Spanish is required."]
+    assert texts["preferred_skills"] == ["Nice to have: Rust."]
+    # One sentence stays one statement however the model cut it.
+    assert texts["primary_work"] == ["As a Principal AI Engineer you own the agents, and you join customer demos a few "
+                                     "times a quarter."]
+    assert facts.role_level.claims[0].value == "staff_principal"
+    assert not dropped
+
+
+@pytest.mark.parametrize("kind, quote, marker, description, field", [
+    # A marker word counts as a word, not as the letters inside another one.
+    ("skill", "You essentially own the pipelines.", None, "You essentially own the pipelines.", None),
+    ("skill", "Experience with Rust is an advantage.", None, "Experience with Rust is an advantage.",
+     "preferred_skills"),
+    ("duty", "You must join the on-call rotation.", None, "You must join the on-call rotation.", "mandatory_duties"),
+    # A quote without its sentence's marker word is the same statement as the whole sentence.
+    ("skill", "Fluent German", None, "Fluent German is required.", "required_skills"),
+    # A marker counts only when the description holds it at or before the sentence.
+    ("skill", "Kotlin", "Requirements", "Requirements\nKotlin", "required_skills"),
+    ("skill", "Kotlin", "Requirements", "Kotlin\nRequirements", None),
+])
+def test_a_marker_word_is_a_whole_word_of_the_sentence_or_of_the_text_before_it(kind, quote, marker, description,
+                                                                                field):
+    facts, _ = description_facts.ground(
+        empty_reading(duties_and_skills={"statements": [statement(kind, quote, marker)]}), description)
+    assert [name for name in ("mandatory_duties", "required_skills", "preferred_skills")
+            if getattr(facts, name).claims] == ([field] if field else [])
+
+
+@pytest.mark.parametrize("quote, level", [
+    ("This is a mid-level role.", "mid"), ("We hire a Junior Backend Developer.", "entry"),
+    ("Engenheiro de Dados Sênior", "senior"), ("Staff Engineer, Data Platform", "staff_principal"),
+    # Two levels, or no level word, state no level. Years and scope never decide.
+    ("Senior or Staff engineers apply.", None), ("Five years of experience owning a platform.", None),
+    ("Our staff members work remotely.", None),
+])
+def test_the_role_level_is_the_level_word_in_the_quote(quote, level):
+    assert description_facts.level_in(quote) == level
+
+
+def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_step(tmp_path):
+    case = {"id": "a1", "employer": "Acme", "workspace": "w", "title": "Data Engineer",
+            "posting": {"description": "Fully remote within Brazil and South America.\n" + POSTING["description"]}}
+    (tmp_path / "sample.json").write_text(json.dumps({"version": SAMPLE_VERSION, "cases": [case, {**case, "id": "b2"}]}))
+    (tmp_path / "review.csv").write_text(
+        "case_id,modes_offered,remote_hiring_area,authorization_country,confirmed\n"
+        "a1,remote,Brazil; South America,United States,yes\n"
+        "b2,remote,Nowhere Land,,\n")
+    args = SimpleNamespace(dataset=str(tmp_path), workspace=None, current_brief=False)
+
+    [sample] = target.cases(args)
+    reading = empty_reading(
+        work_options=[option("remote", "Fully remote within Brazil and South America.",
+                             hiring_area=["Brazil", "South America"])],
+        application_requirements=[requirement("work_authorization", "United States",
+                                              "authorized to work in the United States")])
+    scored = target.score(sample, description_facts.ground(reading, sample["input"]["description"]))
+
+    assert sample["id"] == "a1" and "BR" in sample["expected"]["sample"]["remote_hiring_area"]
+    assert scored["missed"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
+    assert scored["wrong"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}

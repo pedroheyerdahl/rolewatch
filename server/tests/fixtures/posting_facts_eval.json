@@ -1239,7 +1239,7 @@
           "state": "stated",
           "claims": [
             {
-              "value": {"minimum": 286200, "maximum": 326700, "currency": "USD", "period": "annual", "market": null},
+              "value": {"minimum": 286200, "maximum": 326700, "currency": "USD", "period": null, "market": null},
               "source": "description",
               "ref": "description",
               "quote": "Remote (Regardless of Location): $286,200 - $326,700"
@@ -1264,7 +1264,7 @@
         {
           "profile": "remote-br",
           "outcome": "visible",
-          "unknowns": [{"setting": "residence", "reason": "no_reader"}]
+          "unknowns": [{"setting": "residence", "reason": "no_reader"}, {"setting": "salary_minimum", "reason": "unstated"}]
         }
       ]
     },
