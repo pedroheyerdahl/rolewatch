@@ -433,7 +433,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| A typed facts record on every posting, and one `check` function that applies the settings | 2.2, 2.4, 3.2 | No record exists. Postings carry an untyped `source_facts` blob, and location rules are spread across 16 functions in `graph.py`. | [5a](ai-workflow-rollout/5a-facts-contract.md) |
 | An incident set and fact-level references | 5.5, 7.4 | Fixes merged without cases. No fixture holds an application form. | [5b](ai-workflow-rollout/5b-cases-and-funnel-data.md) |
 | Board adapters emit facts | 3.2, 3.3 | Adapters drop custom fields, emit no applicant countries, and screening re-parses labels | [6a](ai-workflow-rollout/6a-board-facts.md) |
 | Application requirements are facts, read for every surviving posting | 3.3 | The form is read last, for three boards, flattened to text, and discarded | [6b](ai-workflow-rollout/6b-application-facts.md) |

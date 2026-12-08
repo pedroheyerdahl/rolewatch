@@ -1,0 +1,106 @@
+"""The typed record of what a posting states, with every claim and its source.
+
+The record describes the posting only. It holds nothing about a user, so one record serves every workspace.
+"""
+from decimal import Decimal
+from typing import Annotated, Any, Generic, Literal, TypeVar
+
+from pydantic import AfterValidator, BaseModel, Field, computed_field, field_validator
+
+from .countries import COUNTRIES
+from .criteria import EmploymentType, RoleLevel, WorkArrangement
+
+
+def known_country(code: str) -> str:
+    if code not in COUNTRIES["names"]:
+        raise ValueError("Use a two-letter country code")
+    return code
+
+
+Country = Annotated[str, AfterValidator(known_country)]
+FactState = Literal["stated", "unstated", "unread"]
+UnreadCause = Literal["no_reader", "read_failed", "deferred", "not_run"]
+SourceKind = Literal["board_field", "application_form", "description", "research"]
+T = TypeVar("T")
+
+
+class Statement(BaseModel):
+    text: str = Field(min_length=1)
+
+
+class PayRange(BaseModel):
+    minimum: Decimal | None = Field(default=None, gt=0)
+    maximum: Decimal | None = Field(default=None, gt=0)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    period: Literal["annual", "monthly", "weekly", "daily", "hourly"] | None = None
+    # None when the posting does not say which market the range applies to.
+    market: list[Country] | None = None
+
+
+class WorkOption(BaseModel):
+    mode: WorkArrangement
+    hiring_area: list[Country] | Literal["anywhere"] | None = None
+    worksites: list[str] = Field(default_factory=list)
+    attendance: str | None = None
+    # Hours from UTC, inclusive, when the role requires living inside the range.
+    located_utc_range: tuple[float, float] | None = None
+
+    @field_validator("located_utc_range")
+    @classmethod
+    def ordered_range(cls, value):
+        if value is not None and value[0] > value[1]:
+            raise ValueError("Start the range at its western end")
+        return value
+
+
+class ApplicationRequirement(BaseModel):
+    kind: Literal["work_authorization", "citizenship", "sponsorship_declined", "residency", "relocation",
+                  "onsite_attendance"]
+    country: Country | None = None
+
+
+class Claim(BaseModel, Generic[T]):
+    value: T
+    source: SourceKind
+    ref: str = Field(min_length=1)
+    quote: str = Field(min_length=1)
+
+
+class Fact(BaseModel, Generic[T]):
+    claims: list[Claim[T]] = Field(default_factory=list)
+    # A source that could state this fact was not read. A stated fact keeps it while that source is pending.
+    unread_cause: UnreadCause | None = None
+
+    @computed_field
+    @property
+    def state(self) -> FactState:
+        return "stated" if self.claims else "unread" if self.unread_cause else "unstated"
+
+
+class PostingFacts(BaseModel):
+    employer: Fact[str] = Fact()
+    language: Fact[str] = Fact()
+    employment_types: Fact[EmploymentType] = Fact()
+    pay: Fact[PayRange] = Fact()
+    work_options: Fact[WorkOption] = Fact()
+    application_requirements: Fact[ApplicationRequirement] = Fact()
+    local_payroll_only: Fact[bool] = Fact()
+    employer_hq_country: Fact[Country] = Fact()
+    required_languages: Fact[Statement] = Fact()
+    role_level: Fact[RoleLevel] = Fact()
+    mandatory_duties: Fact[Statement] = Fact()
+    required_skills: Fact[Statement] = Fact()
+    preferred_skills: Fact[Statement] = Fact()
+    primary_work: Fact[Statement] = Fact()
+
+
+def merge(*records: PostingFacts) -> PostingFacts:
+    """Keep every claim. A fact stays unread while any source that could state it was not read."""
+    merged: dict[str, Any] = {}
+    for name in PostingFacts.model_fields:
+        facts = [getattr(record, name) for record in records]
+        merged[name] = {
+            "claims": [claim for fact in facts for claim in fact.claims],
+            "unread_cause": next((fact.unread_cause for fact in facts if fact.unread_cause), None),
+        }
+    return PostingFacts.model_validate(merged)
