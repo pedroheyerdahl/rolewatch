@@ -49,16 +49,22 @@ def reference(sample, url, employer, title, location="", country=None, family=No
             "posted_at": posted_at, "source_kind": lead[0]["kind"] if lead else "web"}
 
 
+def _place(location):
+    # The first part of a location is its most specific place, such as the city.
+    return location.split(",")[0].strip().casefold()
+
+
 def reference_keys(ref):
-    """Identity keys the index would hold for this opening, plus an employer-and-title alias."""
+    """Identity keys the index would hold for this opening, plus an employer, title, and place alias."""
     keys = store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
-    return keys, "et:" + store.digest([ref["employer"].casefold(), ref["title"].casefold()])
+    return keys, "et:" + store.digest([ref["employer"].casefold(), ref["title"].casefold(), _place(ref["location"])])
 
 
 def _location_agrees(reference_location, posting_location):
-    # The first part of a reference location is its most specific place, such as the city.
-    place = reference_location.split(",")[0].strip().casefold()
-    return not place or not posting_location or place in posting_location.casefold()
+    place = _place(reference_location)
+    # A posting can list several locations, each a comma-separated place.
+    return not place or not posting_location or any(
+        part.strip().casefold() == place for listed in posting_location.split("|") for part in listed.split(","))
 
 
 def lookup(conn, ref):
@@ -139,12 +145,17 @@ def capture_recapture(rows):
     estimates = []
     for cell, samples in sorted(cells.items()):
         for first, second in combinations(sorted(samples), 2):
-            second_keys = {key for row in samples[second] for key in row["match_keys"]}
-            overlap = sum(bool(second_keys.intersection(row["match_keys"])) for row in samples[first])
+            # Pair each opening at most once, so two references cannot both recapture one.
+            unmatched = list(samples[second])
+            overlap = 0
+            for row in samples[first]:
+                match = next((other for other in unmatched if set(other["match_keys"]) & set(row["match_keys"])), None)
+                if match is not None:
+                    unmatched.remove(match)
+                    overlap += 1
             if not overlap:
                 continue
-            first_keys = {key for row in samples[first] for key in row["match_keys"]}
-            union = samples[first] + [row for row in samples[second] if not first_keys.intersection(row["match_keys"])]
+            union = samples[first] + unmatched
             # Each sample is a draw from the cell, so recall on their union estimates the index's share of the total.
             estimates.append({"country": cell[0], "family": cell[1] if len(cell) > 1 else None,
                               "samples": [first, second], "first": len(samples[first]),
@@ -362,7 +373,7 @@ def after_crawl(run_id):
     if not due or not job_search_apis.serpapi_configured():
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
-        references, notes = audit_references()
+        references, notes = build("audit")
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
 

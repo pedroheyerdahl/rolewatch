@@ -34,3 +34,21 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
     assert [(row["employer"], row["url"], row["source_kind"]) for row in saved["references"]] == [
         ("NHS Trust", "https://nhs.example/jobs/1", "web"),
         ("Care Ltd", "https://job-boards.greenhouse.io/care/jobs/2", "greenhouse")]
+
+
+def coverage_row(sample, url, title, location, found=False):
+    ref = index_coverage.reference(sample, url, "Acme", title, location, country="GB")
+    return index_coverage.score({"input": ref}, {"found": found})
+
+
+def test_capture_recapture_pairs_each_opening_once():
+    rows = [coverage_row("audit", "https://acme.example/a", "Nurse", "Leeds", found=True),
+            coverage_row("audit", "https://acme.example/b", "Nurse", "Leeds"),
+            coverage_row("licensed", "https://board.example/c", "Nurse", "Leeds")]
+    cell, = index_coverage.capture_recapture(rows)
+    assert (cell["overlap"], cell["estimated_total"], cell["index_share"]) == (1, 2.0, 0.5)
+
+
+def test_fallback_location_matches_whole_places():
+    assert index_coverage._location_agrees("York, England", "Leeds, England | York, England")
+    assert not index_coverage._location_agrees("York, England", "New York, NY, USA")

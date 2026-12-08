@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from rolewatch import index_crawl, index_store, paid_usage, source_http, store
+from rolewatch import index_crawl, index_store, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals.targets import index_coverage
@@ -76,9 +76,36 @@ def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypa
     index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
     with store.db(control=True) as conn:
         card, = conn.execute("SELECT sample,crawl_run_id,scorecard FROM rolewatch_index.coverage_scorecards").fetchall()
-    # With no SerpApi or Adzuna key, the audit sample is skipped.
+    # With no SerpApi key, the audit sample is skipped.
     assert card["sample"] == "user_finds" and card["crawl_run_id"] is not None
     assert card["scorecard"]["recall"] == {"found": 0, "references": 0, "recall": None}
+
+
+def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatch):
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB",))
+    monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("software engineer",))
+    searches = []
+
+    def read_response(request, **_):
+        searches.append(request.full_url)
+        return json.dumps({"jobs_results": [{"title": "Engineer 1", "company_name": "Acme", "location": "Remote",
+                                             "apply_options": [{"link": f"{JOBS}/1"}]}]})
+
+    monkeypatch.setattr(job_search_apis, "read_response", read_response)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+    now = datetime.now(UTC)
+    index_crawl.crawl_tick(uuid4(), now=now)
+    index_crawl.crawl_tick(uuid4(), now=now + timedelta(hours=12))
+    with store.db(control=True) as conn:
+        cards = conn.execute("""SELECT sample,scorecard FROM rolewatch_index.coverage_scorecards
+                                WHERE sample='audit'""").fetchall()
+    assert len(searches) == 1
+    card, = cards
+    assert card["scorecard"]["recall"] == {"found": 1, "references": 1, "recall": 1.0}
+    assert card["scorecard"]["references_by_country"] == {"GB": 1}
 
 
 def test_index_workspace_audit_spend_is_outside_the_per_user_lifetime_budget(disposable_database):
