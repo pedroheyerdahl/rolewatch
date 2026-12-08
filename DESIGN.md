@@ -75,9 +75,9 @@ honor reduced-motion preferences.
 ## Admin
 
 Show **Admin** in the workspace menu for the operator. Present activity and
-usage in one framed table, with separate counts for searches, matches, and
-applications and a labeled two-column layout per account on phones. Open
-account details under the selected row. Confirm blocking and
+usage in one framed table, with counts for searches, matches, open jobs,
+applications, and skips. On phones, use a labeled two-column layout per account.
+Open account details under the selected row. Confirm blocking and
 unblocking in a dialog with a reason. Use the workspace's appearance, type,
 and focus roles.
 

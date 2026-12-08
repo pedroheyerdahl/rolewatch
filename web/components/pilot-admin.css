@@ -168,8 +168,11 @@
 }
 .pilot-admin th,
 .pilot-admin td {
-  padding: 10px 14px;
+  padding: 10px;
   vertical-align: top;
+}
+.pilot-admin tbody th,
+.pilot-admin-detail td {
   overflow-wrap: anywhere;
 }
 .pilot-admin thead th {

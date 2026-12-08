@@ -497,12 +497,19 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     bob = token("user_bob", "bob-updated@example.test")
     assert pilot_client.get("/api/session", headers=bob).status_code == 200
 
+    with store.bind_workspace(store.workspace_id_for_subject("user_alice")), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+            VALUES ('open-job','Old listing','Example','https://example.test/open','v1','{}')""")
     workspace_id = store.workspace_id_for_subject("user_bob")
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
             VALUES ('private-job','Private title','Example','https://example.test/job','v1',%s,'Not applied yet'),
-                   ('imported-job','Imported title','Example','https://example.test/imported','v2',%s,'Stage unknown')""",
+                   ('imported-job','Imported title','Example','https://example.test/imported','v2',%s,'Stage unknown'),
+                   ('open-job','Open title','Example','https://example.test/open','v3','{}','Not applied yet'),
+                   ('skipped-job','Skipped title','Example','https://example.test/skipped','v4','{}','Decided not to apply')""",
                      (Jsonb({}), Jsonb({})))
+        store.record_presence(conn, "test-board", ["private-job", "open-job", "skipped-job"])
+        store.record_presence(conn, "another-board", ["open-job"])
         first = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))
         store.enqueue_run(conn, "search")
@@ -511,12 +518,12 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
                      (first, Jsonb({'outcome': 'plausible'})))
     assert pilot_client.put("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
     rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
-    assert rows["user_alice"]["applications"] == 0
+    assert (rows["user_alice"]["open_jobs"], rows["user_alice"]["applications"], rows["user_alice"]["skipped"]) == (0, 0, 0)
     assert (rows["user_alice"]["searches"], rows["user_alice"]["matches"]) == (0, 0)
     row = rows["user_bob"]
     assert row["email"] == "bob-updated@example.test"
     assert row["joined_at"] < row["last_activity_at"]
-    assert row["applications"] == 2
+    assert (row["open_jobs"], row["applications"], row["skipped"]) == (1, 2, 1)
     assert (row["searches"], row["matches"]) == (2, 1)
     assert row["latest_search"]["phase"] == "queued"
     assert "Private title" not in str(rows)

@@ -29,7 +29,9 @@ type Workspace = {
   latest_search: Search | null;
   searches: number;
   matches: number;
+  open_jobs?: number;
   applications: number;
+  skipped?: number;
   openai_calls: number;
   openai_estimated_dollars?: number | null;
   exa_calls: number;
@@ -583,7 +585,13 @@ export function PilotAdmin() {
                       {t('Matches')}
                     </th>
                     <th scope="col" role="columnheader">
-                      {t('Applications')}
+                      {t('Open jobs')}
+                    </th>
+                    <th scope="col" role="columnheader">
+                      {t('Applied')}
+                    </th>
+                    <th scope="col" role="columnheader">
+                      {t('Skipped')}
                     </th>
                     <th scope="col" role="columnheader">
                       OpenAI
@@ -640,8 +648,14 @@ export function PilotAdmin() {
                         <td role="cell" data-label={t('Matches')}>
                           {number.format(row.matches)}
                         </td>
-                        <td role="cell" data-label={t('Applications')}>
+                        <td role="cell" data-label={t('Open jobs')}>
+                          {row.open_jobs == null ? t('Unrecorded') : number.format(row.open_jobs)}
+                        </td>
+                        <td role="cell" data-label={t('Applied')}>
                           {number.format(row.applications)}
+                        </td>
+                        <td role="cell" data-label={t('Skipped')}>
+                          {row.skipped == null ? t('Unrecorded') : number.format(row.skipped)}
                         </td>
                         {(
                           [
@@ -663,7 +677,7 @@ export function PilotAdmin() {
                       </tr>
                       {selected === row.id && (
                         <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>
-                          <td colSpan={8} role="cell">
+                          <td colSpan={10} role="cell">
                             <dl>
                               <div>
                                 <dt>{t('WorkOS ID')}</dt>

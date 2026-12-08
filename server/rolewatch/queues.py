@@ -16,7 +16,9 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END"""
 
-ON_BOARD = "EXISTS (SELECT FROM job_sources s WHERE s.job_id = j.id AND s.on_board)"
+ON_BOARD = """EXISTS (
+    SELECT FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board
+)"""
 AWAITING_DECISION = "j.status = 'Not applied yet'"
 DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"

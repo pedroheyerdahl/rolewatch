@@ -828,6 +828,27 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(page).toHaveURL('/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Admin', exact: true })).toBeVisible();
   const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
+  await test.step('shows job counts and fits a saved admin note', async () => {
+    const account = usage.getByRole('row', { name: /pilot@example\.test/ });
+    for (const [label, count] of [
+      ['Open jobs', '17'],
+      ['Applied', '7'],
+      ['Skipped', '4'],
+    ]) {
+      await expect(account.locator(`td[data-label="${label}"]`)).toHaveText(count);
+    }
+    await account.getByRole('button', { name: 'pilot@example.test' }).click();
+    const note = usage.locator('dd').filter({ hasText: 'https://support.example.test/case/' });
+    const overflow = await note.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNode(element.firstChild!);
+      return (
+        range.getBoundingClientRect().right -
+        element.closest('.pilot-admin-table')!.getBoundingClientRect().right
+      );
+    });
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
   const period = usage.getByText(
     'Call counts are lifetime. OpenAI spend covers usage since tracking began.',
   );

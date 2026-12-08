@@ -32,9 +32,10 @@ from .discovery import suggest_search_targets
 from .index_store import index_summary, register_workspace_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, PaidUsageLimit
-from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
+from .queues import (APPLICATIONS, ASSESSED, AWAITING_DECISION, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, PRELIMINARY_SCREENING, QUESTION_FACT_ID, REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+                     NOT_BLOCKED, OPEN, PRELIMINARY_SCREENING, QUESTION_FACT_ID, REVIEW_PENDING,
+                     SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
@@ -1033,9 +1034,13 @@ def admin_workspaces(request: Request):
                 FROM assessments a JOIN runs r ON r.workspace_id=a.workspace_id AND r.id=a.run_id
                 WHERE r.kind='search' AND {MATCH}
                 GROUP BY a.workspace_id
-            ), applications AS (
-                SELECT j.workspace_id, count(*) AS total FROM jobs j
-                WHERE {CANONICAL_JOB} AND {APPLICATIONS}
+            ), job_counts AS (
+                SELECT j.workspace_id,
+                       -- The WHERE clause admits undecided jobs only through OPEN.
+                       count(*) FILTER (WHERE {AWAITING_DECISION}) AS open_jobs,
+                       count(*) FILTER (WHERE {APPLICATIONS}) AS applications,
+                       count(*) FILTER (WHERE {SKIPPED}) AS skipped
+                FROM jobs j WHERE {CANONICAL_JOB} AND (({OPEN}) OR ({DECIDED}))
                 GROUP BY j.workspace_id
             ), actions AS (
                 SELECT DISTINCT ON (workspace_id) workspace_id,
@@ -1051,13 +1056,14 @@ def admin_workspaces(request: Request):
                    COALESCE(u.output_tokens,0) AS output_tokens,
                    u.openai_estimated_dollars, COALESCE(u.exa_calls,0) AS exa_calls, u.exa_estimated_dollars,
                    COALESCE(s.total,0) AS searches, s.latest AS latest_search,
-                   COALESCE(m.total,0) AS matches, COALESCE(a.total,0) AS applications,
+                   COALESCE(m.total,0) AS matches, COALESCE(jc.open_jobs,0) AS open_jobs,
+                   COALESCE(jc.applications,0) AS applications, COALESCE(jc.skipped,0) AS skipped,
                    actions.latest AS last_admin_action
             FROM rolewatch_control.workspaces w
             LEFT JOIN usage u ON u.workspace_id=w.id
             LEFT JOIN searches s ON s.workspace_id=w.id
             LEFT JOIN matches m ON m.workspace_id=w.id
-            LEFT JOIN applications a ON a.workspace_id=w.id
+            LEFT JOIN job_counts jc ON jc.workspace_id=w.id
             LEFT JOIN actions ON actions.workspace_id=w.id
             WHERE w.id<>%s
             ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
