@@ -221,16 +221,9 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None),
                     board("broken"): ValueError("Not a board listing"), board("flaky"): TimeoutError()}
     captured = [f"https://job-boards.greenhouse.io/{slug}/jobs/1" for slug in ("acme", "newco", "gone", "broken")]
-    captured += ["http://job-boards.greenhouse.io/flaky", "https://job-boards.greenhouse.io/newco/jobs/2"]
+    captured += ["https://job-boards.greenhouse.io/flaky", "https://job-boards.greenhouse.io/newco/jobs/2"]
 
-    def cdx(url, parse):
-        if "job-boards.greenhouse.io" not in url:
-            return parse(b"")
-        if "showNumPages" in url:
-            return parse(b'{"pages": 1}')
-        return parse("\n".join(json.dumps({"url": url}) for url in captured).encode())
-
-    monkeypatch.setattr(index_harvest, "_cdx_get", cdx)
+    monkeypatch.setattr(index_harvest, "captured_urls", lambda *_: iter(captured))
     assert index_harvest.run_harvest("CC-MAIN-2026-47") == {"greenhouse": {
         "candidates": 5, "known": 1, "validated": 1, "new": 1, "not_found": 1, "invalid": 1, "failed": 1}}
     assert index_rows("SELECT url,origin FROM rolewatch_index.sources WHERE origin='harvest'") == [

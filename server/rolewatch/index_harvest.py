@@ -1,12 +1,14 @@
 """Harvest public ATS boards from the Common Crawl URL index into the index source registry."""
 import argparse
+import gzip
 import json
+import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from time import monotonic, sleep
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import index_crawl, index_store, source_http
@@ -15,12 +17,13 @@ from .boards.feeds import PUBLIC_FEEDS
 from .store import check_worker_stopping, db
 from .telemetry import event, failure_reason
 
-CDX_SERVER = "https://index.commoncrawl.org"
-CDX_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
-# Common Crawl asks clients to query its index server slowly, and it answers 502 to 504 under load.
-CDX_REQUEST_DELAY_SECONDS = 2
-CDX_RETRY_SECONDS = (10, 30, 90, 270)
-CDX_TIMEOUT_SECONDS = 120
+CRAWL_LIST = "https://index.commoncrawl.org/collinfo.json"
+# The URL index server times out under load, so the harvest reads the index files it serves from.
+INDEX_FILES = "https://data.commoncrawl.org/cc-index/collections/{}/indexes/"
+INDEX_USER_AGENT = "rolewatch-index (+https://rolewatch.app)"
+INDEX_REQUEST_DELAY_SECONDS = 1
+INDEX_RETRY_SECONDS = (10, 30, 90, 270)
+INDEX_TIMEOUT_SECONDS = 300
 VALIDATION_CONCURRENCY = 8
 HARVEST_CHECK_SECONDS = 6 * 60 * 60
 # idx-2d discovers Workday tenants from the same index. A validation read here fetches every
@@ -39,37 +42,67 @@ def harvest_domains():
     ]))
 
 
-def _ndjson(body):
-    return [json.loads(line) for line in body.splitlines()]
-
-
-def _cdx_get(url, parse=json.loads):
-    """Read and parse one index server reply. The server sometimes cuts a reply short, so a bad reply is retried."""
-    for retry in (*CDX_RETRY_SECONDS, None):
-        sleep(CDX_REQUEST_DELAY_SECONDS)
+def _read(url, parse, *, headers=(), stream=False):
+    """Read and parse one index file. A reply cut short or answered 5xx is read again."""
+    for retry in (*INDEX_RETRY_SECONDS, None):
+        sleep(INDEX_REQUEST_DELAY_SECONDS)
+        request = Request(url, headers={"User-Agent": INDEX_USER_AGENT, **dict(headers)})
         try:
-            return parse(source_http.read_response(Request(url, headers={"User-Agent": CDX_USER_AGENT}),
-                                                   CDX_TIMEOUT_SECONDS))
+            if stream:
+                with source_http.OPENER.open(request, timeout=INDEX_TIMEOUT_SECONDS) as response:
+                    return parse(response)
+            return parse(source_http.read_response(request, INDEX_TIMEOUT_SECONDS))
         except HTTPError as error:
-            if error.code == 404:
-                return parse(b"")  # No captures.
             if error.code not in (429, 500, 502, 503, 504) or retry is None:
                 raise
-        except (OSError, ValueError):
+        except (OSError, ValueError, EOFError, zlib.error):
             if retry is None:
                 raise
         sleep(retry)
 
 
-def cdx_urls(crawl, domain):
-    """Yield every URL one crawl captured on a domain and its subdomains, as HTTPS."""
-    api = f"{CDX_SERVER}/{crawl}-index?"
-    query = {"url": domain, "matchType": "domain", "output": "json", "fl": "url"}
-    pages = _cdx_get(api + urlencode({**query, "showNumPages": "true"}), lambda body: json.loads(body or b"{}"))
-    for page in range(pages.get("pages", 0)):
+def _surt(domain):
+    return ",".join(reversed(domain.split(".")))
+
+
+def _may_hold(first, after, prefixes):
+    # A block holds the sorted keys from its first key up to the next block's first key.
+    return any(first < prefix + "\x7f" and (after is None or after > prefix) for prefix in prefixes)
+
+
+def _index_blocks(crawl, prefixes):
+    """Find the compressed index blocks that can hold a capture under a prefix, from the crawl's cluster.idx."""
+    def scan(lines):
+        blocks, block = [], None
+        for line in lines:
+            # SURT key and timestamp, index file, offset, length, block number
+            key, file, offset, length = line.decode().split("\t")[:4]
+            key = key.split(" ")[0]
+            if block and _may_hold(block[0], key, prefixes):
+                blocks.append(block[1:])
+            block = key, file, int(offset), int(length)
+        if block and _may_hold(block[0], None, prefixes):
+            blocks.append(block[1:])
+        return blocks
+    return _read(INDEX_FILES.format(crawl) + "cluster.idx", scan, stream=True)
+
+
+def captured_urls(crawl, domains):
+    """Yield every URL one crawl captured on the domains and their subdomains, as HTTPS."""
+    prefixes = [_surt(domain) for domain in domains]
+    bounds = tuple(prefix + end for prefix in prefixes for end in (")", ","))
+
+    def captures(body):
+        lines = gzip.decompress(body).decode().splitlines()
+        # Each line is a SURT key, a timestamp, and the capture as JSON.
+        return [json.loads(line.split(" ", 2)[2])["url"] for line in lines if line.startswith(bounds)]
+
+    for file, offset, length in _index_blocks(crawl, prefixes):
         check_worker_stopping()
-        for capture in _cdx_get(api + urlencode({**query, "page": page}), _ndjson):
-            yield "https://" + capture["url"].split("://", 1)[-1]
+        block = _read(INDEX_FILES.format(crawl) + file, captures,
+                      headers={"Range": f"bytes={offset}-{offset + length - 1}"})
+        for url in block:
+            yield "https://" + url.split("://", 1)[-1]
 
 
 def candidate_board(url):
@@ -97,10 +130,9 @@ def _outcome(error):
 def harvest(crawl):
     """Find boards in one crawl, validate the unknown ones with one read each, and return counts per kind."""
     boards = {}
-    for domain in harvest_domains():
-        for url in cdx_urls(crawl, domain):
-            if board := candidate_board(url):
-                boards.setdefault(board["url"], board)
+    for url in captured_urls(crawl, harvest_domains()):
+        if board := candidate_board(url):
+            boards.setdefault(board["url"], board)
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, crawl)
     report = defaultdict(Counter)
@@ -153,7 +185,7 @@ def run_harvest(crawl):
 
 
 def newest_crawl():
-    return _cdx_get(f"{CDX_SERVER}/collinfo.json")[0]["id"]
+    return _read(CRAWL_LIST, json.loads)[0]["id"]
 
 
 def harvest_tick():

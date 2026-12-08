@@ -282,12 +282,51 @@ def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(mon
     assert "myworkdayjobs.com" not in index_harvest.harvest_domains()
 
 
-def test_harvest_retries_an_index_page_the_server_cut_short(monkeypatch):
+
+def test_harvest_reads_only_index_blocks_that_can_hold_a_harvested_domain(monkeypatch):
+    import gzip
+    from io import BytesIO
+
     from rolewatch import index_harvest
 
-    replies = iter([b'{"pages": 1}', b'{"url": "https://jobs.lever.co/acme"}\n{"url": "https://jobs.le',
-                    b'{"url": "https://jobs.lever.co/acme"}\n{"url": "http://jobs.lever.co/globex/1a2b"}'])
+    def capture(surt, url):
+        return f'{surt} 20261110000000 {{"url": "{url}", "status": "200"}}'
+
+    blocks = [[capture("co,lever,api)/v0", "https://api.lever.co/v0")],
+              [capture("co,lever,dash)/", "https://dash.lever.co/")],
+              [capture("co,lever,jobs)/acme", "https://jobs.lever.co/acme"),
+               capture("co,lever,jobsearch)/x", "https://jobsearch.lever.co/x")],
+              [capture("co,lever,jobs)/globex/1a2b", "http://jobs.lever.co/globex/1a2b"),
+               capture("com,example)/", "https://example.com/")],
+              [capture("com,zeta)/", "https://zeta.com/")]]
+    files, cluster, offset = b"", [], 0
+    for number, lines in enumerate(blocks):
+        body = gzip.compress("\n".join(lines).encode())
+        cluster.append(f"{lines[0].split(' ')[0]} 20261110000000\tcdx-00000.gz\t{offset}\t{len(body)}\t{number}\n")
+        files, offset = files + body, offset + len(body)
+    reads = []
+
+    def read(url, parse, *, headers=(), stream=False):
+        if url.endswith("cluster.idx"):
+            return parse(BytesIO("".join(cluster).encode()))
+        start, end = map(int, dict(headers)["Range"].removeprefix("bytes=").split("-"))
+        reads.append(start)
+        return parse(files[start:end + 1])
+
+    monkeypatch.setattr(index_harvest, "_read", read)
+    assert list(index_harvest.captured_urls("CC-MAIN-2026-47", ["jobs.lever.co"])) == [
+        "https://jobs.lever.co/acme", "https://jobs.lever.co/globex/1a2b"]
+    # The first block ends before the domain could start, and the last starts after it.
+    assert len(reads) == 3
+
+
+def test_harvest_reads_an_index_block_again_when_the_reply_is_cut_short(monkeypatch):
+    import gzip
+
+    from rolewatch import index_harvest
+
+    body = gzip.compress(b"block")
+    replies = iter([body[:-5], body])
     monkeypatch.setattr(source_http, "read_response", lambda *_: next(replies))
     monkeypatch.setattr(index_harvest, "sleep", lambda _: None)
-    assert list(index_harvest.cdx_urls("CC-MAIN-2026-47", "jobs.lever.co")) == [
-        "https://jobs.lever.co/acme", "https://jobs.lever.co/globex/1a2b"]
+    assert index_harvest._read("https://data.commoncrawl.org/block", gzip.decompress) == b"block"
