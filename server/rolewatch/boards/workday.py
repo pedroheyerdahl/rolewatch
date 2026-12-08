@@ -162,7 +162,11 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
         # Workday reports the board total only on the first page.
         for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
                           "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
-                          lambda row: row["externalPath"], first_page_total=True):
+                          lambda row: row.get("externalPath") or json.dumps(row, sort_keys=True),
+                          first_page_total=True):
+            # Workday lists some requisitions with only their ID and no public page, so none can be read or applied to.
+            if "externalPath" not in row:
+                continue
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
