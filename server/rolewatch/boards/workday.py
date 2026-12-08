@@ -181,12 +181,18 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
     return sorted(targets)
 
 
-def location_fields(info, facts):
-    primary = info.get("location")
+def requisition_country(info):
+    """The country Workday gives for the primary location, as its path in the info and its code and name."""
     requisition_location = info.get("jobRequisitionLocation")
     country = requisition_location.get("country") if isinstance(requisition_location, dict) else None
+    path = "jobRequisitionLocation.country" if country else "country"
     country = country or info.get("country")
-    code, descriptor = (country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (None, None)
+    return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
+
+
+def location_fields(info, facts):
+    primary = info.get("location")
+    _, code, descriptor = requisition_country(info)
     # The country and remote type can describe just the primary worksite.
     add_place_fact(facts, "worksites", "jobPostingInfo.location, jobRequisitionLocation.country", primary, code or descriptor)
     country_name = (COUNTRIES["names"].get(code) if isinstance(code, str) else None) or descriptor
