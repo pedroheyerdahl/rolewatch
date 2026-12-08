@@ -55,6 +55,10 @@ class WorkOption(BaseModel):
         return value
 
 
+# Asking about any of these for a country shows where the role hires.
+AUTHORIZATION_KINDS = ("work_authorization", "citizenship", "sponsorship_declined")
+
+
 class ApplicationRequirement(BaseModel):
     kind: Literal["work_authorization", "citizenship", "sponsorship_declined", "residency", "relocation",
                   "onsite_attendance"]
@@ -66,6 +70,8 @@ class Claim(BaseModel, Generic[T]):
     source: SourceKind
     ref: str = Field(min_length=1)
     quote: str = Field(min_length=1)
+    # For an application form question, whether the form requires an answer to it.
+    required: bool | None = None
 
 
 class Fact(BaseModel, Generic[T]):

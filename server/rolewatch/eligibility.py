@@ -14,11 +14,10 @@ from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
 )
-from .posting_facts import Claim, Fact, FactState, PostingFacts, UnreadCause
+from .posting_facts import AUTHORIZATION_KINDS, Claim, Fact, FactState, PostingFacts, UnreadCause
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
 UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())
-AUTHORIZATION_KINDS = ("work_authorization", "citizenship", "sponsorship_declined")
 PERIODS_PER_YEAR = {"annual": 1, "monthly": 12}
 # Causes after which a later stage can still read the fact.
 PENDING_CAUSES = ("deferred", "not_run")

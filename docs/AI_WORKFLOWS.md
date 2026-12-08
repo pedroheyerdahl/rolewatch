@@ -434,7 +434,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Board adapters emit facts | 3.2, 3.3 | Adapters drop custom fields, emit no applicant countries, and screening re-parses labels | [6a](ai-workflow-rollout/6a-board-facts.md) |
-| Application requirements are facts, read for every surviving posting | 3.3 | The form is read last, for three boards, flattened to text, and discarded | [6b](ai-workflow-rollout/6b-application-facts.md) |
 | Description facts come from one user-independent extraction step | 2.4, 3.3 | The model receives the residence country and returns eligibility verdicts | [6c](ai-workflow-rollout/6c-description-facts.md) |
 | Screening is the funnel, and unknowns carry reasons | 2.3, 3.3, 5.5 | One large assessment call runs before the simple checks. Up to five model calls can decide location. | [7](ai-workflow-rollout/7-funnel.md) |
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
