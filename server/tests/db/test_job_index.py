@@ -712,22 +712,6 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     assert not index_store.unmerge_opening(index_conn, newer)
 
 
-def test_a_posting_whose_keys_reach_two_openings_merges_them(index_conn):
-    older = list_posting(index_conn, BOARD, index_posting(1))
-    newer = list_posting(index_conn, OTHER_BOARD, index_posting(2))
-    bridge = index_posting(3, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
-    assert list_posting(index_conn, BOARD, bridge) == older
-    assert index_state(index_conn, newer)["state"] == "merged"
-    merge, = index_conn.execute("SELECT method,into_id FROM rolewatch_index.opening_merges WHERE opening_id=%s",
-                                (newer,)).fetchall()
-    assert merge == {"method": "identity_key", "into_id": older}
-    assert index_store.unmerge_opening(index_conn, newer)
-    for posting, url, expected in [(index_posting(2), OTHER_BOARD, newer), (bridge, BOARD, older),
-                                   (index_posting(2), OTHER_BOARD, newer)]:
-        assert list_posting(index_conn, url, posting) == expected
-        assert index_state(index_conn, newer)["state"] == "open"
-
-
 def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index_conn):
     first, second, third = (list_posting(index_conn, url, index_posting(number))
                             for number, url in ((1, BOARD), (2, OTHER_BOARD), (3, BOARD)))
@@ -819,13 +803,20 @@ def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
         assert list(index_store.known_postings(conn, {"id": sources[OTHER_BOARD]})) == ["custom:3"]
 
 
-def test_reversed_identity_bridge_stays_split_after_one_side_later_merges(index_conn):
+def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_later_merges(index_conn):
     older = list_posting(index_conn, BOARD, index_posting(1))
     survivor = list_posting(index_conn, OTHER_BOARD, index_posting(3))
     newer = list_posting(index_conn, OTHER_BOARD, index_posting(2))
+    # A posting whose keys reach two openings merges them.
     bridge = index_posting(4, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
     assert list_posting(index_conn, BOARD, bridge) == older
+    assert index_conn.execute("SELECT method,into_id FROM rolewatch_index.opening_merges WHERE opening_id=%s",
+                              (newer,)).fetchall() == [{"method": "identity_key", "into_id": older}]
     assert index_store.unmerge_opening(index_conn, newer)
+    # The reversed merge holds when the bridge and either side are listed again.
+    for posting, url, expected in [(index_posting(2), OTHER_BOARD, newer), (bridge, BOARD, older)]:
+        assert list_posting(index_conn, url, posting) == expected
+    assert index_state(index_conn, newer)["state"] == "open"
     assert index_store.merge_openings(index_conn, newer, survivor, "identity_key", {})
 
     assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == survivor

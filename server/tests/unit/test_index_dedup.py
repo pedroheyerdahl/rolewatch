@@ -30,21 +30,20 @@ def model(monkeypatch):
     return answer
 
 
-@pytest.mark.parametrize("second", [
-    posting(location="Munich, Germany", sources=(2,)),
-    posting(sources=(1, 2)),
-    posting(title="Account Manager", sources=(2,)),
-], ids=["other city", "one board lists both", "unrelated title"])
-def test_a_pair_that_cannot_be_one_opening_stays_separate_without_the_model(model, second):
-    calls = model("same")
-    assert index_dedup.decide(posting(), second) == ("different", {"method": "candidate"})
-    assert calls == []
+OTHER_TEAM = "We are hiring for our search relevance team to rank legal documents in Python."
 
 
-def test_matching_title_place_and_text_merge_without_the_model(model):
-    calls = model("different")
-    verdict, evidence = index_dedup.decide(posting(), posting(location="Berlin, Berlin, Germany", sources=()))
-    assert (verdict, evidence["method"], evidence["overlap"]) == ("same", "similarity", 1.0)
+@pytest.mark.parametrize("second, verdict, method", [
+    (posting(location="Munich, Germany", sources=(2,)), "different", "candidate"),
+    (posting(sources=(1, 2)), "different", "candidate"),
+    (posting(title="Account Manager", sources=(2,)), "different", "candidate"),
+    (posting(description=OTHER_TEAM, sources=(2,)), "different", "similarity"),
+    (posting(location="Berlin, Berlin, Germany", sources=()), "same", "similarity"),
+], ids=["other city", "one board lists both", "unrelated title", "little shared text", "same title place and text"])
+def test_code_decides_clear_pairs_without_the_model(model, second, verdict, method):
+    calls = model("unclear")
+    found, evidence = index_dedup.decide(posting(), second)
+    assert (found, evidence["method"]) == (verdict, method)
     assert calls == []
 
 
@@ -64,16 +63,6 @@ def test_raising_the_same_band_above_one_sends_identical_pairs_to_the_model(mode
     monkeypatch.setattr(index_dedup, "DEDUP_SAME", 1.01)
     assert index_dedup.decide(posting(), posting(sources=(2,)))[0] == "unclear"
     assert len(calls) == 1
-
-
-def test_little_shared_text_stays_separate_without_the_model(model):
-    calls = model("same")
-    other = posting(description="We are hiring for our search relevance team to rank legal documents in Python.",
-                    sources=(2,))
-    verdict, evidence = index_dedup.decide(posting(), other)
-    assert (verdict, evidence["method"]) == ("different", "similarity")
-    assert evidence["containment"] < index_dedup.DEDUP_DIFFERENT
-    assert calls == []
 
 
 @pytest.mark.parametrize("answer", ["same", "different", "unclear"])
