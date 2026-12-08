@@ -1,0 +1,267 @@
+"""Apply the saved settings to a posting's facts.
+
+Each rule checks one setting from the table in AI_WORKFLOWS.md section 2.2. `check` runs them in the table's
+order, so the deciding criterion is the first one that applies.
+"""
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from .criteria import (
+    NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
+    quoted_pay_below_minimum,
+)
+from .posting_facts import Claim, Fact, FactState, PostingFacts, UnreadCause
+
+# Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
+UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())
+AUTHORIZATION_KINDS = ("work_authorization", "citizenship", "sponsorship_declined")
+PERIODS_PER_YEAR = {"annual": 1, "monthly": 12}
+# Causes after which a later stage can still read the fact.
+PENDING_CAUSES = ("deferred", "not_run")
+RULE_FACTS = {rule: fields for rule, fields in SETTING_FACTS.values() if rule not in NON_FUNNEL_OWNERS}
+
+
+class Settings(SearchCriteria):
+    blocked_employers: list[str] = Field(default_factory=list)
+
+
+class Unknown(BaseModel):
+    criterion: str
+    fact: str
+    state: FactState
+    unread_cause: UnreadCause | None = None
+    disagreement: bool = False
+    claims: list[Claim] = Field(default_factory=list)
+
+
+class Check(BaseModel):
+    outcome: Literal["excluded", "continue"]
+    criterion: str | None = None
+    evidence: list[Claim] = Field(default_factory=list)
+    needs: dict[str, list[str]] = Field(default_factory=dict)
+    unknowns: list[Unknown] = Field(default_factory=list)
+
+
+# A rule returns the claims that exclude the posting, or the unknowns that leave its setting unresolved.
+CLEAR = ((), ())
+
+
+def check(facts: PostingFacts, settings: Settings) -> Check:
+    unknowns, needs = [], {}
+    for rule in RULES:
+        evidence, unresolved = rule(facts, settings)
+        if evidence:
+            return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence)
+        if unresolved:
+            unknowns += unresolved
+            if pending := [name for name in RULE_FACTS[rule.__name__]
+                           if getattr(facts, name).unread_cause in PENDING_CAUSES]:
+                needs[rule.__name__] = pending
+    return Check(outcome="continue", needs=needs, unknowns=unknowns)
+
+
+def gap(criterion, name, fact: Fact) -> Unknown:
+    """The fact does not say what the setting needs."""
+    return Unknown(criterion=criterion, fact=name, state="unread" if fact.unread_cause else "unstated",
+                   unread_cause=fact.unread_cause)
+
+
+def inconclusive(criterion, name, fact: Fact, claims, *, disagreement=False) -> Unknown:
+    return Unknown(criterion=criterion, fact=name, state="stated", unread_cause=fact.unread_cause,
+                   disagreement=disagreement, claims=claims)
+
+
+def every_claim(criterion, name, fact: Fact, conflicts, *, alternatives=False):
+    """Exclude only when every claim conflicts. Alternatives are options the posting offers side by side."""
+    if not fact.claims:
+        return [], [gap(criterion, name, fact)]
+    against = [claim for claim in fact.claims if conflicts(claim.value)]
+    if len(against) == len(fact.claims):
+        return against, []
+    if against and not alternatives:
+        return [], [inconclusive(criterion, name, fact, fact.claims, disagreement=True)]
+    return CLEAR
+
+
+def employer_key(name):
+    return " ".join(name.split()).casefold()
+
+
+def blocked_employers(facts, settings):
+    blocked = {employer_key(name) for name in settings.blocked_employers}
+    if not blocked:
+        return CLEAR
+    return every_claim("blocked_employers", "employer", facts.employer, lambda name: employer_key(name) in blocked)
+
+
+def excluded_posting_languages(facts, settings):
+    if not (excluded := settings.excluded_posting_languages):
+        return CLEAR
+    return every_claim("excluded_posting_languages", "language", facts.language, lambda language: language in excluded)
+
+
+def employment_types(facts, settings):
+    if not (allowed := settings.employment_types):
+        return CLEAR
+    return every_claim("employment_types", "employment_types", facts.employment_types,
+                       lambda kind: kind not in allowed, alternatives=True)
+
+
+def salary_minimum(facts, settings):
+    if not (settings.salary_minimum and settings.pay_currency):
+        return CLEAR
+    floor = settings.salary_minimum * PERIODS_PER_YEAR[settings.pay_period]
+    pay = facts.pay
+    if not pay.claims:
+        return [], [gap("salary_minimum", "pay", pay)]
+    # A range with no stated market is the posting's own range and applies to every candidate.
+    applying = [claim for claim in pay.claims
+                if claim.value.market is None or settings.residence in claim.value.market]
+    caps = [(claim, claim.value.maximum * PERIODS_PER_YEAR[claim.value.period]) for claim in applying
+            if claim.value.currency == settings.pay_currency and claim.value.maximum
+            and claim.value.period in PERIODS_PER_YEAR]
+    below = [claim for claim, cap in caps if quoted_pay_below_minimum(cap, floor, claim.quote)]
+    if applying and len(below) == len(applying):
+        return below, []
+    if any(cap >= floor for _, cap in caps):
+        return CLEAR
+    # Another market, another currency or period, or an open range: shown, and unverified.
+    return [], [inconclusive("salary_minimum", "pay", pay, pay.claims)]
+
+
+def allowed_modes(settings):
+    return settings.work_arrangements or list(WORK_ARRANGEMENTS)
+
+
+def described_options(facts):
+    """Option claims, and the requirements that remove the remote option."""
+    attendance = [claim for claim in facts.application_requirements.claims
+                  if claim.value.kind == "onsite_attendance"]
+    options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
+    return options, attendance
+
+
+def work_arrangements(facts, settings):
+    allowed = allowed_modes(settings)
+    if len(allowed) == len(WORK_ARRANGEMENTS):
+        return CLEAR
+    options, attendance = described_options(facts)
+    if any(claim.value.mode in allowed for claim in options):
+        return CLEAR
+    # A posting that names worksites and never offers remote work has no remote option.
+    if options or allowed == ["remote"] and attendance:
+        return options + (attendance if "remote" in allowed else []), []
+    return [], [gap("work_arrangements", "work_options", facts.work_options)]
+
+
+@dataclass
+class Location:
+    """What the claims say about where one work option can be worked from."""
+    areas: list[Claim]
+    ranges: list[Claim]
+    implied: list[Claim]
+    out_areas: list[Claim]
+    out_ranges: list[Claim]
+    out_implied: list[Claim]
+
+    @property
+    def stated_out(self):
+        # Sources that state different areas or ranges rule the option out only when all of them do.
+        return (0 < len(self.out_areas) == len(self.areas)) or (0 < len(self.out_ranges) == len(self.ranges))
+
+    @property
+    def disputed(self):
+        return bool(self.out_areas or self.out_ranges) and not self.stated_out
+
+
+def inside(country, utc_range):
+    """A country that spans several zones is inside the range when any of its zones is."""
+    offsets = UTC_OFFSETS.get(country)
+    return offsets is None or any(utc_range[0] <= offset <= utc_range[1] for offset in offsets)
+
+
+def locations(facts, settings) -> list[Location]:
+    """One entry per allowed mode the posting describes, or one for an option it has not described."""
+    options, _ = described_options(facts)
+    allowed = allowed_modes(settings)
+    groups = {}
+    for claim in options:
+        if claim.value.mode in allowed:
+            groups.setdefault(claim.value.mode, []).append(claim)
+    requirements = [claim for claim in facts.application_requirements.claims if claim.value.country]
+    residency = [(claim, [claim.value.country]) for claim in requirements if claim.value.kind == "residency"]
+    questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
+    home, permitted = settings.residence, {settings.residence, *settings.authorized}
+    result = []
+    for group in groups.values() or [[]]:
+        areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
+        ranges = [claim for claim in group if claim.value.located_utc_range]
+        # A question about authorization implies the hiring area only of an option that no source places.
+        implied = [] if areas else questions
+        result.append(Location(
+            areas=[claim for claim, _ in areas], ranges=ranges, implied=implied,
+            out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
+            out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
+            out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
+        ))
+    return result
+
+
+def unique(claims):
+    return list({id(claim): claim for claim in claims}.values())
+
+
+def residence(facts, settings):
+    if not settings.residence:
+        return CLEAR
+    places = locations(facts, settings)
+    if all(place.stated_out for place in places):
+        return unique(claim for place in places for claim in place.out_areas + place.out_ranges), []
+    unknowns = []
+    for place in places:
+        if place.disputed:
+            unknowns.append(inconclusive("residence", "work_options", facts.work_options,
+                                         place.areas + place.ranges, disagreement=True))
+        elif place.stated_out or place.out_implied:
+            continue
+        elif place.areas or place.implied:
+            return CLEAR
+        else:
+            unknowns.append(gap("residence", "work_options", facts.work_options))
+    return [], unknowns
+
+
+def authorized(facts, settings):
+    if not settings.residence:
+        return CLEAR
+    places = locations(facts, settings)
+    if all(place.stated_out or place.out_implied for place in places):
+        return unique(claim for place in places
+                      for claim in place.out_areas + place.out_ranges + place.out_implied), []
+    requirements = facts.application_requirements
+    unplaced = any(not place.areas and not place.implied for place in places)
+    if unplaced and requirements.unread_cause:
+        return [], [gap("authorized", "application_requirements", requirements)]
+    return CLEAR
+
+
+def exclude_local_payroll(facts, settings):
+    if not settings.exclude_local_payroll:
+        return CLEAR
+    return every_claim("exclude_local_payroll", "local_payroll_only", facts.local_payroll_only, lambda only: only)
+
+
+def employer_locations(facts, settings):
+    if not settings.employer_locations:
+        return CLEAR
+    countries = employer_countries(settings.employer_locations)
+    return every_claim("employer_locations", "employer_hq_country", facts.employer_hq_country,
+                       lambda country: country not in countries)
+
+
+RULES = (blocked_employers, excluded_posting_languages, employment_types, salary_minimum, work_arrangements,
+         residence, authorized, exclude_local_payroll, employer_locations)
