@@ -26,7 +26,7 @@ EMBEDDING_STEP = "index_embedding"
 QUERY_STEP = "index_match"
 
 OPEN_POSTINGS = """
-    SELECT o.id, o.current_version AS version, v.posting
+    SELECT o.id, o.current_version AS version, v.posting, v.source_id
     FROM rolewatch_index.openings o
     JOIN rolewatch_index.posting_versions v
         ON (v.opening_id, v.version) = (o.id, o.current_version)
@@ -77,10 +77,12 @@ def vector_text(vector):
 
 
 def _versions_to_embed(conn, after, since):
-    # Crawls read new versions, including versions superseded by another source in the same crawl.
+    # A saved version can become current again without the crawl saving a new version.
     postings = sql.SQL(OPEN_POSTINGS) if since is None else sql.SQL("""
         SELECT version, posting FROM rolewatch_index.posting_versions WHERE seen_at >= %(since)s
-    """)
+        UNION ALL
+        SELECT version, posting FROM ({reactivated}) p
+    """).format(reactivated=sql.SQL(OPEN_POSTINGS) + sql.SQL(" AND o.current_version_since >= %(since)s"))
     page_key = sql.Identifier("id" if since is None else "version")
     return conn.execute(sql.SQL("""
         SELECT DISTINCT ON (p.{key}) p.{key} AS page_key, p.version, p.posting

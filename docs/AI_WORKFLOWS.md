@@ -321,6 +321,23 @@ latency, and provider spend. The private panel combines openings the owner
 applied to and screened openings that stayed visible. Only the synthetic panel
 and its provider recordings are committed.
 
+Build the board-filtered matching panel from the local database that holds the
+frozen experiment. The panel freezes which openings the location, work
+arrangement, and eligibility rules keep. Openings with missing board facts
+stay eligible. It ranks the surviving pool at the configured description
+length and counts every original positive in recall.
+
+Run these commands from `server/` with the local evaluation database selected.
+
+```sh
+python -m rolewatch.evals.targets.index_match --build ../data/evals/index-match-filtered --filtered
+python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filtered/panel.json \
+    --replay ../data/evals/index-match-recording --out ../data/evals/index-match-filtered-report.json
+```
+
+Pass `--workspace` to the builder when the local environment has no configured
+owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
+
 ## 6. Tooling
 
 Each tool is assigned the job it does better than hand-written code.

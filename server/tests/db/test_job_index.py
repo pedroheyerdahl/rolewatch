@@ -112,6 +112,25 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
 
+def test_crawl_embeds_an_unchanged_reopening_and_leaves_the_old_backlog_for_backfill(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(n) for n in range(1, 7)]
+    crawl()
+    boards.rows[BOARD].pop()
+    crawl(12)
+    assert openings()["Engineer 6"] == "closed"
+
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "embed", lambda texts, **_: [[1, 0] for _ in texts])
+    boards.rows[BOARD].append(listing(6))
+    crawl(24)
+
+    assert openings()["Engineer 6"] == "open"
+    assert index_rows("""
+        SELECT o.title FROM rolewatch_index.openings o
+        JOIN rolewatch_index.embeddings e ON e.version = o.current_version
+    """) == [{"title": "Engineer 6"}]
+
+
 def test_retry_embeds_versions_left_by_a_failed_first_crawl(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
@@ -137,6 +156,34 @@ def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatc
     brief = {"titles": ["Airflow"], "skills": []}
     assert index_match.rank(brief, 10) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
     assert index_match.rank(brief, 10, [ids["Shop Manager"]]) == []
+
+
+def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
+    from rolewatch.evals import __main__ as evals, recordings
+
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    monkeypatch.setattr(index_match, "embed", lambda texts, **_: [[1, 0] for _ in texts])
+    dataset = tmp_path / "panel.json"
+    report = tmp_path / "report.json"
+    dataset.write_text(json.dumps({
+        "private": True, "version": "matching-test",
+        "postings": [{"id": opening, "title": "Engineer", "description": "SQL"} for opening in (1, 2)],
+        "cases": [{
+            "id": "owner", "group": str(LOCAL_WORKSPACE_ID), "split": "private",
+            "brief": {"titles": ["Engineer"], "skills": ["SQL"]},
+            "positives": [1, 2], "negatives": [], "applied": [1, 2],
+            "board_eligibility": {"opening_ids": [2], "excluded_by_rule": {"residence": 1},
+                                  "excluded_positives": {"1": "residence"}},
+        }],
+    }))
+    assert evals.main(["index_match", "--dataset", str(dataset), "--out", str(report), "--max-usd", "0"]) == 0
+    result = json.loads(report.read_text())
+    item, = result["items"]
+    assert item["after_check"] == {"pool_size": 1, "positives": 1, "excluded_by_rule": {"residence": 1},
+                                   "excluded_positives": {"1": "residence"}}
+    for engine in index_match.ENGINES:
+        assert item["engines"][engine]["positive_ranks"] == {"1": None, "2": 1}
+        assert item["engines"][engine]["depths"]["1000"]["recall"] == .5
 
 
 def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source(boards):

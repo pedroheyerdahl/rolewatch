@@ -1,6 +1,7 @@
 """Compare index rankers on a frozen open index and saved Search Briefs."""
 import argparse
 import json
+from collections import Counter
 from itertools import batched
 from math import sqrt
 from pathlib import Path
@@ -10,7 +11,8 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import index_match, store
+from ... import eligibility, index_match, store
+from ...boards.facts import board_facts
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
@@ -28,6 +30,8 @@ QUERY_REPEATS = 5
 RATE_LIMIT_DELAYS = (5, 10, 20, 40)
 LENGTH_ARMS = {"current": (1, 1), "half": (1, 2), "double": (2, 1)}
 SNAPSHOT_POOL = sql.SQL("SELECT id, title, description, embedding FROM match_snapshot")
+BOARD_ELIGIBILITY_RULES = (eligibility.work_arrangements, eligibility.residence, eligibility.authorized,
+                           eligibility.exclude_local_payroll, eligibility.employer_locations)
 
 
 def cases(args):
@@ -35,14 +39,21 @@ def cases(args):
     if data.get("private"):
         private_path(Path(args.dataset))
     for row in data["cases"]:
-        for arm in LENGTH_ARMS:
+        board_eligibility = row.get("board_eligibility")
+        if board_eligibility is not None and not data.get("private"):
+            raise ValueError("A board-filtered panel must stay under private data/evals/.")
+        arms = ("current",) if board_eligibility is not None else LENGTH_ARMS
+        for arm in arms:
+            case_id = f"{row['id']}-filtered" if board_eligibility is not None else f"{row['id']}-{arm}"
             yield {
-                "id": f"{row['id']}-{arm}", "group": row["group"], "split": row["split"], "panel": panel,
+                "id": case_id, "group": row["group"], "split": row["split"], "panel": panel,
                 "input": {"brief": row["brief"], "snapshot": panel["digest"], "arm": arm},
                 "postings": data["postings"], "retry": bool(data.get("private") and args.mode == "cache"),
                 "expected": {field: row[field] for field in ("positives", "negatives", "applied")},
                 "traffic": bool(data.get("private")),
                 "workspace": UUID(row["group"]) if data.get("private") else None,
+                "board_eligibility": board_eligibility,
+                "policy": "board_eligibility_before_ranking" if board_eligibility is not None else None,
                 "steps": (index_match.EMBEDDING_STEP, index_match.QUERY_STEP), "providers": ("openai",),
             }
 
@@ -74,6 +85,10 @@ def run(case):
     dense = index_match.query_vectors(brief, "dense")
     per_title = index_match.query_vectors(brief, "dense_per_title")
     rankings, latency = {}, {}
+    pool, params = SNAPSHOT_POOL, {"chars": chars}
+    if (filtered := case["board_eligibility"]) is not None:
+        pool += sql.SQL(" WHERE id = ANY(%(eligible_ids)s::bigint[])")
+        params["eligible_ids"] = filtered["opening_ids"]
     with store.db(control=True) as conn:
         conn.execute("""CREATE TEMP TABLE match_snapshot (id bigint, title text, description text, embedding vector)
                         ON COMMIT DROP""")
@@ -82,7 +97,7 @@ def run(case):
             for engine in index_match.ENGINES:
                 name = engine if arm == "current" else f"{engine}_{chars}_chars"
                 started = perf_counter()
-                pairs = index_match.rank_pool(conn, SNAPSHOT_POOL, {"chars": chars}, brief, engine,
+                pairs = index_match.rank_pool(conn, pool, params, brief, engine,
                                               max(DEPTHS), dense, per_title)
                 latency.setdefault(name, []).append(round((perf_counter() - started) * 1000, 3))
                 rankings[name] = [opening_id for opening_id, _ in pairs]
@@ -118,8 +133,14 @@ def score(case, output):
                 "labeled_precision": hits / (hits + negatives) if hits + negatives else None,
             }
         engines[name] = {"depths": depths, "positive_ranks": positives}
+    after_check = None
+    if (filtered := case["board_eligibility"]) is not None:
+        after_check = {"pool_size": len(filtered["opening_ids"]),
+                       "positives": len(set(filtered["opening_ids"]).intersection(expected["positives"])),
+                       "excluded_by_rule": filtered["excluded_by_rule"],
+                       "excluded_positives": filtered["excluded_positives"]}
     return {"engines": engines, "query_latency_ms": latency, "pool_in": len(case["postings"]),
-            "after_check": None, "after_cut": None, "after_screening": None, "failed_checks": []}
+            "after_check": after_check, "after_cut": None, "after_screening": None, "failed_checks": []}
 
 
 def summary(rows):
@@ -166,8 +187,13 @@ def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     if not quality["engines"]:
         return []
-    lines = ["", "| Engine | Depth | Recall (Wilson 95%) | Applied recall | p50 / p95 query ms |",
-             "| --- | ---: | ---: | ---: | ---: |"]
+    lines = []
+    for item in report["items"]:
+        if after := item.get("after_check"):
+            lines.extend(["", f"Board eligibility kept {after['pool_size']:,} of {item['pool_in']:,} openings "
+                          f"and {after['positives']} of {len(item['expected']['positives'])} positives."])
+    lines.extend(["", "| Engine | Depth | Recall (Wilson 95%) | Applied recall | p50 / p95 query ms |",
+                  "| --- | ---: | ---: | ---: | ---: |"])
     for name, result in quality["engines"].items():
         latency = result["query_latency"]
         for depth, stats in result["depths"].items():
@@ -180,14 +206,39 @@ def markdown_details(report, _amount, _whole):
     return lines
 
 
-def build(workspace):
+def _board_eligibility(conn, settings, positives):
+    """Freeze the board-only eligibility check from the same snapshot as the opening texts and labels."""
+    opening_ids, excluded_positives, excluded_by_rule = [], {}, Counter()
+    with conn.cursor(name="index_match_board_facts") as cursor:
+        cursor.execute(sql.SQL("""
+            SELECT p.id, p.posting, s.kind FROM ({postings}) p
+            JOIN rolewatch_index.sources s ON s.id = p.source_id ORDER BY p.id
+        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)))
+        for row in cursor:
+            posting = row["posting"]
+            facts = board_facts(row["kind"], posting.get("raw"), posting)
+            for rule in BOARD_ELIGIBILITY_RULES:
+                evidence, _ = rule(facts, settings)
+                if evidence:
+                    excluded_by_rule[rule.__name__] += 1
+                    if row["id"] in positives:
+                        excluded_positives[str(row["id"])] = rule.__name__
+                    break
+            else:
+                opening_ids.append(row["id"])
+    return {"opening_ids": opening_ids, "excluded_by_rule": dict(excluded_by_rule),
+            "excluded_positives": excluded_positives}
+
+
+def build(workspace, *, filtered=False):
     """Freeze the current brief, open index inputs, and exact-identity labeled openings."""
     if workspace is None:
         workspace = store.workspace_id_for_subject(admin_subject()) if admin_subject() else None
     if workspace is None:
         raise ValueError("Set ROLEWATCH_ADMIN_SUBJECT or pass --workspace for the owner of the saved brief.")
     with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
-        brief = stage_brief(store.saved_criteria(conn), "index_match")
+        criteria = store.saved_criteria(conn)
+        brief = stage_brief(criteria, "index_match")
         if not (brief["titles"] or brief["skills"]):
             raise ValueError("The selected workspace has no target work in its Search Brief.")
         postings = conn.execute(sql.SQL("""
@@ -211,14 +262,17 @@ def build(workspace):
             WHERE l.label IS NOT NULL AND o.state = 'open'
             GROUP BY o.id ORDER BY o.id
         """, (list(store.APPLIED_STATUSES) + [store.UNKNOWN_APPLICATION_STAGE],)).fetchall()
-    row = {
-        "id": "owner", "group": str(workspace), "split": "private", "brief": brief,
-        "positives": [row["id"] for row in labels if row["applied"] or (row["visible"] and not row["dismissed"])],
-        "negatives": [row["id"] for row in labels if row["dismissed"] and not row["applied"]],
-        "applied": [row["id"] for row in labels if row["applied"]],
-    }
-    if not row["positives"]:
-        raise ValueError("The restored index contains no labeled positives for this workspace.")
+        row = {
+            "id": "owner", "group": str(workspace), "split": "private", "brief": brief,
+            "positives": [row["id"] for row in labels if row["applied"] or (row["visible"] and not row["dismissed"])],
+            "negatives": [row["id"] for row in labels if row["dismissed"] and not row["applied"]],
+            "applied": [row["id"] for row in labels if row["applied"]],
+        }
+        if not row["positives"]:
+            raise ValueError("The restored index contains no labeled positives for this workspace.")
+        if filtered:
+            row["board_eligibility"] = _board_eligibility(conn, eligibility.Settings.model_validate(criteria),
+                                                          set(row["positives"]))
     return {"version": "index-match-private-v1", "private": True, "postings": postings, "cases": [row]}
 
 
@@ -226,9 +280,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--workspace", type=UUID)
+    parser.add_argument("--filtered", action="store_true", help="Freeze the prefiltered board eligibility pool.")
     args = parser.parse_args()
     path = private_path(args.build / "panel.json")
-    data = build(args.workspace)
+    data = build(args.workspace, filtered=args.filtered)
     write_atomic(path, lambda file: json.dump(data, file, ensure_ascii=False, separators=(",", ":")))
     print(f"Saved {len(data['postings'])} openings and {len(data['cases'][0]['positives'])} positives to {path}.")
 

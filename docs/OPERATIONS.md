@@ -333,10 +333,10 @@ before the first embedding migration. After the API has migrated and the worker
 runs the new release, use Railway SSH on the worker to fill older open versions.
 
 ```sh
-python -m rolewatch.index_match embed --max-usd 1.50
+python -m rolewatch.index_match embed --max-usd "$remaining_budget_usd"
 ```
 
-Use the remaining budget for the rollout if it differs from the example.
+Set the cap from the remaining rollout budget and refresh the live opening count before starting.
 Start between the 02:00 and 14:00 São Paulo crawl slots and confirm no crawl
 is running or queued. The command commits each batch and skips saved versions
 if interrupted. Crawls embed their own new versions.
