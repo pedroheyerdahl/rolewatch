@@ -19,7 +19,7 @@ Turn everything a board publishes as a field into posting facts, in the adapters
 - `_normalize` in `server/rolewatch/collector.py`, and `structured_source_facts`, `posting_location`, and `ADAPTERS` in `server/rolewatch/boards/`.
 - In `server/rolewatch/graph.py`: `posting_sources`, `remote_only_arrangement`, `applicant_country_conflict`, and `workplace_labels`. They hold the label and payload parsing that moves here.
 - `Opening` in `server/rolewatch/web_postings.py`, for postings verified from employer sites.
-- The adapters the job index added in idx-2c and idx-2d, and their branches in `structured_source_facts`. Reuse their field parsing rather than reading the payload a second way. A kind added after this pull request adds its own mapping, as the job index rollout's rule 9 says.
+- The adapters the job index added in idx-2c and idx-2d, and their branches in `structured_source_facts`. Where a helper you need lives inside `structured_source_facts`, extract it so both call it. `board_facts` never calls `structured_source_facts`, which block 7 deletes. A kind added after this pull request adds its own mapping, as the job index rollout's rule 9 says.
 
 ## Build
 

@@ -32,13 +32,15 @@ Build the cases every later block is judged against, and measure the funnel on c
    python -m rolewatch.evals.posting_facts_sample --build ../data/evals/posting-facts --workspace <uuid> --size 200 --seed 1
    ```
 
-   It draws current postings stratified by board kind, at most three per employer, and saves each posting with its board payload, its form when a reader exists, and the production result. It writes a review sheet for 60 of them with three columns prefilled from production for the owner to confirm or correct: the modes offered, the hiring area of the remote option, and the country any authorization requirement names. Only confirmed rows are references.
+   It draws current postings stratified by board kind and by workspace, at most three per employer, and saves each posting with its board payload, its form when a reader exists, and the production result. It writes a review sheet for 60 of them with three columns prefilled from production for the owner to confirm or correct: the modes offered, the hiring area of the remote option, and the country any authorization requirement names. Only confirmed rows are references.
 3. **Funnel report.** The same module, with `--report`, reads the restored database and writes `docs/ai-workflow-rollout/results/5b.md` with counts only:
    - Share of screened postings excluded by each criterion, and at which stage.
    - Share of visible postings whose location is unknown.
    - For each fact field and board kind, how often a board field supplies it.
    - Share of postings on a board with a form reader, and how often the read succeeds.
    - Model calls, tokens, and cost per posting today, split by excluded and kept.
+
+   Report every share for all workspaces and for each workspace with at least 500 assessments, because one workspace held 99% of them on December 1.
 
    From those, state the expected share of postings each funnel stage would end, and whether the order of stages 2 and 3 in the spec holds.
 

@@ -30,12 +30,13 @@ Read every fact a description states in prose with one step that receives the po
    | `application_requirements` | Authorization, visa, citizenship, residency, or relocation the posting requires, with the country |
    | `employment` | Employment types, and whether local payroll is required with no contractor route |
    | `pay` | Each stated range with currency, period, and the market it applies to |
+   | `required_languages` | Each language the posting requires, with the level when stated |
    | `role_level` | The level the posting states or describes |
    | `duties_and_skills` | Duties stated as mandatory, skills stated as required, and skills stated as preferred |
    | `primary_work` | The statements that describe what the role builds or owns |
 
 3. **Request shape.** `EXTRACTION_GROUPING` names how groups are sent: `single` for one request with all groups, or `per_group`. Default `single`. List the step, its model constant, its engine constant, and this parameter in `ai_steps`.
-4. **Grounding in code.** Drop a claim whose quote is not in the description, and count it. Normalize countries and currencies in code. A group the model leaves empty is `unstated`. A failed call leaves the group `unread` with `read_failed`.
+4. **Grounding in code.** Drop a claim whose quote is not in the description, and count it. Normalize countries and currencies in code. A group the model leaves empty is `unstated`. A failed call raises, so the caller can retry it as [convention 8](../AI_WORKFLOWS.md#4-conventions-every-step-follows) requires.
 5. **Target `description_facts`.** Cases are the incident set and the private fact sample. Score per fact: missed, wrong, quotes dropped, and agreement across three runs. Report tokens and cost per posting. Run both groupings and report them side by side. Record the panel at the default and commit it.
 
 ## Leave alone

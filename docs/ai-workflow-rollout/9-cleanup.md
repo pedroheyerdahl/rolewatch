@@ -23,15 +23,14 @@ Block 7 deleted the old screening route. This block removes what is left around 
 
 | Remove | Where | Condition |
 |---|---|---|
-| Reads of `review_question` | `api.py:555-556`, `queues.py:37`, the screening target | No stored assessment result has the key |
-| The shadow sample: `ROLEWATCH_JEV_SHADOW`, `JEV_SAMPLE_SIZE`, and `title_triage_sample` | `worker.py:43`, `worker.py:72-78` | The `title_triage` target from block 3c builds its cases from the database |
+| Reads of `review_question` | The job queries in `api.py`, `REVIEW_RESULT` in `queues.py`, the screening target | No stored assessment result has the key |
+| The shadow sample: `ROLEWATCH_JEV_SHADOW`, `JEV_SAMPLE_SIZE`, and `title_triage_sample` | `worker.py` | The `title_triage` target from block 3c builds its cases from the database |
 | The comparison commands and their helpers in `jev.py` | `compare_title_triage`, `compare_postings`, and the command-line entry | No engine constant in `ai_steps` can select Jev for title triage |
 | `jev.py` itself, its pricing, and its ledger name | `jev.py`, `paid_usage.py`, `config.py` | No step has a Jev engine, because blocks 8b and 8d kept none |
-| The `raw` payload on stored postings | `collector.py`, `store.py` | `board_facts` and the repost-grouping key read every field they need from the standard posting and its saved facts |
-| The pricing row for `gpt-6.1-terra` | `paid_usage.py:32` | No step's model constant names it, and the fallback reservation at `paid_usage.py:172-173` uses the models that steps name |
-| The name `SEARCH_MODEL` | `config.py:10-11`, `store.py:797`, `worker.py:50` | Rename it to say what it is, a salt that keeps saved assessment versions and title decisions valid, and keep its value so nothing re-versions |
-| The older-results branch | `store.py:815-823` | No stored result has the older shape |
-| The compatibility check on a saved conflict of kind `avoid_work` | `graph.py:626` | No stored envelope has that kind |
+| The pricing row for `gpt-6.1-terra` | `paid_usage.py` and `config.py` | No step's model constant names it, and the fallback reservation in `paid_usage.py` uses the models that steps name |
+| The name `SEARCH_MODEL` | `config.py`, `store.py`, `worker.py` | Rename it to say what it is, a salt that keeps saved assessment versions and title decisions valid, and keep its value so nothing re-versions |
+| The older-results branch | The result reader in `store.py` | No stored result has the older shape |
+| The compatibility check on a saved conflict of kind `avoid_work` | `graph.py`, if block 7 left it | No stored envelope has that kind |
 
 Then:
 

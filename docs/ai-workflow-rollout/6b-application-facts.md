@@ -27,7 +27,7 @@ Read the application form of any posting as structured questions, and turn the q
    - A question about work authorization, a visa, sponsorship, or citizenship for a country is a requirement whether or not the form marks it required, because asking it shows where the role hires. Record the required flag on the claim.
    - For the other kinds, code keeps a requirement only when its question is required, or when its options leave no answer that avoids it.
    - A country comes from the question or its options. Named visa types identify their country through one small table in code.
-4. **`application_facts(form) -> PostingFacts`.** Claims have source `application_form`, the question ID as `ref`, and the question text as `quote`. A form that was not read leaves the fact `unread` with its cause. A form read with no such question leaves it `unstated`.
+4. **`application_facts(form) -> PostingFacts`.** Claims have source `application_form`, the question ID as `ref`, and the question text as `quote`. A form that was not read leaves the fact `unread` with its cause. A failed classification call raises, so the caller retries it. A form read with no such question leaves it `unstated`.
 5. **Target `application_facts`.** Cases are the forms in the incident set. Score requirements missed, requirements invented, wrong countries, and agreement across three runs. Record the panel and commit it.
 6. **Log event** `application_form_unread` with the host and cause.
 
