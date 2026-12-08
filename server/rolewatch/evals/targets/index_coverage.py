@@ -1,0 +1,428 @@
+"""Estimate how much of every posted job the shared index holds, from independent reference samples."""
+import argparse
+import json
+import random
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from functools import partial
+from itertools import combinations
+from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+
+from ... import exa_client, index_store, job_search_apis, store
+from ...boards import ats_lead
+from ...config import INDEX_WORKSPACE_ID, model_configured, exa_configured
+from ...countries import COUNTRIES, country_code
+from ...paid_usage import provider_observer
+from ...telemetry import event, failure_reason
+from ...web_postings import verify_pages
+from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
+from ..scorecard import completed
+
+HAS_IMPACT_GATE = False
+SAMPLES = ("user_finds", "licensed", "audit")
+UNKNOWN = "unknown"
+USER_FINDS_DAYS = 30
+LICENSED_DAYS = 7
+LICENSED_ROOT = PRIVATE_EVALS / "licensed"
+MISSES_ROOT = PRIVATE_EVALS / "index-misses"
+FRESHNESS_DAYS = 30
+SPEND_DAYS = 7
+AUDIT_MAX_USD = Decimal("25")
+# Weekly by default. user_finds runs after every crawl.
+AUDIT_INTERVAL = timedelta(days=7)
+# Countries Adzuna serves, so both audit providers answer every cell.
+AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "IN", "IT", "MX", "NL", "NZ", "PL",
+                   "SG", "US", "ZA")
+AUDIT_FAMILIES = ("software engineer", "registered nurse", "sales representative", "accountant", "teacher",
+                  "warehouse operative", "customer service", "marketing manager")
+AUDIT_RESULTS_PER_QUERY = 10
+AUDIT_SAMPLE_SHARE = 0.25
+AUDIT_APPLY_LINKS = 3
+AUDIT_SEED = 20261207
+AUDIT_STEP = "audit_search"
+
+
+def _text(value):
+    return " ".join(str(value or "").split())
+
+
+def reference(sample, url, employer, title, location="", country=None, family=None, posted_at=None):
+    lead = ats_lead(url)
+    return {"sample": sample, "url": url, "employer": _text(employer), "title": _text(title),
+            "location": _text(location), "country": country or UNKNOWN, "family": family or UNKNOWN,
+            "posted_at": posted_at, "source_kind": lead[0]["kind"] if lead else "web"}
+
+
+def reference_keys(ref):
+    """Identity keys the index would hold for this opening, plus an employer-and-title alias."""
+    keys = store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
+    return keys, "et:" + store.digest([ref["employer"].casefold(), ref["title"].casefold()])
+
+
+def _location_agrees(reference_location, posting_location):
+    # The first part of a reference location is its most specific place, such as the city.
+    place = reference_location.split(",")[0].strip().casefold()
+    return not place or not posting_location or place in posting_location.casefold()
+
+
+def lookup(conn, ref):
+    """Find the reference in the index by identity keys, then by employer, title, and location."""
+    keys, _ = reference_keys(ref)
+    match, matched_by = None, None
+    if keys:
+        match = conn.execute("""SELECT id,state,first_seen FROM rolewatch_index.openings
+                                WHERE identity_keys && %s ORDER BY id LIMIT 1""", (keys,)).fetchone()
+        matched_by = "identity"
+    if match is None:
+        candidates = conn.execute("""
+            SELECT o.id,o.state,o.first_seen,v.posting->>'location' AS location FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) ORDER BY o.id
+        """, (ref["employer"], ref["title"])).fetchall()
+        match = next((row for row in candidates if _location_agrees(ref["location"], row["location"])), None)
+        matched_by = "employer_title"
+    if match is None:
+        return {"found": False}
+    return {"found": True, "matched_by": matched_by, "index_state": match["state"]}
+
+
+def write_miss(ref):
+    path = MISSES_ROOT / ref["sample"] / f"{store.digest(ref['url'])[:24]}.json"
+    Recorder.save(path, {key: ref[key] for key in ("employer", "url", "title", "location", "country", "family",
+                                                     "sample", "source_kind")}, indent=2)
+
+
+def cases(args):
+    if args.dataset is None:
+        raise ValueError("index_coverage requires --dataset: a cases.json or a directory of sample directories.")
+    paths = [args.dataset] if args.dataset.is_file() else sorted(args.dataset.glob("*/cases.json"))
+    if not paths:
+        raise ValueError(f"No cases.json under {args.dataset}.")
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for ref in data["references"]:
+            yield {"id": f"{ref['sample']}:{store.digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
+                   "split": "test", "input": ref, "expected": {}, "steps": (), "providers": ()}
+
+
+def run(case):
+    ref = case["input"]
+    with store.db(control=True) as conn:
+        found = lookup(conn, ref)
+    if not found["found"]:
+        write_miss(ref)
+    return found
+
+
+def score(case, output):
+    ref = case["input"]
+    keys, alias = reference_keys(ref)
+    return {**output, **{key: ref[key] for key in ("sample", "country", "family", "source_kind")},
+            "match_keys": [*keys, alias]}
+
+
+def _recall(rows):
+    return {"found": sum(row["found"] for row in rows), "references": len(rows),
+            "recall": sum(row["found"] for row in rows) / len(rows) if rows else None}
+
+
+def _by(rows, field):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row[field]].append(row)
+    return {value: _recall(group) for value, group in sorted(groups.items())}
+
+
+def capture_recapture(rows):
+    """Lincoln-Petersen per cell for each pair of samples that overlap there."""
+    cells = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        cells[(row["country"],)][row["sample"]].append(row)
+        if row["family"] != UNKNOWN:
+            cells[(row["country"], row["family"])][row["sample"]].append(row)
+    estimates = []
+    for cell, samples in sorted(cells.items()):
+        for first, second in combinations(sorted(samples), 2):
+            second_keys = {key for row in samples[second] for key in row["match_keys"]}
+            overlap = sum(bool(second_keys.intersection(row["match_keys"])) for row in samples[first])
+            if not overlap:
+                continue
+            first_keys = {key for row in samples[first] for key in row["match_keys"]}
+            union = samples[first] + [row for row in samples[second] if not first_keys.intersection(row["match_keys"])]
+            # Each sample is a draw from the cell, so recall on their union estimates the index's share of the total.
+            estimates.append({"country": cell[0], "family": cell[1] if len(cell) > 1 else None,
+                              "samples": [first, second], "first": len(samples[first]),
+                              "second": len(samples[second]), "overlap": overlap,
+                              "estimated_total": len(samples[first]) * len(samples[second]) / overlap,
+                              "index_share": _recall(union)["recall"]})
+    return estimates
+
+
+def _percentile(values, share):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(share * len(ordered)))] if ordered else None
+
+
+def index_metrics(conn):
+    """Freshness per source kind and spend per crawl, read from the index and its ledger."""
+    # Only postings published after their source was registered, so a first crawl's backlog does not count as late.
+    rows = conn.execute("""
+        SELECT DISTINCT ON (o.id) s.kind, extract(epoch FROM o.first_seen - o.published_at) / 3600 AS hours
+        FROM rolewatch_index.openings o
+        JOIN rolewatch_index.opening_sources os ON os.opening_id=o.id
+        JOIN rolewatch_index.sources s ON s.id=os.source_id
+        WHERE o.published_at IS NOT NULL AND o.published_at >= s.created_at
+          AND o.first_seen > now() - make_interval(days => %s)
+        ORDER BY o.id, os.source_id
+    """, (FRESHNESS_DAYS,)).fetchall()
+    hours = defaultdict(list)
+    for row in rows:
+        hours[row["kind"]].append(max(0.0, float(row["hours"])))
+    freshness = {kind: {"openings": len(values), "median_hours": median(values),
+                        "p90_hours": _percentile(values, 0.9)} for kind, values in sorted(hours.items())}
+    crawls = conn.execute("""
+        SELECT r.id, r.slot, (r.slot AT TIME ZONE 'UTC')::date AS day, count(c.source_id) AS source_reads
+        FROM rolewatch_index.crawl_runs r LEFT JOIN rolewatch_index.crawl_steps c ON c.run_id=r.id
+        WHERE r.state='complete' AND r.slot > now() - make_interval(days => %s)
+        GROUP BY r.id ORDER BY r.slot
+    """, (SPEND_DAYS,)).fetchall()
+    dollars = {row["day"]: row["dollars"] for row in conn.execute("""
+        SELECT day, sum(COALESCE(estimated_dollars,0) + unreported_dollars) AS dollars
+        FROM rolewatch_control.provider_usage WHERE workspace_id=%s GROUP BY day
+    """, (INDEX_WORKSPACE_ID,))}
+    per_day = defaultdict(int)
+    for crawl in crawls:
+        per_day[crawl["day"]] += 1
+    spend = [{"slot": crawl["slot"].isoformat(), "source_reads": crawl["source_reads"],
+              "provider_usd": float(dollars.get(crawl["day"], 0)) / per_day[crawl["day"]]} for crawl in crawls]
+    return {"freshness": freshness, "spend": spend}
+
+
+def scorecard(conn, rows):
+    return {"recall": _recall(rows),
+            "recall_by": {field: _by(rows, field) for field in ("sample", "country", "family", "source_kind")},
+            "capture_recapture": capture_recapture(rows), **index_metrics(conn)}
+
+
+def summary(rows):
+    valid = [row for row in rows if completed(row)]
+    with store.db(control=True) as conn:
+        card = scorecard(conn, valid)
+    return {"primary_errors": sum(not row["found"] for row in valid), "secondary_errors": 0,
+            "primary_denominator": len(valid), "secondary_denominator": 0, **card}
+
+
+def score_references(conn, references):
+    """The scorecard the worker stores, with each miss as a lead."""
+    found = [lookup(conn, ref) for ref in references]
+    rows = [score({"input": ref}, result) for ref, result in zip(references, found)]
+    misses = [{"employer": ref["employer"], "url": ref["url"]}
+              for ref, result in zip(references, found) if not result["found"]]
+    return scorecard(conn, rows) | {"misses": misses}
+
+
+def markdown_details(report, _amount, _whole):
+    quality = report["quality"]
+    lines = ["", f"Recall {quality['recall']['found']}/{quality['recall']['references']}", "",
+             "| Breakdown | Value | Found | References | Recall |", "| --- | --- | ---: | ---: | ---: |"]
+    for field, groups in quality["recall_by"].items():
+        for value, cell in groups.items():
+            lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {cell['recall']:.1%} |")
+    lines.extend(["", "| Country | Family | Samples | Overlap | Estimated total | Index share |",
+                  "| --- | --- | --- | ---: | ---: | ---: |"])
+    for cell in quality["capture_recapture"]:
+        lines.append(f"| {cell['country']} | {cell['family'] or 'all'} | {' × '.join(cell['samples'])} | "
+                     f"{cell['overlap']} | {cell['estimated_total']:,.0f} | {cell['index_share']:.1%} |")
+    lines.extend(["", "| Source kind | Openings | Median hours | p90 hours |", "| --- | ---: | ---: | ---: |"])
+    for kind, cell in quality["freshness"].items():
+        lines.append(f"| {kind} | {cell['openings']} | {cell['median_hours']:.1f} | {cell['p90_hours']:.1f} |")
+    return lines
+
+
+# Samples
+
+
+def user_finds_references(conn):
+    """Openings per-user discovery verified recently, read across workspaces inside a control transaction."""
+    rows = conn.execute("""
+        SELECT j.url, j.title, j.company, j.posting->>'location' AS location, j.posting_published AS posted_at
+        FROM discovery_leads l
+        JOIN runs r ON r.workspace_id=l.workspace_id AND r.id=l.run_id
+        JOIN jobs j ON j.workspace_id=l.workspace_id AND j.id=l.job_id
+        WHERE l.state='verified' AND r.created_at > now() - make_interval(days => %s)
+        ORDER BY j.url
+    """, (USER_FINDS_DAYS,)).fetchall()
+    references = {}
+    for row in rows:
+        location = row["location"] or ""
+        references.setdefault(row["url"], reference(
+            "user_finds", row["url"], row["company"], row["title"], location,
+            country=country_code(location.split(",")[-1]) or country_code(location), posted_at=row["posted_at"]))
+    return list(references.values())
+
+
+def licensed_references(root=LICENSED_ROOT):
+    """TheirStack job records first seen within LICENSED_DAYS of the newest record in the purchase."""
+    jobs = []
+    for path in sorted(root.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        jobs.extend(data["data"] if isinstance(data, dict) else data)
+    if not jobs:
+        raise ValueError(f"Place the licensed sample's JSON pages under {root}.")
+    seen = [datetime.fromisoformat(job["discovered_at"]) for job in jobs]
+    cutoff = max(seen) - timedelta(days=LICENSED_DAYS)
+    references = {}
+    for job, discovered in zip(jobs, seen):
+        url = job.get("final_url") or job.get("url")
+        if discovered < cutoff or not url or not job.get("company") or not job.get("job_title"):
+            continue
+        references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
+                                             job.get("location") or "", country=job.get("country_code"),
+                                             posted_at=job.get("date_posted")))
+    return list(references.values())
+
+
+def _audit_results(country, family):
+    """Results for one panel cell as (title, employer, location, links)."""
+    serp = job_search_apis.serpapi_search({"q": family, "gl": country.lower(), "hl": "en",
+                                           "location": COUNTRIES["names"][country]}, step=AUDIT_STEP)
+    results = [(job.get("title"), job.get("company_name"), job.get("location"),
+                [option.get("link") for option in job.get("apply_options") or []])
+               for job in (serp.get("jobs_results") or [])[:AUDIT_RESULTS_PER_QUERY]]
+    adzuna = job_search_apis.adzuna_search(country.lower(), {
+        "what": family, "results_per_page": AUDIT_RESULTS_PER_QUERY, "max_days_old": LICENSED_DAYS,
+    }, step=AUDIT_STEP)
+    results += [(job.get("title"), (job.get("company") or {}).get("display_name"),
+                 (job.get("location") or {}).get("display_name"), [job.get("redirect_url")])
+                for job in adzuna.get("results") or []]
+    return [result for result in results if all(result[:2]) and any(result[3])]
+
+
+def resolve(links):
+    """The employer's own posting behind an audit result, read by the production page reader."""
+    links = [link for link in links if link][:AUDIT_APPLY_LINKS]
+    fetch = partial(exa_client.get_live_pages, step="page_fetch")
+    pages = {url: page for url, page in fetch(links).items() if page is not None}
+    if not pages:
+        return None
+    findings = verify_pages(pages, fetch=fetch)
+    if findings.postings:
+        posting = next(iter(sorted(findings.postings.values(), key=lambda posting: posting["url"])))
+        return posting["url"], posting["company"], posting["title"], posting.get("location") or ""
+    requisition = next((url for url in sorted(findings.boards) if (lead := ats_lead(url)) and lead[1]), None)
+    return (requisition, None, None, None) if requisition else None
+
+
+def audit_references():
+    rng = random.Random(AUDIT_SEED)
+    references, cells = {}, []
+    for country in AUDIT_COUNTRIES:
+        for family in AUDIT_FAMILIES:
+            results = _audit_results(country, family)
+            drawn = rng.sample(results, round(len(results) * AUDIT_SAMPLE_SHARE))
+            resolved = 0
+            for title, employer, location, links in drawn:
+                try:
+                    found = resolve(links)
+                except exa_client.ExaError as error:
+                    event("audit_resolution_failed", level="warn", reason=failure_reason(error))
+                    continue
+                if not found:
+                    continue
+                url, found_employer, found_title, found_location = found
+                resolved += url not in references
+                references.setdefault(url, reference("audit", url, found_employer or employer, found_title or title,
+                                                     found_location or location, country=country, family=family))
+            cells.append({"country": country, "family": family, "results": len(results), "drawn": len(drawn),
+                          "resolved": resolved})
+    return list(references.values()), cells
+
+
+def build(sample):
+    """Return the sample's references and build notes."""
+    if sample == "user_finds":
+        with store.db(control=True) as conn:
+            return user_finds_references(conn), {}
+    if sample == "licensed":
+        return licensed_references(), {}
+    if not (job_search_apis.serpapi_configured() and job_search_apis.adzuna_configured()
+            and model_configured() and exa_configured()):
+        raise ValueError("Set SERPAPI_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY, OPENAI_API_KEY, and EXA_API_KEY.")
+    references, cells = audit_references()
+    per_country = defaultdict(int)
+    for cell in cells:
+        per_country[cell["country"]] += cell["resolved"]
+    return references, {"cells": cells, "resolved_by_country": dict(sorted(per_country.items()))}
+
+
+def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
+    destination, cache = private_path(destination), private_path(cache)
+    if destination.is_relative_to(cache) or cache.is_relative_to(destination):
+        raise ValueError("Keep the reply cache outside the sample directory.")
+    recorder = Recorder("cache", cache, max_usd=max_usd, max_calls=max_calls, private=True)
+    calls = CaseCalls(f"index_coverage:{sample}")
+    with locked_directory(destination):
+        if any(destination.iterdir()):
+            raise ValueError("The destination already exists and is not empty. Use a new sample path.")
+        with recorder.capture(("serpapi", "adzuna", "openai", "exa")):
+            token = provider_observer.set(partial(recorder.observe, calls))
+            try:
+                references, notes = build(sample)
+            finally:
+                provider_observer.reset(token)
+        with TemporaryDirectory(dir=destination.parent, prefix=".index-coverage-") as directory:
+            staged = Path(directory)
+            Recorder.save(staged / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
+                                                  "references": references, **notes}, indent=2)
+            destination.rmdir()
+            staged.rename(destination)
+    return {"sample": sample, "references": len(references), "provider_calls": len(calls.calls),
+            "spent_usd": float(recorder.spent + recorder.unreported), **notes}
+
+
+# Worker schedule
+
+
+def after_crawl(run_id):
+    """Score user finds after each crawl, and the audit panel when it is due and keyed."""
+    with store.db(control=True) as conn:
+        references = user_finds_references(conn)
+        index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
+        last = index_store.last_coverage_scorecard(conn, "audit")
+    due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
+    if not due or not (job_search_apis.serpapi_configured() and job_search_apis.adzuna_configured()):
+        return
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        references, notes = audit_references()
+    with store.db(control=True) as conn:
+        index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/.")
+    parser.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"), required=True)
+    parser.add_argument("--cache", type=Path, default=PRIVATE_EVALS / "index-coverage-cache", metavar="DIR")
+    parser.add_argument("--max-usd", default=str(AUDIT_MAX_USD))
+    parser.add_argument("--max-calls", type=int)
+    args = parser.parse_args(argv)
+    sample, destination = args.build
+    if sample not in SAMPLES:
+        parser.error(f"Choose a sample from {', '.join(SAMPLES)}.")
+    try:
+        max_usd = Decimal(args.max_usd)
+    except InvalidOperation:
+        parser.error("--max-usd must be a dollar amount.")
+    if not max_usd.is_finite() or not 0 <= max_usd <= AUDIT_MAX_USD:
+        parser.error(f"--max-usd must be between 0 and {AUDIT_MAX_USD}.")
+    try:
+        print(json.dumps(write_sample(sample, Path(destination), args.cache, max_usd=max_usd,
+                                      max_calls=args.max_calls), indent=2))
+    except (OSError, ValueError, CaseStopped) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

@@ -50,6 +50,11 @@ STEPS = {
         "web_postings.READER_TURNS", "web_postings.PAGE_TEXT_CHARS", "web_postings.FOLLOW_FETCH_URL_LIMIT",
     ),
     "page_fetch": ("discovery_leads.LEADS_PER_BATCH",),
+    "audit_search": (
+        "evals.targets.index_coverage.AUDIT_COUNTRIES", "evals.targets.index_coverage.AUDIT_FAMILIES",
+        "evals.targets.index_coverage.AUDIT_RESULTS_PER_QUERY", "evals.targets.index_coverage.AUDIT_SAMPLE_SHARE",
+        "evals.targets.index_coverage.AUDIT_APPLY_LINKS",
+    ),
     "preferred_selection": (
         "preferred._PROMPT", "preferred.CompanySelection", "preferred.OPENAI_MODEL",
         "preferred.INSPECTIONS_PER_COMPANY", "preferred.MAX_COMPANIES_PER_RUN", "preferred.MAX_ATTEMPTS_PER_DAY",

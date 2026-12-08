@@ -174,8 +174,9 @@ def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_databa
 
 
 def test_index_migration_registers_each_workspace_board_once(unmigrated_database, monkeypatch):
+    before = [migration for migration in store.MIGRATIONS if migration[0] < 13]
     with monkeypatch.context() as before_index:
-        before_index.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        before_index.setattr(store, "MIGRATIONS", before)
         store.migrate()
     workspace = uuid4()
     with store.db(control=True) as conn:
@@ -189,7 +190,7 @@ def test_index_migration_registers_each_workspace_board_once(unmigrated_database
             conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,board,state)
                             VALUES (%s,%s,'Engineer','','query',%s,'verified')""",
                          (run_id, url, Jsonb({"kind": "greenhouse", "name": "Board", "url": board})))
-    assert store.migrate() == 1
+    assert store.migrate() == len(store.MIGRATIONS) - len(before)
     rows = index_rows("SELECT url,origin FROM rolewatch_index.sources ORDER BY url")
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
 
