@@ -242,6 +242,12 @@ def _listed(conn, source_id, keys=None):
     """, (source_id, identities, identities)).fetchall()]
 
 
+def _listed_count(conn, source_id):
+    return conn.execute("""SELECT count(*) AS n FROM rolewatch_index.opening_sources os
+                           JOIN rolewatch_index.openings o ON o.id=os.opening_id AND o.state='open'
+                           WHERE os.source_id=%s AND os.present""", (source_id,)).fetchone()["n"]
+
+
 def _feed_lead(kind, posting):
     """The supported employer board a feed item links to, and the requisition there."""
     lead = ats_lead(posting.get("application_url") or "") if kind in FEEDS else None
@@ -312,20 +318,20 @@ def record_changes(run, source, postings, removed_keys, through, read):
     source to it, unless its closures were held for review."""
     with db(control=True) as conn:
         # Count before this read's new openings are linked, so they cannot dilute the closure share.
-        linked = _listed(conn, source["id"])
-        before = read.setdefault("linked", linked)
+        if removed_keys is None and "linked" not in read:
+            read["linked"] = _listed(conn, source["id"])
+        linked = _listed_count(conn, source["id"]) if removed_keys else 0
         present, counts = _save_postings(conn, source, postings)
         read.setdefault("saved", set()).update(present)
         if removed_keys is None:
-            gone = [opening for opening in before if opening not in read["saved"]] if through is not None else []
-            closed = _close(conn, source["id"], gone, len(before))
+            gone = [opening for opening in read["linked"] if opening not in read["saved"]] if through else []
+            closed = _close(conn, source["id"], gone, len(read["linked"]))
         else:
-            gone = _listed(conn, source["id"], removed_keys) if removed_keys else []
-            closed = _close(conn, source["id"], gone, len(linked))
+            closed = _close(conn, source["id"], _listed(conn, source["id"], removed_keys), linked) if removed_keys else 0
         if through is not None and closed is not None:
             conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,
                                 last_yield=%s,updated_at=now() WHERE id=%s""",
-                         (through, len(_listed(conn, source["id"])), source["id"]))
+                         (through, _listed_count(conn, source["id"]), source["id"]))
         check_crawl_claim(conn, run, lock=True)
     return {"seen": len(present), **counts, "closed": closed or 0, "held_for_review": closed is None}
 

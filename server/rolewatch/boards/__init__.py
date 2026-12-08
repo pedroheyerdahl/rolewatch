@@ -92,10 +92,7 @@ def _detail_board_lead(parts, path):
     for kind, adapter in ADAPTERS.items():
         if lead := match_opening(adapter, parts, path):
             name, endpoint, requisition = lead
-            try:
-                return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
-            except ValueError:
-                return None  # A link shaped like a posting whose board is not a valid endpoint is no lead.
+            return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
     return None
 
 
