@@ -12,6 +12,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#511-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` turns it off, which is the rollback. Keep the Exa and OpenAI daily call limits above what the budget buys: about 10 calls per dollar. |
+| Worker | `SOURCE_DISCOVERY_DAILY_SOURCES`, the new sources source discovery may register per UTC day, 1,000 when unset. Each source adds about 30 openings, so 1,000 sources add roughly 120 MB of index storage, and they keep adding as its postings turn over, so raise it only with disk headroom. |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | API, worker | Optional [Jev early exclusion](#switch-screening-engines) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |

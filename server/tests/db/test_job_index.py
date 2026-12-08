@@ -379,16 +379,21 @@ def exa_search(boards, monkeypatch):
     return state
 
 
-def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search):
+def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search,
+                                                                                                    monkeypatch):
     from rolewatch import source_discovery
+
+    # The day stops once it registers its daily cap of new sources, so the second plan never runs.
+    monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_SOURCES", "1")
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
     boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None)}
     exa_search.plans = [[{"query": "Pflegefachkraft Stellenangebot", "scope": "ats"},
-                         {"query": "vaga analista financeiro", "scope": "ats"}]]
+                         {"query": "vaga analista financeiro", "scope": "ats"}], [{"query": "never", "scope": "ats"}]]
     exa_search.results = [[f"{ACME_JOB}1", "https://job-boards.greenhouse.io/newco/jobs/1"],
                           ["https://job-boards.greenhouse.io/gone/jobs/2", "https://job-boards.greenhouse.io/newco/jobs/4"]]
     report = source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert "never" not in exa_search.queries
     assert report["greenhouse"] == {"candidates": 3, "known": 1, "validated": 1, "new": 1, "not_found": 1}
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": board("newco")}]
     assert index_rows("SELECT query,candidates,new_sources FROM rolewatch_index.discovery_searches ORDER BY id") == [

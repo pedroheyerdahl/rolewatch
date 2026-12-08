@@ -583,6 +583,13 @@ def record_employer_lookups(conn, employers, backoff_days):
     """, [{**employer, "first": backoff_days[0], "last": backoff_days[1]} for employer in employers])
 
 
+def discovered_today(conn):
+    """Sources discovery registered since the start of the UTC day."""
+    return conn.execute("""SELECT count(*) AS n FROM rolewatch_index.sources
+                           WHERE origin='discovery' AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                        """).fetchone()["n"]
+
+
 def record_discovery_searches(conn, searches):
     conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches (query,scope,results,candidates,new_sources)
                         VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,%(new_sources)s)""", searches)
