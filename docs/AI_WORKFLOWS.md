@@ -175,7 +175,7 @@ board facts ─► check ─► application facts ─► check ─► descriptio
 
 Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user, and it receives facts in place of the raw description wherever the benchmark shows that holds quality.
 
-In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. Block 5b measures them again on current data.
+In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. [Block 5b measured them again](ai-workflow-rollout/results/5b.md) on screenings from December 2 onward, and the order holds.
 
 Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, matching filters on board facts before a workspace screens anything. Application and description facts are read the first time any workspace screens a posting version, and saved for every other workspace.
 
@@ -434,7 +434,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | A typed facts record on every posting, and one `check` function that applies the settings | 2.2, 2.4, 3.2 | No record exists. Postings carry an untyped `source_facts` blob, and location rules are spread across 16 functions in `graph.py`. | [5a](ai-workflow-rollout/5a-facts-contract.md) |
-| An incident set and fact-level references | 5.5, 7.4 | Fixes merged without cases. No fixture holds an application form. | [5b](ai-workflow-rollout/5b-cases-and-funnel-data.md) |
 | Board adapters emit facts | 3.2, 3.3 | Adapters drop custom fields, emit no applicant countries, and screening re-parses labels | [6a](ai-workflow-rollout/6a-board-facts.md) |
 | Application requirements are facts, read for every surviving posting | 3.3 | The form is read last, for three boards, flattened to text, and discarded | [6b](ai-workflow-rollout/6b-application-facts.md) |
 | Description facts come from one user-independent extraction step | 2.4, 3.3 | The model receives the residence country and returns eligibility verdicts | [6c](ai-workflow-rollout/6c-description-facts.md) |
