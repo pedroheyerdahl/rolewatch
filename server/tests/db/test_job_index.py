@@ -87,7 +87,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     boards.rows[BOARD] = [listing(1)]
     vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],
                        "Engineer 1\nBuild streaming pipelines.": [0, 1],
-                       "Data engineer": [1, 0]}
+                       "Data engineer": [1, 0], "Pipeline engineer": [-1, 0]}
     embedded = []
 
     def embed(texts, **_):
@@ -99,7 +99,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     monkeypatch.setattr(index_match, "embed", embed)
     crawl()
     opening, = index_rows("SELECT id FROM rolewatch_index.openings")
-    brief = {"titles": ["Data engineer"], "skills": []}
+    brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
     assert index_match.rank(brief, 10) == [(opening["id"], 1.0)]
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
