@@ -869,7 +869,42 @@ test('the title facet recovers after metadata fails and keeps cached options', a
   await expect(page).toHaveURL(/[?&]title=Declined(?:&|$)/);
 });
 
-test('themed sort survives clearing filters @themed-select', async ({ page }) => {
+test('the themed sort menu changes only when another option is picked @themed-select', async ({
+  page,
+}) => {
+  await mockJobWithVerdicts(page);
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/inbox');
+  const sort = page.getByRole('combobox', { name: 'Sort' });
+  const menu = page.getByRole('listbox', { name: 'Sort' });
+  const recommended = menu.getByRole('option', { name: 'Recommended', selected: true });
+  const recent = menu.getByRole('option', { name: 'Recent' });
+  await sort.click();
+  await expect(menu.getByRole('option')).toHaveText(['Recommended', 'Recent']);
+  await expect(menu).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(recommended).toHaveCSS('background-color', 'rgb(232, 243, 236)');
+  await recent.hover();
+  await expect(recent).toHaveCSS('outline-style', 'none');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(menu).toHaveCSS('background-color', 'rgb(24, 25, 29)');
+  await expect(recommended).toHaveCSS('background-color', 'rgb(34, 56, 46)');
+
+  await recommended.click();
+  await expect(menu).toBeHidden();
+  await expect(page).toHaveURL('/inbox');
+
+  await sort.press('Space');
+  await expect(recommended).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(recent).toBeFocused();
+  await expect(recent).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/inbox?sort=newest');
+});
+
+test('status choices stay visible while counts refresh and can be cleared by keyboard', async ({
+  page,
+}) => {
   await mockJobWithVerdicts(page);
   const refresh = Promise.withResolvers<void>();
   await page.route('**/api/jobs/metadata?*', async (route) => {
@@ -889,25 +924,9 @@ test('themed sort survives clearing filters @themed-select', async ({ page }) =>
       },
     });
   });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/inbox');
   const sort = page.getByRole('combobox', { name: 'Sort' });
-  const menu = page.getByRole('listbox', { name: 'Sort' });
-  const recommended = menu.getByRole('option', { name: 'Recommended', selected: true });
-  await sort.press('Space');
-  await expect(menu.getByRole('option')).toHaveText(['Recommended', 'Recent']);
-  await expect(menu).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(recommended).toHaveCSS('background-color', 'rgb(232, 243, 236)');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(menu).toHaveCSS('background-color', 'rgb(24, 25, 29)');
-  await expect(recommended).toHaveCSS('background-color', 'rgb(34, 56, 46)');
-  await page.keyboard.press('Escape');
-  await expect(sort).toBeFocused();
-  await sort.press('Space');
-  await expect(recommended).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(menu.getByRole('option', { name: 'Recent' })).toBeFocused();
-  await page.keyboard.press('Enter');
+  await chooseOption(sort, 'Recent');
   const filters = page.locator('.more-filters > summary');
   const trigger = page.locator('.job-facet > summary').filter({ hasText: 'Status' });
   await expect(trigger).toBeHidden();

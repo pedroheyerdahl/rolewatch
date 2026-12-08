@@ -93,7 +93,7 @@ test('schedule feedback follows save and clears when the form changes', async ({
   fail = false;
   await form.getByRole('button', { name: 'Save schedule' }).click();
   await expect(form.getByRole('status')).toHaveText('Schedule saved.');
-  await chooseOption(page.getByRole('combobox', { name: 'Frequency' }), 'Paused');
+  await form.getByRole('button', { name: 'Add time' }).click();
   await expect(form.getByRole('status')).toHaveCount(0);
 });
 

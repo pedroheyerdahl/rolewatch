@@ -814,6 +814,18 @@ test('the auth start route rejects other providers', async ({ request }) => {
   expect(response.status()).toBe(404);
 });
 
+test('filters Admin workspaces by status', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/admin');
+  const status = page.getByRole('combobox', { name: 'Status', exact: true });
+  await chooseOption(status, 'Blocked');
+  await expect(page.getByText('No workspaces match.')).toBeVisible();
+  await chooseOption(status, 'All');
+  await expect(
+    page.getByRole('table', { name: 'Workspace activity and provider usage' }),
+  ).toBeVisible();
+});
+
 test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {
   await signIn(page);
   const workspaces = '**/api/admin/workspaces';
@@ -843,11 +855,6 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(
     usage.getByRole('cell', { name: '73 calls $0.77 estimated', exact: true }),
   ).toBeVisible();
-  const status = page.getByRole('combobox', { name: 'Status', exact: true });
-  await chooseOption(status, 'Blocked');
-  await expect(page.getByText('No workspaces match.')).toBeVisible();
-  await chooseOption(status, 'All');
-  await expect(usage).toBeVisible();
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;

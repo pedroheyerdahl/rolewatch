@@ -38,6 +38,13 @@
 .preferences-pay {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
 }
+.preferences-countries {
+  position: relative;
+}
+.preferences-countries > input[name='residence'] {
+  inset-block-end: 0;
+  inset-inline-start: 0;
+}
 .preferences-tag-grid {
   grid-template-columns: 1fr;
   gap: 28px;

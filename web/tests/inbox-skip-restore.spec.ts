@@ -13,6 +13,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.clock.install();
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
@@ -79,8 +80,13 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await expect(skip).toBeFocused();
   await skip.click();
   const reasonField = dialog.getByRole('combobox', { name: 'Reason' });
+  await dialog.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+  });
   await reasonField.press('Space');
-  await expect(dialog.getByRole('listbox')).toBeVisible();
+  const reasonMenu = dialog.getByRole('listbox');
+  await expect(reasonMenu).toBeVisible();
+  expect((await reasonMenu.boundingBox())?.height).toBeGreaterThan(250);
   await page.keyboard.press('Escape');
   await expect(dialog.getByRole('listbox')).toBeHidden();
   await expect(reasonField).toBeFocused();

@@ -193,11 +193,7 @@ textarea,
   overflow: auto;
   overscroll-behavior: contain;
   padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-inset);
-  background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-menu);
   outline: none;
 }
 .select-option {
@@ -218,16 +214,9 @@ textarea,
 .select-option > .workspace-icon {
   color: var(--accent);
 }
-.select-option[data-selected] {
-  background: var(--nav-current-surface);
-  color: var(--nav-current-ink);
-}
 .select-option[data-highlighted] {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
-}
-.select-option[data-highlighted]:not([data-selected]) {
-  background: var(--hover-surface);
 }
 @media (max-width: 760px), (pointer: coarse) {
   .select-trigger,
@@ -237,7 +226,7 @@ textarea,
 }
 @media (prefers-reduced-motion: no-preference) {
   .select-menu[data-open] {
-    animation: reveal-control 140ms ease-out both;
+    animation: reveal-control 140ms ease-out backwards;
   }
 }
 @keyframes reveal-control {
@@ -629,10 +618,22 @@ textarea {
 .popup-panel {
   position: absolute;
   z-index: 4;
+}
+.popup-panel,
+.select-menu {
   border: 1px solid var(--line);
   border-radius: var(--radius-inset);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
+}
+:where(.facet-options, .theme-options) label:hover,
+.select-option:not([data-selected]):is(:hover, [data-highlighted]) {
+  background: var(--hover-surface);
+}
+:where(.facet-options, .theme-options) label:has(input:checked),
+.select-option[data-selected] {
+  background: var(--nav-current-surface);
+  color: var(--nav-current-ink);
 }
 .popup:not([open]) > .popup-panel {
   pointer-events: none;

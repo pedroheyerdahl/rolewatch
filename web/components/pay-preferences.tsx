@@ -26,12 +26,16 @@ export function PayPreferences({
   const [minimumDraft, setMinimumDraft] = useState<{ text: string; invalid: boolean } | null>(null);
   const invalidMinimum = minimumDraft?.invalid ?? false;
   const currency = criteria.pay_currency;
+  const noCurrencyPreference = t('No currency preference');
   const currencyOptions = useMemo(() => {
     const currencyNames = new Intl.DisplayNames([locale], { type: 'currency' });
     const available =
       currency && !currencies.includes(currency) ? [...currencies, currency].sort() : currencies;
-    return available.map((code) => ({ value: code, label: `${code} — ${currencyNames.of(code)}` }));
-  }, [currency, locale]);
+    return [
+      { value: '', label: noCurrencyPreference },
+      ...available.map((code) => ({ value: code, label: `${code} — ${currencyNames.of(code)}` })),
+    ];
+  }, [currency, locale, noCurrencyPreference]);
 
   function changeMinimum(input: string, next = criteria) {
     const text = input.trim();
@@ -61,7 +65,7 @@ export function PayPreferences({
           value={currency ?? ''}
           disabled={saving}
           onChange={(value) => changePayUnit({ ...criteria, pay_currency: value || null })}
-          options={[{ value: '', label: t('No currency preference') }, ...currencyOptions]}
+          options={currencyOptions}
         />
         <WorkspaceSelect<SearchPreferencesData['pay_period']>
           label={t('Pay period')}

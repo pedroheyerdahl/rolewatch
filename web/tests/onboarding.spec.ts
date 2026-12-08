@@ -147,6 +147,14 @@ test(
     await page.getByLabel('Add Target responsibilities').press('Enter');
     await page.getByRole('button', { name: 'Save and continue' }).click();
     await expect(residence).toBeFocused();
+    const validationAnchor = await residence.evaluate((trigger) => {
+      const input = trigger.closest('.preferences-countries')?.querySelector('input[required]');
+      return (
+        input &&
+        Math.abs(input.getBoundingClientRect().top - trigger.getBoundingClientRect().bottom)
+      );
+    });
+    expect(validationAnchor).toBeLessThan(10);
     await chooseOption(residence, 'Portugal');
     await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
     await page.getByRole('button', { name: 'Save and continue' }).click();

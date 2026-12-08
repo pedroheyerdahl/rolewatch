@@ -1,7 +1,7 @@
 'use client';
 
 import { Select } from '@base-ui/react/select';
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { WorkspaceIcon } from './workspace-icon';
 
 export function WorkspaceSelect<Value extends string>({
@@ -12,6 +12,7 @@ export function WorkspaceSelect<Value extends string>({
   options,
   onChange,
   disabled,
+  name,
   required,
   autoFocus,
 }: {
@@ -22,6 +23,7 @@ export function WorkspaceSelect<Value extends string>({
   options: readonly { value: Value; label: string }[];
   onChange: (value: Value) => void;
   disabled?: boolean;
+  name?: string;
   required?: boolean;
   autoFocus?: boolean;
 }) {
@@ -30,15 +32,27 @@ export function WorkspaceSelect<Value extends string>({
     // Keep focus and dismissal within the owning disclosure or dialog when present.
     portalContainer.current = trigger?.closest<HTMLElement>('details, dialog') ?? null;
   }, []);
+  const items = useMemo(
+    () =>
+      options.map((option) => (
+        <Select.Item key={option.value} value={option.value} className="select-option">
+          {option.value === value && <WorkspaceIcon name="check" />}
+          <Select.ItemText>{option.label}</Select.ItemText>
+        </Select.Item>
+      )),
+    [options, value],
+  );
   return (
     <Select.Root
       items={options}
       value={value}
       disabled={disabled}
+      name={name}
       required={required}
       modal={false}
+      highlightItemOnHover={false}
       onValueChange={(next) => {
-        if (next !== null) onChange(next);
+        if (next !== null && next !== value) onChange(next);
       }}
     >
       <label className={className}>
@@ -56,12 +70,7 @@ export function WorkspaceSelect<Value extends string>({
           sideOffset={5}
         >
           <Select.Popup className="select-menu" aria-label={label}>
-            {options.map((option) => (
-              <Select.Item key={option.value} value={option.value} className="select-option">
-                {option.value === value && <WorkspaceIcon name="check" />}
-                <Select.ItemText>{option.label}</Select.ItemText>
-              </Select.Item>
-            ))}
+            {items}
           </Select.Popup>
         </Select.Positioner>
       </Select.Portal>
