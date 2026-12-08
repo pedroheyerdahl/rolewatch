@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-1 - ` |
-| Batch | idx-1, alone. Wave A, alongside AI workflow rollout 4a and 4c. |
+| Batch | idx-1, alone. |
 | Starts after | AI workflow rollout batch 3 is merged |
 | Class | Neutral for users. Workspace runs, screening, and the inbox behave as on `main`. |
 | Paid runs | None |

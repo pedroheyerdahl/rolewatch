@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4b - ` |
-| Batch | idx-4, prompted with idx-4a and idx-4c. Wave D, alongside AI workflow rollout 7. |
+| Batch | idx-4, prompted with idx-4a and idx-4c. |
 | Starts after | idx-3 is merged |
 | Class | Behavior-changing for the index |
 | Paid runs | Extractor generation on a fixed site set, capped at \$10 |

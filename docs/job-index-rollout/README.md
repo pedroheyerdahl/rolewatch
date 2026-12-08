@@ -53,17 +53,16 @@ This section schedules the job index against the AI workflow rollout, which is s
 
 Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Application and description facts are saved once per posting version by block 7 and reused by every workspace. Matching filters on board facts with the same `check` function screening uses. No index prompt defines a second shape for the same facts.
 
-The two rollouts run as interleaved waves. In each wave, one rollout batch and one index batch start from the same `main` and touch different code. A wave is finished when both batches are merged or closed. Within a wave, merge the rollout's pull requests first, then rebase and merge the index ones.
+The two rollouts run independently. Each follows its own batch order, and neither waits for the other's batches. These are the only links between them:
 
-| Wave | AI workflow rollout | Job index | Why they don't clash |
-|---|---|---|---|
-| 0 | Batch 3 | None | idx-1 adds a migration and changes `worker.py`, which 3c also changes. Start idx-1 from the `main` that has batch 3. |
-| A | 4a and 4c | idx-1 | The rollout stays in `graph.py` and the title triage step. idx-1 adds a schema and a crawl loop. |
-| B | 5a and 5b | idx-2a to idx-2d | Batch 5 adds two new modules and fixtures that nothing calls. The idx-2 pull requests do not wait for 5a and 5b to merge. |
-| C | 6a to 6c | idx-3a to idx-3d | 6a maps every kind in `ADAPTERS` to board facts, including the idx-2 kinds. idx-3b and idx-3c merge after 6a and add their kinds to `board_facts` on rebase. idx-3a calls the screening graph in shadow and never edits it. idx-3d adds its own model step. |
-| D | 7 | idx-4a to idx-4c | Block 7 replaces the screening graph, saves fact-step results once per posting version for every workspace, and moves idx-3a's shadow dry run onto the funnel. idx-4c filters candidates with `check` in `index_match.py` only. |
-| E | 8a to 8d, then 9 | None | The index waits for screening cleanup. |
-| F | None | idx-5, then idx-6 | Cutover and the cadence review. |
+| Job index prompt | Needs from the AI workflow rollout | Why |
+|---|---|---|
+| idx-4c | 5a and 6a merged | It calls `check` and `board_facts`. |
+| idx-5 | Block 7 merged | It re-measures screening on index traffic, which must be the funnel. |
+
+Two links run the other way and need no waiting. A source kind added to `ADAPTERS` after 6a adds its own `board_facts` mapping, and if 6a merges later it maps every kind already there, because its test fails on a kind without a mapping. Block 7 points idx-3a's shadow dry run at the new graph if idx-3a has merged.
+
+When pull requests from both rollouts are open at once, whichever merges second rebases. Nothing else orders them.
 
 The AI workflow rollout retires 4b and 4d, because idx-5 deletes the code they tune. Its 3d keeps the discovery search budget unchanged, and its `discovery_run` target is the baseline idx-5 measures against.
 
@@ -80,7 +79,7 @@ Places where two prompts in one batch touch the same file:
 1. Each prompt is its own pull request against `main`, from a branch named for the prompt, such as `index-1-foundation`. Titles start with the prompt's ID and a hyphen, such as `idx-2a - Harvest ATS boards from Common Crawl`.
 2. Merge a batch in letter order. After each merge, the next pull request rebases onto `main` before it merges.
 3. A batch is finished when every pull request in it is merged or closed.
-4. Start the next number only after the batch is finished and its wave partner is merged.
+4. Start the next number only after the batch is finished.
 
 ## What every prompt assumes
 

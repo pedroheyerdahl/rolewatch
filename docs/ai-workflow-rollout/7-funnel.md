@@ -40,7 +40,7 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
 7. **Targets.** `screening` invokes the new graph. Add `eligibility_check` over the incident set's expected facts, and `screening_fit`. Record every screening panel again.
 8. **Policy version.** Change `POLICY` once.
 9. **Re-screen old location exclusions.** A one-time backfill through `python -m rolewatch.pilot` queues every open job whose current assessment was excluded at the `eligibility` stage. Board facts and `check` run first, so most of them cost no model call. Saved human decisions stay. The owner confirmed this on December 8.
-10. **Index shadow.** The job index's shadow dry run from idx-3a calls the screening graph. Point it at the new graph in this pull request.
+10. **Index shadow.** If idx-3a has merged, its shadow dry run calls the screening graph. Point it at the new graph in this pull request.
 
 ## Measure
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4a - ` |
-| Batch | idx-4, prompted with idx-4b and idx-4c. Wave D, alongside AI workflow rollout 7. |
+| Batch | idx-4, prompted with idx-4b and idx-4c. |
 | Starts after | idx-3 is merged |
 | Class | Behavior-changing for the index |
 | Paid runs | Paired runs, capped at \$10, then the daily budget in production |

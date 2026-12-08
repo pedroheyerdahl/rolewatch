@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4c - ` |
-| Batch | idx-4, prompted with idx-4a and idx-4b. Wave D, alongside AI workflow rollout 7. |
-| Starts after | idx-3 is merged, and AI workflow rollout batch 6 is merged |
+| Batch | idx-4, prompted with idx-4a and idx-4b. |
+| Starts after | idx-3 is merged, and AI workflow rollout 5a and 6a are merged |
 | Class | Behavior-changing, shadow only. Live runs and inboxes behave as on `main`. |
 | Paid runs | None |
 | Needs the owner | Merge |

@@ -60,7 +60,7 @@ Batch 7 stands alone because it uses the sealed sample, which can be used once.
 
 ## Running alongside the job index rollout
 
-The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run as interleaved waves after batch 3, one batch of each at a time, on code that does not overlap. The index stores the same facts record, so 6a maps every index source kind to board facts, block 7 saves the application and description facts once per posting version for every workspace, and idx-4c filters index candidates with `check`. The [wave table](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) is the schedule. Three changes here follow from it:
+The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run independently, and the few links between them are listed in its README. The index stores the same facts record, so 6a maps every index source kind to board facts, block 7 saves the application and description facts once per posting version for every workspace, and idx-4c filters index candidates with `check`. [Running alongside the AI workflow rollout](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) lists those links. Three changes here follow from it:
 
 - **4b and 4d are retired.** They tune preferred-employer selection and the per-user planner, which idx-5 deletes.
 - **3d keeps the current search budget.** Its benchmarks merge, and `discovery_run` becomes the baseline that idx-5's cutover gate compares against. A budget change would be tuning code that has a removal date.

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-3a - ` |
-| Batch | idx-3, prompted with idx-3b to idx-3d. Wave C, alongside AI workflow rollout 6a to 6c. |
+| Batch | idx-3, prompted with idx-3b to idx-3d. |
 | Starts after | idx-2 is merged, and AI workflow rollout 3c and 4c are merged |
 | Class | Behavior-changing, shadow only. Live runs and inboxes behave as on `main`. |
 | Paid runs | Shadow comparison and embedding of the index, capped at \$10 |
