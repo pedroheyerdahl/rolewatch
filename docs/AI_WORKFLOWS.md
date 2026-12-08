@@ -138,7 +138,7 @@ Every posting carries one typed record, `PostingFacts`, with one field for each 
 | `language` | The language the posting is written in |
 | `employment_types` | Full-time, part-time, contract, temporary, internship, volunteer, or other |
 | `pay` | Each published range: minimum, maximum, currency, period, and the market it applies to |
-| `work_options` | Each way the role can be worked: `mode` (remote, hybrid, or onsite), `hiring_area` (countries, or anywhere), `worksites`, `attendance` terms, and `located_utc_range` when the role requires living inside a time-zone range |
+| `work_options` | Each way the role can be worked: `mode` (remote, hybrid, or onsite, or none when a board names a location without saying how it is worked), `hiring_area` (countries, or anywhere), `worksites`, `attendance` terms, and `located_utc_range` when the role requires living inside a time-zone range |
 | `application_requirements` | Each requirement the posting or its application states: `kind` (`work_authorization`, `citizenship`, `sponsorship_declined`, `residency`, `relocation`, or `onsite_attendance`) and `country` |
 | `local_payroll_only` | Whether the role requires local payroll with no contractor route |
 | `employer_hq_country` | The employer's headquarters country |
@@ -433,7 +433,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| Board adapters emit facts | 3.2, 3.3 | Adapters drop custom fields, emit no applicant countries, and screening re-parses labels | [6a](ai-workflow-rollout/6a-board-facts.md) |
 | Description facts come from one user-independent extraction step | 2.4, 3.3 | The model receives the residence country and returns eligibility verdicts | [6c](ai-workflow-rollout/6c-description-facts.md) |
 | Screening is the funnel, and unknowns carry reasons | 2.3, 3.3, 5.5 | One large assessment call runs before the simple checks. Up to five model calls can decide location. | [7](ai-workflow-rollout/7-funnel.md) |
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |

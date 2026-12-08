@@ -320,8 +320,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             }
           ]
         },
@@ -345,12 +345,7 @@
         "employment_types": {
           "state": "stated",
           "claims": [
-            {
-              "value": "full-time",
-              "source": "board_field",
-              "ref": "categories.commitment",
-              "quote": "Full-time"
-            }
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         },
         "primary_work": {
@@ -362,6 +357,12 @@
               "ref": "description",
               "quote": "you own the architecture of our agentic and retrieval systems end to end"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Quarrybright Data", "source": "board_field", "ref": "company", "quote": "Quarrybright Data"}
           ]
         }
       },
@@ -413,8 +414,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             }
           ]
         },
@@ -428,6 +429,18 @@
               "ref": "description",
               "quote": "you own the architecture of our agentic and retrieval systems end to end"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Quarrybright Data", "source": "board_field", "ref": "company", "quote": "Quarrybright Data"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -481,7 +494,23 @@
         "research": {"state": "unread", "cause": "not_run"}
       },
       "expected_facts": {
-        "work_options": {"state": "unread", "unread_cause": "not_run"},
+        "work_options": {
+          "state": "stated",
+          "claims": [
+            {
+              "value": {
+                "mode": null,
+                "hiring_area": null,
+                "worksites": ["Cambridge, MA USA", "San Francisco, CA USA"],
+                "attendance": null,
+                "located_utc_range": null
+              },
+              "source": "board_field",
+              "ref": "location.name",
+              "quote": "Cambridge, MA USA; San Francisco, CA USA"
+            }
+          ]
+        },
         "application_requirements": {
           "state": "stated",
           "claims": [
@@ -520,6 +549,12 @@
               "ref": "description",
               "quote": "USD salary ranges apply only to U.S.-based positions"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Helix Fieldworks", "source": "board_field", "ref": "company", "quote": "Helix Fieldworks"}
           ]
         }
       },
@@ -569,6 +604,18 @@
           "claims": [
             {
               "value": {
+                "mode": null,
+                "hiring_area": null,
+                "worksites": ["Cambridge, MA USA", "San Francisco, CA USA"],
+                "attendance": null,
+                "located_utc_range": null
+              },
+              "source": "board_field",
+              "ref": "location.name",
+              "quote": "Cambridge, MA USA; San Francisco, CA USA"
+            },
+            {
+              "value": {
                 "mode": "remote",
                 "hiring_area": ["BR", "AR", "MX"],
                 "worksites": [],
@@ -590,6 +637,12 @@
               "ref": "questions[0]",
               "quote": "Are you willing to relocate for this position?"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Helix Fieldworks", "source": "board_field", "ref": "company", "quote": "Helix Fieldworks"}
           ]
         }
       },
@@ -620,7 +673,7 @@
               "value": {
                 "mode": "hybrid",
                 "hiring_area": null,
-                "worksites": ["Burlington, MA, US"],
+                "worksites": ["Burlington, MA"],
                 "attendance": null,
                 "located_utc_range": null
               },
@@ -630,7 +683,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "unread_cause": "read_failed"}
+        "application_requirements": {"state": "unread", "unread_cause": "read_failed"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Pathwise Networks", "source": "board_field", "ref": "company", "quote": "Pathwise Networks"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "work_arrangements", "stage": "board"}]
     },
@@ -659,7 +718,19 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["Burlington, MA, US"],
+                "worksites": [],
+                "attendance": null,
+                "located_utc_range": null
+              },
+              "source": "board_field",
+              "ref": "location.name",
+              "quote": "Burlington, MA | Remote"
+            },
+            {
+              "value": {
+                "mode": null,
+                "hiring_area": null,
+                "worksites": ["Burlington, MA"],
                 "attendance": null,
                 "located_utc_range": null
               },
@@ -669,7 +740,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "unread_cause": "read_failed"}
+        "application_requirements": {"state": "unread", "unread_cause": "read_failed"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Pathwise Networks", "source": "board_field", "ref": "company", "quote": "Pathwise Networks"}
+          ]
+        }
       },
       "expected": [
         {
@@ -719,13 +796,13 @@
               "value": {
                 "mode": "hybrid",
                 "hiring_area": null,
-                "worksites": ["Kuala Lumpur, MY"],
+                "worksites": ["Mid Valley City, Kuala Lumpur, Malaysia"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "customField[0].valueLabel",
-              "quote": "Hybrid"
+              "ref": "customField[0].valueLabel, location.fullLocation, location.country",
+              "quote": "Hybrid\nMid Valley City, Kuala Lumpur, Malaysia\nmy"
             },
             {
               "value": {
@@ -745,7 +822,19 @@
           "state": "stated",
           "claims": [{"value": "en", "source": "board_field", "ref": "language.code", "quote": "en"}]
         },
-        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Ledgerline Credit", "source": "board_field", "ref": "company", "quote": "Ledgerline Credit"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "typeOfEmployment.label", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "work_arrangements", "stage": "board"}]
     },
@@ -789,13 +878,13 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["Kuala Lumpur, MY"],
+                "worksites": ["Mid Valley City, Kuala Lumpur, Malaysia"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "customField[0].valueLabel",
-              "quote": "Home"
+              "ref": "customField[0].valueLabel, location.fullLocation, location.country",
+              "quote": "Home\nMid Valley City, Kuala Lumpur, Malaysia\nmy"
             },
             {
               "value": {
@@ -811,7 +900,23 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Ledgerline Credit", "source": "board_field", "ref": "company", "quote": "Ledgerline Credit"}
+          ]
+        },
+        "language": {
+          "state": "stated",
+          "claims": [{"value": "en", "source": "board_field", "ref": "language.code", "quote": "en"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "typeOfEmployment.label", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -858,17 +963,33 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["Mexico City, MX"],
+                "worksites": ["Mexico City, Mexico"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "location.remote",
-              "quote": "true"
+              "ref": "location.remote, location.fullLocation, location.country",
+              "quote": "true\nMexico City, Mexico\nmx"
             }
           ]
         },
-        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Audiencia Media", "source": "board_field", "ref": "company", "quote": "Audiencia Media"}
+          ]
+        },
+        "language": {
+          "state": "stated",
+          "claims": [{"value": "en", "source": "board_field", "ref": "language.code", "quote": "en"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "typeOfEmployment.label", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -915,13 +1036,13 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["Mexico City, MX"],
+                "worksites": ["Mexico City, Mexico"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "location.remote",
-              "quote": "true"
+              "ref": "location.remote, location.fullLocation, location.country",
+              "quote": "true\nMexico City, Mexico\nmx"
             },
             {
               "value": {
@@ -946,6 +1067,22 @@
               "ref": "description",
               "quote": "open only to candidates residing in Mexico"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Audiencia Media", "source": "board_field", "ref": "company", "quote": "Audiencia Media"}
+          ]
+        },
+        "language": {
+          "state": "stated",
+          "claims": [{"value": "en", "source": "board_field", "ref": "language.code", "quote": "en"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "typeOfEmployment.label", "quote": "Full-time"}
           ]
         }
       },
@@ -993,15 +1130,15 @@
             },
             {
               "value": {
-                "mode": "onsite",
+                "mode": null,
                 "hiring_area": null,
-                "worksites": ["San Francisco, CA, US"],
+                "worksites": ["San Francisco, CA", "McLean, VA", "New York, NY"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "jobPostingInfo.location",
-              "quote": "San Francisco, CA"
+              "ref": "jobPostingInfo.location, jobPostingInfo.additionalLocations[1], jobPostingInfo.additionalLocations[2]",
+              "quote": "San Francisco, CA\nMcLean, VA\nNew York, NY"
             },
             {
               "value": {
@@ -1020,12 +1157,13 @@
         "employment_types": {
           "state": "stated",
           "claims": [
-            {
-              "value": "full-time",
-              "source": "board_field",
-              "ref": "jobPostingInfo.timeType",
-              "quote": "Full time"
-            }
+            {"value": "full-time", "source": "board_field", "ref": "jobPostingInfo.timeType", "quote": "Full time"}
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Riverside Bancorp", "source": "board_field", "ref": "company", "quote": "Riverside Bancorp"}
           ]
         }
       },
@@ -1073,15 +1211,15 @@
             },
             {
               "value": {
-                "mode": "onsite",
+                "mode": null,
                 "hiring_area": null,
-                "worksites": ["San Francisco, CA, US"],
+                "worksites": ["San Francisco, CA", "McLean, VA", "New York, NY"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "jobPostingInfo.location",
-              "quote": "San Francisco, CA"
+              "ref": "jobPostingInfo.location, jobPostingInfo.additionalLocations[1], jobPostingInfo.additionalLocations[2]",
+              "quote": "San Francisco, CA\nMcLean, VA\nNew York, NY"
             },
             {
               "value": {
@@ -1108,7 +1246,19 @@
             }
           ]
         },
-        "application_requirements": {"state": "unread", "unread_cause": "no_reader"}
+        "application_requirements": {"state": "unread", "unread_cause": "no_reader"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Riverside Bancorp", "source": "board_field", "ref": "company", "quote": "Riverside Bancorp"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "jobPostingInfo.timeType", "quote": "Full time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -1168,13 +1318,13 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": [],
+                "worksites": ["Boston/San Francisco"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "Remote"
+              "ref": "workplaceType, location",
+              "quote": "Remote\nRemote/Boston/San Francisco"
             },
             {
               "value": {
@@ -1210,6 +1360,10 @@
         "employment_types": {
           "state": "stated",
           "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Schematic Labs", "source": "board_field", "ref": "company", "quote": "Schematic Labs"}]
         }
       },
       "expected": [
@@ -1259,7 +1413,7 @@
           "claims": [
             {
               "value": {
-                "mode": "remote",
+                "mode": null,
                 "hiring_area": ["LV"],
                 "worksites": [],
                 "attendance": null,
@@ -1283,18 +1437,19 @@
             }
           ]
         },
-        "employment_types": {
+        "employment_types": {"state": "unstated"},
+        "application_requirements": {"state": "unstated"},
+        "employer": {
           "state": "stated",
           "claims": [
             {
-              "value": "contract",
+              "value": "Northwind Contracting",
               "source": "board_field",
-              "ref": "metadata[0].value",
-              "quote": "Contractor"
+              "ref": "company",
+              "quote": "Northwind Contracting"
             }
           ]
-        },
-        "application_requirements": {"state": "unstated"}
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "board"}]
     },
@@ -1340,7 +1495,7 @@
           "claims": [
             {
               "value": {
-                "mode": "remote",
+                "mode": null,
                 "hiring_area": ["BR"],
                 "worksites": [],
                 "attendance": null,
@@ -1364,18 +1519,19 @@
             }
           ]
         },
-        "employment_types": {
+        "employment_types": {"state": "unstated"},
+        "application_requirements": {"state": "unstated"},
+        "employer": {
           "state": "stated",
           "claims": [
             {
-              "value": "contract",
+              "value": "Northwind Contracting",
               "source": "board_field",
-              "ref": "metadata[0].value",
-              "quote": "Contractor"
+              "ref": "company",
+              "quote": "Northwind Contracting"
             }
           ]
-        },
-        "application_requirements": {"state": "unstated"}
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "visible", "unknowns": []}]
     },
@@ -1431,8 +1587,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "location",
-              "quote": "Brazil"
+              "ref": "workplaceType, location, address.postalAddress.addressCountry",
+              "quote": "Remote\nBrazil\nBrazil"
             }
           ]
         },
@@ -1469,6 +1625,14 @@
               "quote": "Native or business fluency in Spanish and Portuguese is required."
             }
           ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Parley AI", "source": "board_field", "ref": "company", "quote": "Parley AI"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
         }
       },
       "expected": [{"profile": "remote-br", "outcome": "visible", "unknowns": []}]
@@ -1525,8 +1689,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "location",
-              "quote": "Mexico"
+              "ref": "workplaceType, location, address.postalAddress.addressCountry",
+              "quote": "Remote\nMexico\nMexico"
             }
           ]
         },
@@ -1563,6 +1727,14 @@
               "quote": "Native or business fluency in Spanish and Portuguese is required."
             }
           ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Parley AI", "source": "board_field", "ref": "company", "quote": "Parley AI"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
         }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "board"}]
@@ -1581,8 +1753,7 @@
           "payload": {
             "text": "Senior Data Engineer",
             "workplaceType": "remote",
-            "categories": {"location": "Remote", "commitment": "Full-time"},
-            "employer": "Cobaltreach Analytics"
+            "categories": {"location": "Remote", "commitment": "Full-time"}
           }
         },
         "description": "Cobaltreach Analytics is hiring a Senior Data Engineer.\nYou own our batch and streaming pipelines, the warehouse, and data quality alerts.\nWe are remote-first and hire anywhere in the world.",
@@ -1596,7 +1767,7 @@
             {
               "value": "Cobaltreach Analytics",
               "source": "board_field",
-              "ref": "employer",
+              "ref": "company",
               "quote": "Cobaltreach Analytics"
             }
           ]
@@ -1613,8 +1784,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -1630,7 +1801,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -1682,13 +1859,13 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["São Paulo, BR"],
+                "worksites": ["São Paulo, Brazil"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "location.remote",
-              "quote": "true"
+              "ref": "location.remote, location.fullLocation, location.country",
+              "quote": "true\nSão Paulo, Brazil\nbr"
             },
             {
               "value": {
@@ -1702,6 +1879,18 @@
               "ref": "description",
               "quote": "Trabalho 100% remoto no Brasil."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Veredas Pagamentos", "source": "board_field", "ref": "company", "quote": "Veredas Pagamentos"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "typeOfEmployment.label", "quote": "Full-time"}
           ]
         }
       },
@@ -1754,13 +1943,13 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["São Paulo, BR"],
+                "worksites": ["São Paulo, Brazil"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "location.remote",
-              "quote": "true"
+              "ref": "location.remote, location.fullLocation, location.country",
+              "quote": "true\nSão Paulo, Brazil\nbr"
             },
             {
               "value": {
@@ -1774,6 +1963,18 @@
               "ref": "description",
               "quote": "Fully remote within Brazil."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Veredas Pagamentos", "source": "board_field", "ref": "company", "quote": "Veredas Pagamentos"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "typeOfEmployment.label", "quote": "Full-time"}
           ]
         }
       },
@@ -1807,12 +2008,7 @@
         "employment_types": {
           "state": "stated",
           "claims": [
-            {
-              "value": "internship",
-              "source": "board_field",
-              "ref": "categories.commitment",
-              "quote": "Internship"
-            }
+            {"value": "internship", "source": "board_field", "ref": "categories.commitment", "quote": "Internship"}
           ]
         },
         "work_options": {
@@ -1827,8 +2023,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -1844,7 +2040,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Tidewater Robotics", "source": "board_field", "ref": "company", "quote": "Tidewater Robotics"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "employment_types", "stage": "board"}]
     },
@@ -1879,8 +2081,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -1896,7 +2098,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Tidewater Robotics", "source": "board_field", "ref": "company", "quote": "Tidewater Robotics"}
+          ]
+        }
       },
       "expected": [
         {
@@ -1957,8 +2165,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -1974,7 +2182,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Brightkiln", "source": "board_field", "ref": "company", "quote": "Brightkiln"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "salary_minimum", "stage": "description"}]
     },
@@ -2023,8 +2241,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -2040,7 +2258,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Brightkiln", "source": "board_field", "ref": "company", "quote": "Brightkiln"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -2095,8 +2323,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -2112,7 +2340,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Brightkiln", "source": "board_field", "ref": "company", "quote": "Brightkiln"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -2145,6 +2383,18 @@
           "claims": [
             {
               "value": {
+                "mode": null,
+                "hiring_area": null,
+                "worksites": ["Austin, TX", "Denver, CO"],
+                "attendance": null,
+                "located_utc_range": null
+              },
+              "source": "board_field",
+              "ref": "location.name",
+              "quote": "Austin, TX; Denver, CO"
+            },
+            {
+              "value": {
                 "mode": "onsite",
                 "hiring_area": null,
                 "worksites": ["Austin, TX, US", "Denver, CO, US"],
@@ -2157,7 +2407,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Saltmarsh Health", "source": "board_field", "ref": "company", "quote": "Saltmarsh Health"}
+          ]
+        }
       },
       "expected": [
         {
@@ -2191,6 +2447,18 @@
           "claims": [
             {
               "value": {
+                "mode": null,
+                "hiring_area": null,
+                "worksites": ["Austin, TX", "Denver, CO"],
+                "attendance": null,
+                "located_utc_range": null
+              },
+              "source": "board_field",
+              "ref": "location.name",
+              "quote": "Austin, TX; Denver, CO"
+            },
+            {
+              "value": {
                 "mode": "remote",
                 "hiring_area": "anywhere",
                 "worksites": [],
@@ -2203,7 +2471,13 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Saltmarsh Health", "source": "board_field", "ref": "company", "quote": "Saltmarsh Health"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "visible", "unknowns": []}]
     },
@@ -2239,7 +2513,23 @@
         "research": {"state": "unread", "cause": "not_run"}
       },
       "expected_facts": {
-        "work_options": {"state": "unread", "unread_cause": "not_run"},
+        "work_options": {
+          "state": "stated",
+          "claims": [
+            {
+              "value": {
+                "mode": null,
+                "hiring_area": null,
+                "worksites": ["Chicago", "Toronto"],
+                "attendance": null,
+                "located_utc_range": null
+              },
+              "source": "board_field",
+              "ref": "location, secondaryLocations[0].location",
+              "quote": "Chicago\nToronto"
+            }
+          ]
+        },
         "application_requirements": {
           "state": "stated",
           "claims": [
@@ -2250,6 +2540,21 @@
               "quote": "requires working from one of the listed offices"
             }
           ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {
+              "value": "Granite Mile Logistics",
+              "source": "board_field",
+              "ref": "company",
+              "quote": "Granite Mile Logistics"
+            }
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
         }
       },
       "expected": [
@@ -2295,17 +2600,32 @@
               "value": {
                 "mode": "remote",
                 "hiring_area": null,
-                "worksites": ["Chicago, US", "Toronto, CA"],
+                "worksites": ["Chicago", "Toronto"],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "Remote"
+              "ref": "workplaceType, location, secondaryLocations[0].location",
+              "quote": "Remote\nChicago\nToronto"
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {
+              "value": "Granite Mile Logistics",
+              "source": "board_field",
+              "ref": "company",
+              "quote": "Granite Mile Logistics"
+            }
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
+        }
       },
       "expected": [
         {
@@ -2325,13 +2645,16 @@
         "title": "Data Platform Engineer",
         "employer": "Lumenfold",
         "board": {
-          "kind": "job_posting",
+          "kind": "teamtailor",
           "payload": {
             "jobPosting": {
               "title": "Data Platform Engineer",
               "jobLocationType": "TELECOMMUTE",
               "employmentType": "FULL_TIME",
-              "applicantLocationRequirements": [{"@type": "Country", "name": "United States"}, {"@type": "Country", "name": "Canada"}]
+              "applicantLocationRequirements": [
+                {"@type": "Country", "name": "United States"},
+                {"@type": "Country", "name": "Canada"}
+              ]
             }
           }
         },
@@ -2346,27 +2669,25 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": ["US"],
+                "hiring_area": ["US", "CA"],
                 "worksites": [],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[0].name",
-              "quote": "United States"
-            },
-            {
-              "value": {
-                "mode": "remote",
-                "hiring_area": ["CA"],
-                "worksites": [],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[1].name",
-              "quote": "Canada"
+              "ref": "jobPosting.jobLocationType, jobPosting.applicantLocationRequirements[0].name, jobPosting.applicantLocationRequirements[1].name",
+              "quote": "TELECOMMUTE\nUnited States\nCanada"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Lumenfold", "source": "board_field", "ref": "company", "quote": "Lumenfold"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "jobPosting.employmentType", "quote": "FULL_TIME"}
           ]
         }
       },
@@ -2382,7 +2703,7 @@
         "title": "Data Platform Engineer",
         "employer": "Lumenfold",
         "board": {
-          "kind": "job_posting",
+          "kind": "teamtailor",
           "payload": {
             "jobPosting": {
               "title": "Data Platform Engineer",
@@ -2407,39 +2728,25 @@
             {
               "value": {
                 "mode": "remote",
-                "hiring_area": ["US"],
+                "hiring_area": ["US", "CA", "BR"],
                 "worksites": [],
                 "attendance": null,
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[0].name",
-              "quote": "United States"
-            },
-            {
-              "value": {
-                "mode": "remote",
-                "hiring_area": ["CA"],
-                "worksites": [],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[1].name",
-              "quote": "Canada"
-            },
-            {
-              "value": {
-                "mode": "remote",
-                "hiring_area": ["BR"],
-                "worksites": [],
-                "attendance": null,
-                "located_utc_range": null
-              },
-              "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[2].name",
-              "quote": "Brazil"
+              "ref": "jobPosting.jobLocationType, jobPosting.applicantLocationRequirements[0].name, jobPosting.applicantLocationRequirements[1].name, jobPosting.applicantLocationRequirements[2].name",
+              "quote": "TELECOMMUTE\nUnited States\nCanada\nBrazil"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Lumenfold", "source": "board_field", "ref": "company", "quote": "Lumenfold"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "jobPosting.employmentType", "quote": "FULL_TIME"}
           ]
         }
       },
@@ -2479,8 +2786,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -2496,7 +2803,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Orchard Ledger", "source": "board_field", "ref": "company", "quote": "Orchard Ledger"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "description"}]
     },
@@ -2534,8 +2851,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -2551,7 +2868,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Orchard Ledger", "source": "board_field", "ref": "company", "quote": "Orchard Ledger"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br", "outcome": "visible", "unknowns": []}]
     },
@@ -2589,8 +2916,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -2606,7 +2933,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Orchard Ledger", "source": "board_field", "ref": "company", "quote": "Orchard Ledger"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -2626,7 +2963,7 @@
         "title": "Machine Learning Platform Engineer",
         "employer": "Ferncastle",
         "board": {
-          "kind": "job_posting",
+          "kind": "teamtailor",
           "payload": {
             "jobPosting": {
               "title": "Machine Learning Platform Engineer",
@@ -2652,10 +2989,14 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[0].name",
-              "quote": "United States"
+              "ref": "jobPosting.jobLocationType, jobPosting.applicantLocationRequirements[0].name",
+              "quote": "TELECOMMUTE\nUnited States"
             }
           ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Ferncastle", "source": "board_field", "ref": "company", "quote": "Ferncastle"}]
         }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "board"}]
@@ -2670,7 +3011,7 @@
         "title": "Machine Learning Platform Engineer",
         "employer": "Ferncastle",
         "board": {
-          "kind": "job_posting",
+          "kind": "teamtailor",
           "payload": {
             "jobPosting": {
               "title": "Machine Learning Platform Engineer",
@@ -2696,8 +3037,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "jobPosting.applicantLocationRequirements[0].name",
-              "quote": "United States"
+              "ref": "jobPosting.jobLocationType, jobPosting.applicantLocationRequirements[0].name",
+              "quote": "TELECOMMUTE\nUnited States"
             },
             {
               "value": {
@@ -2712,6 +3053,10 @@
               "quote": "Remote candidates in Brazil are also welcome."
             }
           ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Ferncastle", "source": "board_field", "ref": "company", "quote": "Ferncastle"}]
         }
       },
       "expected": [
@@ -2765,8 +3110,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             }
           ]
         },
@@ -2779,6 +3124,18 @@
               "ref": "questions[0]",
               "quote": "require US visa sponsorship"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Pinegate Software", "source": "board_field", "ref": "company", "quote": "Pinegate Software"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -2827,8 +3184,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -2853,6 +3210,18 @@
               "ref": "questions[0]",
               "quote": "require US visa sponsorship"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Pinegate Software", "source": "board_field", "ref": "company", "quote": "Pinegate Software"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -2901,8 +3270,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "metadata[0].value",
-              "quote": "Remote"
+              "ref": "metadata[0].value, location.name",
+              "quote": "Remote\nRemote"
             }
           ]
         },
@@ -2915,6 +3284,12 @@
               "ref": "questions[0]",
               "quote": "Are you a U.S. citizen?"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Stonebridge Federal", "source": "board_field", "ref": "company", "quote": "Stonebridge Federal"}
           ]
         }
       },
@@ -2957,8 +3332,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             }
           ]
         },
@@ -2977,6 +3352,23 @@
               "ref": "description",
               "quote": "candidates must already be authorized to work in Canada"
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {
+              "value": "Maplecrest Insurance",
+              "source": "board_field",
+              "ref": "company",
+              "quote": "Maplecrest Insurance"
+            }
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3023,8 +3415,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "Remote"
+              "ref": "workplaceType, location",
+              "quote": "Remote\nRemote"
             }
           ]
         },
@@ -3038,6 +3430,16 @@
               "quote": "Do you currently live in Germany?"
             }
           ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Kestrel Mobility", "source": "board_field", "ref": "company", "quote": "Kestrel Mobility"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
         }
       },
       "expected": [{"profile": "remote-br", "outcome": "excluded", "criterion": "residence", "stage": "application"}]
@@ -3080,12 +3482,22 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "Remote"
+              "ref": "workplaceType, location",
+              "quote": "Remote\nRemote"
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [
+            {"value": "Kestrel Mobility", "source": "board_field", "ref": "company", "quote": "Kestrel Mobility"}
+          ]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [{"value": "full-time", "source": "board_field", "ref": "employmentType", "quote": "FullTime"}]
+        }
       },
       "expected": [
         {
@@ -3140,8 +3552,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3157,7 +3569,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Quillfeather", "source": "board_field", "ref": "company", "quote": "Quillfeather"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -3213,8 +3635,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3230,7 +3652,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Quillfeather", "source": "board_field", "ref": "company", "quote": "Quillfeather"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br-no-local-payroll", "outcome": "visible", "unknowns": []}]
     },
@@ -3287,8 +3719,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3304,7 +3736,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Saffronline", "source": "board_field", "ref": "company", "quote": "Saffronline"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -3350,8 +3792,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3367,7 +3809,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Saffronline", "source": "board_field", "ref": "company", "quote": "Saffronline"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [
         {
@@ -3411,8 +3863,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3449,6 +3901,16 @@
               "ref": "description",
               "quote": "Participation in the on-call rotation, one week in six, is required."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Hollowbrook", "source": "board_field", "ref": "company", "quote": "Hollowbrook"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3495,8 +3957,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3524,7 +3986,17 @@
             }
           ]
         },
-        "mandatory_duties": {"state": "unstated"}
+        "mandatory_duties": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Hollowbrook", "source": "board_field", "ref": "company", "quote": "Hollowbrook"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br-declines-on-call", "outcome": "visible", "unknowns": []}]
     },
@@ -3562,8 +4034,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3600,6 +4072,16 @@
               "ref": "description",
               "quote": "Required: three or more years of production Kotlin."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Wrenfield", "source": "board_field", "ref": "company", "quote": "Wrenfield"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3646,8 +4128,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3684,6 +4166,16 @@
               "ref": "description",
               "quote": "Nice to have: experience with Kotlin."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Wrenfield", "source": "board_field", "ref": "company", "quote": "Wrenfield"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3723,8 +4215,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3750,6 +4242,16 @@
               "ref": "description",
               "quote": "You own a sales quota and run discovery calls and demos with new enterprise prospects."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Ambergate", "source": "board_field", "ref": "company", "quote": "Ambergate"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3789,8 +4291,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3816,6 +4318,16 @@
               "ref": "description",
               "quote": "You own our data platform and pipelines, and join customer demos a few times a quarter."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Ambergate", "source": "board_field", "ref": "company", "quote": "Ambergate"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3855,8 +4367,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3882,6 +4394,16 @@
               "ref": "description",
               "quote": "Fluent German is required."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Edelweiss Data", "source": "board_field", "ref": "company", "quote": "Edelweiss Data"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -3928,8 +4450,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -3955,6 +4477,16 @@
               "ref": "description",
               "quote": "You will work with German-speaking customers, so German is required."
             }
+          ]
+        },
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Edelweiss Data", "source": "board_field", "ref": "company", "quote": "Edelweiss Data"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
           ]
         }
       },
@@ -4028,8 +4560,8 @@
                 "located_utc_range": null
               },
               "source": "board_field",
-              "ref": "workplaceType",
-              "quote": "remote"
+              "ref": "workplaceType, categories.location",
+              "quote": "remote\nRemote"
             },
             {
               "value": {
@@ -4045,7 +4577,17 @@
             }
           ]
         },
-        "application_requirements": {"state": "unstated"}
+        "application_requirements": {"state": "unstated"},
+        "employer": {
+          "state": "stated",
+          "claims": [{"value": "Larkspur", "source": "board_field", "ref": "company", "quote": "Larkspur"}]
+        },
+        "employment_types": {
+          "state": "stated",
+          "claims": [
+            {"value": "full-time", "source": "board_field", "ref": "categories.commitment", "quote": "Full-time"}
+          ]
+        }
       },
       "expected": [{"profile": "remote-br-staff-target", "outcome": "visible", "unknowns": []}]
     }

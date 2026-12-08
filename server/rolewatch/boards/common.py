@@ -134,6 +134,30 @@ def add_workplace_fact(facts, path, value, **scope):
         add_source_fact(facts, "workplace", path, normalized, **scope)
 
 
+_TYPES = {
+    "fulltime": "full-time", "parttime": "part-time", "contract": "contract",
+    "contractor": "contract", "independentcontractor": "contract", "freelance": "contract",
+    "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
+    "internship": "internship", "volunteer": "volunteer", "other": "other",
+    "temp": "temporary", "trainee": "internship", "traineeship": "internship",
+}
+# ATS enums that combine hours with a contract term.
+_COMBINED_TYPES = {
+    "fulltimecontract": ("full-time", "contract"), "parttimecontract": ("part-time", "contract"),
+    "fulltimepermanent": ("full-time",), "parttimepermanent": ("part-time",),
+    "permanentfulltime": ("full-time",), "permanentparttime": ("part-time",),
+    "fulltimefixedterm": ("full-time", "temporary"), "parttimefixedterm": ("part-time", "temporary"),
+    "fixedtermfulltime": ("full-time", "temporary"), "fixedtermparttime": ("part-time", "temporary"),
+    "salariedft": ("full-time",), "salariedpt": ("part-time",), "hourlyft": ("full-time",), "hourlypt": ("part-time",),
+}
+
+
+def employment_terms(label):
+    """The employment types one ATS enum or label names, or an empty tuple."""
+    term = re.sub(r"[^a-z]", "", label.casefold())
+    return _COMBINED_TYPES.get(term) or ((_TYPES[term],) if term in _TYPES else ())
+
+
 @dataclass(frozen=True)
 class Adapter:
     route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]
