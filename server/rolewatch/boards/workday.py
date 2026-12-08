@@ -52,7 +52,8 @@ def _fetch_workday(request, timeout):
                 except HTTPError as error:
                     if error.code != 429:
                         raise
-                    event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code)
+                    event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code,
+                          host=urlsplit(request.full_url).hostname, lane=lane)
                     with error:
                         delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
                     wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
