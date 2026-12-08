@@ -711,7 +711,8 @@ test.describe('open signup', () => {
     await translationButtons.first().click();
     const translationClick = `guide-signup-clicked ${otherGuide} from ${guidePaths.es}`;
     await expect.poll(() => tracked.at(-1)).toBe(translationClick);
-    await signup.getByLabel('Idioma', { exact: true }).selectOption('en');
+    await signup.getByLabel('Idioma', { exact: true }).click();
+    await signup.getByRole('button', { name: 'English', exact: true }).click();
     await fillSignupDetails(signup, `guide-signup-${Date.now()}@example.test`);
     await submitSignupPasswords(signup);
     await signup.getByLabel('Verification code').fill('123456');
@@ -892,7 +893,8 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   );
   await page.getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Entrar no Rolewatch' })).toBeVisible();
-  await page.getByLabel('Idioma', { exact: true }).selectOption('en');
+  await page.getByLabel('Idioma', { exact: true }).click();
+  await page.getByRole('button', { name: 'English', exact: true }).click();
   await page.getByRole('link', { name: 'Request an invite' }).click();
   await submitInviteRequest(page, email);
   await signIn(page);

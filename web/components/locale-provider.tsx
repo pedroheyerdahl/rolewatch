@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { createContext, useContext, useId, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'react';
 import {
   localeCookieHeader,
   readLocale,
@@ -12,7 +12,7 @@ import {
   type Messages,
 } from '../lib/locale';
 import { landingPaths } from '../lib/public-site';
-import { Popup } from './popup';
+import { closePopup, Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 
 const languageNames = {
@@ -48,14 +48,6 @@ export function useTranslateText(messages: Messages) {
 function rememberLocale(language: string) {
   const locale = readLocale(language);
   if (locale) document.cookie = localeCookieHeader(locale, window.location.protocol === 'https:');
-}
-
-function useSetLocale() {
-  const router = useRouter();
-  return (language: string) => {
-    rememberLocale(language);
-    router.refresh();
-  };
 }
 
 export function LanguageLink({
@@ -99,26 +91,28 @@ function navigateLanguageOptions(event: KeyboardEvent<HTMLDetailsElement>) {
 
 const languages = Object.keys(languageNames) as Locale[];
 
-export function LanguageMenu({ landingQuery }: { landingQuery?: string }) {
-  const onLanding = landingQuery !== undefined;
+export function LanguageMenu({
+  account,
+  landingQuery,
+}: { account: true; landingQuery?: never } | { account?: never; landingQuery?: string }) {
+  const router = useRouter();
   const locale = useLocale();
-  const t = useT(languageMessages);
-  const setLocale = useSetLocale();
+  const languageLabel = translate(locale, languageMessages, 'Language');
 
   return (
     <Popup
-      className={onLanding ? 'language-switch' : 'account-language'}
+      className={account ? 'account-language' : 'language-switch'}
       onKeyDown={navigateLanguageOptions}
     >
       <summary
-        className={onLanding ? undefined : 'account-item'}
-        aria-label={onLanding ? t('Language') : undefined}
+        className={account ? 'account-item' : undefined}
+        aria-label={account ? undefined : languageLabel}
       >
         <WorkspaceIcon name="globe" />
-        {!onLanding && (
+        {account && (
           <>
             <span className="account-language-label">
-              {t('Language')}
+              {languageLabel}
               <span className="account-setting-value" lang={locale}>
                 {languageNames[locale]}
               </span>
@@ -129,7 +123,7 @@ export function LanguageMenu({ landingQuery }: { landingQuery?: string }) {
           </>
         )}
       </summary>
-      <ul className={onLanding ? 'popup-panel language-options' : 'language-options'}>
+      <ul className={account ? 'language-options' : 'popup-panel language-options'}>
         {languages.map((language) => {
           const label = (
             <>
@@ -141,7 +135,7 @@ export function LanguageMenu({ landingQuery }: { landingQuery?: string }) {
           );
           return (
             <li key={language}>
-              {onLanding ? (
+              {landingQuery !== undefined ? (
                 <LanguageLink
                   href={`${landingPaths[language]}${landingQuery}`}
                   language={language}
@@ -154,7 +148,11 @@ export function LanguageMenu({ landingQuery }: { landingQuery?: string }) {
                   type="button"
                   lang={language}
                   aria-current={language === locale || undefined}
-                  onClick={() => setLocale(language)}
+                  onClick={(event) => {
+                    if (!account) closePopup(event.currentTarget.closest('details'));
+                    rememberLocale(language);
+                    router.refresh();
+                  }}
                 >
                   {label}
                 </button>
@@ -164,25 +162,5 @@ export function LanguageMenu({ landingQuery }: { landingQuery?: string }) {
         })}
       </ul>
     </Popup>
-  );
-}
-
-export function LanguagePicker() {
-  const locale = useLocale();
-  const t = useT(languageMessages);
-  const setLocale = useSetLocale();
-  const id = useId();
-
-  return (
-    <div className="language-picker">
-      <label htmlFor={id}>{t('Language')}</label>
-      <select id={id} value={locale} onChange={(event) => setLocale(event.target.value)}>
-        {languages.map((language) => (
-          <option key={language} value={language} lang={language}>
-            {language === 'pt-BR' ? `${languageNames[language]} (Brasil)` : languageNames[language]}
-          </option>
-        ))}
-      </select>
-    </div>
   );
 }

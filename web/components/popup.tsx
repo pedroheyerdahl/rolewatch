@@ -7,6 +7,12 @@ type PopupProps = Pick<
   'children' | 'className' | 'name' | 'onKeyDown' | 'onToggle'
 >;
 
+export function closePopup(details: HTMLDetailsElement | null) {
+  if (!details?.open) return;
+  details.open = false;
+  details.querySelector('summary')?.focus();
+}
+
 export function Popup({ className, onKeyDown, ...props }: PopupProps) {
   const popup = useRef<HTMLDetailsElement>(null);
 
@@ -38,8 +44,7 @@ export function Popup({ className, onKeyDown, ...props }: PopupProps) {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          details.open = false;
-          details.querySelector('summary')?.focus();
+          closePopup(details);
         } else if (event.key === 'Tab') {
           requestAnimationFrame(() => {
             if (!details.contains(document.activeElement)) details.open = false;

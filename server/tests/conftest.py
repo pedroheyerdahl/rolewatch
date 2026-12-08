@@ -10,10 +10,16 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import api, paid_usage, store
+from rolewatch import api, index_harvest, paid_usage, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
 
 pytest_plugins = ("tests.search_fixtures",)
+
+
+@pytest.fixture(autouse=True)
+def no_worker_harvest(monkeypatch):
+    """A started worker would query the Common Crawl index server."""
+    monkeypatch.setattr(index_harvest, "harvest_tick", lambda: None)
 
 
 @pytest.fixture

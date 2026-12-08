@@ -28,13 +28,12 @@
     gap: 10px;
     border-bottom: 0;
   }
-  .header-brand,
   .auth-links {
     display: flex;
     align-items: center;
     gap: clamp(5px, 1.6vw, 15px);
   }
-  :is(.language-switch > summary, .auth-links a) {
+  .auth-links a {
     display: flex;
     align-items: center;
     min-height: 44px;
@@ -42,29 +41,6 @@
     color: var(--ink);
     text-decoration: none;
     white-space: nowrap;
-  }
-  .language-switch {
-    position: relative;
-    font-size: var(--text-meta);
-  }
-  .language-switch > summary {
-    justify-content: center;
-    min-width: 44px;
-    border-radius: 50%;
-  }
-  .language-switch > summary .workspace-icon {
-    width: 18px;
-    height: 18px;
-  }
-  .language-switch[open] > summary,
-  .language-switch > summary:hover {
-    background: transparent;
-    color: var(--accent);
-  }
-  .language-switch .popup-panel {
-    inset-block-start: calc(100% + 6px);
-    inset-inline-start: 0;
-    min-width: max-content;
   }
   .auth-links a:hover {
     text-decoration: underline;
@@ -288,7 +264,6 @@
       width: 24px;
       height: 24px;
     }
-    .header-brand,
     .auth-links {
       gap: 3px;
     }
