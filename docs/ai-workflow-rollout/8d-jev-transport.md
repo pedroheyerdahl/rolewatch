@@ -1,10 +1,10 @@
-# 6d. langchain-typesafe as the Jev client
+# 8d. langchain-typesafe as the Jev client
 
 | | |
 |---|---|
-| Pull request title | Starts with `6d - ` |
-| Batch | 6, prompted with 6a, 6b, and 6c |
-| Starts after | Batch 5 is merged |
+| Pull request title | Starts with `8d - ` |
+| Batch | 8, prompted with 8a, 8b, and 8c |
+| Starts after | Batch 7 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
 | Paid runs | Paired runs, capped at \$2 |
 | Needs the owner | The gate decision |
@@ -27,7 +27,7 @@ Test whether `TypeSafeClassifier` from `langchain-typesafe` can replace the hand
 
 ## Measure
 
-A replay cannot test a transport, because replies are served before a request is sent. Run the committed screening panels live on the Jev route with each client and compare answers case by case. Report differing answers, recorded input tokens per call for both, and the line count of `jev.py` before and after.
+A replay cannot test a transport, because replies are served before a request is sent. Run the title-choice comparison in `jev.py` live on the committed title panel with each client and compare answers case by case. If block 8b has merged a Jev engine, run that stage's panel too. Report differing answers, recorded input tokens per call for both, and the line count of `jev.py` before and after.
 
 ## Adopt when
 
@@ -42,12 +42,12 @@ Answers are identical apart from the variance a repeat of the baseline shows, us
 
 **Before merge**
 
-- Give the agent the OpenAI and AI Gateway evaluation keys. A replay cannot test a transport, so the evidence is a live run of the committed screening panels on the Jev route with each client.
+- Give the agent the OpenAI and AI Gateway evaluation keys. A replay cannot test a transport, so the evidence is a live run of a committed panel with each client.
 - Decide from the comparison: adopt, or keep the hand-written client.
 
 **After merge**
 
-- If adopted and the agent did not record locally, run Model regression on `main` with `check=record`, `target=screening`, `engine=jev` for each dataset that has a Jev recording, and commit each artifact over the existing directory in a follow-up pull request.
+- If adopted and the agent did not record locally, record again every committed recording made with a Jev engine, through Model regression on `main` with `check=record` and the `overrides` saved in that recording's report, and commit each artifact over the existing directory in a follow-up pull request.
 
 **At deploy**
 

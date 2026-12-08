@@ -16,7 +16,7 @@ Read the public board feeds of ATS products Rolewatch does not support yet, so t
 ## Read first
 
 - `server/rolewatch/boards/feeds.py`, `smartrecruiters.py`, `breezy.py`, and the `Adapter` type in `server/rolewatch/boards/common.py`. A new adapter follows the closest existing one.
-- `structured_source_facts` and `posting_location` in `server/rolewatch/boards/__init__.py`. Structured facts are emitted by the adapter, never inferred in screening. [The standard posting](../AI_WORKFLOWS.md#32-the-standard-posting)
+- `structured_source_facts` and `posting_location` in `server/rolewatch/boards/__init__.py`. Structured facts are emitted by the adapter, never inferred in screening. [The standard posting](../AI_WORKFLOWS.md#32-posting-facts)
 - The tests for existing adapters under `server/tests/unit/`.
 
 ## Build

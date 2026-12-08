@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-5 - ` |
-| Batch | idx-5, alone. Wave F. |
-| Starts after | idx-4 is merged, AI workflow rollout 7 is merged, and idx-3a has run in shadow for at least four weeks |
+| Batch | idx-5, alone. Wave G. |
+| Starts after | idx-4 is merged, AI workflow rollout 9 is merged, and idx-3a has run in shadow for at least four weeks |
 | Class | Behavior-changing |
 | Paid runs | Final shadow comparison and re-measurement on index traffic, capped at \$20 |
 | Needs the owner | The gate decision |
@@ -22,7 +22,7 @@ Make the index the only way runs find openings and remove per-user discovery, it
 ## Build
 
 1. **Gate.** Cut over only when, for each of the last four weeks, the index holds at least 95% of the openings per-user discovery verified, and shadow runs found at least as many screened-visible openings at lower cost per run. Otherwise stop and report.
-2. **Re-measure the defaults on index traffic.** The screening route and title triage were tuned on board and discovery traffic. Index candidates are pre-ranked, so far fewer are clearly off-target. Before switching, build a fresh sample of index candidates with the screening sample builder, rerun the screening route comparison from AI workflow rollout block 5 and the title triage sweep on it, and keep or switch each default by the impact gate. Record both scorecards in the pull request.
+2. **Re-measure the defaults on index traffic.** The screening route and title triage were tuned on board and discovery traffic. Index candidates are pre-ranked, so far fewer are clearly off-target. Before switching, build a fresh sample of index candidates with the screening sample builder, rerun the composed `screening` scorecard and the title triage sweep on it, report the share of candidates each funnel stage ends, and keep or switch each default by the impact gate. Record both scorecards in the pull request.
 3. **Switch.** `INDEX_MATCH_MODE` defaults to `live`. Full searches and scheduled runs run the match step and watched-board refresh. Remove the `shadow` and `off` modes.
 4. **Remove.** Delete the per-user planner, its prompts, Exa search budget, Jobgether and Hacker News lead paths (their sources move into the registry if idx-4a has not already added them), preferred-employer selection, `DISCOVERY_MAX_*`, the writes to `discovery_leads`, the related eval targets and recordings, and their tests. A preferred company becomes a registry source: adding one in Settings registers its careers source.
 5. **Docs.** Rewrite discovery in [the architecture](../ARCHITECTURE.md) and [AI workflows](../AI_WORKFLOWS.md) sections 3 and 5 to describe the index, the crawl, the source discovery agent, and the match step. Move any measurement a standing decision cites into those sections.
