@@ -1,0 +1,43 @@
+# idx-2b. Coverage bench: first full scorecard
+
+Scored 2026-12-08 at about 22:00 UTC against the production index (259,087 openings) through the read-only SQL gateway, with the target's own lookup (identity keys, then employer, title and place). The 05:00 UTC crawl was still running, so about 2,000 Greenhouse boards and 133 Workday sites had not been read in that run. Samples are private, under `data/evals/coverage-2026-12-08/`.
+
+## Recall
+
+| Sample | References | Found | Recall | Employer in the index | Found when it was |
+|---|---:|---:|---:|---:|---:|
+| `user_finds` (per-user discovery, last 30 days) | 2,707 | 1,762 | 65.1% | 2,091 | 1,758 |
+| `licensed` (TheirStack, 140 per posted day, Dec 1 to 7, worldwide) | 919 | 12 | 1.3% | 19 | 9 |
+| `audit` (Adzuna, 19 countries × 8 families, 10 per cell) | 1,283 | 11 | 0.9% | 57 | 11 |
+
+`user_finds` by source kind: Ashby 696/798, Greenhouse 636/689, Lever 138/215, SmartRecruiters 139/185, Teamtailor 49/55, Workday 32/650, web 55/91.
+
+Capture-recapture: no country or family cell had an overlap between two samples, so no total can be estimated yet.
+
+## What it means
+
+- The index finds what per-user search finds on the ATS boards it reads (87 to 92% on Ashby and Greenhouse). Workday is the gap: 5% of the Workday openings users found, because most Workday reads fail on rate limits or, before #363, on listing rows without a link.
+- Against the wider market it holds almost nothing: 98% of licensed and 96% of Adzuna references come from employers the index has never seen. Missing employers, not missing postings, are the problem. When the employer is in the index, 9 of 19 licensed references are found. That is idx-4a's input (source discovery).
+- Licensed references are mostly LinkedIn and employer-site links (814 of 919 are not on a known ATS), and Adzuna's are aggregator listings, many from recruitment agencies, matched only on employer, title and place. Both understate recall a little; neither changes the conclusion.
+
+## Freshness (first seen minus published, last 30 days)
+
+| Source kind | Openings | Median hours | p90 hours |
+|---|---:|---:|---:|
+| Greenhouse | 1,977 | 4.8 | 11.6 |
+| SmartRecruiters | 520 | 3.2 | 9.9 |
+| Workday | 380 | 21.5 | 21.7 |
+| Ashby | 324 | 4.9 | 11.9 |
+| Teamtailor | 69 | 5.1 | 11.9 |
+
+## Spend
+
+- TheirStack: 980 credits for the licensed sample (1,768 left).
+- Adzuna: 152 calls, free developer tier.
+- SerpApi: not used, to keep the free plan's monthly searches (122 left). Its audit half is unmeasured.
+- Lookups and freshness: read-only queries, no provider cost.
+
+## Not done
+
+- The scheduled weekly audit in production needs `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` and `ROLEWATCH_ADZUNA_DAILY_CALL_LIMIT` on the worker.
+- No `user_finds` scorecard is stored yet. The worker writes one when a crawl completes, and none has completed since the bench merged.
