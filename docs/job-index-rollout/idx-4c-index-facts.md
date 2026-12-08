@@ -39,6 +39,7 @@ Know, for every open opening, the facts `check` needs to rule it out: each work 
 - A database test on real payloads of Greenhouse, Lever, and Ashby shows a version whose board facts state a mode and a hiring area makes no extraction call, a version with no workplace field makes one, and a remote version with no hiring area makes one.
 - A database test shows a version tagged onsite by its board with a description offering remote is flagged, and that `check` run on its board facts alone before the description is read leaves it `unread`, not excluded.
 - A database test shows a changed step digest makes a saved version due again.
+- The pull request reports 6c's scorecard on the title plus only the sentences around location, work mode, and hiring terms against the full description, and keeps the shorter input only if no fact is lost.
 - A database test shows two versions with the same content digest make one call.
 - A test shows the crawl stops extracting at the budget and leaves the rest `unread` with cause `deferred`.
 - The unit and database suites pass.
@@ -67,7 +68,6 @@ On the restored index: the share of open openings the predicate flags before and
 
 ## Stop and report if
 
-- Sending only the title and the sentences around location, work mode, and hiring terms loses no fact on the 6c sample versus the full description. Run both on the sample and keep the shorter input only if the scorecard matches. Otherwise keep the full description and say so.
 - 6c's scorecard shows a cost per version at which the daily new versions alone exceed the proposed budget. Report the figure and the share of versions that need extraction.
 - On a sample of 100 extracted versions checked by hand, more than 2 state a hiring area or mode the description does not support.
 - A change to 6c's step would re-read more openings than a week of the budget covers. Report the count and cost.
