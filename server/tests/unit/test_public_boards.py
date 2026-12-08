@@ -683,7 +683,26 @@ FORM_JOB_ID = "d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
 AUTHORIZATION_QUESTION = "Are you legally eligible to work in the United States?"
 
 
-@pytest.mark.parametrize("host", ["jobs.ashbyhq.com", "jobs.lever.co", "job-boards.greenhouse.io"])
+# What read_form returns for each saved form: every visible question with the ID of its answer field.
+FORM_QUESTIONS = {
+    "job-boards.greenhouse.io": [
+        ("question_1", AUTHORIZATION_QUESTION, True, ["Yes", "Require sponsorship"]),
+        ("questions[1]", "Which engagement option are you applying for?", True,
+         ["U.S. employee", "Remote contractor from Brazil"]),
+        ("questions[2]", "Select the country for this employment contract.", True, ["United States", "Brazil"]),
+        ("questions[3]", "Are you a US citizen?", False, []),
+        ("questions[4]", "We hire worldwide; where should we register your employment contract?", True, []),
+    ],
+    "jobs.ashbyhq.com": [("authorized", AUTHORIZATION_QUESTION, True, [])],
+    "jobs.lever.co": [
+        ("cards[abc][field0]", AUTHORIZATION_QUESTION, True, ["Require sponsorship"]),
+        ("cards[abc][field1]", "Are you a US citizen?", False, []),
+        ("cards[abc][field2]", "What is your name?", False, []),
+    ],
+}
+
+
+@pytest.mark.parametrize("host", FORM_QUESTIONS)
 def test_complete_visible_required_questions_enter_research(monkeypatch, host):
     path = "jobs/123" if host == "job-boards.greenhouse.io" else FORM_JOB_ID
     slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
@@ -694,13 +713,16 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
             assert url == "https://boards-api.greenhouse.io/v1/boards/example/jobs/123?questions=true"
             return {"id": 123, "questions": [
                 {"label": AUTHORIZATION_QUESTION, "required": True,
-                 "fields": [{"values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
+                 "fields": [{"name": "question_1", "values": [{"label": "Yes"}, {"label": "Require sponsorship"}]}]},
                 {"label": "Which engagement option are you applying for?", "required": True,
                  "fields": [{"values": [{"label": "U.S. employee"}, {"label": "Remote contractor from Brazil"}]}]},
                 {"label": "Select the country for this employment contract.", "required": True,
                  "fields": [{"values": [{"label": "United States"}, {"label": "Brazil"}]}]},
                 {"label": "Are you a US citizen?", "required": False},
                 {"label": "We hire worldwide; where should we register your employment contract?", "required": True},
+                # Optional questions with no text are left out instead of failing the read.
+                {"label": "Pronouns", "required": False, "fields": [{"values": [{"label": "She/her"}, {"label": None}]}]},
+                {"label": " ", "required": False},
             ]}
 
         monkeypatch.setattr(application, "fetch_json", fetch_json)
@@ -712,7 +734,7 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
             }
             return json.dumps({"data": {"jobPosting": {"id": FORM_JOB_ID, "applicationForm": {"sections": [
                 {"fieldEntries": [
-                    {"field": {"title": AUTHORIZATION_QUESTION}, "isRequired": True},
+                    {"field": {"path": "authorized", "title": AUTHORIZATION_QUESTION}, "isRequired": True},
                     {"field": {"title": "Are you a US citizen?"}, "isRequired": True, "isHidden": True},
                 ]},
                 {"isHidden": True, "fieldEntries": [
@@ -733,17 +755,10 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
 
         monkeypatch.setattr(application, "fetch", fetch)
 
-    target = application.application_target(posting)
-    source = application.application_source(target)
+    source = application.application_source(application.application_target(posting))
     assert source["kind"] == "application_form"
     assert AUTHORIZATION_QUESTION in source["text"]
     assert "citizen" not in source["text"] and "your name" not in source["text"]
-    # Labeling form facts keeps the optional questions that screening skips, and still drops hidden ones.
-    url, questions = application.application_questions(target)
-    assert url == source["url"]
-    assert ({"text": "Are you a US citizen?", "required": False, "options": []} in questions) == (
-        host != "jobs.ashbyhq.com")
-    assert not any("citizenship" in question["text"] for question in questions)
     if host != "jobs.ashbyhq.com":
         assert "Require sponsorship" in source["text"]
     if host == "job-boards.greenhouse.io":
@@ -752,6 +767,26 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
         assert "We hire worldwide" in source["text"]
     if host == "jobs.ashbyhq.com":
         assert source["url"] == f"{posting}/application"
+    # read_form keeps the optional questions that screening skips.
+    assert [(question.id, question.label, question.required, question.options)
+            for question in application.read_form(posting).questions] == FORM_QUESTIONS[host]
+
+
+@pytest.mark.parametrize(("url", "cause", "level"), [
+    ("https://jobs.smartrecruiters.com/Example/744000012345678-data-engineer", "no_reader", "info"),
+    ("https://example.wd5.myworkdayjobs.com/External/job/Remote/Data-Engineer_R123", "no_reader", "info"),
+    ("https://job-boards.greenhouse.io/example/jobs/126", "read_failed", "warn"),
+])
+def test_read_form_logs_why_it_read_no_form(monkeypatch, capsys, url, cause, level):
+    def fail(*_args, **_kwargs):
+        raise TimeoutError("The form endpoint timed out")
+
+    monkeypatch.setattr(application, "fetch_json", fail)
+    capsys.readouterr()
+    assert application.read_form(url).state == cause
+    logged = json.loads(capsys.readouterr().out)
+    assert (logged["message"], logged["level"], logged["host"], logged["cause"]) == (
+        "application_form_unread", level, urlsplit(url).hostname, cause)
 
 
 @pytest.mark.parametrize("read_failed", [False, True])
@@ -773,6 +808,16 @@ def test_unreadable_or_oversized_forms_are_incomplete(monkeypatch, read_failed):
     assert result["kind"] == "incomplete_application_form"
     assert AUTHORIZATION_QUESTION not in result["text"]
 
+
+
+def test_a_required_question_without_text_is_a_cached_failed_read(monkeypatch):
+    url = "https://job-boards.greenhouse.io/example/jobs/126"
+    reads = []
+    monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kwargs: reads.append(1) or {
+        "id": 126, "questions": [{"label": " ", "required": True, "fields": []}]})
+    forms = [application.read_form(url) for _ in range(2)]
+    assert [form.state for form in forms] == ["read_failed", "read_failed"]
+    assert len(reads) == 1
 
 
 def test_lever_does_not_treat_one_valid_template_as_a_complete_read(monkeypatch):
