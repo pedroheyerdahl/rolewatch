@@ -225,7 +225,7 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
                            "PrimaryLocation": "Austin, TX, United States", "PrimaryLocationCountry": "US"}]}
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
-    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_PERCENT", 0)
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
     crawl()

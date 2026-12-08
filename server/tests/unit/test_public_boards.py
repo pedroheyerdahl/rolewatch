@@ -919,6 +919,17 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
     assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2]
 
 
+def test_each_known_posting_is_reread_once_every_refresh_cycle_of_crawls():
+    from datetime import datetime, timedelta, timezone
+
+    from rolewatch import index_crawl
+
+    first = datetime(2026, 12, 8, 5, tzinfo=timezone.utc)
+    cycle = [first + timedelta(hours=12 * turn) for turn in range(index_crawl.KNOWN_DETAIL_REFRESH_CRAWLS)]
+    for key in ("workday:acme.wd1.myworkdayjobs.com:acme:jr-0042", "oracle:jpmc.fa.oraclecloud.com:cx_1001:1"):
+        assert sum(index_crawl.refresh_due(key, slot) for slot in cycle) == 1
+
+
 def test_crawl_reads_details_only_for_new_requisitions_and_the_refresh_share(enterprise_http):
     _, requests = enterprise_http
     source = {"kind": "oracle", "url": _ORACLE, "name": "JPMorgan"}

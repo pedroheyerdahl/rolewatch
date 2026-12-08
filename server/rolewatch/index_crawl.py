@@ -20,8 +20,8 @@ CRAWL_HOST_CONCURRENCY = 2
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
-# Each crawl reads the details of new requisitions, and this share of known ones to catch edits.
-KNOWN_DETAIL_REFRESH_PERCENT = 10
+# Each crawl reads the details of new requisitions, and rereads each known one once per this many crawls.
+KNOWN_DETAIL_REFRESH_CRAWLS = 10
 
 _host_slots = defaultdict(lambda: BoundedSemaphore(CRAWL_HOST_CONCURRENCY))
 _host_ready_at = defaultdict(float)
@@ -49,18 +49,23 @@ def host_slot(url):
             raise
 
 
-def read_source(source, *, crawl_id=None, detail_reads=None):
+def refresh_due(key, slot):
+    """Whether this crawl slot rereads a known posting. A posting keeps its turn, so no reread waits longer."""
+    turn = int(slot.timestamp()) // (12 * 60 * 60)  # Crawl slots are 12 hours apart.
+    return crc32(key.encode()) % KNOWN_DETAIL_REFRESH_CRAWLS == turn % KNOWN_DETAIL_REFRESH_CRAWLS
+
+
+def read_source(source, *, crawl_slot=None, detail_reads=None):
     """Read one board completely, through the crawl's per-host request slots.
 
     In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share."""
     source_http.request_slot.set(host_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
-    if crawl_id is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
+    if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
     with db(control=True) as conn:
         known = index_store.known_postings(conn, source["id"])
-    # The share changes with each crawl, so every known requisition is reread within a few days.
-    refresh = lambda key: crc32(f"{crawl_id}:{key}".encode()) % 100 < KNOWN_DETAIL_REFRESH_PERCENT
+    refresh = lambda key: refresh_due(key, crawl_slot)
 
     def count_reads(postings):
         if detail_reads is not None:
@@ -83,7 +88,7 @@ def run_crawl(run):
     with db(control=True) as conn:
         sources = index_store.crawl_sources(conn, run["id"])
     detail_reads = []
-    checks = [(source, {"crawl_id": run["id"], "detail_reads": detail_reads}) for source in sources]
+    checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads}) for source in sources]
     totals = defaultdict(int)
     for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
         error = None
