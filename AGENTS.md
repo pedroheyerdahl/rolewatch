@@ -6,7 +6,8 @@ Apply these rules when planning, implementing, or reviewing a change.
 
 See [the architecture](docs/ARCHITECTURE.md) for service boundaries. For hosted
 deploys, migrations, backfills, or restores, read
-[the operations guide](docs/OPERATIONS.md).
+[the operations guide](docs/OPERATIONS.md). To read production data, use
+`ops/prod-sql.sh` ([production read-only SQL](docs/OPERATIONS.md#production-read-only-sql)).
 
 Before changing a model call, prompt, provider, or benchmark, read
 [AI workflows](docs/AI_WORKFLOWS.md) for the step’s contract and the evidence
