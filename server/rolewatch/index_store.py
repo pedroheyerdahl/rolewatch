@@ -277,20 +277,17 @@ def _record_pages_without_posting(conn, source_id, keys, posting_keys):
                  (source_id, posting_keys, PAGE_WITHOUT_POSTING_RETENTION))
 
 
-def save_leads(conn, source_id, postings):
-    """Save an aggregator's ads as leads to their employers' postings, and drop the ones long unlisted.
-
-    A lead keeps its first sighting. A lead whose ad is unchanged keeps its stored posting, so a read rewrites
-    only its sighting."""
+def save_leads(conn, source_id, postings, gone=()):
+    """Save an aggregator's ads as leads to their employers' postings, and drop the ones gone or long unlisted.
+    A lead keeps its first sighting."""
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting) VALUES (%s,%s,%s,%s,%s,%s)
         ON CONFLICT (source_id,key) DO UPDATE SET url=EXCLUDED.url,employer=EXCLUDED.employer,title=EXCLUDED.title,
-            posting=CASE WHEN leads.posting=EXCLUDED.posting THEN leads.posting ELSE EXCLUDED.posting END,
-            last_seen=now()
+            posting=EXCLUDED.posting,last_seen=now()
     """, [(source_id, posting["key"], posting["url"], posting["company"], posting["title"], Jsonb(posting))
           for posting in postings])
-    conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND last_seen<now()-%s",
-                 (source_id, LEAD_RETENTION))
+    conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
+                 (source_id, LEAD_RETENTION, list(gone)))
 
 
 def posting_hosts(conn):
@@ -313,7 +310,9 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
     with db(control=True) as conn:
         present, new_openings, new_versions, closed, held = set(), 0, 0, 0, False
         if source.get("aggregator"):
-            save_leads(conn, source["id"], postings)
+            save_leads(conn, source["id"], postings, gone)
+            # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
+            without_posting = {*without_posting, *gone}
             seen = len(postings)
         else:
             for posting in postings:

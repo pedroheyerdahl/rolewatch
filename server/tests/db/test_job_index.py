@@ -361,9 +361,18 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
                 or url.endswith(("/magazijnmedewerker/", "/teamleider/", "/vervuld/"))]
 
+    # A known page that answers without its markup keeps its opening, and a gone aggregator ad drops its lead.
+    sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
+    gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
+    sites.pages[gone_ad] = 410
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: True)
+    crawl(24)
+    assert openings()["Heftruckchauffeur"] == "open"
+    assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
+
     # A failed sitemap read closes nothing.
     sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
-    crawl(24)
+    crawl(36)
     assert openings()["Heftruckchauffeur"] == "open"
 
 

@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 from protego import Protego
 
 from .. import source_http
-from .career import employer_name, page_job_postings, schema_posting, schema_salary
+from .career import PageWithoutPosting, employer_name, page_job_postings, schema_posting, schema_salary
 from .common import Adapter, url_parts
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
@@ -67,10 +67,6 @@ def _robots(host):
             return Protego.parse("")
         raise
     return Protego.parse(body.decode("utf-8", errors="replace"))
-
-
-def _allowed(robots, url):
-    return robots.can_fetch(url, ROBOTS_AGENT)
 
 
 def _tag(element):
@@ -136,7 +132,7 @@ def sitemap_pages(url, robots, *, seen=None, skip_failures=False):
         listed = {}
         for loc, lastmod in entries.items():
             parts = url_parts(loc)
-            if parts and parts.hostname == host and _allowed(robots, loc):
+            if parts and parts.hostname == host and robots.can_fetch(loc, ROBOTS_AGENT):
                 listed[parts._replace(fragment="").geturl()] = lastmod
         if kind == "sitemapindex":
             queue += listed
@@ -175,7 +171,10 @@ def _complete(job):
 
 
 def read_page(_source, url):
-    """The posting a page publishes, or None for a page that is gone, expired, or not one complete posting."""
+    """The posting a page publishes, or None for a page that is gone, redirects, or is expired.
+
+    A page that answers without one complete posting raises PageWithoutPosting: a site that drops its markup or
+    serves a bot check must not close the postings it holds."""
     try:
         jobs = page_job_postings(url)
     except HTTPError as error:
@@ -183,14 +182,18 @@ def read_page(_source, url):
             error.close()
             return None
         raise
-    if len(jobs or ()) != 1 or not _complete(jobs[0]) or expired(jobs[0]):
+    if jobs is None:
+        return None
+    if len(jobs) != 1 or not _complete(jobs[0]):
+        raise PageWithoutPosting(f"{url} publishes no one complete JobPosting")
+    if expired(jobs[0]):
         return None
     return schema_posting(jobs[0], requisition(url), url)
 
 
 def _listed_pages(source, _exact, *, exact_only):
     robots = _robots(urlsplit(source["url"]).hostname)
-    if not _allowed(robots, source["url"]):
+    if not robots.can_fetch(source["url"], ROBOTS_AGENT):
         raise SiteBlocked(f"robots.txt disallows {source['url']}")
     return [page for _, pages in sitemap_pages(source["url"], robots) for page in pages]
 
@@ -213,7 +216,7 @@ def _sitemap_roots(robots, host):
         parts = url_parts("https://" + url.removeprefix("http://") if url.startswith("http://") else url)
         if parts and parts.hostname == host:
             listed.append(parts._replace(fragment="").geturl())
-    return [url for url in dict.fromkeys(listed or [f"https://{host}/sitemap.xml"]) if _allowed(robots, url)]
+    return [url for url in dict.fromkeys(listed or [f"https://{host}/sitemap.xml"]) if robots.can_fetch(url, ROBOTS_AGENT)]
 
 
 def _sample(pages, read):

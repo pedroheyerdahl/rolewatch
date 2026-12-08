@@ -1024,6 +1024,9 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     # The page missing datePosted and hiringOrganization, the expired page, and the gone page are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
+    # A new page that fails is left for the next crawl without failing the site's read.
+    jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = 500
+    assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"})) == 3
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
         watchable_board(CAREERS_SITEMAP)
