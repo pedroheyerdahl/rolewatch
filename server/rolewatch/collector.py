@@ -88,7 +88,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
                 if earlier:
                     # An incomplete retry cannot invalidate openings verified before the cooldown.
                     postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
-                if closed:
+                if earlier or closed:
                     if isinstance(failure, PartialBoardRead):
                         closed |= failure.closed_requisitions
                         failure = failure.__cause__
@@ -143,8 +143,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
-                        if error is None or (isinstance(exc, workday.WorkdayRateLimited)
-                                             and (exc.attempted or not isinstance(error, workday.WorkdayRateLimited))):
+                        # Keep a throttle as the cause, so the board still gets its second pass.
+                        if error is None or (_throttled(source, exc)
+                                             and (getattr(exc, "attempted", False) or not _throttled(source, error))):
                             error = exc
             except CancelledError:
                 pool.shutdown(cancel_futures=True)

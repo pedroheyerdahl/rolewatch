@@ -44,6 +44,7 @@ def workday_http(monkeypatch):
     monkeypatch.setattr(source_http, "time", lambda: 0)
     monkeypatch.setattr(workday, "sleep", advance)
     monkeypatch.setattr(workday, "_workday_ready_at", 0.0)
+    monkeypatch.setattr(source_http, "PROXY_OPENER", None)
     return responses, calls, advance
 
 
@@ -775,7 +776,7 @@ _SUCCESSFACTORS = "https://career2.successfactors.eu/career?company=viegaholdi"
 
 
 def _enterprise_routes():
-    """Saved public responses by URL fragment. An int answers with that HTTP status."""
+    """Saved public responses by URL fragment. An int answers with that HTTP status, and an exception is raised."""
     taleo_page = f"<script>var portal = {{{ENTERPRISE['taleo_portal']}}};</script>"
     return {
         "recruitingCEJobRequisitions?": ENTERPRISE["oracle_listing"],
@@ -801,9 +802,12 @@ def enterprise_http(monkeypatch):
         response = next(value for fragment, value in routes.items() if fragment in url)
         if isinstance(response, int):
             raise HTTPError(url, response, "", {}, BytesIO())
+        if isinstance(response, Exception):
+            raise response
         return BytesIO(response.encode() if isinstance(response, str) else json.dumps(response).encode())
 
     monkeypatch.setattr(source_http.OPENER, "open", open_request)
+    monkeypatch.setattr(source_http, "PROXY_OPENER", None)
     return routes, requests
 
 
@@ -823,6 +827,7 @@ def test_enterprise_site_reads_listing_details_and_skips_closed_requisitions(
     assert place in posting["location"] + posting["description"]
     assert ats_lead(posting["url"]) == ({"kind": kind, "name": ats_lead(posting["url"])[0]["name"], "url": board},
                                         posted)
+    assert ats_lead(canonical_ats_url(urlsplit(posting["url"]))) == ats_lead(posting["url"])
     if closed:
         assert not keys  # The closed requisition's page says so, and it is not an opening.
     else:
@@ -851,6 +856,46 @@ def test_throttled_enterprise_site_gets_a_second_pass_after_other_boards(enterpr
     assert sorted(order[:2]) == sorted([kind, "greenhouse"]) and order[2] == kind
     assert [(item[0]["kind"], item[3]) for item in results] == [("greenhouse", None), (kind, None)]
     assert results[-1][2]
+
+
+def _oracle_detail(routes, req, response):
+    routes[f'Id="{req}"'] = routes[f"Id=%22{req}%22"] = response
+
+
+def test_enterprise_throttle_after_another_detail_failure_still_gets_a_second_pass(enterprise_http):
+    routes, _ = enterprise_http
+    saved = _enterprise_routes()
+    _oracle_detail(routes, "210664604", TimeoutError("timed out"))
+    routes['Id="210668997"'] = 429
+    reads = []
+
+    def read(source):
+        reads.append(source["kind"])
+        if len(reads) == 2:
+            routes.update(saved)
+        return collector.collect(source)
+
+    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read)
+
+    assert len(reads) == 2 and failure is None
+    assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
+
+
+def test_failed_second_pass_keeps_postings_read_before_the_throttle(enterprise_http):
+    routes, _ = enterprise_http
+    routes['Id="210668997"'] = 429
+    reads = []
+
+    def read(source):
+        reads.append(source["kind"])
+        if len(reads) == 2:
+            routes["recruitingCEJobRequisitions?"] = TimeoutError("timed out")
+        return collector.collect(source)
+
+    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read)
+
+    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, TimeoutError)
+    assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
 
 
 def test_workday_tenant_discovery_registers_each_career_site_in_robots():

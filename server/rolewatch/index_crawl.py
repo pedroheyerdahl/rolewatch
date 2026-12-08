@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from zlib import crc32
 
 from . import index_store, source_http
-from .boards import DETAIL_BOARDS
+from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards
 from .store import db
@@ -54,7 +54,8 @@ def read_source(source, *, crawl_id=None, detail_reads=None):
 
     In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share."""
     source_http.request_slot.set(host_slot)
-    if crawl_id is None or source["kind"] not in DETAIL_BOARDS:
+    # A board read from its feed fetches no details, so it has nothing to reuse.
+    if crawl_id is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
     with db(control=True) as conn:
         known = index_store.known_postings(conn, source["id"])

@@ -47,7 +47,13 @@ def is_jobgether_repost_board(board_url):
 
 def canonical_ats_url(parts):
     host = "job-boards.greenhouse.io" if parts.hostname == "boards.greenhouse.io" else career.teamtailor_public_host(parts.hostname)
-    return feeds.greenhouse_embed_url(parts) or urlunsplit(("https", host, opening_path(parts), "", ""))
+    if embed := feeds.greenhouse_embed_url(parts):
+        return embed
+    url = urlunsplit(("https", host, opening_path(parts), "", ""))
+    # Taleo and SuccessFactors identify a posting by its query, so keep it when the path alone loses the lead.
+    if not ats_lead(url) and ats_lead(urlunsplit(parts)):
+        return urlunsplit(("https", host, opening_path(parts), parts.query, ""))
+    return url
 
 
 def validate_source(kind: str, url: str) -> str:
