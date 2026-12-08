@@ -34,6 +34,7 @@ AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "
 AUDIT_FAMILIES = ("software engineer", "registered nurse", "sales representative", "accountant", "teacher",
                   "warehouse operative", "customer service", "marketing manager")
 AUDIT_RESULTS_PER_QUERY = 10
+AUDIT_DAYS = 7  # Adzuna results posted within this many days.
 AUDIT_STEP = "audit_search"
 # A user find counts as found only when the index held the opening open within this long after per-user search found it.
 FOUND_WINDOW = timedelta(hours=24)
@@ -318,50 +319,89 @@ def _audit_url(links):
     return next((link for link in links if (lead := ats_lead(link)) and lead[1]), links[0] if links else None)
 
 
-def audit_references():
-    """Google Jobs results, one query per country and occupation family, matched on employer, title, and location."""
-    references, cells = {}, []
+def _google_jobs(country, family):
+    serp = job_search_apis.serpapi_search({"q": family, "gl": country.lower(), "hl": "en",
+                                           "location": COUNTRIES["names"][country]}, step=AUDIT_STEP)
+    for job in serp.get("jobs_results") or []:
+        yield (_audit_url([option.get("link") for option in job.get("apply_options") or []]),
+               job.get("company_name"), job.get("title"), job.get("location"))
+
+
+def _adzuna(country, family):
+    reply = job_search_apis.adzuna_search(country, {"what": family, "results_per_page": AUDIT_RESULTS_PER_QUERY,
+                                                    "max_days_old": AUDIT_DAYS}, step=AUDIT_STEP)
+    for job in reply.get("results") or []:
+        location = job.get("location") or {}
+        area = location.get("area") or []
+        # A five-level area is a neighbourhood, which leads display_name. Postings name its town.
+        yield (job.get("redirect_url"), (job.get("company") or {}).get("display_name"), job.get("title"),
+               area[3] if len(area) > 4 else location.get("display_name"))
+
+
+# Each engine queries every cell of the panel. Adzuna serves exactly the AUDIT_COUNTRIES.
+AUDIT_ENGINES = {"serpapi": (job_search_apis.serpapi_configured, _google_jobs),
+                 "adzuna": (job_search_apis.adzuna_configured, _adzuna)}
+
+
+def audit_engines(*, scheduled=False):
+    """Keyed engines. Scheduled spend also needs a daily ceiling, since reserve_call checks no limit without one."""
+    return [name for name, (configured, _) in AUDIT_ENGINES.items()
+            if configured() and (not scheduled or provider_call_limit(name) is not None)]
+
+
+def audit_references(engines):
+    """Job search results, one query per country, occupation family and engine, matched on employer, title, and location."""
+    references, aliases, cells, capped = {}, {}, [], set()
     for country in AUDIT_COUNTRIES:
         for family in AUDIT_FAMILIES:
-            try:
-                serp = job_search_apis.serpapi_search({"q": family, "gl": country.lower(), "hl": "en",
-                                                       "location": COUNTRIES["names"][country]}, step=AUDIT_STEP)
-            except job_search_apis.JobSearchError as error:
-                cells.append({"country": country, "family": family, "references": 0, "error": str(error)})
-                continue
-            except PaidUsageLimit as error:
-                # Keep what the paid searches found. The stored scorecard is marked incomplete.
-                cells.append({"country": country, "family": family, "references": 0, "error": str(error)})
-                return list(references.values()), cells, False
-            added = 0
-            for job in (serp.get("jobs_results") or [])[:AUDIT_RESULTS_PER_QUERY]:
-                url = _audit_url([option.get("link") for option in job.get("apply_options") or []])
-                if not (url and job.get("title") and job.get("company_name")) or url in references:
+            for engine in engines:
+                if engine in capped:
                     continue
-                # shortcut: an aggregator repost counts as a reference; resolve to the original once the page reader can.
-                references[url] = reference("audit", url, job["company_name"], job["title"], job.get("location") or "",
-                                            country=country, family=family)
-                added += 1
-            cells.append({"country": country, "family": family, "references": added})
-    return list(references.values()), cells, True
+                cell = {"country": country, "family": family, "engine": engine}
+                added = 0
+                try:
+                    results = list(AUDIT_ENGINES[engine][1](country, family))
+                except job_search_apis.JobSearchError as error:
+                    cells.append({**cell, "references": 0, "error": str(error)})
+                    continue
+                except PaidUsageLimit as error:
+                    # Only this engine stops. Its error cell marks the stored scorecard incomplete.
+                    cells.append({**cell, "references": 0, "error": str(error)})
+                    capped.add(engine)
+                    continue
+                for url, employer, title, location in results[:AUDIT_RESULTS_PER_QUERY]:
+                    if not (url and employer and title) or url in references:
+                        continue
+                    # shortcut: an aggregator repost counts as a reference; resolve to the original once the page reader can.
+                    ref = reference("audit", url, employer, title, location or "", country=country, family=family)
+                    # Two engines can list one opening. Count it once, or the sample would recapture itself.
+                    # One engine's listings with different URLs stay distinct.
+                    if aliases.setdefault((country, reference_keys(ref)[1]), engine) != engine:
+                        continue
+                    references[url] = ref
+                    added += 1
+                cells.append({**cell, "references": added})
+    return list(references.values()), cells
 
 
-def build(sample):
+def build(sample, engines=None):
     """Return the sample's references and build notes."""
     if sample == "user_finds":
         with store.db(control=True) as conn:
             return user_finds_references(conn), {}
     if sample == "licensed":
         return licensed_references(), {}
-    if not job_search_apis.serpapi_configured():
-        raise ValueError("Set SERPAPI_API_KEY.")
-    references, cells, finished = audit_references()
+    engines = audit_engines() if engines is None else engines
+    if not engines:
+        raise ValueError("Set SERPAPI_API_KEY, or ADZUNA_APP_ID and ADZUNA_APP_KEY.")
+    references, cells = audit_references(engines)
     # A failed search leaves its cell unmeasured, so the panel is complete only when every cell answered.
-    complete = finished and not any("error" in cell for cell in cells)
+    complete = not any("error" in cell for cell in cells)
     per_country = defaultdict(int)
     for cell in cells:
         per_country[cell["country"]] += cell["references"]
-    return references, {"complete": complete, "cells": cells, "references_by_country": dict(sorted(per_country.items()))}
+    return references, {"complete": complete, "engines": engines, "cells": cells,
+                        "references_by_country": dict(sorted(per_country.items()))}
 
 
 def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
@@ -373,7 +413,7 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
     with locked_directory(destination):
         if any(destination.iterdir()):
             raise ValueError("The destination already exists and is not empty. Use a new sample path.")
-        with recorder.capture(("serpapi",)):
+        with recorder.capture(tuple(AUDIT_ENGINES)):
             token = provider_observer.set(partial(recorder.observe, calls))
             try:
                 references, notes = build(sample)
@@ -390,17 +430,16 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
 
 
 def after_crawl(run_id):
-    """Score user finds after each crawl, and the audit panel when it is due and keyed."""
+    """Score user finds after each crawl, and the audit panel when it is due and an engine is keyed and capped."""
     with store.db(control=True) as conn:
         references = user_finds_references(conn)
         index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
     due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
-    # Scheduled spend needs a daily ceiling. Without one, reserve_call checks no limit.
-    if not due or not job_search_apis.serpapi_configured() or provider_call_limit("serpapi") is None:
+    if not due or not (engines := audit_engines(scheduled=True)):
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
-        references, notes = build("audit")
+        references, notes = build("audit", engines)
     if all("error" in cell for cell in notes["cells"]):
         return  # Nothing was measured, so the next crawl retries.
     with store.db(control=True) as conn:

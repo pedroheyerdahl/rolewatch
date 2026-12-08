@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `8a - ` |
-| Batch | 8, prompted with 8b, 8c, and 8d |
+| Batch | 8 |
 | Starts after | Batch 7 is merged |
 | Class | Behavior-changing experiment |
 | Paid runs | Paired runs, capped at \$3 |

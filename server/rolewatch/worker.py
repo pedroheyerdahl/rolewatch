@@ -156,6 +156,7 @@ def source_run(run, *, tracked_board_keys=None):
 
     known = defaultdict(list)
     workday_keys = defaultdict(set, tracked_board_keys or {})
+    workday_urls = defaultdict(list)
     with db() as conn:
         criteria = criteria_from(profile_data(conn))
         sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
@@ -168,6 +169,7 @@ def source_run(run, *, tracked_board_keys=None):
             if row["status"] == "Not applied yet":
                 known[row["id"]].append(row["url"])
             if row["kind"] == "workday":
+                workday_urls[row["id"]].append(row["url"])
                 workday_keys[row["id"]].add(row["key"])
                 workday_keys[row["id"]].update(key.removeprefix("ats:") for key in row["identity_keys"] or ()
                                                if key.startswith("ats:workday:"))
@@ -183,6 +185,8 @@ def source_run(run, *, tracked_board_keys=None):
         if source_id in finished or is_jobgether_repost_board(source["url"]):
             continue
         options = {"known_urls": known[source_id]} if known[source_id] else {}
+        if workday_urls[source_id]:
+            options["saved_urls"] = workday_urls[source_id]
         if brief["titles"] or brief["skills"]:
             filters[source_id] = board_title_filter(source, brief)
             if source["kind"] == "workday":
