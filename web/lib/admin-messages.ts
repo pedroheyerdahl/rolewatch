@@ -1,7 +1,8 @@
 import type { Messages } from './locale';
 
 export const adminMessages = {
-  'Product feedback': ['Feedback sobre o Rolewatch', 'Comentarios sobre Rolewatch'],
+  'User feedback': ['Feedback de usuários', 'Comentarios de usuarios'],
+  'Back to Admin': ['Voltar para Administração', 'Volver a Administración'],
   'Loading feedback…': ['Carregando feedback…', 'Cargando comentarios…'],
   'Couldn’t load product feedback.': [
     'Não foi possível carregar o feedback.',
