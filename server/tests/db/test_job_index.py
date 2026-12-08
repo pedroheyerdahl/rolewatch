@@ -15,6 +15,7 @@ from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
 SLOT = datetime(2026, 12, 7, 5, tzinfo=UTC)
+ACME_JOB = "https://job-boards.greenhouse.io/acme/jobs/"
 
 
 def listing(number, **changes):
@@ -164,6 +165,8 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchone()["url"] == BOARD
         with pytest.raises(InsufficientPrivilege), conn.transaction():
+            conn.execute("SELECT source_id FROM rolewatch_index.posting_presence")
+        with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE rolewatch_index.sources SET state='retired'")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
@@ -219,26 +222,33 @@ def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_p
     assert rows == [{"employer": "failing", "state": "paused"}, {"employer": "registered", "state": "active"}]
 
 
-def test_dedup_migration_records_each_listed_postings_opening_and_latest_presence(unmigrated_database, monkeypatch):
+def test_dedup_migration_records_each_source_posting_with_its_current_version(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 21])
         store.migrate()
     with store.db(control=True) as conn:
-        source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
-                                 VALUES ('greenhouse',%s,'Acme','workspace') RETURNING id""", (BOARD,)).fetchone()["id"]
-        for number, present in ((1, True), (2, False)):
-            opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
-                                      VALUES (%s,'Engineer','Acme','v2') RETURNING id""",
-                                   ([f"k{number}"],)).fetchone()["id"]
-            for version in ("v1", "v2"):
-                conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
-                                VALUES (%s,%s,%s,%s)""", (opening, version, Jsonb({"key": f"custom:{number}"}), source))
-            conn.execute("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,present)
-                            VALUES (%s,%s,%s)""", (opening, source, present))
+        for url in (BOARD, OTHER_BOARD):
+            index_store.register_source(conn, "greenhouse", url, "Acme", "workspace")
+        source_ids = {row["url"]: row["id"] for row in conn.execute("SELECT id,url FROM rolewatch_index.sources")}
+        opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                  VALUES ('{}','Engineer','Acme','current') RETURNING id""").fetchone()["id"]
+        with conn.cursor() as rows:
+            rows.executemany("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,seen_at)
+                                VALUES (%s,%s,%s,%s,%s)""",
+                             [(opening, "current", Jsonb({"key": "board:1"}), source_ids[BOARD], SLOT),
+                              (opening, "interim", Jsonb({"key": "board:1"}), source_ids[BOARD], SLOT + timedelta(hours=1)),
+                              (opening, "other", Jsonb({"key": "other:1"}), source_ids[OTHER_BOARD], SLOT)])
+            rows.executemany("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,present)
+                                VALUES (%s,%s,%s)""", [(opening, source_ids[BOARD], True),
+                                                      (opening, source_ids[OTHER_BOARD], False)])
     store.migrate()
-    assert index_rows("SELECT posting_key,version,present FROM rolewatch_index.posting_presence ORDER BY 1") == [
-        {"posting_key": "custom:1", "version": "v2", "present": True},
-        {"posting_key": "custom:2", "version": "v2", "present": False}]
+    assert index_rows("""SELECT source_id,posting_key,opening_id,version,present FROM rolewatch_index.posting_presence
+                         ORDER BY posting_key""") == [
+        {"source_id": source_ids[BOARD], "posting_key": "board:1", "opening_id": opening,
+         "version": "current", "present": True},
+        {"source_id": source_ids[OTHER_BOARD], "posting_key": "other:1", "opening_id": opening,
+         "version": "other", "present": False},
+    ]
 
 
 ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
@@ -340,6 +350,237 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
 
 
+@pytest.fixture
+def jobstream(boards, monkeypatch):
+    """Register Arbetsförmedlingen's feed and serve its saved ads: a snapshot body, then one window per crawl."""
+    from contextlib import contextmanager
+    from io import BytesIO
+    from pathlib import Path
+
+    from rolewatch.boards import jobtech
+
+    linked, other, unlinked = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "employment_services.json").read_text())["jobtech"]["window"][:3]
+    # The linked ad applies on Acme's board, which the boards fixture serves.
+    linked = {**linked, "application_details": {**linked["application_details"], "url": f"{ACME_JOB}7"}}
+    state = SimpleNamespace(linked=linked, other=other, unlinked=unlinked,
+                            snapshot=json.dumps([linked, other, unlinked]).encode(), window=[])
+    boards_fetch = source_http.fetch_json
+
+    @contextmanager
+    def snapshot(request, timeout):
+        yield BytesIO(state.snapshot)
+
+    def fetch(url, **options):
+        if not url.startswith(jobtech.FEED):
+            return boards_fetch(url, **options)
+        if isinstance(state.window, Exception):
+            raise state.window
+        return state.window
+
+    monkeypatch.setattr(source_http, "open_response", snapshot)
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jobtech", jobtech.FEED, "Arbetsförmedlingen", "feed")
+    return state
+
+
+def feed_source():
+    source, = index_rows("""SELECT last_complete_read,last_yield,consecutive_failures,state
+                            FROM rolewatch_index.sources WHERE kind='jobtech'""")
+    return source
+
+
+def test_a_change_feed_first_reads_its_snapshot_into_openings_and_registers_the_boards_its_ads_link(jobstream):
+    from rolewatch.boards import ats_lead
+    from rolewatch.boards.common import plain
+
+    jobstream.linked["application_details"]["url"] = "https://forenadecare.teamtailor.com/jobs/8848190-personlig"
+    jobstream.snapshot = json.dumps([jobstream.linked, jobstream.other, jobstream.unlinked]).encode()
+    original_slot = source_http.request_slot.get()
+    crawl()
+    assert source_http.request_slot.get() is original_slot
+    assert openings() == {plain(ad["headline"]): "open" for ad in (jobstream.linked, jobstream.other, jobstream.unlinked)}
+    board = ats_lead(jobstream.linked["application_details"]["url"])[0]
+    assert index_rows("SELECT kind,url,origin FROM rolewatch_index.sources WHERE kind=%s", board["kind"]) == [
+        {"kind": board["kind"], "url": board["url"], "origin": "feed"}]
+    assert feed_source()["last_complete_read"] is not None and feed_source()["last_yield"] == 3
+
+
+def test_feed_and_employer_postings_take_over_as_each_source_changes(jobstream, boards):
+    from rolewatch.boards.common import plain
+
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    crawl()
+    assert openings()[plain(jobstream.linked["headline"])] == "open"
+
+    employer = listing(7, absolute_url=f"{ACME_JOB}7")
+    boards.rows[BOARD].append(employer)
+    jobstream.window = [{**jobstream.linked, "headline": "Updated feed ad"}]
+    crawl(12)
+    assert openings()["Engineer 7"] == "open"
+    assert "Updated feed ad" not in openings()
+
+    boards.rows[BOARD].pop()
+    jobstream.window = []
+    crawl(24)
+    assert openings()["Updated feed ad"] == "open"
+    assert "Engineer 7" not in openings()
+
+    boards.rows[BOARD].append(employer)
+    jobstream.window = [{"id": jobstream.linked["id"], "removed": True}]
+    crawl(36)
+    assert openings()["Engineer 7"] == "open"
+    boards.rows[BOARD].pop()
+    jobstream.window = []
+    crawl(48)
+    assert openings()["Engineer 7"] == "closed"
+
+
+def test_a_feed_ad_whose_link_changes_to_another_requisition_merges_no_employer_openings(jobstream, boards):
+    boards.rows[BOARD] = [listing(7), listing(9)]
+    crawl()
+    jobstream.window = [{**jobstream.linked, "application_details": {"url": f"{ACME_JOB}9"}}]
+    crawl(12)
+    assert {title: state for title, state in openings().items() if title.startswith("Engineer")} == {
+        "Engineer 7": "open", "Engineer 9": "open"}
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.opening_merges") == [{"n": 0}]
+
+
+@pytest.mark.parametrize("late", [None, "employer", "feed"])
+def test_a_verified_direct_link_resolves_to_one_opening(jobstream, boards, late):
+    from rolewatch.boards.common import plain
+
+    title = plain(jobstream.other["headline"])
+    url = jobstream.other["application_details"]["url"]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET employer=%s WHERE url=%s",
+                     (jobstream.other["employer"]["name"], BOARD))
+    board_posting = listing(8, title=title, absolute_url=url)
+    if late != "employer":
+        boards.rows[BOARD] = [board_posting]
+    if late == "feed":
+        without_link = {**jobstream.other, "application_details": {}}
+        jobstream.snapshot = json.dumps([jobstream.linked, without_link, jobstream.unlinked]).encode()
+    crawl()
+    if late:
+        boards.rows[BOARD] = [board_posting]
+        jobstream.window = [jobstream.other]
+        crawl(12)
+
+    assert index_rows("""SELECT v.posting->>'url' AS url, EXISTS (
+                             SELECT FROM rolewatch_index.posting_presence p
+                             JOIN rolewatch_index.sources s ON s.id=p.source_id
+                             WHERE p.opening_id=o.id AND p.present AND s.kind='jobtech'
+                         ) AS has_feed_copy FROM rolewatch_index.openings o
+                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                         WHERE o.title=%s AND o.state='open'""", title) == [{"url": url, "has_feed_copy": True}]
+    # A feed ad already indexed on its own joins the employer's opening by a merge, which can be reversed.
+    merges = index_rows("SELECT opening_id FROM rolewatch_index.opening_merges WHERE method='identity_key'")
+    assert len(merges) == (late == "feed")
+    if merges:
+        with store.db(control=True) as conn:
+            assert index_store.unmerge_opening(conn, merges[0]["opening_id"])
+        assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
+                          title) == [{"n": 2}]
+        # The reversed merge keeps them apart when the feed lists the ad again.
+        jobstream.window = [jobstream.other]
+        crawl(24)
+        assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
+                          title) == [{"n": 2}]
+
+
+def test_an_employer_posting_two_feed_ads_link_joins_neither(jobstream, boards):
+    from rolewatch.boards.common import plain
+
+    title = plain(jobstream.other["headline"])
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET employer=%s WHERE url=%s",
+                     (jobstream.other["employer"]["name"], BOARD))
+    # The same job advertised for two towns: both ads link one employer page.
+    twin = {**jobstream.other, "id": str(int(jobstream.other["id"]) + 1_000_000)}
+    jobstream.snapshot = json.dumps([jobstream.linked, jobstream.other, twin, jobstream.unlinked]).encode()
+    crawl()
+    boards.rows[BOARD] = [listing(8, title=title, absolute_url=jobstream.other["application_details"]["url"])]
+    crawl(12)
+
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
+                      title) == [{"n": 3}]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.opening_merges") == [{"n": 0}]
+
+
+def test_a_feed_removal_keeps_other_live_ads_for_the_opening(jobstream, boards):
+    # Both ads link Acme's posting 7, so both join its opening, the only one the feed lists.
+    boards.rows[BOARD] = [listing(7)]
+    sibling = {**jobstream.linked, "id": str(int(jobstream.linked["id"]) + 1_000_000), "headline": "New feed copy"}
+    jobstream.snapshot = json.dumps([jobstream.linked, sibling]).encode()
+    crawl()
+    feed_ads = lambda: [row["posting_key"].rsplit(":", 1)[1] for row in index_rows(
+        """SELECT p.posting_key FROM rolewatch_index.posting_presence p
+           JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.title='Engineer 7'
+           WHERE p.posting_key LIKE 'jobtech:%%' AND p.present ORDER BY 1""")]
+    assert feed_ads() == sorted((jobstream.linked["id"], sibling["id"]))
+    # One window updates one ad and removes the other, and the next window replays the removal.
+    jobstream.window = [{**jobstream.linked, "headline": "Updated"}, {"id": sibling["id"], "removed": True}]
+    crawl(12)
+    jobstream.window = [{"id": sibling["id"], "removed": True}]
+    crawl(24)
+    assert feed_ads() == [jobstream.linked["id"]] and openings()["Engineer 7"] == "open"
+    assert feed_source()["state"] == "active"  # A replayed removal is not counted again, so it pauses nothing.
+
+
+def test_a_change_feed_window_applies_changes_and_closes_the_ads_it_removes(jobstream):
+    from rolewatch.boards.common import plain
+
+    crawl()
+    snapshot_read = feed_source()["last_complete_read"]
+    jobstream.window = [{**jobstream.unlinked, "headline": "Renamed"}, {"id": jobstream.other["id"], "removed": True}]
+    crawl(12)
+    assert openings() == {plain(jobstream.linked["headline"]): "open", plain(jobstream.other["headline"]): "closed",
+                          "Renamed": "open"}
+    assert feed_source()["last_complete_read"] > snapshot_read and feed_source()["last_yield"] == 2
+
+
+def test_a_change_window_removing_most_of_the_feed_is_held(jobstream):
+    crawl()
+    before = feed_source()
+    jobstream.window = [{"id": jobstream.other["id"], "removed": True}, {"id": jobstream.unlinked["id"], "removed": True}]
+    crawl(12)
+    assert set(openings().values()) == {"open"}
+    assert feed_source() == {**before, "state": "paused"}
+
+
+def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream):
+    crawl()
+    jobstream.window = []
+    crawl(12)
+    before, listed = feed_source(), openings()
+    jobstream.window = OSError("Stream unavailable")
+    crawl(24)
+    assert openings() == listed
+    assert feed_source() == {**before, "consecutive_failures": 1}
+    step, = index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.crawl_runs r
+                          ON r.id=c.run_id JOIN rolewatch_index.sources s ON s.id=c.source_id
+                          WHERE s.kind='jobtech' AND r.slot=%s""", SLOT + timedelta(hours=24))
+    assert step["state"] == "error"
+
+
+def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved(jobstream, monkeypatch):
+    from rolewatch.boards import jobtech
+    from rolewatch.boards.common import plain
+
+    monkeypatch.setattr(jobtech, "SNAPSHOT_BATCH", 1)
+    whole = jobstream.snapshot
+    jobstream.snapshot = whole[:-1]  # The download stops before the listing closes.
+    crawl()
+    assert set(openings().values()) == {"open"} and feed_source()["last_complete_read"] is None
+    jobstream.snapshot = json.dumps([jobstream.linked, jobstream.unlinked]).encode()
+    crawl(12)
+    assert openings() == {plain(jobstream.linked["headline"]): "open", plain(jobstream.other["headline"]): "closed",
+                          plain(jobstream.unlinked["headline"]): "open"}
+    assert feed_source()["last_complete_read"] is not None
+
+
 def test_crawl_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_reverses(boards):
     repost = {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."}
     boards.rows[BOARD] = [listing(1), listing(2), listing(3, **repost)]
@@ -388,6 +629,15 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_
                          WHERE id>2 ORDER BY id""")
     assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
                     {"title": "Product Manager", "state": "merged", "checked": True}]
+
+
+def test_dedup_marks_ads_without_an_employer_compared_without_comparing_them(boards):
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                        VALUES ('{a}','Nurse','Not disclosed','v'),('{b}','Nurse','Acme','v')""")
+        assert index_store.dedup_pending_employers(conn) == ["acme"]
+    assert index_rows("SELECT employer FROM rolewatch_index.openings WHERE dedup_checked_at IS NULL") == [
+        {"employer": "Acme"}]
 
 
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):

@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
+from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
@@ -343,10 +343,12 @@ def identity_keys(posting):
     company = text_key(posting.get("company"))
     title = text_key(posting.get("title"))
     keys = set()
-    web = posting.get("key", "").startswith("web:")
+    kind = posting.get("key", "").partition(":")[0]
     for field in ("url", "application_url"):
         url = posting.get(field)
-        if not url:
+        # A feed ad's employer link can change to another requisition, so it joins the employer's posting only
+        # through the publisher lookup (index_store._linked_opening), never as an alias that could merge two openings.
+        if not url or field == "application_url" and kind in FEEDS:
             continue
         lead = ats_lead(url)
         try:
@@ -354,7 +356,7 @@ def identity_keys(posting):
             path = parts.path.rstrip("/")
             shortlink = workable_shortlink_path(parts)
             # Employer pages may link every opening to the same application form.
-            if web and field == "application_url" and not (lead or shortlink):
+            if kind == "web" and field == "application_url" and not (lead or shortlink):
                 continue
             uuid_path = path.removesuffix("/application").rstrip("/")
             uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", uuid_path, re.I)

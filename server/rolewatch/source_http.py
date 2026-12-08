@@ -3,7 +3,7 @@ import ipaddress
 import json
 import os
 import socket
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
@@ -136,9 +136,16 @@ def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
     return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes))
 
 
-def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
+@contextmanager
+def open_response(request, timeout):
+    """Open a request through the caller's request slot, for a reader that streams the body."""
     slot = request_slot.get()
     with slot(request.full_url) if slot else nullcontext(), opener(request.full_url).open(request, timeout=timeout) as response:
+        yield response
+
+
+def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
+    with open_response(request, timeout) as response:
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ResponseTooLarge("ATS response exceeded the size limit")

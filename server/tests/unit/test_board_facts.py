@@ -99,6 +99,13 @@ FULL = {
         "work_options": [("onsite", None, ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
     }),
     **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims", "jsonld")},
+    # The employment services' labels are Swedish and French, so only their places are board facts.
+    "jobtech": ({"workplace_address": {"municipality": "Järfälla", "region": "Stockholms län", "country": "Sverige"},
+                 "working_hours_type": {"label": "Heltid"}},
+                {"work_options": [(None, None, ["Järfälla, Stockholms län, Sverige"])]}),
+    "forem": ({"lieuxtravaillocalite": ["Namur", "NAMUR"], "lieuxtravailregion": ["Province de Namur"],
+               "lieuxtravailregionnuts": ["BE", "BE35"], "typecontrat": "CDI"},
+              {"work_options": [(None, None, ["Namur, BE"])]}),
     "recruitee": ({
         "remote": False, "hybrid": True, "on_site": False, "employment_type_code": "fulltime_permanent",
         "locations": [{"name": "Utrecht", "country": "Netherlands", "country_code": "NL"},

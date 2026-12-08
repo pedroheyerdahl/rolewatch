@@ -1,0 +1,576 @@
+{
+ "_comment": "Trimmed public responses saved 2026-12-08. JobStream descriptions are cut to 400 characters and contact details removed.",
+ "jobtech": {
+  "window": [
+   {
+    "id": "31821670",
+    "external_id": null,
+    "original_id": null,
+    "webpage_url": "https://arbetsformedlingen.se/platsbanken/annonser/31821670",
+    "logo_url": "https://arbetsformedlingen.se/rest/employer-logo-api/api/v1/organisation/5566595210/logotyper/logo.png",
+    "headline": "Personlig assistent till man i Jakobsberg",
+    "application_deadline": "2026-12-27T23:59:59",
+    "number_of_vacancies": 2,
+    "description": {
+     "text": "Du bidrar till att en människa får möjlighet att leva efter sin vilja, att göra det den behöver, besöka de platser den önskar och vara med de människor den tycker om.\nInom Hela Sveriges Assistans har vi en hög professionell nivå och stort personligt engagemang. Vi är måna om att du i din roll som personlig assistent ska trivas och kunna arbeta under trygga förhållanden med goda villkor.\nOm mig:\nJa",
+     "text_formatted": "<p><em>Du bidrar till att en människa får möjlighet att leva efter sin vilja, att göra det den behöver, besöka de platser den önskar och vara med de människor den tycker om.</em></p><p><em>Inom Hela Sveriges Assistans har vi en hög professionell nivå och stort personligt engagemang. Vi är måna om att du i din roll som personlig assistent ska trivas och kunna arbeta under trygga förhållanden med go",
+     "company_information": null,
+     "needs": null,
+     "requirements": null,
+     "conditions": null
+    },
+    "employment_type": {
+     "concept_id": "sTu5_NBQ_udq",
+     "label": "Tidsbegränsad anställning",
+     "legacy_ams_taxonomy_id": null
+    },
+    "salary_type": {
+     "concept_id": "oG8G_9cW_nRf",
+     "label": "Fast månads- vecko- eller timlön",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "salary_description": null,
+    "duration": {
+     "concept_id": "9RGe_UxD_FZw",
+     "label": "12 månader – upp till 2 år",
+     "legacy_ams_taxonomy_id": "9"
+    },
+    "working_hours_type": {
+     "concept_id": "947z_JGS_Uk2",
+     "label": "Deltid",
+     "legacy_ams_taxonomy_id": "2"
+    },
+    "scope_of_work": {
+     "min": 0,
+     "max": 100
+    },
+    "access": null,
+    "employer": {
+     "phone_number": null,
+     "email": null,
+     "url": "www.hsaab.se",
+     "organization_number": "5566595210",
+     "name": "Hela Sveriges Assistans AB",
+     "workplace": "Hela Sveriges Assistans AB"
+    },
+    "application_details": {
+     "information": null,
+     "reference": null,
+     "email": null,
+     "via_af": false,
+     "url": "https://forenadecare.teamtailor.com/jobs/8848190-personlig-assistent",
+     "other": "Sök via länken ovan"
+    },
+    "experience_required": true,
+    "access_to_own_car": false,
+    "driving_license_required": false,
+    "driving_license": null,
+    "occupation": {
+     "concept_id": "eU1q_zvL_9Rf",
+     "label": "Personlig assistent",
+     "legacy_ams_taxonomy_id": "5798"
+    },
+    "occupation_group": {
+     "concept_id": "sq3e_WVv_Fjd",
+     "label": "Personliga assistenter",
+     "legacy_ams_taxonomy_id": "5343"
+    },
+    "occupation_field": {
+     "concept_id": "GazW_2TU_kJw",
+     "label": "Yrken med social inriktning",
+     "legacy_ams_taxonomy_id": "16"
+    },
+    "workplace_address": {
+     "municipality": "Järfälla",
+     "municipality_code": "0123",
+     "municipality_concept_id": "qm5H_jsD_fUF",
+     "region": "Stockholms län",
+     "region_code": "01",
+     "region_concept_id": "CifL_Rzy_Mku",
+     "country": "Sverige",
+     "country_code": "199",
+     "country_concept_id": "i46j_HmG_v64",
+     "street_address": null,
+     "postcode": "17731",
+     "city": "JÄRFÄLLA",
+     "coordinates": [
+      17.845267246735908,
+      59.423394690990555
+     ]
+    },
+    "must_have": {
+     "skills": [],
+     "languages": [
+      {
+       "weight": 10,
+       "concept_id": "zSLA_vw2_FXN",
+       "label": "Svenska",
+       "legacy_ams_taxonomy_id": "502"
+      }
+     ],
+     "work_experiences": [
+      {
+       "weight": 10,
+       "concept_id": "eU1q_zvL_9Rf",
+       "label": "Personlig assistent",
+       "legacy_ams_taxonomy_id": "5798"
+      }
+     ],
+     "education": [],
+     "education_level": []
+    },
+    "nice_to_have": {
+     "skills": [],
+     "languages": [],
+     "work_experiences": [],
+     "education": [],
+     "education_level": []
+    },
+    "application_contacts": [],
+    "publication_date": "2026-12-07T12:09:15",
+    "last_publication_date": "2026-12-27T23:59:59",
+    "removed": false,
+    "removed_date": null,
+    "source_type": "VIA_ANNONSERA",
+    "timestamp": 1796641755680,
+    "identified_language": "sv",
+    "label": []
+   },
+   {
+    "id": "31821629",
+    "external_id": null,
+    "original_id": null,
+    "webpage_url": "https://arbetsformedlingen.se/platsbanken/annonser/31821629",
+    "logo_url": "https://arbetsformedlingen.se/rest/employer-logo-api/api/v1/organisation/2321000206/logotyper/logo.png",
+    "headline": "Tandsköterska/Tandvårdsbiträde till Folktandvården Domsjö/Bredbyn",
+    "application_deadline": "2027-01-03T23:59:59",
+    "number_of_vacancies": 1,
+    "description": {
+     "text": "Vi är en kraft som binder ihop, håller samman och utvecklar länet. Inom Region Västernorrland är vi alla en del av något större. \nOm verksamheten\nFolktandvården Domsjö och Bredbyn bildar tillsammans med klinikerna i Örnsköldsvik, Sollefteå, Kramfors och Härnösand ett verksamhetsområde som präglas av gott samarbete på och mellan arbetsplatserna i ett positivt och inspirerande arbetsklimat.\nNu söker",
+     "text_formatted": "<p><strong>Vi är en kraft som binder ihop, håller samman och utvecklar länet. Inom Region Västernorrland är vi alla en del av något större. </strong></p><strong>Om verksamheten</strong><p>Folktandvården Domsjö och Bredbyn bildar tillsammans med klinikerna i Örnsköldsvik, Sollefteå, Kramfors och Härnösand ett verksamhetsområde som präglas av gott samarbete på och mellan arbetsplatserna i ett positi",
+     "company_information": null,
+     "needs": null,
+     "requirements": null,
+     "conditions": null
+    },
+    "employment_type": {
+     "concept_id": "PFZr_Syz_cUq",
+     "label": "Vanlig anställning",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "salary_type": {
+     "concept_id": "oG8G_9cW_nRf",
+     "label": "Fast månads- vecko- eller timlön",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "salary_description": null,
+    "duration": {
+     "concept_id": "a7uU_j21_mkL",
+     "label": "Tills vidare",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "working_hours_type": {
+     "concept_id": "6YE1_gAC_R2G",
+     "label": "Heltid",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "scope_of_work": {
+     "min": 100,
+     "max": 100
+    },
+    "access": null,
+    "employer": {
+     "phone_number": null,
+     "email": null,
+     "url": "https://www.rvn.se/",
+     "organization_number": "2321000206",
+     "name": "REGION VÄSTERNORRLAND",
+     "workplace": "Folktandvården"
+    },
+    "application_details": {
+     "information": null,
+     "reference": "50:2026:082",
+     "email": null,
+     "via_af": false,
+     "url": "https://www.rvn.se/sv/jobb-och-utbildning/lediga-jobb/?eid=8493001245158778368",
+     "other": null
+    },
+    "experience_required": true,
+    "access_to_own_car": false,
+    "driving_license_required": false,
+    "driving_license": null,
+    "occupation": {
+     "concept_id": "ckkD_JhH_Sc6",
+     "label": "Tandsköterska",
+     "legacy_ams_taxonomy_id": "5722"
+    },
+    "occupation_group": {
+     "concept_id": "5dxv_nVQ_N8o",
+     "label": "Tandsköterskor",
+     "legacy_ams_taxonomy_id": "5350"
+    },
+    "occupation_field": {
+     "concept_id": "NYW6_mP6_vwf",
+     "label": "Hälso- och sjukvård",
+     "legacy_ams_taxonomy_id": "8"
+    },
+    "workplace_address": {
+     "municipality": "Örnsköldsvik",
+     "municipality_code": "2284",
+     "municipality_concept_id": "zBmE_n6s_MnQ",
+     "region": "Västernorrlands län",
+     "region_code": "22",
+     "region_concept_id": "NvUF_SP1_1zo",
+     "country": "Sverige",
+     "country_code": "199",
+     "country_concept_id": "i46j_HmG_v64",
+     "street_address": "Storgatan 1",
+     "postcode": "87185",
+     "city": "Härnösand",
+     "coordinates": [
+      18.716616,
+      63.290047
+     ]
+    },
+    "must_have": {
+     "skills": [],
+     "languages": [],
+     "work_experiences": [],
+     "education": [],
+     "education_level": []
+    },
+    "nice_to_have": {
+     "skills": [],
+     "languages": [],
+     "work_experiences": [],
+     "education": [],
+     "education_level": []
+    },
+    "application_contacts": [],
+    "publication_date": "2026-12-07T12:00:12",
+    "last_publication_date": "2027-01-03T23:59:59",
+    "removed": false,
+    "removed_date": null,
+    "source_type": "VIA_JOBPOSTING",
+    "timestamp": 1796641212890,
+    "identified_language": "sv",
+    "label": []
+   },
+   {
+    "id": "31821643",
+    "external_id": null,
+    "original_id": null,
+    "webpage_url": "https://arbetsformedlingen.se/platsbanken/annonser/31821643",
+    "logo_url": null,
+    "headline": "TWO EXPERIENCED MECHANICS  / TVÅ ERFARNA MEKANIKER",
+    "application_deadline": "2026-12-20T23:59:59",
+    "number_of_vacancies": 2,
+    "description": {
+     "text": "VI SÖKER TVÅ ERFARNA MEKANIKER TILL VÅR VERKSTAD I MUNKEDAL\n \nMaskino AB är generalagent för Kubota Construction Equipment i Sverige. Vi importerar, säljer och servar Kubotas entreprenadmaskiner via egna anläggningar i Munkedal, Göteborg och Stockholm och ett rikstäckande nät av återförsäljare. Nu växer vi och söker två mekaniker till vår verkstad i Munkedal.\n \nOm tjänsten\nHuvuddelen av arbetet sk",
+     "text_formatted": "<p>VI SÖKER TVÅ ERFARNA MEKANIKER TILL VÅR VERKSTAD I MUNKEDAL</p><p> </p><p>Maskino AB är generalagent för Kubota Construction Equipment i Sverige. Vi importerar, säljer och servar Kubotas entreprenadmaskiner via egna anläggningar i Munkedal, Göteborg och Stockholm och ett rikstäckande nät av återförsäljare. Nu växer vi och söker två mekaniker till vår verkstad i Munkedal.</p><p> </p><p>Om tjänst",
+     "company_information": null,
+     "needs": null,
+     "requirements": null,
+     "conditions": null
+    },
+    "employment_type": {
+     "concept_id": "kpPX_CNN_gDU",
+     "label": "Tillsvidareanställning (inkl. eventuell provanställning)",
+     "legacy_ams_taxonomy_id": null
+    },
+    "salary_type": {
+     "concept_id": "oG8G_9cW_nRf",
+     "label": "Fast månads- vecko- eller timlön",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "salary_description": null,
+    "duration": {
+     "concept_id": "a7uU_j21_mkL",
+     "label": "Tills vidare",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "working_hours_type": {
+     "concept_id": "6YE1_gAC_R2G",
+     "label": "Heltid",
+     "legacy_ams_taxonomy_id": "1"
+    },
+    "scope_of_work": {
+     "min": 100,
+     "max": 100
+    },
+    "access": null,
+    "employer": {
+     "phone_number": null,
+     "email": null,
+     "url": "www.maskino.se",
+     "organization_number": "5565051793",
+     "name": "Maskino AB",
+     "workplace": "Maskino AB"
+    },
+    "application_details": {
+     "information": null,
+     "reference": null,
+     "email": null,
+     "via_af": false,
+     "url": null,
+     "other": null
+    },
+    "experience_required": true,
+    "access_to_own_car": false,
+    "driving_license_required": true,
+    "driving_license": [
+     {
+      "concept_id": "VTK8_WRx_GcM",
+      "label": "B",
+      "legacy_ams_taxonomy_id": "3"
+     }
+    ],
+    "occupation": {
+     "concept_id": "J63w_XYr_isZ",
+     "label": "Maskinmekaniker",
+     "legacy_ams_taxonomy_id": null
+    },
+    "occupation_group": {
+     "concept_id": "Lzpv_ofL_3H5",
+     "label": "Motorfordonsmekaniker och fordonsreparatörer",
+     "legacy_ams_taxonomy_id": "7231"
+    },
+    "occupation_field": {
+     "concept_id": "yhCP_AqT_tns",
+     "label": "Installation, drift, underhåll",
+     "legacy_ams_taxonomy_id": "10"
+    },
+    "workplace_address": {
+     "municipality": "Munkedal",
+     "municipality_code": "1430",
+     "municipality_concept_id": "96Dh_3sQ_RFb",
+     "region": "Västra Götalands län",
+     "region_code": "14",
+     "region_concept_id": "zdoY_6u5_Krt",
+     "country": "Sverige",
+     "country_code": "199",
+     "country_concept_id": "i46j_HmG_v64",
+     "street_address": "Smedbergsvägen 30",
+     "postcode": "45535",
+     "city": "MUNKEDAL",
+     "coordinates": [
+      11.64490546,
+      58.48170486
+     ]
+    },
+    "must_have": {
+     "skills": [],
+     "languages": [],
+     "work_experiences": [],
+     "education": [],
+     "education_level": []
+    },
+    "nice_to_have": {
+     "skills": [],
+     "languages": [],
+     "work_experiences": [
+      {
+       "weight": 5,
+       "concept_id": "J63w_XYr_isZ",
+       "label": "Maskinmekaniker",
+       "legacy_ams_taxonomy_id": null
+      }
+     ],
+     "education": [],
+     "education_level": []
+    },
+    "application_contacts": [],
+    "publication_date": "2026-12-07T12:04:06",
+    "last_publication_date": "2026-12-20T23:59:59",
+    "removed": false,
+    "removed_date": null,
+    "source_type": "VIA_ANNONSERA",
+    "timestamp": 1796641446625,
+    "identified_language": "sv",
+    "label": []
+   },
+   {
+    "id": "31720797",
+    "removed": true,
+    "removed_date": "2026-12-07T12:04:05",
+    "occupation": {
+     "concept_id": "J5oq_tNd_6RU"
+    },
+    "occupation_group": {
+     "concept_id": "2kLc_pto_DpV"
+    },
+    "occupation_field": {
+     "concept_id": "X82t_awd_Qyc"
+    },
+    "municipality": "xk68_bJa_6Fh",
+    "region": "9QUH_2bb_6Np",
+    "country": "i46j_HmG_v64"
+   }
+  ]
+ },
+ "forem": [
+  {
+   "numerooffreforem": "2177353",
+   "titreoffre": "Assistant/Assistante dispatch (F/H/X)",
+   "lieuxtravaillocalite": [
+    "SOHEIT-TINLOT"
+   ],
+   "lieuxtravailregion": [
+    "Belgique",
+    "Province de Liège",
+    "RÉGION WALLONNE"
+   ],
+   "lieuxtravailcodepostal": [
+    "4557"
+   ],
+   "lieuxtravailregionnuts": [
+    "BE",
+    "BE33",
+    "BE3"
+   ],
+   "lieuxtravailgeo": [
+    {
+     "lon": 5.376654,
+     "lat": 50.479449
+    }
+   ],
+   "typecontrat": "Offre de contrat à durée indéterminée",
+   "nomemployeur": "S.C.T.R.",
+   "regimetravail": "Temps plein",
+   "nombrepostes": 1,
+   "niveauxetudes": null,
+   "niveauxetudesisced2011": null,
+   "langues": [
+    "Français",
+    "Anglais",
+    "Néerlandais",
+    "Roumain"
+   ],
+   "languescodeiso2": [
+    "FR",
+    "EN",
+    "NL",
+    "RO"
+   ],
+   "experiencerequise": null,
+   "permisdeconduire": [
+    "B"
+   ],
+   "secteurs": [
+    "Transports routiers de fret, sauf services de déménagement"
+   ],
+   "secteurscodenace": [
+    "49410"
+   ],
+   "source": "Via site Forem",
+   "referenceexterne": null,
+   "url": "https://www.leforem.be/recherche-offres/offre-detail/2177353",
+   "datedebutdiffusion": "2026-12-08",
+   "datefindiffusion": "2026-12-31",
+   "metier": "Dispatcher du transport de marchandises - terrestre",
+   "metiercodedimeco": "N320101-1"
+  },
+  {
+   "numerooffreforem": "2177023",
+   "titreoffre": "Maçon polyvalent (F/H/X)",
+   "lieuxtravaillocalite": [
+    "BLEGNY",
+    "BLÉGNY"
+   ],
+   "lieuxtravailregion": [
+    "Belgique",
+    "Province de Liège",
+    "RÉGION WALLONNE"
+   ],
+   "lieuxtravailcodepostal": [
+    "4670",
+    "4670"
+   ],
+   "lieuxtravailregionnuts": [
+    "BE",
+    "BE33",
+    "BE3"
+   ],
+   "lieuxtravailgeo": [
+    {
+     "lon": 5.725237,
+     "lat": 50.672718
+    }
+   ],
+   "typecontrat": "Intérimaire avec option sur durée indéterminée",
+   "nomemployeur": "VIVALDIS INTERIM",
+   "regimetravail": "Temps plein",
+   "nombrepostes": 1,
+   "niveauxetudes": null,
+   "niveauxetudesisced2011": null,
+   "langues": null,
+   "languescodeiso2": null,
+   "experiencerequise": null,
+   "permisdeconduire": [
+    "B"
+   ],
+   "secteurs": [
+    "Activités liées à l'emploi"
+   ],
+   "secteurscodenace": [
+    "78"
+   ],
+   "source": "Jobat",
+   "referenceexterne": "15814587_FR",
+   "url": "https://www.leforem.be/recherche-offres/offre-detail/2177023",
+   "datedebutdiffusion": "2026-12-08",
+   "datefindiffusion": "2027-01-05",
+   "metier": "Maçonnerie",
+   "metiercodedimeco": "F1703"
+  },
+  {
+   "numerooffreforem": "2110694",
+   "titreoffre": "Monteur(euse) Gainiste en (H/F/X)",
+   "lieuxtravaillocalite": [
+    "SOMME-LEUZE"
+   ],
+   "lieuxtravailregion": [
+    "Belgique",
+    "Province de Namur",
+    "RÉGION WALLONNE"
+   ],
+   "lieuxtravailcodepostal": [
+    "5377"
+   ],
+   "lieuxtravailregionnuts": [
+    "BE",
+    "BE35",
+    "BE3"
+   ],
+   "lieuxtravailgeo": [
+    {
+     "lon": 5.366997,
+     "lat": 50.336639
+    }
+   ],
+   "typecontrat": "Intérimaire avec option sur durée indéterminée",
+   "nomemployeur": "ACTIEF",
+   "regimetravail": "Temps plein",
+   "nombrepostes": 1,
+   "niveauxetudes": null,
+   "niveauxetudesisced2011": null,
+   "langues": null,
+   "languescodeiso2": null,
+   "experiencerequise": null,
+   "permisdeconduire": null,
+   "secteurs": [
+    "Activités liées à l'emploi"
+   ],
+   "secteurscodenace": [
+    "78"
+   ],
+   "source": "Jobat",
+   "referenceexterne": "14918144_FR",
+   "url": "https://www.leforem.be/recherche-offres/offre-detail/2110694",
+   "datedebutdiffusion": "2026-09-15",
+   "datefindiffusion": "2026-10-13",
+   "metier": "Installation et maintenance en froid, conditionnement d'air",
+   "metiercodedimeco": "I1306"
+  }
+ ]
+}
