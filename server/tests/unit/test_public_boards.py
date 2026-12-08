@@ -193,7 +193,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     calls = []
     requisitions = [f"JR{number}" for number in range(1234, 1275)]
     rows = [{"externalPath": "/job/NY/Agent-Engineer_" + req} for req in requisitions]
-    rows.insert(5, {"bulletFields": ["R34097"]})  # Workday lists some requisitions without a public page.
+    rows.insert(5, {"bulletFields": ["R34097"]})  # Workday lists some requisitions without a link.
 
     def fetch(url, payload=None):
         calls.append((url, payload))
