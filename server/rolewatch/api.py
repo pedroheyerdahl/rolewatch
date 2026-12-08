@@ -83,13 +83,15 @@ async def observe_request(request: Request, call_next):
             response = await call_next(request)
         except Exception as exc:
             request.state.reason = "database_error" if isinstance(exc, DatabaseError) else "unhandled_error"
+            # The SQLSTATE names a database failure, such as 53100 for a full disk, without the statement's data.
+            request.state.cause = getattr(exc, "sqlstate", None) or type(exc).__name__
             response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
         status = response.status_code
         response.headers["x-request-id"] = request_id
         event("request_completed", level="error" if status >= 500 else "info",
               method=request.method if request.method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} else "OTHER",
               route=getattr(request.scope.get("route"), "path", "unmatched"), status=status,
-              reason=getattr(request.state, "reason", None),
+              reason=getattr(request.state, "reason", None), cause=getattr(request.state, "cause", None),
               duration_ms=round((time.monotonic() - started) * 1000))
         return response
 

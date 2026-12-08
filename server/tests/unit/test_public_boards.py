@@ -192,15 +192,15 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     board, key = source(public)
     calls = []
     requisitions = [f"JR{number}" for number in range(1234, 1275)]
+    rows = [{"externalPath": "/job/NY/Agent-Engineer_" + req} for req in requisitions]
+    rows.insert(5, {"bulletFields": ["R34097"]})  # Workday lists some requisitions without a link.
 
     def fetch(url, payload=None):
         calls.append((url, payload))
         if payload is not None:
             assert not payload.get("searchText")
             offset = payload["offset"]
-            return {"total": len(requisitions) if offset == 0 else 0,
-                    "jobPostings": [{"externalPath": "/job/NY/Agent-Engineer_" + req}
-                                    for req in requisitions[offset:offset + payload["limit"]]]}
+            return {"total": len(rows) if offset == 0 else 0, "jobPostings": rows[offset:offset + payload["limit"]]}
         return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[-1], "title": "Agent Engineer",
                 "location": "Hybrid, United States", "additionalLocations": ["Remote, Brazil"], "canApply": True,
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
@@ -210,6 +210,13 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {req.lower() for req in requisitions}
     assert [payload["offset"] for _, payload in calls if payload is not None] == [0, 20, 40]
     assert len([call for call in calls if call[1] is None]) == len(requisitions)
+    # A saved opening listed without a link stays: a watched board reads its saved page, and a crawl reuses it.
+    saved = public.replace("JR1234", "R34097")
+    watched = collector.collect(board, saved_urls=[saved])
+    known, = (posting for posting in watched if posting["key"].endswith(":r34097"))
+    calls.clear()
+    crawled = collector.collect(board, known_postings={known["key"]: known}, refresh=lambda _key: False)
+    assert known in crawled and not any(url.endswith("R34097") for url, payload in calls if payload is None)
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key and opening["description"] == "Own production agent orchestration."
@@ -1084,7 +1091,7 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     assert linked["location"] == "JÄRFÄLLA, Stockholms län, Sverige"
     assert linked["source_facts"]["worksites"] == [{"source": "workplace_address", "value": {
         "label": "JÄRFÄLLA, Stockholms län, Sverige", "country": "Sverige", "region": "Stockholms län", "city": "JÄRFÄLLA"}}]
-    assert linked["description"] and "text_formatted" not in linked["raw"]["description"]
+    assert linked["description"] and "description" not in linked["raw"]
     assert linked["raw"]["first_published"].endswith("+01:00")
     # Both employer links survive normalization, including the link outside a supported ATS.
     assert ats_lead(linked["application_url"])[0]["kind"] == "teamtailor"

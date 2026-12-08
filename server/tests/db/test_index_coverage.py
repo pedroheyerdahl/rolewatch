@@ -83,7 +83,7 @@ def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypa
     index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
     with store.db(control=True) as conn:
         card, = conn.execute("SELECT sample,crawl_run_id,scorecard FROM rolewatch_index.coverage_scorecards").fetchall()
-    # With no SerpApi key, the audit sample is skipped.
+    # With no audit engine keyed and capped, the audit sample is skipped.
     assert card["sample"] == "user_finds" and card["crawl_run_id"] is not None
     assert card["scorecard"]["recall"] == {"found": 0, "references": 0, "recall": None}
 
@@ -123,18 +123,30 @@ def test_index_workspace_audit_spend_is_outside_the_per_user_lifetime_budget(dis
         paid_usage.reserve_call("serpapi", paid_usage.LIFETIME_PROVIDER_BUDGET)
 
 
-def test_a_daily_limit_saves_the_audit_as_incomplete(disposable_database, monkeypatch):
+def test_a_daily_limit_stops_only_its_engine_and_saves_the_audit_as_incomplete(disposable_database, monkeypatch):
     monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setenv("ADZUNA_APP_ID", "test-id")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_ADZUNA_DAILY_CALL_LIMIT", "10")
     monkeypatch.setenv("ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT", "1")
     monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB", "US"))
     monkeypatch.setattr(index_coverage, "AUDIT_FAMILIES", ("software engineer",))
-    monkeypatch.setattr(job_search_apis, "read_response", lambda request, **_: json.dumps({"jobs_results": [
-        {"title": "Engineer", "company_name": "Acme", "apply_options": [{"link": f"{JOBS}/1"}]}]}))
+    searches = []
+
+    def read_response(request, **_):
+        searches.append(request.full_url)
+        if "adzuna" in request.full_url:
+            return json.dumps({"results": []})
+        return json.dumps({"jobs_results": [
+            {"title": "Engineer", "company_name": "Acme", "apply_options": [{"link": f"{JOBS}/1"}]}]})
+
+    monkeypatch.setattr(job_search_apis, "read_response", read_response)
     index_coverage.after_crawl(None)
     with store.db(control=True) as conn:
         card, = conn.execute("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchall()
     assert card["scorecard"]["complete"] is False
     assert card["scorecard"]["references_by_country"] == {"GB": 1, "US": 0}
+    assert sum("adzuna" in url for url in searches) == 2 and len(searches) == 3
 
 
 def test_index_workspace_is_bound_only_by_the_shared_daily_limit(disposable_database, monkeypatch):
