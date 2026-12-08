@@ -29,8 +29,9 @@ type Workspace = {
   latest_search: Search | null;
   searches: number;
   matches: number;
-  opened_posts?: number;
   applications: number;
+  // These counts can be absent while the web service is ahead of the API.
+  opened_posts?: number;
   skipped?: number;
   openai_calls: number;
   openai_estimated_dollars?: number | null;

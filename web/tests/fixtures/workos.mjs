@@ -35,7 +35,7 @@ const workspace = {
   output_tokens: 99630,
   openai_estimated_dollars: 0.704,
   exa_calls: 73,
-  exa_estimated_dollars: 0.767,
+  exa_estimated_dollars: 1234.56,
 };
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };

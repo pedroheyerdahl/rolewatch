@@ -862,7 +862,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     usage.getByRole('cell', { name: '127 calls $0.70 estimated', exact: true }),
   ).toBeVisible();
   await expect(
-    usage.getByRole('cell', { name: '73 calls $0.77 estimated', exact: true }),
+    usage.getByRole('cell', { name: '73 calls $1,234.56 estimated', exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
@@ -884,6 +884,18 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await page.unroute(workspaces);
   await page.reload();
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
+
+  await test.step('fits the Exa column in Spanish at a narrow desktop width', async () => {
+    await page.setViewportSize({ width: 1096, height: 880 });
+    await page.context().addCookies([{ name: 'rolewatch-locale', value: 'es', url: page.url() }]);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    const frame = page.locator('.pilot-admin-table');
+    await expect(frame.locator('td[data-label="Exa"]').first()).toBeVisible();
+    await expect
+      .poll(() => frame.evaluate((element) => element.scrollWidth - element.clientWidth))
+      .toBe(0);
+  });
 });
 
 async function submitInviteRequest(page: Page, email: string) {
