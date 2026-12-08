@@ -1,0 +1,1 @@
+{"parsed": {"questions": [{"id": "questions[0]", "requirements": [{"kind": "citizenship", "countries": ["US"], "elsewhere": false, "visas": [], "alternatives": [], "stated": true}]}]}, "input_tokens": 898, "output_tokens": 115, "dollars": 0.0001473, "latency_ms": 3037.5667560001602, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}

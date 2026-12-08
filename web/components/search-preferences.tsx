@@ -11,6 +11,7 @@ import { apiQuery, send } from '../lib/api-client';
 import { CompanySettings } from './company-settings';
 import { PayPreferences } from './pay-preferences';
 import { Popup } from './popup';
+import { WorkspaceSelect } from './workspace-select';
 import { WorkspaceIcon } from './workspace-icon';
 import { Chip, TagInput, toggleValue } from './input-controls';
 import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
@@ -183,6 +184,7 @@ export function SearchPreferences({
   const base = draft ?? criteriaQuery.data;
   const criteria = base && { ...base, preferred_employers: preferredEmployers };
   const locationCatalog = countries.data;
+  const chooseCountry = t('Choose a country');
   const localizedLocations = useMemo(() => {
     if (!locationCatalog) return;
     const { countries, regions, subregions } = locationCatalog;
@@ -196,6 +198,10 @@ export function SearchPreferences({
     const countryOptions = Object.entries(countryNames).sort((a, b) =>
       a[1].localeCompare(b[1], locale),
     );
+    const residenceOptions = [
+      { value: '', label: chooseCountry },
+      ...countryOptions.map(([value, label]) => ({ value, label })),
+    ];
     const localizedEntries = (items: Record<string, string>) =>
       Object.entries(items).map(
         ([code, name]) => [code, translate(locale, settingsMessages, name)] as const,
@@ -206,15 +212,40 @@ export function SearchPreferences({
       ...countryNames,
       ...Object.fromEntries([...regionOptions, ...subregionOptions]),
     };
-    return { countryNames, countryOptions, regionOptions, subregionOptions, locationNames };
-  }, [locale, locationCatalog]);
+    return {
+      countryNames,
+      countryOptions,
+      residenceOptions,
+      regionOptions,
+      subregionOptions,
+      locationNames,
+    };
+  }, [chooseCountry, locale, locationCatalog]);
   const { languageNames, languageOptions } = useMemo(() => {
     const languageNames = new Intl.DisplayNames(locale, { type: 'language' });
     const languageOptions = languageCodes
-      .map((code) => [code, languageNames.of(code) || code] as const)
-      .sort((a, b) => a[1].localeCompare(b[1], locale));
+      .map((value) => ({ value, label: languageNames.of(value) || value }))
+      .sort((a, b) => a.label.localeCompare(b.label, locale));
     return { languageNames, languageOptions };
   }, [locale]);
+  const residence = criteria?.residence;
+  const authorizedCountries = criteria?.authorized;
+  const authorizationOptions = useMemo(
+    () =>
+      localizedLocations?.residenceOptions.filter(
+        ({ value }) => !value || (value !== residence && !authorizedCountries?.includes(value)),
+      ) ?? [],
+    [authorizedCountries, localizedLocations, residence],
+  );
+  const languageExclusions = criteria?.excluded_posting_languages;
+  const addLanguage = t('Add a language');
+  const languageExclusionOptions = useMemo(
+    () => [
+      { value: '', label: addLanguage },
+      ...languageOptions.filter(({ value }) => !languageExclusions?.includes(value)),
+    ],
+    [addLanguage, languageExclusions, languageOptions],
+  );
   const [addingCountry, setAddingCountry] = useState(false);
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
@@ -308,8 +339,14 @@ export function SearchPreferences({
   };
 
   const { countries: originalCountries, regions, subregions } = locationCatalog;
-  const { countryNames, countryOptions, regionOptions, subregionOptions, locationNames } =
-    localizedLocations;
+  const {
+    countryNames,
+    countryOptions,
+    residenceOptions,
+    regionOptions,
+    subregionOptions,
+    locationNames,
+  } = localizedLocations;
   const {
     authorized,
     employer_locations: locations,
@@ -318,9 +355,7 @@ export function SearchPreferences({
   } = criteria;
   const selectedArrangements = criteria.work_arrangements ?? [];
   const targetLevels = criteria.target_levels ?? [];
-  const availableCountries = countryOptions.filter(
-    ([code]) => code !== criteria.residence && !authorized.includes(code),
-  );
+  const canAddCountry = authorizationOptions.length > 1;
   const query = locationSearch.trim().toLowerCase();
   const nameQuery = countryAliases.get(query) ?? query;
   const locationGroups = [
@@ -455,46 +490,32 @@ export function SearchPreferences({
           <section className="preferences-group">
             <h3>{t('Where you can work')}</h3>
             <div className="preferences-countries">
-              <label>
-                {t('Country of residence')}
-                <select
-                  required
-                  value={criteria.residence ?? ''}
-                  onChange={(event) =>
-                    onChange({ ...criteria, residence: event.target.value || null })
-                  }
-                >
-                  <option value="">{t('Choose a country')}</option>
-                  {countryOptions.map(([code, name]) => (
-                    <option key={code} value={code}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <WorkspaceSelect
+                label={t('Country of residence')}
+                name="residence"
+                required
+                value={criteria.residence ?? ''}
+                onChange={(value) => onChange({ ...criteria, residence: value || null })}
+                options={residenceOptions}
+              />
             </div>
             {!guidedSetup && (
               <>
                 <h3>{t('Other countries where you’re authorized to work')}</h3>
                 {addingCountry ? (
                   <div className="add-input">
-                    <select
-                      aria-label={t('Choose an authorized country')}
+                    <WorkspaceSelect
+                      label={t('Choose an authorized country')}
+                      hideLabel
                       autoFocus
                       value=""
-                      onChange={(event) => {
-                        if (!event.target.value) return;
-                        onChange({ ...criteria, authorized: [...authorized, event.target.value] });
+                      onChange={(value) => {
+                        if (!value) return;
+                        onChange({ ...criteria, authorized: [...authorized, value] });
                         setAddingCountry(false);
                       }}
-                    >
-                      <option value="">{t('Choose a country')}</option>
-                      {availableCountries.map(([code, name]) => (
-                        <option key={code} value={code}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
+                      options={authorizationOptions}
+                    />
                     <button type="button" className="quiet" onClick={() => setAddingCountry(false)}>
                       {t('Cancel')}
                     </button>
@@ -503,8 +524,8 @@ export function SearchPreferences({
                   <button
                     type="button"
                     className="quiet"
-                    disabled={!availableCountries.length}
-                    data-unavailable={!availableCountries.length || undefined}
+                    disabled={!canAddCountry}
+                    data-unavailable={!canAddCountry || undefined}
                     onClick={() => setAddingCountry(true)}
                   >
                     {t('Add country')}
@@ -661,28 +682,18 @@ export function SearchPreferences({
                   </label>
                 ))}
               </fieldset>
-              <label>
-                {t('Exclude job postings written in')}
-                <select
-                  value=""
-                  onChange={(event) => {
-                    if (event.target.value)
-                      onChange({
-                        ...criteria,
-                        excluded_posting_languages: [...selectedLanguages, event.target.value],
-                      });
-                  }}
-                >
-                  <option value="">{t('Add a language')}</option>
-                  {languageOptions
-                    .filter(([code]) => !selectedLanguages.includes(code))
-                    .map(([code, name]) => (
-                      <option key={code} value={code}>
-                        {name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              <WorkspaceSelect
+                label={t('Exclude job postings written in')}
+                value=""
+                onChange={(value) => {
+                  if (value)
+                    onChange({
+                      ...criteria,
+                      excluded_posting_languages: [...selectedLanguages, value],
+                    });
+                }}
+                options={languageExclusionOptions}
+              />
               <div className="input-chips">
                 {selectedLanguages.map((code) => (
                   <Chip

@@ -27,7 +27,8 @@ Style with **native elements first**, then the app classes, then `var(--token)`.
 - `<button>` is the primary action: forest green (`--accent`), `--radius-button`.
   Use `className="quiet"` for a secondary action (outlined, `--surface`).
   Use `className="button-link"` to style an `<a>` as a button.
-- `<input>`, `<select>` and `<textarea>` are already styled (`--control-line`, `--radius-input`).
+- `<input>` and `<textarea>` use `--control-line` and `--radius-input`.
+  Use `WorkspaceSelect` for single-choice dropdowns.
 - Messages: `<p className="notice">` for success or info (green tint),
   `<div className="error" role="alert">` for failures. `RetryAlert` and
   `SavedNotice` wrap these.

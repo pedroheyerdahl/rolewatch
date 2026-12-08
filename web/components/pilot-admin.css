@@ -168,8 +168,11 @@
 }
 .pilot-admin th,
 .pilot-admin td {
-  padding: 10px 14px;
+  padding: 10px;
   vertical-align: top;
+}
+.pilot-admin tbody th,
+.pilot-admin-detail td {
   overflow-wrap: anywhere;
 }
 .pilot-admin thead th {
@@ -188,8 +191,14 @@
   font-size: var(--text-meta);
   font-weight: 400;
 }
-.pilot-admin th .pilot-admin-blocked {
-  color: var(--error-ink);
+.pilot-admin-blocked-row {
+  background: var(--sidebar);
+  color: var(--muted);
+}
+.pilot-admin-blocked {
+  margin-inline-start: 8px;
+  font-size: var(--text-meta);
+  font-weight: 400;
 }
 .pilot-admin-account {
   display: inline;
@@ -202,6 +211,9 @@
 }
 .pilot-admin-account:hover {
   text-decoration: underline;
+}
+.pilot-admin-blocked-row .pilot-admin-account {
+  color: inherit;
 }
 .pilot-admin-detail {
   background: var(--sidebar);
@@ -218,7 +230,7 @@
 .pilot-admin .workspace-dialog .dialog-actions {
   margin-top: 16px;
 }
-@container (max-width:760px) {
+@container (max-width:880px) {
   .pilot-admin > section.panel {
     padding: 16px;
   }
@@ -259,6 +271,11 @@
   }
   .pilot-admin-detail:last-child {
     border-radius: 0 0 var(--radius-frame) var(--radius-frame);
+  }
+}
+@container (760px < width <= 880px) {
+  .pilot-admin tbody tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @container (max-width:500px) {

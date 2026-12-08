@@ -21,4 +21,5 @@ export { RunProgress } from './run-progress';
 export { FeedbackCheck, RetryAlert, SavedNotice } from './workflow-feedback';
 export { WorkspaceDialog } from './workspace-dialog';
 export { WorkspaceIcon } from './workspace-icon';
+export { WorkspaceSelect } from './workspace-select';
 export { WorkspaceSidebar } from './workspace-sidebar';

@@ -10,6 +10,7 @@ import { toggleValue } from './input-controls';
 import { Popup } from './popup';
 import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
 import { WorkspaceIcon } from './workspace-icon';
+import { WorkspaceSelect } from './workspace-select';
 
 type Frequency = 'paused' | 'daily' | 'weekly';
 type Schedule = {
@@ -84,10 +85,7 @@ function TimeZonePicker({
             aria-label={t('Search time zones')}
             placeholder={t('Search time zones')}
             value={search}
-            onChange={(event) => {
-              event.stopPropagation();
-              setSearch(event.target.value);
-            }}
+            onChange={(event) => setSearch(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
               event.preventDefault();
@@ -185,6 +183,11 @@ export function SearchSchedule() {
     },
   });
 
+  function editSchedule(changes: Partial<typeof form>) {
+    setDraft({ ...form, ...changes });
+    save.reset();
+  }
+
   return (
     <section className="page-section schedule" aria-label={t('Search schedule')}>
       {!saved && !loadError && <p role="status">{t('Loading schedule…')}</p>}
@@ -192,7 +195,6 @@ export function SearchSchedule() {
       {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
       {saved && (
         <form
-          onChange={() => save.reset()}
           onSubmit={(event) => {
             event.preventDefault();
             save.mutate();
@@ -203,28 +205,21 @@ export function SearchSchedule() {
             disabled={save.isPending}
             data-pending-action={save.isPending || undefined}
           >
-            <label>
-              {t('Frequency')}
-              <select
-                className="control-picker"
-                value={frequency}
-                onChange={(event) =>
-                  setDraft({ ...form, frequency: event.target.value as Frequency })
-                }
-              >
-                <option value="paused">{t('Paused')}</option>
-                <option value="daily">{t('Daily')}</option>
-                <option value="weekly">{t('Weekly')}</option>
-              </select>
-            </label>
+            <WorkspaceSelect<Frequency>
+              label={t('Frequency')}
+              value={frequency}
+              onChange={(value) => editSchedule({ frequency: value })}
+              options={[
+                { value: 'paused', label: t('Paused') },
+                { value: 'daily', label: t('Daily') },
+                { value: 'weekly', label: t('Weekly') },
+              ]}
+            />
             <TimeZonePicker
               zone={zone}
               zones={zones}
               disabled={save.isPending}
-              onSelect={(timezone) => {
-                save.reset();
-                setDraft({ ...form, timezone });
-              }}
+              onSelect={(timezone) => editSchedule({ timezone })}
             />
             {frequency === 'weekly' && (
               <fieldset className="schedule-days">
@@ -235,8 +230,7 @@ export function SearchSchedule() {
                       type="checkbox"
                       checked={weekdays.includes(index)}
                       onChange={(event) =>
-                        setDraft({
-                          ...form,
+                        editSchedule({
                           weekdays: toggleValue(weekdays, index, event.target.checked),
                         })
                       }
@@ -256,8 +250,7 @@ export function SearchSchedule() {
                       value={value}
                       required
                       onChange={(event) =>
-                        setDraft({
-                          ...form,
+                        editSchedule({
                           times: times.map((at, i) => (i === index ? event.target.value : at)),
                         })
                       }
@@ -268,9 +261,7 @@ export function SearchSchedule() {
                       type="button"
                       className="quiet"
                       aria-label={t('Remove time {number}', { number: index + 1 })}
-                      onClick={() =>
-                        setDraft({ ...form, times: times.filter((_, i) => i !== index) })
-                      }
+                      onClick={() => editSchedule({ times: times.filter((_, i) => i !== index) })}
                     >
                       {t('Remove')}
                     </button>
@@ -283,7 +274,7 @@ export function SearchSchedule() {
                 className="quiet"
                 disabled={times.length >= 24}
                 data-unavailable={times.length >= 24 || undefined}
-                onClick={() => setDraft({ ...form, times: [...times, ''] })}
+                onClick={() => editSchedule({ times: [...times, ''] })}
               >
                 {t('Add time')}
               </button>

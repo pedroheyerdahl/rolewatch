@@ -67,17 +67,20 @@ Keep the full job description collapsed by default.
 Keep action confirmations and Undo beside the controls that triggered them.
 When a job moves out of the current queue, place the confirmation above the
 remaining openings. Use the same checkmark and short feedback transition
-for successful saves in Settings. Show checked options with a green tint
-and keep native control semantics and visible keyboard focus. Show active
+for successful saves in Settings. Use [WorkspaceSelect](web/components/workspace-select.tsx)
+for single-choice dropdowns. Show the selected option with a green tint and
+keep the field name, selected value, and keyboard focus accessible. Show active
 filter counts and preserve sort when clearing filters. Use brief motion and
 honor reduced-motion preferences.
 
 ## Admin
 
 Show **Admin** in the workspace menu for the operator. Present activity and
-usage in one framed table, with separate counts for searches, matches, and
-applications and a labeled two-column layout per account on phones. Open
-account details under the selected row. Confirm blocking and
+usage in one framed table, with counts for searches, matches, posts opened,
+applications, and skips. Count each opened post once across application decisions.
+Mute blocked account rows and label them inline. On phones, use a labeled
+two-column layout per account.
+Open account details under the selected row. Confirm blocking and
 unblocking in a dialog with a reason. Use the workspace's appearance, type,
 and focus roles.
 
