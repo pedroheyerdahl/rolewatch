@@ -5,7 +5,6 @@ from html import escape
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest

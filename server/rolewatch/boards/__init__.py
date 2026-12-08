@@ -28,7 +28,7 @@ ADAPTERS = {
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
-# The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c.
+# The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c and idx-2d.
 INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling", *ENTERPRISE_KINDS - {"workday"}})
 PUBLIC_JOB_DOMAINS = [
     *feeds.PUBLIC_FEEDS,
