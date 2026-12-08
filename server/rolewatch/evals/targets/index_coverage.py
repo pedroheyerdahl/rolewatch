@@ -78,30 +78,30 @@ def _open_when_found(match, found_at):
 def lookup(conn, ref):
     """Find the reference in the index by identity keys, then by employer, title, and location.
 
-    A reference with a find time counts as found only if a match was open within FOUND_WINDOW of it."""
+    A reference with a find time counts as found only if any match, such as a repost under a new requisition, was open
+    within FOUND_WINDOW of it."""
     keys, _ = reference_keys(ref)
-    matches, matched_by = [], None
-    if keys:
-        matches = conn.execute("""SELECT id,state,first_seen,closed_at FROM rolewatch_index.openings
-                                  WHERE identity_keys && %s ORDER BY id""", (keys,)).fetchall()
-        matched_by = "identity"
-    if not matches:
+    matches = [(row, "identity") for row in conn.execute(
+        """SELECT id,state,first_seen,closed_at FROM rolewatch_index.openings
+           WHERE identity_keys && %s ORDER BY id""", (keys,))] if keys else []
+    if not matches or ref.get("found_at"):
         candidates = conn.execute("""
             SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) AND o.state<>'merged' ORDER BY o.id
         """, (ref["employer"], ref["title"])).fetchall()
-        matches = [row for row in candidates if _location_agrees(ref["location"], row["location"])]
-        matched_by = "employer_title"
+        matched = {row["id"] for row, _ in matches}
+        matches += [(row, "employer_title") for row in candidates
+                    if row["id"] not in matched and _location_agrees(ref["location"], row["location"])]
     if not matches:
         return {"found": False}
     if found_at := ref.get("found_at"):
-        open_matches = [row for row in matches if _open_when_found(row, datetime.fromisoformat(found_at))]
-        if not open_matches:
+        matches = [(row, by) for row, by in matches if _open_when_found(row, datetime.fromisoformat(found_at))]
+        if not matches:
             return {"found": False, "reason": "not_open_when_found"}
-        matches = open_matches
-    return {"found": True, "matched_by": matched_by, "index_state": matches[0]["state"]}
+    row, matched_by = matches[0]
+    return {"found": True, "matched_by": matched_by, "index_state": row["state"]}
 
 
 def write_miss(ref):

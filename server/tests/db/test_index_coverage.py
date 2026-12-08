@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import index_crawl, index_store, job_search_apis, paid_usage, source_http, store
+from rolewatch import index_crawl, index_dedup, index_store, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals.targets import index_coverage
@@ -87,6 +87,14 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
         assert lookup(first_seen - timedelta(hours=30)) == {"found": False, "reason": "not_open_when_found"}
         conn.execute("UPDATE rolewatch_index.openings SET state='closed', closed_at=%s", (first_seen + timedelta(hours=1),))
         assert lookup(first_seen + timedelta(hours=2)) == {"found": False, "reason": "not_open_when_found"}
+
+    # The employer reposts the job under a new requisition that dedup has not merged. The find counts against the repost.
+    monkeypatch.setattr(index_dedup, "DEDUP_MERGES", False)
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(2), "title": "Engineer 1"}]})
+    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC) + timedelta(hours=12))
+    with store.db(control=True) as conn:
+        assert lookup(first_seen + timedelta(hours=2)) == {"found": True, "matched_by": "employer_title",
+                                                           "index_state": "open"}
 
 
 def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypatch):
