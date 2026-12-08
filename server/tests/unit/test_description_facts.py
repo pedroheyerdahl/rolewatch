@@ -18,13 +18,15 @@ POSTING = {
                    "Pay: USD 90,000 - 120,000 per year.\n"
                    "Compensation: $5,000 - $7,000 per month.\n"
                    "For hires in LATAM the range is USD 60,000 - 80,000 per year.\n"
+                   "For hires in APAC the range is USD 60,000 - 80,000 per year.\n"
                    "Contract rate: USD 10,000 - 20,000.\n"
                    "For US-based hires the range is USD 60,000 - 80,000 per year.\n"
                    "Hires in Brazil earn USD 60,000 - 80,000 per year.\n"
                    "Join us: USD 60,000 - 80,000 per year.\n"
                    "Salário: R$ 10.000 - R$ 15.000 por mês.\n"
                    "We may sponsor visas for strong candidates.\n"
-                   "We are unable to sponsor visas.",
+                   "We are unable to sponsor visas.\n"
+                   "You must work from our office every Wednesday.",
 }
 
 
@@ -103,8 +105,8 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
 
 
 def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
-    description = "Fully remote within Brazil or LATAM."
-    reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brazil", "LATAM"])])
+    description = "Fully remote within Brazil or Patagonia."
+    reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brazil", "Patagonia"])])
     facts, _ = description_facts.ground(reading, description)
     assert facts.work_options.claims[0].value.hiring_area is None
 
@@ -132,6 +134,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "This role is fully remote in Brazil, with annual pay of USD 100,000.\n"
            "Applicants may work fully remotely from any country, including Brazil.\n"
            "Hybrid work is available only to Canadian residents.\n"
+           "We hire remotely throughout the Americas and Latin America.\n"
            "Compensation\n"
            "Remote (Regardless of Location): $286,200 - $326,700\n"
            "Benefits\n"
@@ -161,6 +164,10 @@ WORKDAY = ("Fully remote within Brazil.\n"
             hiring_area=["any country", "Brazil"]), ("remote", "anywhere")),
     (option("hybrid", "Hybrid work is available only to Canadian residents.", hiring_area=["Canadian residents"]),
      ("hybrid", ["CA"])),
+    # A region with a leading "the", or a name for a group of regions, maps to its countries.
+    (option("remote", "We hire remotely throughout the Americas and Latin America.",
+            hiring_area=["the Americas", "Latin America"]),
+     ("remote", list(dict.fromkeys(description_facts.REGIONS["americas"] + description_facts.REGIONS["latin america"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
@@ -185,6 +192,8 @@ AUTHORIZED = "Candidates must already be authorized to work in the United States
     # No place in the quote.
     (requirement("work_authorization", "Canada", AUTHORIZED), None),
     (requirement("work_authorization", None, AUTHORIZED), None),
+    # Attendance needs its wording, not a place.
+    (requirement("onsite_attendance", None, "You must work from our office every Wednesday."), ("onsite_attendance", None)),
 ])
 def test_an_application_requirement_needs_its_wording_and_place_in_the_quote(claim, expected):
     facts, _ = description_facts.ground(empty_reading(application_requirements=[claim]), POSTING["description"])
@@ -242,8 +251,8 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     (pay("Compensation: $5,000 - $7,000 per month.", minimum="5,000", maximum="7,000", currency="$"),
      {"minimum": Decimal(5000), "maximum": Decimal(7000), "currency": "USD", "period": None, "market": None}),
     # A market that code cannot map to countries leaves the range unverified.
-    (pay("For hires in LATAM the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
-         currency="USD", market=["LATAM"]),
+    (pay("For hires in APAC the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
+         currency="USD", market=["APAC"]),
      {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": None, "market": None}),
     # A model copies the market with the words around it, and code reads the place inside.
     *[(pay("For US-based hires the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",

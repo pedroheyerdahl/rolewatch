@@ -26,8 +26,13 @@ STEP = "description_facts"
 Quote = Annotated[str, Field(min_length=1, max_length=800)]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
+# Names postings use for groups of the regions above.
+REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "latam": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN")}
 REGIONS = {name.casefold(): COUNTRIES["regions"][key]
-           for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()}
+           for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
+    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
 PERIODS = {"year": "annual", "month": "monthly"}
 RequirementKind = ApplicationRequirement.model_fields["kind"].annotation
 
@@ -189,7 +194,9 @@ words of your quote that state it. A working-hours overlap is not a range.""", l
 work_authorization for existing permission to work in a country, or a question about it or about visa
 sponsorship; citizenship; sponsorship_declined when the employer states it will not sponsor a visa; residency
 when the applicant must already live in a country; relocation when the applicant must move; onsite_attendance
-when the applicant must work from a listed worksite. Your quote must state the
+when this role, though otherwise worked remotely, requires in-person work at a worksite on a regular schedule,
+even one day a week. A role offered only on-site is a work option instead. A company-wide description of office
+culture, occasional travel, team gatherings, and quarterly visits are not onsite_attendance. Your quote must state the
 requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that
 applies only to hires in some places, and a benefit are not requirements.""", list[RequirementReading],
                                       ("application_requirements",)),
@@ -337,8 +344,8 @@ def plain_place(place):
 def place_countries(places):
     """Map named places to countries. One place code cannot map leaves the whole area unknown."""
     found = []
-    for place in places:
-        place = place if country(place) or REGIONS.get(place.strip().casefold()) else plain_place(place)
+    for place in map(bare, places):
+        place = place if country(place) or REGIONS.get(place.casefold()) else plain_place(place)
         if code := country(place):
             found.append(code)
         elif region := REGIONS.get(place.strip().casefold()):
@@ -390,7 +397,8 @@ def work_option(reading: WorkOptionReading, quote, description):
 
 
 def requirement(reading: RequirementReading, quote):
-    """The requirement when its quote holds its kind's words and, except a declined sponsorship, a place that maps.
+    """The requirement when its quote holds its kind's words and, except a declined sponsorship or an attendance
+    requirement, a place that maps.
 
     A declined sponsorship also needs a word that says no.
     """
@@ -400,7 +408,9 @@ def requirement(reading: RequirementReading, quote):
     if declined and not re.search(DECLINED, quote, re.I):
         return None
     place = country(reading.country) if reading.country and written([reading.country], quote) else None
-    return None if place is None and not declined else ApplicationRequirement(kind=reading.kind, country=place)
+    if place is None and not declined and reading.kind != "onsite_attendance":
+        return None
+    return ApplicationRequirement(kind=reading.kind, country=place)
 
 
 def headquarters(reading: HeadquartersReading, quote):
