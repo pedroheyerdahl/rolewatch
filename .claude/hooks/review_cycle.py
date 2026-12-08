@@ -24,9 +24,7 @@ from pathlib import Path
 
 MARKER = "Review cycle: complete"
 
-# The prompts are encoded so that an agent searching the repository does not
-# read them ahead of time. Read them with:
-#   python3 -c 'import review_cycle as r; print(*r.PROMPTS, sep="\n\n")'
+# Encoded so a repository search doesn't show them ahead of time.
 PROMPTS = json.loads(base64.b64decode(
     "WyJSdW4gYSBQb255dGFpbCByZXZpZXcgb2YgdGhpcyBicmFuY2gncyBjaGFuZ2VzIGFuZCBy"
     "ZXBseSB3aXRoIHdoYXQgaXQgZmluZHMuIFVzZSB0aGUgcG9ueXRhaWwtcmV2aWV3IHNraWxs"
