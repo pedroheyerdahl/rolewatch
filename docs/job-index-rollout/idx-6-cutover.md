@@ -22,7 +22,7 @@ Make the index the only way runs find openings and remove per-user discovery, it
 ## Build
 
 1. **Gate.** Cut over only when all of these hold. Otherwise stop and report.
-   - Coverage: in each of the last four weekly coverage scorecards, on at least 500 openings per-user discovery verified, the index holds at least 95% of them, in total and on every source kind with at least 50 of them. Per-user search is not replaced until the index matches or beats what it finds. [Coverage gate](README.md#coverage-gate)
+   - Coverage: in each of the last four weekly coverage scorecards, on at least 500 openings per-user discovery verified, the index holds at least 95% of them, in total and on every source kind with at least 50 of them. The rest allows for openings that closed or moved between the two reads. A week below the bar restarts the count. Per-user search is not replaced until the index matches or beats what it finds. [Coverage gate](README.md#coverage-gate)
    - Matching: the end-to-end recall, no-wrong-drops, and cost gates in the matching design pass on idx-5's evidence.
    - Yield: shadow runs on the funnel found at least as many of the independently labeled positives in the inbox as discovery, at lower cost per run.
    - Total spend: provider spend over the same period at the observed run volume, with source discovery, description facts, and embeddings included, is at most today's discovery spend, or the owner decides to accept the difference.
