@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 from psycopg.types.json import Jsonb
 
 from .boards import ats_identity_key, is_jobgether_repost_board, validate_source
+from .graph import location_facts
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
 
@@ -186,11 +187,14 @@ def upsert_posting(conn, source_id, posting):
     opening = conn.execute("""SELECT id,current_version,identity_keys FROM rolewatch_index.openings
                               WHERE identity_keys && %s ORDER BY id LIMIT 1 FOR UPDATE""", (keys,)).fetchone()
     new_opening = opening is None
+    facts = location_facts(posting)
     if new_opening:
         opening = conn.execute("""
-            INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at)
-            VALUES (%s,%s,%s,%s,%s) RETURNING id,current_version,identity_keys
-        """, (keys, posting["title"], posting["company"], version, _published_at(posting.get("raw") or {}))).fetchone()
+            INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at,
+                                                  nonremote,applicant_countries)
+            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id,current_version,identity_keys
+        """, (keys, posting["title"], posting["company"], version, _published_at(posting.get("raw") or {}),
+              facts["nonremote"], facts["applicant_countries"])).fetchone()
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
                                   VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                                (opening["id"], version, Jsonb(posting), source_id)).rowcount > 0
@@ -198,10 +202,10 @@ def upsert_posting(conn, source_id, posting):
         conn.execute("""UPDATE rolewatch_index.openings SET title=%s,employer=%s,current_version=%s,
                             identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1),
                             state='open',closed_at=NULL,
-                            published_at=COALESCE(published_at,%s)
+                            published_at=COALESCE(published_at,%s),nonremote=%s,applicant_countries=%s
                         WHERE id=%s""",
-                     (posting["title"], posting["company"], version, keys,
-                      _published_at(posting.get("raw") or {}), opening["id"]))
+                     (posting["title"], posting["company"], version, keys, _published_at(posting.get("raw") or {}),
+                      facts["nonremote"], facts["applicant_countries"], opening["id"]))
     return opening["id"], new_opening, new_version and not new_opening
 
 

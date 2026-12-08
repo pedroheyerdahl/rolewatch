@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from . import index_store
 from .config import INDEX_WORKSPACE_ID
+from .criteria import allowed_work_arrangements
 from .graph import screening_call_guard
 from .paid_usage import bind_provider_claim_check, invoke_embedding, measure_spend
 from .queues import COMPANY_NAME_KEY_SQL
@@ -20,18 +21,27 @@ EMBEDDING_TEXT_CHARS = 2000
 EMBEDDING_BATCH = 256
 MATCH_CANDIDATES = 300
 
+# Cheap structured filters run first and drop only known conflicts, the same ones screening's rules apply:
+# a structured hybrid or on-site arrangement for a remote-only brief, explicit hiring countries without the
+# residence, and a published annual maximum in the brief's currency below its minimum (graph.facts_gate).
 MATCH_SQL = f"""
 WITH decided AS (
     SELECT o.id FROM rolewatch_index.openings o
     WHERE o.identity_keys && ARRAY(SELECT DISTINCT unnest(j.identity_keys) FROM jobs j
                                    WHERE j.status<>'Not applied yet' AND j.identity_keys IS NOT NULL)
 )
-SELECT o.id FROM rolewatch_index.embeddings e
-JOIN rolewatch_index.openings o ON o.id=e.opening_id AND o.state='open'
-WHERE e.model=%(model)s AND e.embedded_at<=%(until)s
+SELECT o.id FROM rolewatch_index.openings o
+JOIN rolewatch_index.embeddings e ON e.opening_id=o.id
+JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+WHERE o.state='open'
+  AND NOT (%(remote_only)s AND o.nonremote)
+  AND (%(residence)s::text IS NULL OR o.applicant_countries IS NULL OR %(residence)s=ANY(o.applicant_countries))
+  AND e.model=%(model)s AND e.embedded_at<=%(until)s
   AND (%(since)s::timestamptz IS NULL OR e.embedded_at>%(since)s)
-  AND o.id NOT IN (SELECT id FROM decided)
   AND NOT EXISTS (SELECT FROM employer_exclusions x WHERE x.name={COMPANY_NAME_KEY_SQL.format('o.employer')})
+  AND o.id NOT IN (SELECT id FROM decided)
+  AND (%(salary_minimum)s::numeric IS NULL OR v.posting#>>'{{salary_cap,currency}}' IS DISTINCT FROM %(pay_currency)s
+       OR (v.posting#>>'{{salary_cap,annual_maximum}}')::numeric>=%(salary_minimum)s)
 ORDER BY e.embedding <=> %(brief)s::vector, o.id
 LIMIT %(limit)s
 """
@@ -85,13 +95,15 @@ def embed_openings():
 def match(brief, since, until):
     """Rank the open openings embedded in the window (since, until] by similarity to the brief.
 
-    Runs in the bound workspace, which drops its blocked employers and the openings it already decided.
-    Unknown workplace, eligibility, or pay never drops an opening. Returns at most MATCH_CANDIDATES IDs."""
+    Runs in the bound workspace, which drops known location and pay conflicts, its blocked employers, and the
+    openings it already decided. Unknown workplace, eligibility, or pay never drops an opening. Returns at most MATCH_CANDIDATES IDs."""
     with index_ledger():
         brief_vector, = embed([brief_text(brief)], step="index_match")
     with db() as conn:
         rows = conn.execute(MATCH_SQL, {
             "model": embedding_model(), "since": since, "until": until, "limit": MATCH_CANDIDATES,
+            "remote_only": allowed_work_arrangements(brief) == ["remote"], "residence": brief["residence"],
+            "salary_minimum": brief["salary_minimum"], "pay_currency": brief["pay_currency"],
             "brief": "[" + ",".join(map(str, brief_vector)) + "]",
         }).fetchall()
     return [row["id"] for row in rows]

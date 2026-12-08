@@ -24,7 +24,7 @@ from .employer import research as research_employer, research_available
 from .paid_usage import PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
-from .store import digest
+from .store import digest, screening_input
 from .telemetry import JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
@@ -461,8 +461,19 @@ REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()]+(.+?)\)?|(.+?)[\s,:()]+remote
 
 def applicant_country_conflict(source, residence, *, remote_only=False, work_location=None, remote_offer=None):
     """Use the opening's own explicit hiring countries."""
+    if not residence or not (hiring := applicant_countries(
+            source, remote_only=remote_only, work_location=work_location, remote_offer=remote_offer)):
+        return None
+    countries, quote = hiring
+    if residence in countries:
+        return None
+    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
+
+
+def applicant_countries(source, *, remote_only=False, work_location=None, remote_offer=None):
+    """The remote opening's explicit hiring countries and their quote, when every listed place is a known country."""
     facts = source.get("source_facts", {})
-    if not residence or source.get("workplace") in ("hybrid", "onsite") or any(
+    if source.get("workplace") in ("hybrid", "onsite") or any(
             row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
         return None
     rows = facts.get("applicant_locations", [])
@@ -500,9 +511,7 @@ def applicant_country_conflict(source, residence, *, remote_only=False, work_loc
                   and work_location["evidence"]["source_url"] == source["url"]
                   and work_location["places"] == [COUNTRIES["names"][country]]):
                 countries = [country]
-    if not all(countries) or residence in countries:
-        return None
-    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
+    return (countries, quote) if countries and all(countries) else None
 
 
 def remote_place_covers(place, residence):
@@ -669,6 +678,18 @@ def posting_sources(posting):
                              if isinstance(value, dict) else [value])
     source["text"] = "\n".join(dict.fromkeys(value for value in lines if isinstance(value, str) and value))
     return [source]
+
+
+def location_facts(posting):
+    """The structured location facts of a stored posting that screening's deterministic rules read.
+
+    nonremote: the posting advertises hybrid or on-site work and no remote label (see remote_only_arrangement).
+    applicant_countries: the remote opening's explicit hiring countries, or None when unknown."""
+    source = posting_sources(screening_input(posting, {})[1]["posting"])[0]
+    advertised, remote_advertised = remote_only_arrangement({"work_arrangements": ["remote"]}, source)
+    hiring = applicant_countries(source)
+    return {"nonremote": bool(advertised) and not remote_advertised,
+            "applicant_countries": sorted(set(hiring[0])) if hiring else None}
 
 
 def invoke_screening(schema, prompt, data, *, step):

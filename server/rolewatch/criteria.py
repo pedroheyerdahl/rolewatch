@@ -23,7 +23,7 @@ LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 STAGE_FIELDS = {
     "title_triage": ("titles", "skills", "avoid"),
     "preferred_search": ("titles", "skills", "avoid"),
-    "index_match": ("titles", "skills"),
+    "index_match": ("titles", "skills", "residence", "work_arrangements", "salary_minimum", "pay_currency"),
     "discovery_planner": (
         "titles", "skills", "avoid", "avoid_required_duties", "target_levels", "employer_locations",
         "employment_types", "excluded_posting_languages", "exclude_local_payroll", "work_arrangements", "residence",
