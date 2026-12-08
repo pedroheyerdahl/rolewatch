@@ -1,6 +1,5 @@
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -289,11 +288,12 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     boards.reads.clear()
     assert index_harvest.harvest("CC-MAIN-2026-47")["greenhouse"] == {
         "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
-    assert boards.reads == [board("flaky")]
+    # It is read once more at the end of the harvest.
+    assert boards.reads == [board("flaky")] * 2
     # A later crawl that sees a rejected board again reads it again.
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-03")
-    assert sorted(boards.reads) == [board("broken"), board("flaky"), board("gone")]
+    assert sorted(boards.reads) == [board("broken"), board("flaky"), board("flaky"), board("gone")]
 
 
 def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_reading_them(boards, monkeypatch):
@@ -318,34 +318,23 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
 
 
-SITES = json.loads((Path(__file__).parents[1] / "fixtures" / "jsonld_sites.json").read_text())
 CAREERS = "https://werkenbij.vanderzee.nl"
 AGGREGATOR = "https://dewolffwerkt.nl"
 
 
 @pytest.fixture
-def sites(disposable_database, monkeypatch):
-    """Serve the saved JobPosting sites. An integer is the page's HTTP error status, and a pair a redirect."""
-    state = SimpleNamespace(pages={**SITES["careers"], **SITES["aggregator"]}, reads=[])
-
-    def fetch(url, _accept, **_options):
-        state.reads.append(url)
-        body = state.pages[url]
-        if isinstance(body, int):
-            raise HTTPError(url, body, "Error", {}, None)
-        if isinstance(body, list):
-            raise HTTPError(url, body[0], "Redirect", {"Location": body[1]}, None)
-        return body.encode()
-
-    monkeypatch.setattr(source_http, "fetch", fetch)
-    return state
+def sites(disposable_database, jsonld_site):
+    return jsonld_site
 
 
-def test_jsonld_crawl_closes_expired_and_gone_postings_and_keeps_aggregator_ads_as_leads(sites, monkeypatch):
+def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_aggregator_ads_as_leads(sites,
+                                                                                                         monkeypatch):
     from rolewatch.boards import jsonld
 
-    refreshed = set()
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: key in refreshed)
+    planner = f"{CAREERS}/vacatures/planner/"
+    sites.pages[planner] = sites.pages[planner].replace('"title": "Planner"',
+                                                        '"title": "Planner", "validThrough": "2027-01-31"')
+    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
                                     "harvest")
@@ -356,7 +345,7 @@ def test_jsonld_crawl_closes_expired_and_gone_postings_and_keeps_aggregator_ads_
     assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
         "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
 
-    # Past its validThrough, a known posting is read again and closes. Known leads are not read again.
+    # Past their validThrough, known postings are read again and close, even when they are most of the site.
     class Later(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -365,18 +354,16 @@ def test_jsonld_crawl_closes_expired_and_gone_postings_and_keeps_aggregator_ads_
     monkeypatch.setattr(jsonld, "datetime", Later)
     sites.reads.clear()
     crawl(12)
-    assert openings() == {"Chauffeur CE": "closed", "Planner": "open", "Heftruckchauffeur": "open"}
-    assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")]
-
-    # A known page that is gone on its refresh turn closes.
-    sites.pages[f"{CAREERS}/vacatures/planner/"] = 404
-    refreshed.add("jsonld:werkenbij.vanderzee.nl:vacature-sitemap.xml:/vacatures/planner/")
-    crawl(24)
     assert openings() == {"Chauffeur CE": "closed", "Planner": "closed", "Heftruckchauffeur": "open"}
+    assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s",
+                      f"{CAREERS}/vacature-sitemap.xml") == [{"state": "active"}]
+    # Known leads and pages found without a posting are not read again.
+    assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
+                or url.endswith(("/magazijnmedewerker/", "/teamleider/", "/vervuld/"))]
 
     # A failed sitemap read closes nothing.
     sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
-    crawl(36)
+    crawl(24)
     assert openings()["Heftruckchauffeur"] == "open"
 
 

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import index_crawl, index_store, source_http
-from .boards import ADAPTERS, ats_lead, jsonld, watchable_board, workday
+from .boards import ADAPTERS, ats_lead, jsonld, validate_source, watchable_board, workday
 from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .store import check_worker_stopping, db
@@ -137,7 +137,8 @@ def wdc_domains(release):
 def site_candidate(host):
     """A host to look for JobPosting sitemaps on, unless an adapter or an out-of-scope site owns it."""
     url = public_url(f"https://{host}")
-    if not url or any(host == domain or host.endswith("." + domain) for domain in harvest_domains()):
+    host = urlsplit(url).hostname if url else None  # Lowercase ASCII, as a source URL needs.
+    if not host or any(host == domain or host.endswith("." + domain) for domain in harvest_domains()):
         return None
     domain = registrable_domain(url)
     if not domain or domain.split(".")[0] in OUT_OF_SCOPE_SITES:  # A public suffix alone is no site.
@@ -154,14 +155,22 @@ def _outcome(error):
         return "blocked"
     if isinstance(error, ValueError):
         return "invalid"
-    return "failed"  # Transient: not recorded, so the next harvest reads the board again.
+    return "failed"  # Transient: read again at the end of this harvest, and not recorded.
 
 
 def _validate(board):
     source_http.request_slot.set(index_crawl.host_slot)
     if board["kind"] == "jsonld":
         # A site is validated by finding its job sitemaps, which become its sources.
-        board["sources"] = jsonld.discover(board["name"])
+        sources = []
+        for source in jsonld.discover(board["name"]):
+            try:
+                sources.append({**source, "url": validate_source("jsonld", source["url"])})
+            except ValueError:
+                continue
+        if not sources:
+            raise ValueError(f"{board['name']} lists no job sitemap the crawler can register")
+        board["sources"] = sources
     else:
         index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
 
@@ -230,14 +239,20 @@ def harvest(crawl):
         return pools[kind]
 
     try:
-        reads = {pool(board["kind"]).submit(copy_context().run, _validate, board): board for board in pending}
-        for read in as_completed(reads):
-            check_worker_stopping()
-            board, outcome = reads[read], _outcome(read.exception())
-            counts = report[board["kind"]]
-            counts[outcome] += 1
-            with db(control=True) as conn:
-                counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
+        # A transient failure is read once more after the others, since a Web Data Commons release is harvested once.
+        for attempt in (1, 2):
+            reads = {pool(board["kind"]).submit(copy_context().run, _validate, board): board for board in pending}
+            pending = []
+            for read in as_completed(reads):
+                check_worker_stopping()
+                board, outcome = reads[read], _outcome(read.exception())
+                if outcome == "failed" and attempt == 1:
+                    pending.append(board)
+                    continue
+                counts = report[board["kind"]]
+                counts[outcome] += 1
+                with db(control=True) as conn:
+                    counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
     finally:
         for executor in pools.values():
             executor.shutdown(wait=False, cancel_futures=True)

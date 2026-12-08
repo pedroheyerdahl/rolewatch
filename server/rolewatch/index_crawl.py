@@ -25,6 +25,8 @@ CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
 # Each crawl reads the details of new requisitions, and rereads each known one once per this many crawls.
 KNOWN_DETAIL_REFRESH_CRAWLS = 10
 
+# Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
+_known_reads = BoundedSemaphore(4)
 _host_slots = defaultdict(lambda: BoundedSemaphore(CRAWL_HOST_CONCURRENCY))
 _host_ready_at = defaultdict(float)
 _hosts = Lock()
@@ -57,25 +59,28 @@ def refresh_due(key, slot):
     return crc32(key.encode()) % KNOWN_DETAIL_REFRESH_CRAWLS == turn % KNOWN_DETAIL_REFRESH_CRAWLS
 
 
-def read_source(source, *, crawl_slot=None, detail_reads=None):
+def read_source(source, *, crawl_slot=None, outcomes=None):
     """Read one board completely, through the crawl's per-host request slots.
 
-    In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share."""
+    In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share, and
+    outcomes collects the pages it found without a posting and the detail reads it made."""
     source_http.request_slot.set(host_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
-    with db(control=True) as conn:
+    with _known_reads, db(control=True) as conn:
         known = index_store.known_postings(conn, source)
+        without_posting = index_store.pages_without_posting(conn, source["id"])
     expired = ADAPTERS[source["kind"]].expired
-    refresh = lambda key: refresh_due(key, crawl_slot) or expired(known[key]["raw"])
+    refresh = lambda key: refresh_due(key, crawl_slot) or (key in known and expired(known[key]["raw"]))
+    outcomes = {} if outcomes is None else outcomes
 
     def count_reads(postings):
-        if detail_reads is not None:
-            detail_reads.append(sum(known.get(posting["key"]) is not posting for posting in postings))
+        outcomes["detail_reads"] = sum(known.get(posting["key"]) is not posting for posting in postings)
 
     try:
-        postings = collect(source, known_postings=known, refresh=refresh)
+        postings = collect(source, known_postings=known, refresh=refresh, without_posting=without_posting,
+                           outcomes=outcomes)
     except PartialBoardRead as failure:
         count_reads(failure.postings)
         raise
@@ -90,8 +95,8 @@ def run_crawl(run):
 
     with db(control=True) as conn:
         sources = index_store.crawl_sources(conn, run["id"])
-    detail_reads = []
-    checks = [(source, {"crawl_slot": run["slot"], "detail_reads": detail_reads}) for source in sources]
+    outcomes = {source["id"]: {} for source in sources}
+    checks = [(source, {"crawl_slot": run["slot"], "outcomes": outcomes[source["id"]]}) for source in sources]
     totals = defaultdict(int)
     for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled,
                                                                      concurrency=CRAWL_CONCURRENCY):
@@ -100,9 +105,13 @@ def run_crawl(run):
             error = f"{type(failure).__name__}: {str(failure)[:ERROR_DETAIL_LIMIT]}"
             if not isinstance(failure, PartialBoardRead):
                 postings = ()
+        pages = outcomes.pop(source["id"])
+        # Details read for postings this crawl saved, which is every detail request but the failed ones.
+        totals["detail_reads"] += pages.get("detail_reads", 0)
         try:
             step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
-                                                  duration_ms=duration_ms)
+                                                  duration_ms=duration_ms, gone=pages.get("gone", ()),
+                                                  without_posting=pages.get("without_posting", ()))
         except CancelledError:
             raise
         except Exception as exc:
@@ -116,8 +125,6 @@ def run_crawl(run):
         totals["failed_sources"] += step["state"] != "complete"
         for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review"):
             totals[field] += step[field]
-    # Details read for postings this crawl saved, which is every detail request but the failed ones.
-    totals["detail_reads"] = sum(detail_reads)
     return dict(totals)
 
 

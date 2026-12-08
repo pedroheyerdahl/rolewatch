@@ -100,11 +100,13 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
-            known_postings=None, refresh=None) -> list[dict]:
+            known_postings=None, refresh=None, without_posting=(), outcomes=None) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 
     With known_postings (posting key to posting), a detail board reuses those postings instead of reading
-    their details again, except the ones refresh(key) selects."""
+    their details again, and skips the pages listed in without_posting, except the ones refresh(key) selects.
+    outcomes, when given, collects the keys of known postings whose page now holds none ("gone") and of other pages
+    that hold none ("without_posting")."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
     adapter = ADAPTERS[kind]
@@ -120,15 +122,17 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                    if kind == "workday" and not exact_urls and skip_titles else {})
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
-        reused = {}
+        reused, keys = {}, {}
         if known_postings or adapter.new_detail_limit is not None:
             known_postings = known_postings or {}
             unread, new = [], 0
             for target in targets:
-                key = posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
-                if key in known_postings:
+                key = keys[target] = posting_key(kind, source["url"],
+                                                 str(adapter.target_requisition(source, target)).lower())
+                if key in known_postings or key in without_posting:
                     if not refresh(key):
-                        reused[key] = known_postings[key]
+                        if key in known_postings:
+                            reused[key] = known_postings[key]
                         continue
                 elif adapter.new_detail_limit is not None:
                     # The rest are new to the index, so leaving them for the next crawl closes nothing.
@@ -150,6 +154,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             rows.append(row)
                         elif kind == "workday":
                             closed_targets.add(target)
+                        if row is None and outcomes is not None and target in keys:
+                            gone = keys[target] in known_postings
+                            outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
@@ -201,9 +208,7 @@ def _job_url(value):
 def _normalize_board_rows(source, rows):
     postings = {}
     for row in rows:
-        employer = row.get("company")
-        company = employer.get("name") if isinstance(employer, dict) else None
-        posting = _normalize({**source, "company": company or source["name"]}, row)
+        posting = _normalize({**source, "company": career.employer_name(row.get("company")) or source["name"]}, row)
         postings[posting["key"]] = posting
     return list(postings.values())
 

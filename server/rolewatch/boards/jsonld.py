@@ -5,20 +5,22 @@ import io
 import re
 import zlib
 from collections import Counter
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
+from itertools import zip_longest
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
-from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
+from protego import Protego
+
 from .. import source_http
-from .career import page_job_postings, schema_posting, schema_salary
+from .career import employer_name, page_job_postings, schema_posting, schema_salary
 from .common import Adapter, url_parts
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 _SITEMAP = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/([A-Za-z0-9][A-Za-z0-9._-]{0,99})")
 ROBOTS_AGENT = "rolewatch"
-# Sitemap files one read follows, counting nested sitemap indexes.
+# Sitemap files one read or one site's discovery follows, counting nested sitemap indexes.
 MAX_SITEMAP_FILES = 50
 MAX_SITEMAP_BYTES = 50_000_000  # The sitemap protocol's own limit, uncompressed.
 # Pages a read fetches that the index does not hold yet, newest first. A first read of a large site takes
@@ -26,6 +28,8 @@ MAX_SITEMAP_BYTES = 50_000_000  # The sitemap protocol's own limit, uncompressed
 NEW_PAGES_PER_READ = 50
 # Pages a validation samples from each sitemap. A job sitemap is one where most of them are postings.
 SAMPLE_PAGES = 3
+# Postings a validation reads to tell an employer's own site from an aggregator.
+EMPLOYER_SAMPLE = 10
 
 
 class SiteBlocked(ValueError):
@@ -51,7 +55,7 @@ def _fetch(url, accept):
 
 
 def _robots(host):
-    robots = RobotFileParser()
+    """The site's robots.txt rules, read as RFC 9309 specifies. A missing robots.txt allows everything."""
     try:
         _, body = _fetch(f"https://{host}/robots.txt", "text/plain")
     except HTTPError as error:
@@ -60,15 +64,13 @@ def _robots(host):
             raise SiteBlocked(f"{host} refuses robots.txt") from error
         if 400 <= error.code < 500:
             error.close()
-            robots.allow_all = True
-            return robots
+            return Protego.parse("")
         raise
-    robots.parse(body.decode("utf-8", errors="replace").splitlines())
-    return robots
+    return Protego.parse(body.decode("utf-8", errors="replace"))
 
 
 def _allowed(robots, url):
-    return robots.can_fetch(ROBOTS_AGENT, url)
+    return robots.can_fetch(url, ROBOTS_AGENT)
 
 
 def _tag(element):
@@ -109,22 +111,26 @@ def _sitemap(url):
     return url, _tag(root), entries
 
 
-def sitemap_pages(url, robots):
-    """Yield each sitemap file under url with the pages it lists newest first. Follows indexes on the same host."""
+def sitemap_pages(url, robots, *, seen=None, skip_failures=False):
+    """Yield each sitemap file under url with the pages it lists newest first. Follows indexes on the same host.
+
+    seen counts the sitemap files read across calls. With skip_failures, a sitemap that cannot be read is passed over,
+    as discovery does; a crawl read fails instead, so it closes nothing."""
     host = urlsplit(url).hostname
-    queue, seen = [url], set()
+    queue, seen = [url], set() if seen is None else seen
     while queue:
         sitemap = queue.pop(0)
         if sitemap in seen:
             continue
-        if len(seen) == MAX_SITEMAP_FILES:
+        if len(seen) >= MAX_SITEMAP_FILES:
             raise TooManySitemaps(f"{url} lists more than {MAX_SITEMAP_FILES} sitemaps")
         seen.add(sitemap)
         try:
             sitemap, kind, entries = _sitemap(sitemap)
-        except HTTPError as error:
-            if sitemap != url and 300 <= error.code < 400:
+        except (OSError, ValueError) as error:
+            if isinstance(error, HTTPError):
                 error.close()
+            if skip_failures or (sitemap != url and isinstance(error, HTTPError) and 300 <= error.code < 400):
                 continue  # A listed sitemap that moved off the host is never read.
             raise
         listed = {}
@@ -145,23 +151,21 @@ def requisition(url):
 
 
 def organization(job):
-    employer = job.get("hiringOrganization")
-    name = employer.get("name") if isinstance(employer, dict) else employer
-    return " ".join(name.split()) if isinstance(name, str) else ""
+    return employer_name(job.get("hiringOrganization"))
 
 
 def expired(job, now=None):
     """Whether validThrough has passed. A date alone is valid through the end of that day."""
-    value = job.get("validThrough")
+    value, now = job.get("validThrough"), now or datetime.now(UTC)
+    try:
+        return date.fromisoformat(value) < now.date()
+    except (TypeError, ValueError):
+        pass  # It names a time, or nothing valid.
     try:
         end = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return False
-    try:
-        end = datetime.combine(date.fromisoformat(value) + timedelta(days=1), datetime.min.time())
-    except ValueError:
-        pass  # It names a time.
-    return end.replace(tzinfo=end.tzinfo or UTC) <= (now or datetime.now(UTC))
+    return end.replace(tzinfo=end.tzinfo or UTC) <= now
 
 
 def _complete(job):
@@ -175,7 +179,7 @@ def read_page(_source, url):
     try:
         jobs = page_job_postings(url)
     except HTTPError as error:
-        if error.code in (301, 308):  # A page moved for good is not the listed posting.
+        if 300 <= error.code < 400:  # A listed page that redirects, as a filled vacancy does, is not its posting.
             error.close()
             return None
         raise
@@ -202,50 +206,66 @@ def _registrable(url):
     return not parts.query and _SITEMAP.fullmatch(parts.path)
 
 
-def _discover_host(host):
-    robots = _robots(host)
-    roots = [url for url in robots.site_maps() or [f"https://{host}/sitemap.xml"]
-             if (parts := url_parts(url)) and parts.hostname == host and _allowed(robots, url)]
-    found, jobs = [], []
-    try:
-        for root in dict.fromkeys(roots):
+def _sitemap_roots(robots, host):
+    """The sitemaps robots.txt lists on this host, upgraded to HTTPS, or the conventional one when it lists none."""
+    listed = []
+    for url in robots.sitemaps:
+        parts = url_parts("https://" + url.removeprefix("http://") if url.startswith("http://") else url)
+        if parts and parts.hostname == host:
+            listed.append(parts._replace(fragment="").geturl())
+    return [url for url in dict.fromkeys(listed or [f"https://{host}/sitemap.xml"]) if _allowed(robots, url)]
+
+
+def _sample(pages, read):
+    """Each page's posting, or None. A page read once is not fetched again, and one that fails is no posting."""
+    for page in pages:
+        if page not in read:
             try:
-                for sitemap, pages in sitemap_pages(root, robots):
-                    sample = [row for page in pages[:SAMPLE_PAGES] if (row := read_page(None, page))]
-                    if pages and len(sample) * 2 > len(pages[:SAMPLE_PAGES]) and _registrable(sitemap):
-                        found.append(sitemap)
-                        jobs += [row["jobPosting"] for row in sample]
-            except TooManySitemaps:
-                continue  # Keep the job sitemaps found before the limit.
-    except HTTPError as error:
-        if error.code in (401, 403):
-            raise SiteBlocked(f"{host} refuses the crawler") from error
-        raise
+                read[page] = read_page(None, page)
+            except (OSError, ValueError):
+                read[page] = None
+    return [read[page] for page in pages]
+
+
+def _discover_host(host):
+    """The host's job sitemaps. A sitemap or sample page that fails is passed over, so one broken file elsewhere on
+    the site does not hide the job sitemaps."""
+    robots = _robots(host)
+    found, seen, read = {}, set(), {}
+    try:
+        for root in _sitemap_roots(robots, host):
+            for sitemap, pages in sitemap_pages(root, robots, seen=seen, skip_failures=True):
+                sample = _sample(pages[:SAMPLE_PAGES], read)
+                if pages and sum(row is not None for row in sample) * 2 > len(sample) and _registrable(sitemap):
+                    found.setdefault(sitemap, pages)
+    except TooManySitemaps:
+        pass  # Keep the job sitemaps found before the limit.
     if not found:
         raise ValueError(f"{host} lists no JobPosting pages in its sitemaps")
+    # Read a few more postings so a staffing site's newest ads for one client do not make it that client's site.
+    pages = [page for listed in zip_longest(*found.values()) for page in listed if page]
+    jobs = [row["jobPosting"] for row in _sample(pages[:EMPLOYER_SAMPLE], read) if row]
     is_aggregator = aggregator(jobs)
     name = host if is_aggregator else Counter(organization(job) for job in jobs).most_common(1)[0][0]
-    return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in dict.fromkeys(found)]
+    return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in found]
 
 
 def discover(domain):
     """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register.
 
-    A site that answers on its bare domain with nothing to read may still serve its sitemaps on the www host."""
-    error = None
+    A site may serve its sitemaps only on the www host, because the bare domain has nothing to read, does not
+    resolve, or has no certificate. A network or server error on both hosts is transient, so the harvest tries again."""
+    errors = []
     for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
         try:
             return _discover_host(host)
         except SiteBlocked:
             raise
         except (OSError, ValueError) as exc:
-            if isinstance(exc, ValueError) or (isinstance(exc, HTTPError) and 300 <= exc.code < 500):
-                error = exc
-            elif error is None:
-                raise  # A network or server error is transient, so the next harvest tries the site again.
-            else:
-                break  # An unreachable www host leaves the bare domain's answer.
-    raise error
+            errors.append(exc)
+    answered = [exc for exc in errors if isinstance(exc, ValueError)
+                or (isinstance(exc, HTTPError) and 300 <= exc.code < 500)]
+    raise (answered or errors)[0]
 
 
 ADAPTER = Adapter(

@@ -137,6 +137,12 @@ def _structured_job(source, url, job, *, identify=None, requisitions=None):
     return schema_posting(job, req, url)
 
 
+def employer_name(value):
+    """A hiringOrganization's name, given as an Organization or as plain text."""
+    name = value.get("name") if isinstance(value, dict) else value
+    return " ".join(name.split()) if isinstance(name, str) else ""
+
+
 def schema_posting(job, req, url):
     """Map a validated JobPosting to the raw row every structured-data adapter returns."""
     requirements = job.get("applicantLocationRequirements") or []
@@ -155,7 +161,7 @@ def schema_posting(job, req, url):
                 if label:
                     places.append(label)
     return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
-            "company": job.get("hiringOrganization"), "place_labels": places, "screening_locations": screening,
+            "company": employer_name(job.get("hiringOrganization")), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,
             "first_published": job.get("datePosted"), "baseSalary": job.get("baseSalary"),
             "employmentType": job.get("employmentType")}
