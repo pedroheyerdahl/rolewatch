@@ -330,3 +330,19 @@ def test_harvest_reads_an_index_block_again_when_the_reply_is_cut_short(monkeypa
     monkeypatch.setattr(source_http, "read_response", lambda *_: next(replies))
     monkeypatch.setattr(index_harvest, "sleep", lambda _: None)
     assert index_harvest._read("https://data.commoncrawl.org/block", gzip.decompress) == b"block"
+
+
+def test_harvest_reads_an_index_file_again_when_its_stream_ends_early(monkeypatch):
+    from io import BytesIO
+
+    from rolewatch import index_harvest
+
+    class Stream(BytesIO):
+        def __init__(self, body, missing):
+            super().__init__(body)
+            self.length = missing
+
+    streams = iter([Stream(b"a\n", 40), Stream(b"a\nb\n", 0)])
+    monkeypatch.setattr(source_http.OPENER, "open", lambda *_, **__: next(streams))
+    monkeypatch.setattr(index_harvest, "sleep", lambda _: None)
+    assert index_harvest._read("https://data.commoncrawl.org/cluster.idx", list, stream=True) == [b"a\n", b"b\n"]

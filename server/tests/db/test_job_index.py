@@ -236,7 +236,7 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     # A resumed harvest of the same crawl reads only the board that failed transiently.
     boards.reads.clear()
     assert index_harvest.harvest("CC-MAIN-2026-47")["greenhouse"] == {
-        "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1}
+        "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
     assert boards.reads == [board("flaky")]
     # A later crawl that sees a rejected board again reads it again.
     boards.reads.clear()

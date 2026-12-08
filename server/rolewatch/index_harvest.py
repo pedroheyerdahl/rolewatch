@@ -50,7 +50,11 @@ def _read(url, parse, *, headers=(), stream=False):
         try:
             if stream:
                 with source_http.OPENER.open(request, timeout=INDEX_TIMEOUT_SECONDS) as response:
-                    return parse(response)
+                    result = parse(response)
+                    # A connection that closes early ends the stream without an error.
+                    if response.length:
+                        raise ValueError("Index file ended before its declared length")
+                    return result
             return parse(source_http.read_response(request, INDEX_TIMEOUT_SECONDS))
         except HTTPError as error:
             if error.code not in (429, 500, 502, 503, 504) or retry is None:
@@ -127,6 +131,10 @@ def _outcome(error):
     return "failed"  # Transient: not recorded, so the next harvest reads the board again.
 
 
+def _validate(board):
+    index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
+
+
 def harvest(crawl):
     """Find boards in one crawl, validate the unknown ones with one read each, and return counts per kind."""
     boards = {}
@@ -148,16 +156,14 @@ def harvest(crawl):
             pending.append(board)
     pool = ThreadPoolExecutor(max_workers=VALIDATION_CONCURRENCY)
     try:
-        reads = {pool.submit(copy_context().run, index_crawl.read_source, board): board for board in pending}
+        reads = {pool.submit(copy_context().run, _validate, board): board for board in pending}
         for read in as_completed(reads):
             check_worker_stopping()
             board, outcome = reads[read], _outcome(read.exception())
             counts = report[board["kind"]]
             counts[outcome] += 1
-            if outcome != "failed":
-                with db(control=True) as conn:
-                    rejection = None if outcome == "validated" else outcome
-                    counts["new"] += index_store.record_harvested_board(conn, crawl, board, rejection)
+            with db(control=True) as conn:
+                counts["new"] += index_store.record_harvested_board(conn, crawl, board, outcome)
     finally:
         pool.shutdown(cancel_futures=True)
     return {kind: dict(counts) for kind, counts in sorted(report.items())}
