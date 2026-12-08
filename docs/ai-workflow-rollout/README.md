@@ -6,13 +6,14 @@ Each prompt is self-contained and is handed to one agent as written. [review.md]
 
 ## How the numbering works
 
-**A number is a batch.** Every prompt with the same number is handed out at the same time, from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
+**A number is a batch.** A letter is one prompt and one pull request inside the batch. A prompt starts when everything in its **Starts after** row has merged.
 
 ```text
-1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a, c) ─► 5 (a, b) ─► 6 (a to c) ─► 7 ─► 8 (a to d) ─► 9
+1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a, c) ─► 5 (a, b) ─► 6 (a to c) ─► 7 ─► 8a, 8b, 8c ─────────────────────────────► 9
+                                                                          8b ─► 8d, only if 8b keeps a Jev engine ─┘
 ```
 
-No prompt depends on another prompt in its own batch. Every prompt depends only on earlier batches.
+Batches 1 to 6 have merged. 8a, 8b, and 8c each need the funnel from block 7. 8d tunes the client of Jev, which only matters if 8b keeps Jev for a stage. 9 removes what batch 8 leaves unused, so it waits for all of it.
 
 ## Order
 
@@ -40,7 +41,7 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | **8** | [8a. Fit on facts](8a-fit-on-facts.md) | Experiment: the fit step reads facts in place of the description | Behavior-changing | \$3 | Gate decision |
 | | [8b. Fact stage engines](8b-fact-stage-engines.md) | Experiment: Jev for the closed questions in the fact stages | Behavior-changing | \$3 | Gate decision per stage |
 | | [8c. Exa Decisions](8c-exa-decisions.md) | Experiment: fill the headquarters fact | Behavior-changing | \$2 | Gate decision |
-| | [8d. Jev transport](8d-jev-transport.md) | Experiment: `langchain-typesafe` | Behavior-changing | \$2 | Gate decision |
+| | [8d. Jev transport](8d-jev-transport.md) | Experiment: `langchain-typesafe`. Runs after 8b, and only if 8b keeps a Jev engine. | Behavior-changing | \$2 | Gate decision |
 | **9** | [9. Cleanup](9-cleanup.md) | Remnants removed, this folder deleted | Neutral | \$0 | Merge |
 
 ## Why the plan changed after batch 4
@@ -60,7 +61,7 @@ Batch 7 stands alone because it uses the sealed sample, which can be used once.
 
 ## Running alongside the job index rollout
 
-The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run independently, and the few links between them are listed in its README. The index uses the same facts record, so 6a maps every index source kind to board facts, 6c's table saves application and description facts once per posting version for every workspace and for the index, idx-4c runs 6c's extraction at index time where board facts leave a match fact unread, and idx-5 applies `check` to index candidates. [Running alongside the AI workflow rollout](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) lists those links. Three changes here follow from it:
+The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run independently, and the few links between them are listed in its README. The index uses the same facts record, so 6a maps every index source kind to board facts, 6c's table saves application and description facts once per posting version for every workspace and for the index, idx-4c runs 6c's extraction at index time where board facts leave a match fact unread, and idx-5 applies `check` to index candidates. [Running alongside the AI workflow rollout](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) lists those links. Nothing in this rollout waits for the index, and idx-5 does not wait for block 7. Per-user discovery stays in production until the index passes its [coverage gate](../job-index-rollout/README.md#coverage-gate). Three changes here follow from it:
 
 - **4b and 4d are retired.** They tune preferred-employer selection and the per-user planner, which idx-6 deletes.
 - **3d keeps the current search budget.** Its benchmarks merge, and `discovery_run` becomes the baseline that idx-6's cutover gate compares against. A budget change would be tuning code that has a removal date.
@@ -71,7 +72,7 @@ The [job index rollout](../job-index-rollout/README.md) replaces per-user discov
 1. **Each prompt is its own pull request against `main`.** The pull requests in a batch are siblings. None is based on another, so no stacked branches are needed.
 2. **Merge a batch in letter order.** After each merge, the next pull request rebases onto `main` before it merges.
 3. **A batch is finished when every pull request in it is merged or closed.** An experiment that the gate rejects keeps the default and records its result. It does not hold up the batch.
-4. **Start the next number only after the batch is finished.**
+4. **Start a prompt when everything in its Starts after row has merged.**
 5. **The `screening-eval-iteration` branch does not merge.** It changes Luna prompts and policy without a scorecard, re-screens visible inbox jobs on a route switch, and its benchmark does not run the route it ships. Prompt 3a rebuilds its Jev route on `main`, and the branch's open pull request is closed when 3a merges.
 6. **Hosted keeps the current route until block 7 merges.** Batches 5 and 6 add code that nothing in screening calls.
 
@@ -86,7 +87,7 @@ Rebases inside a batch are small, because prompts in a batch are scoped to diffe
 | 6 | `server/rolewatch/boards/` | 6a adds `board_facts` and the adapter mappings. 6b owns `application.py`. |
 | 6 | `server/rolewatch/ai_steps.py` and the digest file | 6b and 6c each add one step. Keep both entries and regenerate the digests. |
 | 8 | `server/rolewatch/graph.py` | 8a touches the `fit` node only. 8c touches `research_facts` only. |
-| 8 | `server/rolewatch/jev.py` | 8b calls `evaluate`. 8d changes what is inside it. Whichever merges second reruns its scorecard. |
+| 8 | `server/rolewatch/jev.py` | 8b calls `evaluate`. 8d, which starts after 8b, changes what is inside it. |
 | All | Section 8 of `docs/AI_WORKFLOWS.md` | Every prompt deletes its own row. Two deletions of neighboring rows conflict. Keep both deletions. |
 
 ## What every prompt assumes
@@ -127,3 +128,5 @@ Prompts 4c and 8a to 8d are experiments. Each tests one candidate against the ba
 | Restore a current hosted database locally | Batch 3 | Needed by 3b, 3d, and 3e. For 3c, supply pre-filter board snapshots and their saved briefs. The local database is a snapshot from December 1. [Backups and recovery](../OPERATIONS.md#backups-and-recovery) |
 | Decide on the Luna-side changes on `screening-eval-iteration` | After batch 3 | Prompt 3a leaves them on the branch at `1a32c73`: a location confirmation for researched restrictions, a reordered location policy, prompt edits, and a mixed-currency pay guard. The remote-location rule on `main` lives in the same functions. The challenge baseline from 3b shows which of the failures they targeted still occur on `main`. Each one still needed returns as its own pull request with a paired scorecard. |
 | Target seniority as a hard filter | Outside this rollout | Today it ranks. Changing it is a product decision. |
+| 6c run agreement | Decided 2026-12-08 | Agreement below 95% on four fact groups is accepted for now, because the runs that differ state the same fact or none. Block 7 owns tightening it when description facts start deciding visibility. [6c results](results/6c.md) |
+| 5b answer key | Decided 2026-12-08 | The owner confirmed 5b's expected decisions. Block 7 scores against them as committed. |

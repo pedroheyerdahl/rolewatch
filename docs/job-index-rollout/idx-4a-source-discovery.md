@@ -3,15 +3,17 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4a - ` |
-| Batch | idx-4, prompted with idx-4b and idx-4c. |
-| Starts after | idx-3 is merged |
+| Batch | idx-4. Runs beside idx-3a, idx-4b, and idx-4c. |
+| Starts after | idx-2b is merged (it is). Nothing in idx-3 is needed. |
 | Class | Behavior-changing for the index |
 | Paid runs | Paired runs, capped at \$10, then the daily budget in production |
-| Needs the owner | The daily budget |
+| Needs the owner | Aggregator keys. The daily budget is set: \$50. |
 
 ## Goal
 
 Grow the registry every day. The agent looks for sources the index lacks, never for jobs: an employer's careers site, a board on an ATS the harvest missed, a national board with markup, a feed. Every source it adds is read on every crawl after that, so its spend compounds.
+
+This is the coverage priority. In idx-2b's first scorecard, 98% of licensed misses were at employers the index had never read. The index must find openings at companies nobody listed in advance, as per-user search does today, before idx-6 can replace that search. [Coverage gate](README.md#coverage-gate)
 
 ## Read first
 
@@ -22,7 +24,7 @@ Grow the registry every day. The agent looks for sources the index lacks, never 
 
 ## Build
 
-1. **Inputs.** Each day the agent receives: openings the bench missed, grouped by employer and country; aggregator results from Adzuna, Careerjet, Jooble, and Google Jobs for a rotating panel of country and occupation queries, minus employers already in the registry; and registry gaps from idx-2b, the countries and occupation families with the lowest estimated coverage.
+1. **Inputs.** Each day the agent receives: openings the bench missed in every sample, grouped by employer and country, with misses from `user_finds` first because those are openings per-user search already finds; aggregator results from Adzuna, Careerjet, Jooble, and Google Jobs (where a key and daily limit are set) for a rotating panel of country and occupation queries, minus employers already in the registry; and registry gaps from idx-2b, the countries and occupation families with the lowest estimated coverage.
 2. **Actions.** Search with Exa, or with Exa Websets or Parallel FindAll for lists of employers that match a country and occupation. Inspect a page with the page reader. Propose a source with its kind and URL. A proposed source is validated by one read through its adapter and registered with origin `discovery` only if the read yields an opening.
 3. **Steps and budget.** Steps named `source_discovery_planner`, `source_discovery_search`, and `source_discovery_list` in `ai_steps`. The daily budget is `SOURCE_DISCOVERY_DAILY_USD`, read from the environment with no default in hosted mode, and enforced by reservation against the index workspace's ledger. The agent stops for the day when the next call would exceed it.
 4. **Unresolved employers.** An employer with openings in aggregator results and no found source is kept with its evidence and retried with a backoff, so the agent does not spend on it every day.
@@ -48,7 +50,7 @@ The `source_discovery` scorecard at three daily budgets (the owner's figure, hal
 
 **Before merge**
 
-- Set the starting daily budget. The proposal is \$50.
+- The starting daily budget is \$50, set by the owner on 2026-12-07. Nothing to decide.
 - Give the agent evaluation keys for OpenAI, Exa, and any aggregator API used.
 
 **After merge**
