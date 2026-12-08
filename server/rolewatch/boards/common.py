@@ -91,6 +91,30 @@ def _board_description(raw):
     return plain(raw.get("content") or raw.get("description"))
 
 
+def range_pay(low, high, currency, period):
+    """Format a structured pay range and its annual maximum when the period allows one."""
+    amounts = []
+    for value in (low, high):
+        try:
+            amounts.append(float(value) if value not in (None, "") else None)
+        except (TypeError, ValueError):
+            return "Not disclosed", None
+    low, high = amounts
+    if not low and not high:
+        return "Not disclosed", None
+    if not (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
+            and all(value is None or 0 <= value < 10**12 for value in (low, high)) and (not low or not high or low <= high)):
+        return "Not disclosed", None
+    period = re.sub(r"ly$", "", str(period or "").strip().casefold()).replace("dai", "day")
+    if low and high:
+        amount = f"{high:,.0f}" if low == high else f"{low:,.0f} – {high:,.0f}"
+    else:
+        amount = f"Up to {high:,.0f}" if high else f"From {low:,.0f}"
+    multiplier = {"year": 1, "annual": 1, "month": 12}.get(period)
+    return " ".join(filter(None, (currency, amount, f"per {period}" if period else None))), (
+        (currency, high * multiplier) if multiplier and high else None)
+
+
 def add_source_fact(facts, group, path, value, **scope):
     if value is not None and value != "" and value != [] and value != {}:
         facts.setdefault(group, []).append({"source": path, "value": value, **scope})

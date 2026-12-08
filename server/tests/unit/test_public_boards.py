@@ -4,12 +4,15 @@ from concurrent.futures import CancelledError
 from html import escape
 from io import BytesIO
 from urllib.error import HTTPError
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import application, ats_lead, canonical_ats_url, posting_key, workday
+from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
+                              canonical_ats_url, posting_employment, posting_key, structured_source_facts,
+                              validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
 
@@ -271,6 +274,120 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
     opening = next(row for row in openings if row["key"] == key)
     assert opening["workplace"] == "hybrid"
     assert "Own data architecture." in opening["description"] and "Production data platforms." in opening["description"]
+
+
+# Trimmed public payloads saved from live boards. Closed openings are absent from the feed, or listed with a
+# status or detail that reports the opening closed.
+ATS_FEEDS = json.loads((Path(__file__).parents[1] / "fixtures" / "ats_feeds.json").read_text())
+
+
+def _saved_feed(monkeypatch, case):
+    def fetch(url, accept, **_kwargs):
+        body = case["responses"][url]
+        if body == 404:
+            raise HTTPError(url, 404, "Not Found", {}, BytesIO())
+        return body.encode() if isinstance(body, str) else json.dumps(body).encode()
+
+    monkeypatch.setattr(source_http, "fetch", fetch)
+    return collector.collect({"kind": case["kind"], "url": case["board"], "name": "Employer"})
+
+
+@pytest.mark.parametrize("case", ATS_FEEDS, ids=lambda case: urlsplit(case["board"]).hostname)
+def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missing(monkeypatch, case):
+    board = {"kind": case["kind"], "url": validate_source(case["kind"], case["board"])}
+    postings = _saved_feed(monkeypatch, case)
+    assert postings
+    for posting in postings:
+        lead, req = ats_lead(posting["url"])
+        assert {key: lead[key] for key in ("kind", "url")} == board
+        assert posting["key"] == posting_key(case["kind"], case["board"], req)
+        assert posting["title"] and posting["description"]
+    lead, closed = ats_lead(case["closed"])
+    assert lead["url"] == board["url"]
+    assert collector.match_board_requisitions(board, {closed}, postings, None)[1] == {closed}
+
+
+def test_new_ats_domains_feed_the_harvest_but_not_discovery_search():
+    for kind in INDEX_ONLY_KINDS:
+        assert ADAPTERS[kind].search_domains
+        assert not set(ADAPTERS[kind].search_domains) & set(PUBLIC_JOB_DOMAINS)
+    for case in ATS_FEEDS:
+        job_url = case["closed"]
+        assert any(urlsplit(job_url).hostname.endswith(domain) for domain in ADAPTERS[case["kind"]].search_domains)
+        assert watchable_board(job_url) == (case["kind"], case["board"])
+
+
+@pytest.mark.parametrize(("url", "location", "workplace", "salary", "annual_maximum", "employment"), [
+    ("https://channable.recruitee.com/o/senior-engineering-manager-infra-platform-group", "Utrecht, Netherlands",
+     "hybrid", "EUR 100,000 – 120,000 per year", 120000, ["full-time"]),
+    ("https://hostaway.recruitee.com/o/staff-product-manager-money-movement-100-remote-emea",
+     "Armenia | Austria | Belgium | Bosnia and Herzegovina", "remote", "Not disclosed", None, ["full-time"]),
+    ("https://1komma5grad.jobs.personio.de/job/2712319", "Münster", None, "EUR 36,000 – 50,000 per year", 50000,
+     ["full-time"]),
+    ("https://1komma5grad.jobs.personio.de/job/2901011", "Hamburg | Berlin", None, "Not disclosed", None, ["full-time"]),
+    ("https://lush.pinpointhq.com/en/postings/2a266a23-0863-447a-be64-41212d6dc7f8", "Villawood - Hybrid", "hybrid",
+     "AUD 90,000 – 110,000 per year", 110000, ["full-time", "temporary"]),
+    ("https://crcfo.bamboohr.com/careers/109", "Boston, Massachusetts, United States", "remote", "Not disclosed", None,
+     None),
+    ("https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586", "Remote (United States)",
+     "remote", "USD 165,000 – 185,000 per year (Remote (United States))", 185000, ["full-time"]),
+])
+def test_saved_ats_feed_maps_location_workplace_pay_and_employment(
+        monkeypatch, url, location, workplace, salary, annual_maximum, employment):
+    case = next(case for case in ATS_FEEDS if case["board"] == ats_lead(url)[0]["url"])
+    posting = next(posting for posting in _saved_feed(monkeypatch, case) if posting["url"] == url)
+    facts = posting["source_facts"]
+    assert (posting["location"], posting["workplace"], posting["salary"]) == (location, workplace, salary)
+    assert (posting["salary_cap"] or {}).get("annual_maximum") == annual_maximum
+    assert (posting_employment(posting["raw"]) or {}).get("types") == employment
+    assert len(facts["worksites"]) == len(location.split(" | "))
+    assert [fact["value"] for fact in facts.get("workplace", [])] == ([workplace] if workplace else [])
+    assert bool(facts.get("pay")) == (salary != "Not disclosed")
+    # None of these feeds names a hiring area apart from the worksite, so remote worksites stay worksites.
+    assert "applicant_locations" not in facts
+
+
+def test_personio_malformed_feed_is_a_board_read_failure(monkeypatch):
+    monkeypatch.setattr(source_http, "fetch", lambda *_args, **_kwargs: b"<workzag-jobs><position>")
+    with pytest.raises(ValueError, match="Invalid Personio feed"):
+        collector.collect({"kind": "personio", "url": "https://acme.jobs.personio.de/xml", "name": "Acme"})
+
+
+@pytest.mark.parametrize("change", ["no_status", "blank_status", "other_opening"])
+def test_bamboohr_detail_without_its_own_status_is_not_a_closure(monkeypatch, change):
+    case = next(case for case in ATS_FEEDS if case["kind"] == "bamboohr")
+    detail = next(url for url in case["responses"] if url.endswith("/detail"))
+    payload = json.loads(json.dumps(case["responses"][detail]))
+    if change == "no_status":
+        del payload["result"]["jobOpening"]["jobOpeningStatus"]
+    elif change == "blank_status":
+        payload["result"]["jobOpening"]["jobOpeningStatus"] = " "
+    else:
+        payload["result"]["jobOpening"]["jobOpeningShareUrl"] = case["closed"]
+    # The other listed opening reports itself filled, so the read has nothing to keep and fails outright.
+    with pytest.raises(ValueError, match="Invalid BambooHR opening response"):
+        _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+
+
+@pytest.mark.parametrize("change", ["gone", "foreign_link"])
+def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monkeypatch, change):
+    case = next(case for case in ATS_FEEDS if case["kind"] == "rippling")
+    detail = next(url for url in case["responses"] if "/platform/api/" in url)
+    payload = 404 if change == "gone" else {
+        **case["responses"][detail], "url": "https://ats.rippling.com/other/jobs/" + detail.rsplit("/", 1)[1]}
+    with pytest.raises((HTTPError, ValueError)):
+        _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+
+
+def test_bamboohr_remote_flag_outranks_location_type():
+    facts = structured_source_facts("bamboohr", {"isRemote": True, "locationType": "0",
+                                                 "atsLocation": {"country": "Canada"}})
+    assert facts["workplace"] == [{"source": "isRemote", "value": "remote"}]
+
+
+def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
+    facts = structured_source_facts("rippling", {"locations": [], "workLocations": ["United States"]})
+    assert facts["worksites"] == [{"source": "workLocations[0]", "value": {"label": "United States"}}]
 
 
 def test_incomplete_listing_is_an_error():

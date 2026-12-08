@@ -3,7 +3,7 @@ import re
 from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from . import breezy, career, codelitt, feeds, smartrecruiters, workday
+from . import bamboohr, breezy, career, codelitt, feeds, personio, pinpoint, recruitee, rippling, smartrecruiters, workday
 from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
@@ -14,11 +14,18 @@ ADAPTERS = {
     "codelitt": codelitt.ADAPTER,
     "smartrecruiters": smartrecruiters.ADAPTER,
     **career.ADAPTERS,
+    "recruitee": recruitee.ADAPTER,
+    "personio": personio.ADAPTER,
+    "pinpoint": pinpoint.ADAPTER,
+    "bamboohr": bamboohr.ADAPTER,
+    "rippling": rippling.ADAPTER,
 }
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
+# The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c.
+INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling"})
 PUBLIC_JOB_DOMAINS = [
     *feeds.PUBLIC_FEEDS,
-    *(domain for adapter in ADAPTERS.values() for domain in adapter.search_domains),
+    *(domain for kind, adapter in ADAPTERS.items() if kind not in INDEX_ONLY_KINDS for domain in adapter.search_domains),
 ]
 
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
@@ -184,6 +191,43 @@ def structured_source_facts(kind, raw):
             if isinstance(location, dict):
                 place("worksites", f"locations[{index}]", country=location.get("country"),
                       region=location.get("region"), city=location.get("city"))
+    elif kind == "recruitee":
+        for index, location in enumerate(raw.get("locations") or []):
+            if isinstance(location, dict):
+                place("worksites", f"locations[{index}]", location.get("name"), location.get("country"),
+                      location.get("state"), location.get("city"))
+        for field, value in (("remote", "remote"), ("hybrid", "hybrid"), ("on_site", "onsite")):
+            if raw.get(field) is True:
+                mode(field, value)
+        add("pay", "salary", recruitee.pay(raw))
+    elif kind == "personio":
+        place("worksites", "office", raw.get("office"))
+        for index, office in enumerate(raw.get("additionalOffices") or []):
+            place("worksites", f"additionalOffices[{index}]", office)
+        add("pay", "salaryInformation", raw.get("salaryInformation"))
+    elif kind == "pinpoint":
+        location = raw.get("location") or {}
+        if isinstance(location, dict):
+            place("worksites", "location", location.get("name"), region=location.get("province"), city=location.get("city"))
+        mode("workplace_type", raw.get("workplace_type"))
+        add("pay", "compensation", pinpoint.pay(raw))
+    elif kind == "bamboohr":
+        path, city, region, country = bamboohr.location(raw)
+        place("worksites", path, country=country, region=region, city=city)
+        if raw.get("isRemote") is True:
+            mode("isRemote", "remote")
+        else:
+            mode("locationType", bamboohr.WORKPLACES.get(str(raw.get("locationType"))))
+        add("pay", "compensation", raw.get("compensation"))
+    elif kind == "rippling":
+        for index, location in enumerate(raw.get("locations") or []):
+            place("worksites", f"locations[{index}]", location.get("name"), location.get("country"),
+                  location.get("state"), location.get("city"))
+            mode(f"locations[{index}].workplaceType", location.get("workplaceType"))
+        if not raw.get("locations"):
+            for index, label in enumerate(raw.get("workLocations") or []):
+                place("worksites", f"workLocations[{index}]", label)
+        add("pay", "payRangeDetails", rippling.pay_ranges(raw))
     elif isinstance(job := raw.get("jobPosting"), dict):
         for group, field in (("worksites", "jobLocation"), ("applicant_locations", "applicantLocationRequirements")):
             values = job.get(field) or []
@@ -224,6 +268,16 @@ _TYPES = {
     "contractor": "contract", "independentcontractor": "contract", "freelance": "contract",
     "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
     "internship": "internship", "volunteer": "volunteer", "other": "other",
+    "temp": "temporary", "trainee": "internship", "traineeship": "internship",
+}
+# ATS enums that combine hours with a contract term.
+_COMBINED_TYPES = {
+    "fulltimecontract": ("full-time", "contract"), "parttimecontract": ("part-time", "contract"),
+    "fulltimepermanent": ("full-time",), "parttimepermanent": ("part-time",),
+    "permanentfulltime": ("full-time",), "permanentparttime": ("part-time",),
+    "fulltimefixedterm": ("full-time", "temporary"), "parttimefixedterm": ("part-time", "temporary"),
+    "fixedtermfulltime": ("full-time", "temporary"), "fixedtermparttime": ("part-time", "temporary"),
+    "salariedft": ("full-time",), "salariedpt": ("part-time",), "hourlyft": ("full-time",), "hourlypt": ("part-time",),
 }
 
 
@@ -241,8 +295,8 @@ def posting_employment(raw):
             if not isinstance(label, str):
                 continue
             term = re.sub(r"[^a-z]", "", label.casefold())
-            if term in {"fulltimecontract", "parttimecontract"}:
-                types.update((_TYPES[term.removesuffix("contract")], "contract"))
+            if term in _COMBINED_TYPES:
+                types.update(_COMBINED_TYPES[term])
                 labels.append(label)
             elif term in _TYPES:
                 types.add(_TYPES[term])

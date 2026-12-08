@@ -1,0 +1,453 @@
+[
+ {
+  "kind": "recruitee",
+  "board": "https://channable.recruitee.com/api/offers",
+  "responses": {
+   "https://channable.recruitee.com/api/offers": {
+    "offers": [
+     {
+      "id": 2830731,
+      "slug": "senior-engineering-manager-infra-platform-group",
+      "status": "published",
+      "title": "Senior Engineering Manager - Infra Platform Group",
+      "description": "<p><span style=\"color:#222222\">At Channable, we're building the future of eCommerce automation - and at the core of that vision is a world-class engineering organization. We are looking for a Senior Engineering Manager to join our Infra Platform Group, where you'll play a key role in scaling core infrastructure, empowering product engineering teams, and driving technical strategy.<br></span></p><h",
+      "requirements": "<h4><strong><span style=\"color:#000000\">What do we offer?</span></strong></h4><ul><li><p><span style=\"color:#000000\">Gross annual salary ranging from € 100k-120k, including an 8% holiday allowance and based on a 40-hour work week.&nbsp;</span></p></li><li><p><span style=\"color:#000000\">Stock Appreciation Rights: You can financially profit from Channable’s success.</span></p></li><li><p><span style",
+      "careers_url": "https://jobs.channable.com/o/senior-engineering-manager-infra-platform-group",
+      "remote": false,
+      "hybrid": true,
+      "on_site": false,
+      "employment_type_code": "fulltime_permanent",
+      "salary": {
+       "max": "120000",
+       "min": "100000",
+       "period": "year",
+       "currency": "EUR"
+      },
+      "locations": [
+       {
+        "name": "Utrecht",
+        "country": "Netherlands",
+        "country_code": "NL",
+        "state": "Utrecht",
+        "city": "Utrecht"
+       }
+      ],
+      "published_at": "2026-11-25 13:20:12 UTC",
+      "company_name": "Channable"
+     },
+     {
+      "id": 1,
+      "slug": "closed-role",
+      "status": "closed",
+      "title": "Senior Engineering Manager - Infra Platform Group",
+      "description": "<p><span style=\"color:#222222\">At Channable, we're building the future of eCommerce automation - and at the core of that vision is a world-class engineering organization. We are looking for a Senior Engineering Manager to join our Infra Platform Group, where you'll play a key role in scaling core infrastructure, empowering product engineering teams, and driving technical strategy.<br></span></p><h",
+      "requirements": "<h4><strong><span style=\"color:#000000\">What do we offer?</span></strong></h4><ul><li><p><span style=\"color:#000000\">Gross annual salary ranging from € 100k-120k, including an 8% holiday allowance and based on a 40-hour work week.&nbsp;</span></p></li><li><p><span style=\"color:#000000\">Stock Appreciation Rights: You can financially profit from Channable’s success.</span></p></li><li><p><span style",
+      "careers_url": "https://jobs.channable.com/o/senior-engineering-manager-infra-platform-group",
+      "remote": false,
+      "hybrid": true,
+      "on_site": false,
+      "employment_type_code": "fulltime_permanent",
+      "salary": {
+       "max": "120000",
+       "min": "100000",
+       "period": "year",
+       "currency": "EUR"
+      },
+      "locations": [
+       {
+        "name": "Utrecht",
+        "country": "Netherlands",
+        "country_code": "NL",
+        "state": "Utrecht",
+        "city": "Utrecht"
+       }
+      ],
+      "published_at": "2026-11-25 13:20:12 UTC",
+      "company_name": "Channable"
+     }
+    ]
+   }
+  },
+  "closed": "https://channable.recruitee.com/o/closed-role"
+ },
+ {
+  "kind": "recruitee",
+  "board": "https://hostaway.recruitee.com/api/offers",
+  "responses": {
+   "https://hostaway.recruitee.com/api/offers": {
+    "offers": [
+     {
+      "id": 2835017,
+      "slug": "staff-product-manager-money-movement-100-remote-emea",
+      "status": "published",
+      "title": "Staff Product Manager, Money Movement - 100% Remote - EMEA",
+      "description": "<p><strong><span style=\"color:#121317\">NOTE: This is a FULLY remote role, but the candidate must be within EMEA to collaborate with their team, peers, and internal customers. You do not have to be in the specific country or city shown in this listing, but </span><u><span style=\"color:#121317\">please only apply if you are physically based within EMEA.</span></u></strong></p><p style=\"min-height: 1.",
+      "requirements": "<ul><li><p><strong><span style=\"color:#121317\">8+ years in product management.</span></strong><span style=\"color:#121317\"> You have owned a complex product from idea to launch, and taken a product from early stage to maturity over several years.</span></p></li><li><p><strong><span style=\"color:#121317\">Experience in a regulated field.</span></strong><span style=\"color:#121317\"> You have built prod",
+      "careers_url": "https://careers.hostaway.com/o/staff-product-manager-money-movement-100-remote-emea",
+      "remote": true,
+      "hybrid": false,
+      "on_site": false,
+      "employment_type_code": "fulltime_permanent",
+      "salary": {
+       "max": null,
+       "min": null,
+       "period": null,
+       "currency": null
+      },
+      "locations": [
+       {
+        "name": "Armenia",
+        "country": "Armenia",
+        "country_code": "AM",
+        "state": "Erevan",
+        "city": "Yerevan"
+       },
+       {
+        "name": "Austria",
+        "country": "Austria",
+        "country_code": "AT",
+        "state": "Wien",
+        "city": "Vienna"
+       },
+       {
+        "name": "Belgium",
+        "country": "Belgium",
+        "country_code": "BE",
+        "state": "Brussels",
+        "city": "Brussels"
+       },
+       {
+        "name": "Bosnia and Herzegovina",
+        "country": "Bosnia and Herzegovina",
+        "country_code": "BA",
+        "state": "Federacija Bosne i Hercegovine",
+        "city": "Sarajevo"
+       }
+      ],
+      "published_at": "2026-11-20 09:32:37 UTC",
+      "company_name": "Hostaway"
+     }
+    ]
+   }
+  },
+  "closed": "https://hostaway.recruitee.com/o/closed-role"
+ },
+ {
+  "kind": "personio",
+  "board": "https://1komma5grad.jobs.personio.de/xml",
+  "responses": {
+   "https://1komma5grad.jobs.personio.de/xml": "<workzag-jobs><position>\n    <id>2712319</id>\n    <subcompany>1KOMMA5° Münster GmbH</subcompany>\n    <office>Münster</office>\n    <department>Management</department>\n    <recruitingCategory>1K5° Münster (Voltark)</recruitingCategory>\n    <name>Assistenz der Geschäftsführung / Chief of Staff (m/w/d) - Fokus Recht, Fuhrpark &amp; Finanzen</name>\n    <jobDescriptions>\n        <jobDescription>\n            <name>1KOMMA5°</name>\n            <value>\n                Bei &lt;strong&gt;1KOMMA5° &lt;/strong&gt;bauen wir Europas führende Energie-Software-Plattform &lt;strong&gt;“Heartbeat”&lt;/strong&gt; und schaffen so ein &lt;strong&gt;virtuelles Kraftwerk&lt;/strong&gt;, das Photovoltaik, Stromspeicher, Wärmepumpen und Ladesäulen der Kunden verknüpft und so die Rentabilität vernetzter Kundenanlagen deutlich erhöht. Wir bieten Kunden zudem einen \"&lt;strong&gt;One-Stop-Shop\"&lt;/strong&gt; f</value>\n        </jobDescription>\n        <jobDescription>\n            <name>Deine Position</name>\n            <value>\n                &lt;ul&gt;&lt;li&gt;&lt;strong&gt;Du begleitest die Geschäftsführung im Tagesgeschäft&lt;/strong&gt; und unterstützt verlässlich bei allen operativen sowie strategischen Fragestellungen.&lt;/li&gt;&lt;li&gt;In enger Abstimmung mit unseren externen Rechtsanwälten &lt;strong&gt;koordinierst und strukturierst du laufende Rechtsfälle&lt;/strong&gt; wie Gewährleistungen sowie Kunden- und Lieferantenverträge, während du stets alle Fr</value>\n        </jobDescription>\n        <jobDescription>\n            <name>Dein Profil</name>\n            <value>\n                &lt;ul&gt;&lt;li&gt;Du hast ein erfolgreich &lt;strong&gt;abgeschlossenes Studium&lt;/strong&gt;, beispielsweise in BWL oder Wirtschaftsrecht, oder eine vergleichbare &lt;strong&gt;kaufmännische Ausbildung&lt;/strong&gt; und bringst im besten Fall bereits erste Erfahrungen in einem oder mehreren der benannten Tätigkeitsbereiche mit&lt;/li&gt;&lt;li&gt;Dank deines &lt;strong&gt;ausgeprägten Zahlen- und Organisationsverständnisses&lt;/str</value>\n        </jobDescription>\n        <jobDescription>\n            <name>Benefits</name>\n            <value>\n                &lt;ul&gt;&lt;li&gt;Du erhältst von uns einen &lt;strong&gt;unbefristeten Arbeitsvertrag&lt;/strong&gt; und &lt;strong&gt;30 Tage Urlaub&lt;/strong&gt; für deine Erholung. &lt;/li&gt;&lt;li&gt;Wir denken an deine Zukunft und unterstützen dich verlässlich mit einer &lt;strong&gt;betrieblichen Altersvorsorge (bAV)&lt;/strong&gt; sowie &lt;strong&gt;vermögenswirksamen Leistungen.&lt;/strong&gt;&lt;/li&gt;&lt;li&gt;Tu dir und deiner Gesundheit etwas Gutes und nutze ü</value>\n        </jobDescription>\n    </jobDescriptions>\n    <employmentType>permanent</employmentType>\n    <seniority>entry-level</seniority>\n    <schedule>full-time</schedule>\n    <yearsOfExperience>1-2</yearsOfExperience>\n    <keywords>1KOMMA5°,Chief of Staff,Assistenz,Geschäftsführung,Recht,Legal,Fuhrpark,Controlling,Finanzen,Compliance</keywords>\n    <occupation>general_and_other_business_and_strategic_management</occupation>\n    <occupationCategory>business_and_strategic_development</occupationCategory>\n    <createdAt>2026-07-14T17:08:03+00:00</createdAt>\n    <salaryInformation>\n        <min>36000.00</min>\n        <max>50000.00</max>\n        <currencySymbol>€</currencySymbol>\n        <currencyCode>EUR</currencyCode>\n        <type>yearly</type>\n    </salaryInformation>\n    <applyUrl>https://1komma5grad.jobs.personio.de/job/2712319</applyUrl>\n</position>\n\n<position>\n    <id>2901011</id>\n    <subcompany>1KOMMA5° Technology GmbH</subcompany>\n    <office>Hamburg</office>\n    <additionalOffices>\n        <office>Berlin</office>\n    </additionalOffices>\n    <department>Logistik</department>\n    <recruitingCategory>1K5° Holding Technology</recruitingCategory>\n    <name>(Junior) Operations Manager Supply Chain (m/w/d)</name>\n    <jobDescriptions>\n        <jobDescription>\n            <name>1KOMMA5°</name>\n            <value>\n                &lt;span style=\"font-family:Inter, '-apple-system', 'system-ui', 'Segoe UI', Roboto, 'Helvetica Neue', 'Open Sans', 'system-ui', '-apple-system', 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';font-size:14px;font-style:normal;font-weight:400;text-transform:none;background-color:rgb(255,255,255);display:inline;\"&gt;Bei &lt;/span&gt;&lt;strong</value>\n        </jobDescription>\n        <jobDescription>\n            <name>Deine Position</name>\n            <value>\n                &lt;ul&gt;&lt;li&gt;Du übernimmt die operative Abwicklung von Kundenaufträgen und die Organisation internationaler Transporte&lt;/li&gt;&lt;li&gt;Du koordinierst den Inbound in Zusammenarbeit mit den Lieferanten und steuerst die Logistikdienstleister&lt;/li&gt;&lt;li&gt;Du kommunizierst direkt mit Lieferanten, Dienstleistern und den 1K5° Partnerbetrieben zur Waren- und Zahlungsfluss Steuerung&lt;/li&gt;&lt;li&gt;Du optimierst k</value>\n        </jobDescription>\n        <jobDescription>\n            <name>Dein Profil</name>\n            <value>\n                &lt;ul&gt;&lt;li&gt;Du hast eine kaufmännische Ausbildung oder ein abgeschlossenes Studium mit Bezug zu Einkauf, Logistik und/ oder Supply Chain Management&lt;/li&gt;&lt;li&gt;Bis zu zwei Jahre relevante Berufserfahrung in der Auftragsabwicklung, idealerweise im Bereich Supply Chain Management, Logistik oder Operations Management gerne auch als Werkstudent&lt;/li&gt;&lt;li&gt;Vorerfahrung im Arbeiten mit gängigen ER</value>\n        </jobDescription>\n        <jobDescription>\n            <name>Benefits</name>\n            <value>\n                &lt;ul style=\"border:0px solid;font-family:Inter, '-apple-system', 'system-ui', 'Segoe UI', Roboto, 'Helvetica Neue', 'Open Sans', 'system-ui', '-apple-system', 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';font-size:14px;font-style:normal;font-weight:400;text-transform:none;background-color:rgb(255,255,255);\"&gt;&lt;li style=\"border:</value>\n        </jobDescription>\n    </jobDescriptions>\n    <employmentType>permanent</employmentType>\n    <seniority>entry-level</seniority>\n    <schedule>full-time</schedule>\n    <yearsOfExperience>1-2</yearsOfExperience>\n    <keywords>Auftragsabwicklung,Supply Chain,Logistik,Berufseinstieg,Operations</keywords>\n    <occupation>general_and_other_logistics_and_transportation</occupation>\n    <occupationCategory>logistics_and_transportation</occupationCategory>\n    <createdAt>2026-11-23T13:38:05+00:00</createdAt>\n    <applyUrl>https://1komma5grad.jobs.personio.de/job/2901011</applyUrl>\n</position>\n\n</workzag-jobs>"
+  },
+  "closed": "https://1komma5grad.jobs.personio.de/job/1"
+ },
+ {
+  "kind": "pinpoint",
+  "board": "https://lush.pinpointhq.com/postings.json",
+  "responses": {
+   "https://lush.pinpointhq.com/postings.json": {
+    "data": [
+     {
+      "id": "622502",
+      "benefits": "<ul><li><!--block-->50% discount on LUSH products to keep you smelling and feeling fresh</li><li><!--block-->A welcome pack of LUSH products</li><li><!--block-->Paid day off for your birthday</li><li><!--block-->Profit-based bonus</li><li><!--block-->We’re 10% Employee Owned - all colleagues play a role in protecting our ethics, our independence, contributing ideas for the future, and share in the",
+      "benefits_header": "Benefits",
+      "compensation": "AU$90,000 - AU$110,000 / year",
+      "compensation_minimum": 90000.0,
+      "compensation_maximum": 110000.0,
+      "compensation_currency": "AUD",
+      "compensation_frequency": "year",
+      "compensation_visible": true,
+      "deadline_at": "2026-12-11T23:59:59+00:00",
+      "description": "<div><!--block--><strong>Who We Are:</strong><br>You might know us as the inventors of the bath bomb, but there’s more to this great-smelling, partly employee-owned, family-run company than pioneering cosmetics. We believe our business should put more back into the world than it takes and demonstrate that capitalism can be a force for good.<br><br>We put our people first and fight cruel practices ",
+      "employment_type": "fixed_term_full_time",
+      "employment_type_text": "Fixed Term - Full Time",
+      "key_responsibilities": "<div><!--block--><strong>Delivery with Purpose</strong></div><ul><li><!--block-->Lead project delivery using appropriate project principles, adapting rituals to suit the team and the challenge. &nbsp;</li><li><!--block-->Drive progress, balancing speed with sustainability. &nbsp;</li><li><!--block-->Keep your eye on quality, not just the finish line. If it’s not something we’re proud of, it’s not ",
+      "key_responsibilities_header": "Key Responsibilities",
+      "reporting_to": "",
+      "skills_knowledge_expertise": "<ul><li><!--block-->Experience delivering projects using appropriate methodologies or equivalent iterative approaches. &nbsp;</li><li><!--block-->Strong organisational skills - able to manage multiple moving parts without losing your cool (or your calendar). &nbsp;</li><li><!--block-->Excellent communication skills - clear, kind, confident, and concise. &nbsp;</li><li><!--block-->Ability to naviga",
+      "skills_knowledge_expertise_header": "Skills, Knowledge and Expertise",
+      "title": "Digital Project Lead - APAC",
+      "url": "https://lush.pinpointhq.com/en/postings/2a266a23-0863-447a-be64-41212d6dc7f8",
+      "path": "/en/postings/2a266a23-0863-447a-be64-41212d6dc7f8",
+      "workplace_type": "hybrid",
+      "workplace_type_text": "Hybrid",
+      "job": {
+       "id": "620133",
+       "requisition_id": "",
+       "department": {
+        "id": "30248",
+        "name": "Digital"
+       },
+       "division": {
+        "id": "2263",
+        "name": "Digital"
+       },
+       "structure_custom_group_one": {
+        "id": "7122",
+        "name": "Australia",
+        "title": "Region"
+       }
+      },
+      "location": {
+       "id": "47256",
+       "city": "Villawood",
+       "name": "Villawood - Hybrid",
+       "postal_code": "2163",
+       "province": "NSW",
+       "street_address": "74-76 Biloela Street, Villawood NSW, Australia"
+      }
+     },
+     {
+      "id": "623615",
+      "benefits": "<div><!--block--><strong><br>Employee perks:</strong></div><ul><li><!--block-->Holiday allowance</li><li><!--block-->50% discount on Lush products and spa treatments</li><li><!--block-->Discretionary and profit-based bonus</li><li><!--block-->Pension scheme</li><li><!--block-->Day off for weekday birthdays</li><li><!--block-->Cycle to work scheme</li><li><!--block-->Discounted rail and bus season ",
+      "benefits_header": "Benefits",
+      "compensation": "£30,850 / year",
+      "compensation_minimum": 30850.0,
+      "compensation_maximum": 30850.0,
+      "compensation_currency": "GBP",
+      "compensation_frequency": "year",
+      "compensation_visible": true,
+      "deadline_at": "2027-01-16T23:59:59+00:00",
+      "description": "<div><!--block--><strong>Diversity matters&nbsp;</strong></div><div><!--block-->We are building a brand that represents the people of the world. It’s what you do that counts, and we are always looking to expand perspectives and voices to shape our future.&nbsp;</div><div><!--block--><br></div><div><!--block-->We see you, we celebrate you, we want you!</div><div><!--block--><strong><br>Who we are</",
+      "employment_type": "permanent_full_time",
+      "employment_type_text": "Permanent - Full Time",
+      "key_responsibilities": "<ul><li><!--block-->Work closely with the store manager to bring exciting ideas to life, making your store successful through creative planning, and building an exemplary in-store team.</li><li><!--block-->Support the store manager in building a team of customer-focused individuals who are enthusiastic about enhancing the overall shopping experience.</li><li><!--block-->Assist in nurturing a custo",
+      "key_responsibilities_header": "Key Responsibilities",
+      "reporting_to": "",
+      "skills_knowledge_expertise": "<div><!--block--><br><strong>Customer Service:</strong> A genuine passion for delivering exceptional customer service, leading by example, and ensuring your team is providing 5-star service. Our stores are an oasis of kindness, where we aim to deliver memorable experiences that make our customers' day. A Store Manager is at the helm of this and should be motivated by this.&nbsp;</div><div><!--bloc",
+      "skills_knowledge_expertise_header": "Skills, Knowledge and Expertise",
+      "title": "Trainee Manager",
+      "url": "https://lush.pinpointhq.com/en/postings/a2b2e5d1-66f7-4406-852b-9b943b174986",
+      "path": "/en/postings/a2b2e5d1-66f7-4406-852b-9b943b174986",
+      "workplace_type": "onsite",
+      "workplace_type_text": "Onsite",
+      "job": {
+       "id": "621175",
+       "requisition_id": "",
+       "department": {
+        "id": "62599",
+        "name": "Retail - Trainee Manager"
+       },
+       "division": {
+        "id": "2261",
+        "name": "Retail"
+       },
+       "structure_custom_group_one": {
+        "id": "4240",
+        "name": "England",
+        "title": "Region"
+       }
+      },
+      "location": {
+       "id": "16567",
+       "city": "Stoke-on-Trent",
+       "name": "Hanley",
+       "postal_code": "ST1 1PS",
+       "province": "",
+       "street_address": "The Potteries Shopping Centre"
+      }
+     }
+    ]
+   }
+  },
+  "closed": "https://lush.pinpointhq.com/en/postings/00000000-0000-4000-8000-000000000000"
+ },
+ {
+  "kind": "bamboohr",
+  "board": "https://crcfo.bamboohr.com/careers/list",
+  "responses": {
+   "https://crcfo.bamboohr.com/careers/list": {
+    "meta": {
+     "totalCount": 2
+    },
+    "result": [
+     {
+      "id": "109",
+      "jobOpeningName": "Interim CFO – Banking/Credit Union Industry",
+      "departmentId": "18519",
+      "departmentLabel": "Finance",
+      "employmentStatusLabel": "Interim",
+      "employmentType": null,
+      "location": {
+       "city": null,
+       "state": null
+      },
+      "atsLocation": {
+       "country": "United States",
+       "state": "Massachusetts",
+       "province": null,
+       "city": "Boston"
+      },
+      "isRemote": null,
+      "locationType": "1"
+     },
+     {
+      "id": "110",
+      "jobOpeningName": "Interim CFO – Life Science/Bio-Technology Industries",
+      "departmentId": "18519",
+      "departmentLabel": "Finance",
+      "employmentStatusLabel": "Interim",
+      "employmentType": null,
+      "location": {
+       "city": null,
+       "state": null
+      },
+      "atsLocation": {
+       "country": "United States",
+       "state": "Massachusetts",
+       "province": null,
+       "city": "Boston"
+      },
+      "isRemote": null,
+      "locationType": "1"
+     }
+    ]
+   },
+   "https://crcfo.bamboohr.com/careers/109/detail": {
+    "meta": {},
+    "result": {
+     "jobOpening": {
+      "jobOpeningShareUrl": "https://crcfo.bamboohr.com/careers/109",
+      "jobOpeningName": "Interim CFO – Banking/Credit Union Industry",
+      "jobOpeningStatus": "Open",
+      "jobCategoryId": null,
+      "departmentId": "18519",
+      "departmentLabel": "Finance",
+      "employmentStatusLabel": "Interim",
+      "employmentType": null,
+      "location": {
+       "city": null,
+       "state": null,
+       "postalCode": null,
+       "addressCountry": null
+      },
+      "atsLocation": {
+       "country": "United States",
+       "countryId": "1",
+       "state": "Massachusetts",
+       "city": "Boston"
+      },
+      "description": "<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; text-decoration: none\">Charles River CFO, Inc. is seeking to add experienced CFO leaders to our database for upcoming client engagements in the banking/credit union industry. If you are a seasoned CFO with credit union/banking experience, this could be the right fit for you. When a client signs on with CRCFO, t",
+      "compensation": null,
+      "datePosted": "2025-01-28",
+      "minimumExperience": "Executive",
+      "locationType": "1",
+      "seekPromoted": false,
+      "aiProcessingDisclosureEnabled": false
+     }
+    }
+   },
+   "https://crcfo.bamboohr.com/careers/110/detail": {
+    "meta": {},
+    "result": {
+     "jobOpening": {
+      "jobOpeningShareUrl": "https://crcfo.bamboohr.com/careers/110",
+      "jobOpeningName": "Interim CFO – Life Science/Bio-Technology Industries",
+      "jobOpeningStatus": "Filled",
+      "jobCategoryId": null,
+      "departmentId": "18519",
+      "departmentLabel": "Finance",
+      "employmentStatusLabel": "Interim",
+      "employmentType": null,
+      "location": {
+       "city": null,
+       "state": null,
+       "postalCode": null,
+       "addressCountry": null
+      },
+      "atsLocation": {
+       "country": "United States",
+       "countryId": "1",
+       "state": "Massachusetts",
+       "city": "Boston"
+      },
+      "description": "<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; text-decoration: none\">Charles River CFO, Inc. is seeking to add experienced CFO leaders to our database for upcoming client engagements in the banking/credit union industry. If you are a seasoned CFO with credit union/banking experience, this could be the right fit for you. When a client signs on with CRCFO, they normally have an immediate need. Assignments could be part-time, full-time, remote, hybrid, interim, or temp-to-perm. If you are currently consulting, retired, or just looking for additional income, this could be the opportunity for you. </span></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; text-decoration: none\">The CFO will be responsible for managing the operational accounting of client community banks &amp; credit unions, providing timely and accurate financial and regulatory reporting to the appropriate regulatory agency (FDIC/FFIEC, NCUA, and The Federal Reserve Bank), and ensuring general ledger accounts are reconciled on a timely basis.</span></p>\n<p><span style=\"font-size: 12pt\"> </span></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; font-weight: bold; text-decoration: none\">Key Responsibilities:</span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Lead clients’ financial operations</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Build solid relationships with constituents</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Develop, implement, and enhance financial reporting and other business systems</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Provide high-quality financial advice, experience, and analysis</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Ensure regulatory compliance</span></span></p>\n<p><br></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; font-weight: bold; text-decoration: none\">Experience &amp; Qualifications:</span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Bachelor’s Degree in Accounting or Finance, or a similar field</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">CPA with Big 4 experience preferred</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Experience in the banking/credit union industry</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Progressive experience in senior finance leadership roles</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Ability to analyze complex situations, identify key issues, and solve problems</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Knowledge in share draft, ACH, and deposit clearing</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Knowledge of back-office banking procedures</span></span></p>\n<p><span style=\"font-size: 12pt\"><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">• </span><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; text-decoration: none\">Knowledge of NCUA, IRS, and Federal Reserve Bank Reporting</span></span></p>\n<p><br></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; font-weight: bold; text-decoration: none\">About Us:</span></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; text-decoration: none\">Charles River CFO, Inc. is a premier FAO (Fractional, Interim, Outsourced), firm serving companies since 2003, across the life sciences, high technology, manufacturing, professional services, and nonprofit sectors. Our clientele includes publicly traded entities, middle-market firms, and venture-backed emerging growth companies. We provide a comprehensive suite of services, including financial leadership for strategic transactions such as IPOs, mergers and acquisitions, and divestitures, as well as financial management, cloud accounting, and tax services. For start-ups and emerging companies, we offer a complete accounting and finance function, while for large multinational corporations, we augment existing capabilities.</span></p>\n<p><span style=\"font-size: 12pt\"> </span></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; text-decoration: none\">We specialize in delivering top-tier fractional, interim, and outsourced financial leadership and services. Our team of seasoned CFOs, accountants, tax experts, and HR professionals is dedicated to driving strategic growth and ensuring financial stability for our clients.</span></p>\n<p><span style=\"font-size: 12pt\"> </span></p>\n<p><span style=\"color: rgb(0, 0, 0); font-family: Calibri, sans-serif; font-size: 12pt; text-decoration: none\">With a profound understanding of the unique challenges and opportunities in the life sciences industry, we provide tailored solutions from early-stage start-ups to established companies navigating critical transitions. Our commitment to excellence, innovative thinking, and a collaborative approach ensures our clients receive the highest level of service and support.</span></p>",
+      "compensation": null,
+      "datePosted": "2025-01-28",
+      "minimumExperience": "Executive",
+      "locationType": "1",
+      "seekPromoted": false,
+      "aiProcessingDisclosureEnabled": false
+     }
+    }
+   }
+  },
+  "closed": "https://crcfo.bamboohr.com/careers/110"
+ },
+ {
+  "kind": "rippling",
+  "board": "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs",
+  "responses": {
+   "https://ats.rippling.com/api/v2/board/dlb-associates/jobs?page=0&pageSize=100": {
+    "items": [
+     {
+      "id": "43287c91-dce8-43b8-a750-72bc622a9586",
+      "name": "Lead Substation Engineer ",
+      "url": "https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586",
+      "department": {
+       "name": "All Open Roles",
+       "displayName": "All Open Roles"
+      },
+      "locations": [
+       {
+        "name": "Remote (United States)",
+        "country": "United States",
+        "countryCode": "US",
+        "state": "",
+        "stateCode": null,
+        "city": "",
+        "workplaceType": "REMOTE"
+       }
+      ],
+      "language": "en-US"
+     }
+    ],
+    "page": 0,
+    "pageSize": 100,
+    "totalItems": 1,
+    "totalPages": 1
+   },
+   "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586": {
+    "uuid": "43287c91-dce8-43b8-a750-72bc622a9586",
+    "name": "Lead Substation Engineer ",
+    "description": {
+     "company": "<meta><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;\"><span style=\"font-size:11pt;white-space:pre-wrap;\">DLB Associates is a premier engineering and consulting firm specializing in innovative, mission-critical solutions across hyperscale data centers, advanced infrastructure, and high",
+     "role": "<meta><p style=\"font-family:&quot;Basel Grotesk&quot;,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:1.6;letter-spacing:0.25px;margin:4px 0px;padding:0px;text-align:left;\"><b><strong style=\"font-size:10.5pt;white-space:pre-wrap;\">Position Title:</strong></b><span style=\"white-space:pre-wrap;\">&nbsp;</span><span style=\"font-size:10.5pt;white-space:pre-wrap;\">Lead</span><span style=\"whi"
+    },
+    "workLocations": [
+     "Remote (United States)"
+    ],
+    "department": {
+     "name": "Power Solutions",
+     "base_department": "All Open Roles",
+     "department_tree": [
+      "All Open Roles",
+      "Power Solutions"
+     ]
+    },
+    "employmentType": {
+     "label": "SALARIED_FT",
+     "id": "Salary, Full-Time"
+    },
+    "createdOn": "2026-07-09T11:15:46.125000-07:00",
+    "eeocQuestionnaireEnabled": true,
+    "eeocQuestionnaireEnabledForJobPost": true,
+    "url": "https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586",
+    "payRangeDetails": [
+     {
+      "location": "Remote (United States)",
+      "currency": "USD",
+      "frequency": "YEAR",
+      "rangeStart": 165000.0,
+      "rangeEnd": 185000.0,
+      "isRemote": true
+     }
+    ],
+    "hasAIEvaluationsEnabled": true,
+    "companyName": "DLB Associates",
+    "unlistedFromSearch": false,
+    "jsonLd": null
+   }
+  },
+  "closed": "https://ats.rippling.com/dlb-associates/jobs/e60956f5-2292-415f-9c66-2351e3660b24"
+ }
+]
