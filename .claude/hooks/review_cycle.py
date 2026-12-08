@@ -17,7 +17,6 @@ once, and it does nothing outside a checkout that has this script.
 
   review_cycle.py hook               PreToolUse/Stop hook for Claude Code and Codex
   review_cycle.py install            register the hooks in ~/.claude/settings.json
-  review_cycle.py next               the prompts, one per call, for agents without hooks
   review_cycle.py check BASE HEAD    CI: verify the PR body on stdin
 """
 
@@ -115,10 +114,8 @@ def load(cwd):
 
 
 def hand_out(state_file, state, branch, cwd):
-    """Return the branch's next prompt, or the finish line, or None once finished."""
+    """Return the branch's next prompt, or the finish line after the last one."""
     cycle = state[branch]
-    if cycle["sent"] > len(PROMPTS):
-        return None
     cycle["sent"] += 1
     if cycle["sent"] <= len(PROMPTS):
         message = PROMPTS[cycle["sent"] - 1]
@@ -163,7 +160,7 @@ def hook():
 
 
 def install():
-    """Add this repository's Claude Code hooks to the user's settings, once."""
+    """Put this repository's Claude Code hooks in the user's settings."""
     project = json.loads(
         Path(__file__).resolve().parent.parent.joinpath("settings.json").read_text()
     )
@@ -171,9 +168,9 @@ def install():
     settings = json.loads(user_file.read_text()) if user_file.exists() else {}
     hooks = settings.setdefault("hooks", {})
     for event, groups in project["hooks"].items():
-        hooks[event] = hooks.get(event, []) + [
-            g for g in groups if g not in hooks.get(event, [])
-        ]
+        # Replace any older copy: two different commands would both run.
+        kept = [g for g in hooks.get(event, []) if Path(__file__).name not in str(g)]
+        hooks[event] = kept + groups
     user_file.parent.mkdir(parents=True, exist_ok=True)
     user_file.write_text(json.dumps(settings, indent=2) + "\n")
     return 0
@@ -199,16 +196,6 @@ def main():
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "hook":
         return hook()
-    if command == "next":
-        state_file, state, branch = load(".")
-        cycle = state.get(branch)
-        if not cycle or cycle.get("reviewed", content_id(".")) != content_id("."):
-            state[branch] = {"session": "manual", "sent": 0}
-        print(
-            hand_out(state_file, state, branch, ".")
-            or finish(state[branch]["reviewed"])
-        )
-        return 0
     if command == "install":
         return install()
     if command == "check" and len(sys.argv) == 4:
