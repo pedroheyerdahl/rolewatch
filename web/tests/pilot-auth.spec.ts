@@ -756,6 +756,30 @@ test.describe('open signup', () => {
   });
 });
 
+test.describe('analytics opt-out', () => {
+  test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
+
+  test('?analytics=off sets the flag before Umami loads and ?analytics=on clears it', async ({
+    page,
+    context,
+  }) => {
+    await captureUmami(context, () => {});
+    // Replace the aborted tracker with one that records the flag when it executes.
+    await context.route('https://cloud.umami.is/script.js', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: "window.flagAtUmamiLoad = localStorage.getItem('umami.disabled');",
+      }),
+    );
+
+    await page.goto('/?analytics=off');
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'flagAtUmamiLoad'))).toBe('1');
+
+    await page.goto('/?analytics=on');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('umami.disabled'))).toBeNull();
+  });
+});
+
 test('an invited email user corrects a rejected password and verifies before signing in', async ({
   page,
 }) => {
