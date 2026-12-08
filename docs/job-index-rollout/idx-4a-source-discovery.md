@@ -29,6 +29,7 @@ This is the coverage priority. In idx-2b's first scorecard, 98% of licensed miss
 3. **Steps and budget.** Steps named `source_discovery_planner`, `source_discovery_search`, and `source_discovery_list` in `ai_steps`. The daily budget is `SOURCE_DISCOVERY_DAILY_USD`, read from the environment with no default in hosted mode, and enforced by reservation against the index workspace's ledger. The agent stops for the day when the next call would exceed it.
 4. **Unresolved employers.** An employer with openings in aggregator results and no found source is kept with its evidence and retried with a backoff, so the agent does not spend on it every day.
 5. **Eval target `source_discovery`.** A case is a day's inputs from a frozen snapshot. Run it against a disposable database with live search and a shared `--cache`. Report sources added, openings those sources yield on their first read, bench misses they cover, and cost per new opening.
+6. **Count only what the index could serve.** The coverage bench is this prompt's measure, so it also owns this fix to it. `lookup` in `index_coverage.py` today counts a matching opening in any state, but matching serves only open ones. A `user_finds` reference counts as found only when its matched opening was open at the time per-user search found it: `first_seen` at or before that time, and `closed_at` empty or after it. An opening that closed later still counts, because it closed for everyone. A match that fails this test is a miss with cause `not_open_when_found`, reported apart from `not_in_index`.
 
 ## Leave alone
 
@@ -40,6 +41,7 @@ This is the coverage priority. In idx-2b's first scorecard, 98% of licensed miss
 - A database test shows a proposed source is registered only after a read yields an opening.
 - A test shows the agent stops at the daily budget.
 - A test shows an unresolved employer is not retried before its backoff.
+- A database test shows a `user_finds` reference matched only to an opening first seen after the find, or closed before it, counts as a miss, and one matched to an opening that closed after the find counts as found.
 - The unit and database suites pass.
 
 ## Impact evidence

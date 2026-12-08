@@ -27,7 +27,7 @@ Test whether `TypeSafeClassifier` from `langchain-typesafe` can replace the hand
 
 ## Measure
 
-A replay cannot test a transport, because replies are served before a request is sent. Run the panel of each stage 8b kept on Jev live with each client and compare answers case by case. Report differing answers, recorded input tokens per call for both, and the line count of `jev.py` before and after.
+A replay cannot test a transport, because replies are served before a request is sent. Run the panel of each stage 8b kept on Jev, and the committed `search_suggestions` panel whose judge also calls `evaluate` and reads its probabilities, live with each client and compare answers and probabilities case by case. Report differing answers, recorded input tokens per call for both, and the line count of `jev.py` before and after.
 
 ## Adopt when
 

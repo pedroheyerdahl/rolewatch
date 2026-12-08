@@ -13,7 +13,7 @@ Each prompt is self-contained and is handed to one agent as written. [review.md]
                                                                           8b ─► 8d, only if 8b keeps a Jev engine ─┘
 ```
 
-Batches 1 to 6 have merged. 8a, 8b, and 8c each need the funnel from block 7. 8d tunes the client of Jev, which only matters if 8b keeps Jev for a stage. 9 removes what batch 8 leaves unused, so it waits for all of it.
+Batches 1 to 6 have merged. 8a, 8b, and 8c each need the funnel from block 7. 8d tunes the client of Jev, which only matters if 8b keeps Jev for a stage. 9 removes what batch 8 leaves unused, so it waits for a recorded result from each of 8a to 8c, and from 8d unless 8b dropped it.
 
 ## Order
 
