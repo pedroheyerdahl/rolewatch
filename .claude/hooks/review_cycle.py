@@ -37,6 +37,11 @@ STEPS = [
     "regressions the change could introduce, and fix any you find within scope.",
 ]
 
+DETACHED = (
+    "Switch to the pull request's branch first (git switch <branch>): the "
+    "review cycle is tracked per branch."
+)
+
 PR_CREATE = re.compile(r"repos/[^/\s'\"]+/[^/\s'\"]+/pulls(?=$|[\s'\"])")
 PR_READY = re.compile(r"/pulls/\d+/ccr/ready_for_review|markPullRequestReadyForReview")
 DRAFT = re.compile(r"--draft\b|\bdraft=true\b")
@@ -135,6 +140,9 @@ def hook():
     state_file, state, branch = branch_state(cwd)
     if branch is None:
         return 0
+    if branch == "HEAD":
+        print(DETACHED, file=sys.stderr)
+        return 2
     if event.get("hook_event_name") == "PostToolUse":
         response = json.dumps(event.get("tool_response"))
         if re.search(r"/pull/\d+|ready for review", response) and branch in state:
@@ -162,7 +170,11 @@ def main():
     if command == "hook":
         return hook()
     if command == "next":
-        print(advance(*branch_state(".")) or f"Review cycle complete. Put the line `{MARKER}` "
+        state_file, state, branch = branch_state(".")
+        if branch == "HEAD":
+            print(DETACHED)
+            return 1
+        print(advance(state_file, state, branch) or f"Review cycle complete. Put the line `{MARKER}` "
               "in the pull request body.")
         return 0
     if command == "check":
