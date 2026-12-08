@@ -6,7 +6,7 @@ import zlib
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
@@ -50,13 +50,18 @@ def _allowed(robots, url):
     return robots.can_fetch(ROBOTS_AGENT, url)
 
 
-def _sitemap_xml(url):
+def _sitemap_xml(url, *, redirected=False):
+    """A sitemap's final URL and parsed XML. Follows one redirect on the same host, as WordPress's /sitemap.xml."""
     try:
         body = source_http.fetch(url, "application/xml")
     except HTTPError as error:
         if error.code in (401, 403):
             error.close()
             raise SiteBlocked(f"{url} refuses the crawler") from error
+        target = url_parts(urljoin(url, (error.headers or {}).get("Location") or ""))
+        if 300 <= error.code < 400 and not redirected and target and target.hostname == urlsplit(url).hostname:
+            error.close()
+            return _sitemap_xml(target._replace(fragment="").geturl(), redirected=True)
         raise
     if body[:2] == b"\x1f\x8b":
         inflate = zlib.decompressobj(wbits=31)
@@ -64,7 +69,7 @@ def _sitemap_xml(url):
         if inflate.unconsumed_tail:
             raise ValueError("Sitemap exceeds the size limit")
     try:
-        return ElementTree.fromstring(body)
+        return url, ElementTree.fromstring(body)
     except ElementTree.ParseError as error:
         raise ValueError(f"Invalid sitemap {url}") from error
 
@@ -93,7 +98,7 @@ def sitemap_pages(url, robots):
         if len(seen) == MAX_SITEMAP_FILES:
             raise ValueError(f"{url} lists more than {MAX_SITEMAP_FILES} sitemaps")
         seen.add(sitemap)
-        root = _sitemap_xml(sitemap)
+        sitemap, root = _sitemap_xml(sitemap)
         entries = {}
         for item in _children(root, "sitemap") + _children(root, "url"):
             loc = _text(item, "loc")
@@ -193,6 +198,8 @@ def discover(domain):
         except HTTPError as error:
             if error.code in (401, 403):
                 raise SiteBlocked(f"{host} refuses the crawler") from error
+            if 300 <= error.code < 400:
+                continue  # The sitemap lives on the www host, or elsewhere.
             raise
         if not found:
             raise ValueError(f"{host} lists no JobPosting pages in its sitemaps")

@@ -17,7 +17,7 @@ SITEMAP = f"{CAREERS}/vacature-sitemap.xml"
 
 @pytest.fixture
 def site(monkeypatch):
-    """Serve the saved sites. An integer is the page's HTTP error status."""
+    """Serve the saved sites. An integer is the page's HTTP error status, and a tuple a redirect to a location."""
     pages, reads = {**SITES["careers"], **SITES["aggregator"]}, []
 
     def fetch(url, _accept, **_options):
@@ -25,6 +25,8 @@ def site(monkeypatch):
         body = pages[url]
         if isinstance(body, int):
             raise HTTPError(url, body, "Error", {}, None)
+        if isinstance(body, tuple):
+            raise HTTPError(url, body[0], "Redirect", {"Location": body[1]}, None)
         return body.encode()
 
     monkeypatch.setattr(source_http, "fetch", fetch)
@@ -78,6 +80,25 @@ def test_valid_through_expires_a_posting_once_it_has_passed(valid_through, now, 
 def test_validation_registers_job_sitemaps_from_a_sitemap_index(site):
     assert jsonld.discover("werkenbij.vanderzee.nl") == [
         {"kind": "jsonld", "url": SITEMAP, "name": "Van der Zee Logistiek", "aggregator": False}]
+
+
+@pytest.mark.parametrize(("bare_host", "location"), [
+    ("werkenbij.vanderzee.nl", "/sitemap_index.xml"),
+    ("vanderzee.nl", "https://www.vanderzee.nl/sitemap.xml"),
+])
+def test_validation_follows_a_default_sitemap_that_redirects_on_its_host_or_to_www(site, bare_host, location):
+    pages, _ = site
+    pages[f"https://{bare_host}/robots.txt"] = "User-agent: rolewatch\nDisallow: /vacatures/intern/\n"
+    pages[f"https://{bare_host}/sitemap.xml"] = (301, location)
+    if bare_host == "vanderzee.nl":
+        # The www host serves the careers site's own files.
+        www = "https://www.vanderzee.nl"
+        pages |= {url.replace(CAREERS, www): body.replace(CAREERS, www) if isinstance(body, str) else body
+                  for url, body in SITES["careers"].items()}
+        pages["https://www.vanderzee.nl/sitemap.xml"] = (301, "/sitemap_index.xml")
+    found, = jsonld.discover(bare_host)
+    assert found["url"] == ("https://www.vanderzee.nl" if bare_host == "vanderzee.nl" else CAREERS) + \
+        "/vacature-sitemap.xml"
 
 
 def test_a_site_whose_postings_name_other_employers_is_an_aggregator(site):
