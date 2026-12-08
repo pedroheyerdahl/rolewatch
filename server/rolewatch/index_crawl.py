@@ -113,15 +113,10 @@ def read_lanes(sources, crawl_slot, detail_reads, check_cancelled):
         try:
             for result in collect_boards(checks, read_source, check_cancelled=cancelled):
                 put(result)
-        except BaseException as error:  # Handed to the consumer, which stops every lane.
-            try:
-                put(error)
-            except CancelledError:
-                pass
-        try:
             put(None)
-        except CancelledError:
-            pass
+        except BaseException as error:  # The consumer raises it and stops every lane.
+            if not stopped.is_set():
+                put(error)
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
         for checks in groups.values():
