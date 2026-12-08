@@ -74,10 +74,8 @@ The AI workflow rollout retires 4b and 4d, because idx-6 deletes the code they t
 
 Places where two prompts that may be open at once touch the same file:
 
-| Batch | File | Who touches what |
+| Prompts | File | Who touches what |
 |---|---|---|
-| idx-2 | `server/rolewatch/boards/__init__.py` | idx-2c and idx-2d each add entries to `ADAPTERS`. Keep both. |
-| idx-2 | `MIGRATIONS` | idx-2a, idx-2b, and idx-2d each add migration 14. Renumber in merge order. |
 | idx-3a and idx-4 | `server/rolewatch/index_store.py`, `index_crawl.py`, and `MIGRATIONS` | Each adds its own functions and its own migration, numbered in merge order. idx-3a writes embeddings after a version is saved and idx-4c writes facts at the same point. Keep both calls. |
 | idx-3a and idx-4 | `server/rolewatch/ai_steps.py` and the digest file | idx-3a, idx-4a, idx-4b, and idx-4c each add steps. Keep every entry and regenerate the digests. |
 
@@ -91,7 +89,7 @@ Places where two prompts that may be open at once touch the same file:
 
 Per-user search finds openings at companies nobody listed in advance, because it searches the open web for each brief. The index must do at least as well before it replaces that search. The first scorecard, on 2026-12-08, shows where it stands: the index held 65% of what per-user search found in 30 days (about 90% on Greenhouse and Ashby, 5% on Workday) and 1.3% of a worldwide licensed sample. 98% of those licensed misses were at employers the index had never read. The gap is finding companies, so idx-4a is the coverage priority.
 
-1. **Every week**, the `index_coverage` scorecard is reported to the owner: `user_finds` recall from the scorecards the worker stores after each crawl, by source kind, and the Adzuna audit. The licensed sample is refreshed when vendor credits allow, not weekly. The report names the week's change and the employers behind the largest misses.
+1. **Every week**, the coverage scorecard is reported to the owner. The week's scorecard is the last `user_finds` scorecard the worker stored that week, which covers the 30 days before it, with recall by source kind, plus the latest Adzuna audit. The licensed sample is refreshed when vendor credits allow, not weekly. The report names the week's change and the employers behind the largest misses.
 2. **Per-user search is not replaced until the index matches or beats it.** idx-6 cuts over only when the last four weekly scorecards each show the index holds at least 95% of what per-user search found (the rest allows for openings that closed or moved between the two reads), and idx-5's shadow shows the index puts at least as many wanted openings in the inbox. A week below the bar restarts the count.
 3. Until then, per-user search keeps running in production as it is today.
 
