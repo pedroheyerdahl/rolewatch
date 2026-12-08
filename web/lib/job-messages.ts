@@ -95,6 +95,8 @@ export const jobMessages = {
   'Restore with reason': ['Restaurar com motivo', 'Restaurar con motivo'],
   'Job posting': ['Publicação da vaga', 'Oferta de empleo'],
   'View job post': ['Ver anúncio da vaga', 'Ver oferta de empleo'],
+  'Clicked Apply': ['Link da vaga aberto', 'Enlace de la oferta abierto'],
+  'Did you apply?': ['Você se candidatou?', '¿Te postulaste?'],
   'Mark applied': ['Marcar candidatura', 'Marcar como postulado'],
   Skip: ['Pular', 'Omitir'],
   'Edit closing stage': ['Editar etapa de encerramento', 'Editar etapa de cierre'],

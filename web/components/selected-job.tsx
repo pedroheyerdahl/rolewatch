@@ -1,9 +1,9 @@
 import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { apiQuery } from '../lib/api-client';
+import { apiQuery, send } from '../lib/api-client';
 import { JobDate, JobFacts, jobLocationLabel, StatusBadge } from './job-card';
 import { restoreReasons, skipReasons } from '../lib/screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
@@ -282,6 +282,18 @@ function JobPanel({
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
+  const postingLink = useRef<HTMLAnchorElement>(null);
+  const queryClient = useQueryClient();
+  const postingClick = useMutation({
+    mutationFn: async (action: 'open' | 'dismiss') => {
+      const click = await send<
+        Pick<JobDetail, 'posting_clicked_at' | 'application_prompt_dismissed'>
+      >(`jobs/${job.id}/posting-click`, 'PATCH', { action });
+      const jobKey = ['job', job.id];
+      await queryClient.cancelQueries({ queryKey: jobKey });
+      queryClient.setQueryData<JobDetail>(jobKey, (current) => current && { ...current, ...click });
+    },
+  });
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Discard dialog state when the saved job version changes.
     setPending(null);
@@ -302,6 +314,14 @@ function JobPanel({
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === NOT_APPLIED;
   const inReview = unacted && !job.screened_out;
+  const canConfirmApplication = inInbox && inReview;
+  const clickedPosting = canConfirmApplication && Boolean(job.posting_clicked_at);
+  const askIfApplied = clickedPosting && !job.application_prompt_dismissed;
+  function recordPostingClick() {
+    if (canConfirmApplication && !clickedPosting && !postingClick.isPending) {
+      postingClick.mutate('open');
+    }
+  }
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
@@ -487,7 +507,11 @@ function JobPanel({
           />
         </details>
       )}
-      <div className="application-actions" aria-label={t('Application actions')}>
+      <div
+        className="application-actions"
+        data-inbox-review={canConfirmApplication || undefined}
+        aria-label={t('Application actions')}
+      >
         {applicationView && statusPicker}
         {canRestore && (
           <>
@@ -524,10 +548,15 @@ function JobPanel({
         )}
         {job.posting_url && (
           <a
+            ref={postingLink}
             className={canRestore || applicationView ? 'button-link quiet' : 'button-link'}
             href={job.posting_url}
             target="_blank"
             rel="noreferrer"
+            onClick={recordPostingClick}
+            onAuxClick={(event) => {
+              if (event.button === 1) recordPostingClick();
+            }}
           >
             {t('View job post')} <WorkspaceIcon name="externalLink" />
             <span className="sr-only">{t(' (opens in a new tab)')}</span>
@@ -538,19 +567,21 @@ function JobPanel({
             <button
               className="quiet"
               disabled={busy}
-              aria-busy={pendingAction === 'application' || undefined}
-              onClick={() => onApplication(job, SUBMITTED)}
-            >
-              {t('Mark applied')}
-            </button>
-            <button
-              className="quiet"
-              disabled={busy}
               aria-busy={pendingAction === 'skip' || undefined}
               onClick={() => prompt('skip')}
             >
               {t('Skip')}
             </button>
+            {!askIfApplied && (
+              <button
+                className="quiet"
+                disabled={busy}
+                aria-busy={pendingAction === 'application' || undefined}
+                onClick={() => onApplication(job, SUBMITTED)}
+              >
+                {t('Mark applied')}
+              </button>
+            )}
           </>
         )}
         {!inInbox && closingOutcome && (
@@ -567,6 +598,46 @@ function JobPanel({
           </Popup>
         )}
       </div>
+      {canConfirmApplication && (
+        <div className="application-confirmation">
+          <span className="application-click-status" aria-live="polite">
+            {clickedPosting && t('Clicked Apply')}
+          </span>
+          {askIfApplied && (
+            <div
+              className="application-confirmation-actions"
+              role="group"
+              aria-label={t('Did you apply?')}
+            >
+              <strong>{t('Did you apply?')}</strong>
+              <button
+                className="quiet"
+                disabled={busy || postingClick.isPending}
+                aria-busy={pendingAction === 'application' || undefined}
+                onClick={() => onApplication(job, SUBMITTED)}
+              >
+                {t('Yes')}
+              </button>
+              <button
+                className="quiet"
+                disabled={postingClick.isPending}
+                aria-busy={postingClick.isPending || undefined}
+                onClick={(event) => {
+                  if (event.currentTarget.matches(':focus-visible')) postingLink.current?.focus();
+                  postingClick.mutate('dismiss');
+                }}
+              >
+                {t('No')}
+              </button>
+            </div>
+          )}
+          {postingClick.error && (
+            <div className="error" role="alert">
+              <ApiErrorText message={postingClick.error.message} />
+            </div>
+          )}
+        </div>
+      )}
       {!applicationView && !inInbox && !inReview && statusPicker}
       {!applicationView && companyActions && (
         <div

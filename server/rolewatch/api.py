@@ -148,6 +148,10 @@ class UndoRequest(BaseModel):
     decision_id: int
 
 
+class PostingClickRequest(BaseModel):
+    action: Literal["open", "dismiss"]
+
+
 class ApplicationRequest(BaseModel):
     status: Literal[STATUSES]
     closed_at_stage: Literal[APPLICATION_STAGES] | None = None
@@ -541,6 +545,7 @@ def detail(job_id: str):
 def job_detail(conn, job_id):
     job = conn.execute(
         f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, j.posting->>'description' AS description,
+                   j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
                    CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
                        SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.duplicate_of IS NULL
@@ -717,6 +722,23 @@ def review(job_id: str, request: ReviewRequest):
             if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
                 return {"queued": True}
     raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
+
+
+@app.patch("/api/jobs/{job_id}/posting-click")
+def update_posting_click(job_id: str, request: PostingClickRequest):
+    with db() as conn:
+        click = conn.execute(f"""
+            UPDATE jobs j
+            SET posting_clicked_at = CASE WHEN %(action)s='open'
+                THEN COALESCE(j.posting_clicked_at, now()) ELSE j.posting_clicked_at END,
+                application_prompt_dismissed = j.application_prompt_dismissed
+                    OR (%(action)s='dismiss' AND j.posting_clicked_at IS NOT NULL)
+            WHERE j.id=%(id)s AND {CANONICAL_JOB}
+            RETURNING posting_clicked_at, application_prompt_dismissed
+        """, {"id": job_id, "action": request.action}).fetchone()
+    if not click:
+        raise HTTPException(404, "Job not found")
+    return click
 
 
 # Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.

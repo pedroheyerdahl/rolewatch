@@ -74,10 +74,11 @@ other gaps visible under **Things to confirm**.
 
 Use one inbox for openings that still need a decision. Make the actual work,
 location, pay, and reasons for the match easy to scan on desktop and mobile.
-**View job description** opens the original posting. Users record an
-application with **Mark applied**, skip a role with an optional reason, and can
-restore skipped or screened-out roles. Carry those decisions across searches
-and reposts. Use them alongside feedback to improve future matching.
+**View job post** opens the original posting and asks whether the user applied.
+Users can confirm an application there or use **Mark applied**. They can also
+skip a role with an optional reason and restore skipped or screened-out roles.
+Carry those decisions across searches and reposts. Use them alongside feedback
+to improve future matching.
 
 **Track applications and outcomes.**
 

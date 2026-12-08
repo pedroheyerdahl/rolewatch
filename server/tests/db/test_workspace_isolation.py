@@ -399,6 +399,35 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         assert pilot_client.get('/api/stats/skills', headers=headers).json()['all']['applications'] == total
 
 
+def test_posting_click_is_separate_from_application_decisions(pilot_client, pilot_accounts):
+    alice, bob = pilot_accounts
+    for subject in ('user_alice', 'user_bob'):
+        with workspace_scope(subject):
+            insert_job('shared-posting')
+
+    path = '/api/jobs/shared-posting'
+    click_path = f'{path}/posting-click'
+    clicked = pilot_client.patch(click_path, headers=alice, json={'action': 'open'})
+    assert clicked.status_code == 200
+    assert clicked.json()['posting_clicked_at']
+    assert clicked.json()['application_prompt_dismissed'] is False
+    for headers in (alice, bob):
+        detail = pilot_client.get(path, headers=headers).json()
+        assert detail['status'] == 'Not applied yet'
+        assert detail['application_event_id'] is None
+        assert detail['posting_clicked_at'] == (clicked.json()['posting_clicked_at'] if headers == alice else None)
+
+    dismissed = {**clicked.json(), 'application_prompt_dismissed': True}
+    assert pilot_client.patch(click_path, headers=alice, json={'action': 'dismiss'}).json() == dismissed
+    assert pilot_client.patch(click_path, headers=alice, json={'action': 'open'}).json() == dismissed
+    assert pilot_client.patch(f'{path}/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
+    submitted = pilot_client.get(path, headers=alice).json()
+    assert pilot_client.patch(click_path, headers=alice, json={'action': 'open'}).json() == dismissed
+    detail = pilot_client.get(path, headers=alice).json()
+    assert detail['status'] == 'Submitted'
+    assert detail['application_event_id'] == submitted['application_event_id']
+
+
 def test_schedule_crud(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     assert pilot_client.put('/api/schedule', headers=alice, json={'mode': 'daily', 'times': ['09:00']}).status_code == 200

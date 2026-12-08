@@ -43,12 +43,14 @@ test.describe('application dates in the Persian calendar', () => {
   });
 });
 
-test('opens the first job and refreshes the inbox after a submission', async ({ page }) => {
+test('opens the job post and confirms an undoable submission', async ({ page, context }) => {
   const job = {
     ...pollingJob,
     url: 'https://example.test/job/apply',
     posting_url: 'https://example.test/job/apply',
     outcome: 'plausible',
+    posting_clicked_at: null as string | null,
+    application_prompt_dismissed: false,
   };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
@@ -77,6 +79,17 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     if (application) await reload.promise;
     return route.fulfill({ json: application ?? job });
   });
+  await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
+  await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'open' });
+    job.posting_clicked_at = '2026-11-24T12:00:00Z';
+    return route.fulfill({
+      json: {
+        posting_clicked_at: job.posting_clicked_at,
+        application_prompt_dismissed: false,
+      },
+    });
+  });
   await page.route(`**/api/jobs/${job.id}/application`, (route) => {
     expect(route.request().method()).toBe('PATCH');
     const update = route.request().postDataJSON();
@@ -99,13 +112,20 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const jobPost = detail.getByRole('link', { name: 'View job post (opens in a new tab)' });
-  await expect(jobPost).toHaveAttribute('href', job.posting_url);
-  await expect(jobPost).toHaveAttribute('target', '_blank');
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  const question = detail.getByRole('group', { name: 'Did you apply?' });
+  await expect(question).toHaveCount(0);
+  const popup = page.waitForEvent('popup');
+  await jobPost.press('Enter');
+  const posting = await popup;
+  await expect(posting).toHaveURL(job.posting_url);
+  await posting.close();
+  await expect(card).toBeVisible();
+  await expect(detail.getByText('Clicked Apply', { exact: true })).toBeVisible();
   const submittedMessage = detail
     .getByRole('status')
     .filter({ hasText: 'Application marked submitted' });
-  await detail.getByRole('button', { name: 'Mark applied' }).press('Enter');
-  const card = page.getByRole('button', { name: /Data Engineer/ });
+  await question.getByRole('button', { name: 'Yes' }).press('Enter');
   try {
     await expect(card).toHaveCount(0);
     await expect(submittedMessage).toBeFocused();
@@ -122,7 +142,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     page.getByRole('status').filter({ hasText: 'Application status restored' }),
   ).toBeVisible();
   submissionEvent = null;
-  await detail.getByRole('button', { name: 'Mark applied' }).click();
+  await question.getByRole('button', { name: 'Yes' }).click();
   await expect(page.getByText('Application marked submitted')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Applications' }).click();

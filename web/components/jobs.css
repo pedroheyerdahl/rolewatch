@@ -27,6 +27,8 @@
 }
 .jobs-filters,
 .application-actions,
+.application-confirmation,
+.application-confirmation-actions,
 .profile-answer-actions,
 .company-actions {
   display: flex;
@@ -648,8 +650,26 @@
   align-items: center;
   font-size: var(--text-control);
 }
-.job-detail .application-actions:has(+ .company-actions) {
+.job-detail
+  .application-actions:has(
+    + .company-actions,
+    + .application-confirmation + .company-actions,
+    + .application-confirmation .application-click-status:not(:empty)
+  ) {
   margin-bottom: 4px;
+}
+.application-confirmation:has(.application-click-status:not(:empty)) {
+  margin-bottom: 12px;
+}
+.application-confirmation {
+  column-gap: 12px;
+}
+.application-click-status {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.application-confirmation > .error {
+  flex-basis: 100%;
 }
 .company-actions {
   margin-inline-start: -8px;
@@ -896,6 +916,7 @@ blockquote {
     margin-inline-start: auto;
   }
   .job-detail .application-actions > :is(button, .button-link),
+  .job-detail .application-confirmation-actions > button,
   .job-detail .dialog-actions > button,
   .job-detail .job-status-field select {
     min-height: 44px;
@@ -920,6 +941,7 @@ blockquote {
   .job-detail .application-actions > .button-link {
     width: 100%;
   }
+  .job-detail .application-actions[data-inbox-review] > .button-link,
   .workspace[data-application-view] .application-actions > .button-link {
     width: auto;
   }
