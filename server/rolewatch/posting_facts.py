@@ -40,7 +40,8 @@ class PayRange(BaseModel):
 
 
 class WorkOption(BaseModel):
-    mode: WorkArrangement
+    # None when the board names a location without saying how it is worked.
+    mode: WorkArrangement | None = None
     hiring_area: list[Country] | Literal["anywhere"] | None = None
     worksites: list[str] = Field(default_factory=list)
     attendance: str | None = None

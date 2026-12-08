@@ -690,6 +690,26 @@ test.describe('open signup', () => {
     ).toBeVisible();
   });
 
+  test('an opted-out browser sends no guide events and saves no receipt', async ({
+    page,
+    context,
+  }) => {
+    const tracked: string[] = [];
+    await captureUmami(context, ({ name = 'view', url }) => {
+      tracked.push(`${name} ${url}`);
+    });
+    await page.addInitScript(() => localStorage.setItem('umami.disabled', '1'));
+
+    await page.goto(guidePaths['pt-BR']);
+    await page.waitForLoadState('networkidle');
+    expect(tracked).toEqual([]);
+    expect(
+      await page.evaluate(() =>
+        Object.keys(localStorage).filter((key) => key.startsWith('rolewatch-guide:')),
+      ),
+    ).toEqual([]);
+  });
+
   test('records one paid guide funnel across tabs and concurrent visits', async ({
     page,
     context,
@@ -753,6 +773,27 @@ test.describe('open signup', () => {
         translationClick,
         `signup-completed /inbox?${campaign} from ${path}`,
       ]);
+  });
+
+  test('?analytics=off sets the flag before Umami loads and ?analytics=on clears it', async ({
+    page,
+    context,
+  }) => {
+    // Stub the tracker so it records the flag at the moment it executes.
+    await context.route('https://cloud.umami.is/script.js', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: "window.flagAtUmamiLoad = localStorage.getItem('umami.disabled');",
+      }),
+    );
+
+    await page.goto('/?analytics=off');
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'flagAtUmamiLoad'))).toBe('1');
+
+    await expect(page).toHaveURL('/');
+
+    await page.goto('/?analytics=on');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('umami.disabled'))).toBeNull();
   });
 });
 

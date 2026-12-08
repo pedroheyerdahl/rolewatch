@@ -22,6 +22,7 @@ from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, ap
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
+from tests.saved_feeds import ATS_FEEDS, saved_feed
 
 
 def source(url):
@@ -304,26 +305,10 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
     assert "Own data architecture." in opening["description"] and "Production data platforms." in opening["description"]
 
 
-# Trimmed public payloads saved from live boards. Closed openings are absent from the feed, or listed with a
-# status or detail that reports the opening closed.
-ATS_FEEDS = json.loads((Path(__file__).parents[1] / "fixtures" / "ats_feeds.json").read_text())
-
-
-def _saved_feed(monkeypatch, case):
-    def fetch(url, accept, **_kwargs):
-        body = case["responses"][url]
-        if body == 404:
-            raise HTTPError(url, 404, "Not Found", {}, BytesIO())
-        return body.encode() if isinstance(body, str) else json.dumps(body).encode()
-
-    monkeypatch.setattr(source_http, "fetch", fetch)
-    return collector.collect({"kind": case["kind"], "url": case["board"], "name": "Employer"})
-
-
 @pytest.mark.parametrize("case", ATS_FEEDS, ids=lambda case: urlsplit(case["board"]).hostname)
 def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missing(monkeypatch, case):
     board = {"kind": case["kind"], "url": validate_source(case["kind"], case["board"])}
-    postings = _saved_feed(monkeypatch, case)
+    postings = saved_feed(monkeypatch, case)
     assert postings
     for posting in postings:
         lead, req = ats_lead(posting["url"])
@@ -363,7 +348,7 @@ def test_new_ats_domains_feed_the_harvest_but_not_discovery_search():
 def test_saved_ats_feed_maps_location_workplace_pay_and_employment(
         monkeypatch, url, location, workplace, salary, annual_maximum, employment):
     case = next(case for case in ATS_FEEDS if case["board"] == ats_lead(url)[0]["url"])
-    posting = next(posting for posting in _saved_feed(monkeypatch, case) if posting["url"] == url)
+    posting = next(posting for posting in saved_feed(monkeypatch, case) if posting["url"] == url)
     facts = posting["source_facts"]
     assert (posting["location"], posting["workplace"], posting["salary"]) == (location, workplace, salary)
     assert (posting["salary_cap"] or {}).get("annual_maximum") == annual_maximum
@@ -394,7 +379,7 @@ def test_bamboohr_detail_without_its_own_status_is_not_a_closure(monkeypatch, ch
         payload["result"]["jobOpening"]["jobOpeningShareUrl"] = case["closed"]
     # The other listed opening reports itself filled, so the read has nothing to keep and fails outright.
     with pytest.raises(ValueError, match="Invalid BambooHR opening response"):
-        _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+        saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
 
 
 @pytest.mark.parametrize("change", ["gone", "foreign_link"])
@@ -404,7 +389,7 @@ def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monk
     payload = 404 if change == "gone" else {
         **case["responses"][detail], "url": "https://ats.rippling.com/other/jobs/" + detail.rsplit("/", 1)[1]}
     with pytest.raises((HTTPError, ValueError)):
-        _saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+        saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
 
 
 def test_bamboohr_remote_flag_outranks_location_type():

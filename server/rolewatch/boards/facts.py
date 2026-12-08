@@ -1,0 +1,787 @@
+"""Board facts: what each board publishes as a field, turned into posting facts.
+
+Every kind in ADAPTERS has one mapping, and so do pages verified on employer sites. A mapping reads the saved payload
+only, so facts are computed when they are needed and no stored posting changes. When fields in one payload disagree,
+the mapping decides and emits one claim, and its ref names the field that won.
+"""
+import json
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+
+from ..countries import COUNTRIES, country_code
+from ..criteria import WORK_ARRANGEMENTS
+from ..posting_facts import PostingFacts
+from . import bamboohr, feeds, forem, pinpoint, workday
+from .common import employment_terms, plain
+
+# Labels of employer-defined fields that hold the work mode or the employment type.
+MODE_FIELDS = frozenset({"workplace type", "role type", "work arrangement", "location type"})
+EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contract type", "type of contract"})
+_MODE_TERMS = {
+    "remote": "remote", "fullyremote": "remote", "home": "remote", "telecommute": "remote",
+    "hybrid": "hybrid", "partiallyremote": "hybrid",
+    "onsite": "onsite", "office": "onsite", "inoffice": "onsite",
+}
+# A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
+# and has one way to match, so a long label from a board costs linear time.
+_MODE_WORD = r"(?:fully[\s-]+)?remote|hybrid|on[\s-]?site"
+_MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
+_MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
+# The text from the first word character to the last.
+_TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
+_ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
+# A label lists its entries on separate lines or between `|`, `;` or `•`.
+_ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
+_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
+# One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
+_PERIOD = re.compile(r"(?:1\s+|per[\s_-]+)?(year|annual|month|week|day|dai|hour)(?:ly)?(?:[\s_-]+(?:salary|wage))?",
+                     re.I)
+# An explicit list of types, such as `Full Time / Contractor`.
+_LIST_SEPARATOR = re.compile(r"[,/;|&]|\b(?:and|or)\b", re.I)
+_PERIODS = {"year": "annual", "annual": "annual", "month": "monthly", "week": "weekly", "day": "daily",
+            "dai": "daily", "hour": "hourly"}
+
+
+class Malformed(ValueError):
+    """A field the mapping reads holds a value of the wrong shape."""
+
+
+class Unattributed(ValueError):
+    """The board publishes the fact in a form the mapping cannot attribute, so the description states it."""
+
+
+def mode_term(value):
+    return _MODE_TERMS.get(re.sub(r"[^a-z]", "", value.casefold()))
+
+
+def claim(value, cites):
+    """One board claim, the only way a mapping makes one. A claim built from several fields names each in its ref
+    and quotes each, in order. A cite with no ref or no quote is dropped, and a claim left with no cite at all is
+    Malformed, so no claim reaches PostingFacts without a citation."""
+    cites = list(dict.fromkeys((ref, quote) for ref, quote in cites
+                               if isinstance(ref, str) and isinstance(quote, str) and ref.strip() and quote.strip()))
+    if not cites:
+        raise Malformed("claim without a citation")
+    return {"value": value, "source": "board_field", "ref": ", ".join(ref for ref, _ in cites),
+            "quote": "\n".join(quote for _, quote in cites)}
+
+
+# Field access. A field that is absent reads as nothing. A field of the wrong shape fails the fact that reads it.
+
+
+def child(container, key, kind=dict):
+    value = container.get(key)
+    if value is None or value == "":
+        return kind()
+    if not isinstance(value, kind) or isinstance(value, bool):
+        raise Malformed(key)
+    return value
+
+
+def records(container, key, kind=dict):
+    """The entries of a list field of one shape. Every entry must have it."""
+    for path, item in items(container, key):
+        if not isinstance(item, kind) or isinstance(item, bool):
+            raise Malformed(path)
+        yield path, item
+
+
+def items(container, key):
+    """A list field, where a single object stands for a list of one, as schema.org allows."""
+    value = container.get(key)
+    if value is None or value == "":
+        return []
+    if isinstance(value, dict):
+        return [(key, value)]
+    if not isinstance(value, list):
+        raise Malformed(key)
+    return [(f"{key}[{index}]", item) for index, item in enumerate(value)]
+
+
+def text(container, key):
+    value = container.get(key)
+    if value is None:
+        return ""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise Malformed(key)
+    return plain(value)
+
+
+def flag(container, key):
+    value = container.get(key)
+    if value is not None and not isinstance(value, bool):
+        raise Malformed(key)
+    return value is True
+
+
+def code(country):
+    """A country given as a code or a name, as boards publish it."""
+    if not isinstance(country, str):
+        return None
+    return country.upper() if country.upper() in COUNTRIES["names"] else country_named(country)
+
+
+def country_named(name):
+    """A country given by its name. Boards write `and` where the country list writes `&`, as in Bosnia and
+    Herzegovina."""
+    return country_code(name, allow_iso_code=False) or country_code(name.replace(" and ", " & "), allow_iso_code=False)
+
+
+# Work options
+
+
+@dataclass(frozen=True)
+class Mode:
+    mode: str
+    ref: str
+    quote: str
+
+
+def mode(ref, value):
+    """The mode a field states. An absent field states none, and a field that is not text fails the fact."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise Malformed(ref)
+    term = mode_term(value)
+    return Mode(term, ref, plain(value)) if term else None
+
+
+def flagged(container, key, term, prefix=""):
+    return Mode(term, prefix + key, "true") if flag(container, key) else None
+
+
+@dataclass(frozen=True)
+class Place:
+    """One location as published, with the fields that state it and the country the board gives for it separately."""
+    label: str
+    cites: tuple[tuple[str, str], ...]
+    country: str | None = None
+    # The field the country came from, which every claim the country shapes cites.
+    country_field: tuple[str, str] | None = None
+    # The location's own mode field, when the board gives one per location.
+    mode: Mode | None = None
+
+
+def first(*fields):
+    """The first of several raw fields, each with its ref, that holds a value."""
+    return next((field for field in fields if field[1] not in (None, "")), None)
+
+
+def country_of_field(field):
+    """The country a raw field with its ref states, and that field as cited, or nothing for a value that is no country."""
+    ref, value = field or ("", None)
+    return (code(value), (ref, plain(value))) if code(value) else (None, None)
+
+
+def place(ref, label, country=None, mode_field=None):
+    """`country` is a raw field with its ref."""
+    return Place(plain(label), ((ref, plain(label)),), *country_of_field(country), mode_field) if plain(label) else None
+
+
+def composed(*parts, country=None, mode_field=None):
+    """A location the board publishes only as separate fields, such as a city, a region, and a country. Each part is
+    a raw field with its ref, and the location cites every part it joins. `country` is a raw field with its ref."""
+    fields = [(ref, plain(value)) for ref, value in parts if isinstance(value, str) and plain(value)]
+    label = ", ".join(dict.fromkeys(value for _, value in fields))
+    return Place(label, tuple(fields), *country_of_field(country), mode_field) if label else None
+
+
+@dataclass
+class Entry:
+    mode: str | None
+    where: list[str]
+    cites: list[tuple[str, str]]
+    # A Remote entry that names no place.
+    bare: bool = False
+    areas: list[str] = field(default_factory=list)
+    sites: list[str] = field(default_factory=list)
+    # The countries its worksites are in, when the label or the board says.
+    reached: list[str] = field(default_factory=list)
+
+
+def trimmed(value):
+    return _TRIMMED.match(value)["core"] or ""
+
+
+def label_part(part):
+    """The modes a label part names before or after its place, such as both in `Remote/Hybrid`, and the place."""
+    modes, core = [], trimmed(part)
+    # A part names each mode at most once, which bounds the work on a long label.
+    for _ in WORK_ARRANGEMENTS:
+        if match := _MODE_FIRST.match(core):
+            rest = core[match.end():]
+        elif match := _MODE_LAST.search(core):
+            rest = core[:match.start()]
+        else:
+            break
+        modes.append(mode_term(match["mode"]))
+        core = trimmed(rest)
+    where = core if modes else part
+    return modes, "" if re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE else where
+
+
+def located(where, country):
+    """What a place says: its hiring area when it is country-level, else its worksite and the countries that
+    worksite is in. A label that is only the board's own country, even as a code, is the country, and a label that
+    names another country than the board's is a worksite, such as `Georgia` in the United States. The last value
+    tells whether the board's country shaped the answer."""
+    if where.casefold() in _ANYWHERE:
+        return "anywhere", None, [], False
+    named = country_named(where) or (country if code(where) == country else None)
+    if named and (not country or named == country):
+        return named, None, [], bool(country)
+    pieces = {code(piece.strip()) for piece in where.split(",")}
+    reached = [country] if country else [named for piece in where.split(",") if (named := country_named(piece.strip()))]
+    return None, where if not country or country in pieces else f"{where}, {country}", reached, bool(country)
+
+
+def entries(location, labelled):
+    """The entries one location field holds. Mode words in labels count only when no field states a mode."""
+    parts = [label_part(part.strip()) for part in _ENTRY_SEPARATOR.split(location.label) if part.strip()]
+    cite = list(location.cites)
+    placeless = [mode for modes, where in parts if not where for mode in modes]
+    groups = {}
+    if location.mode:
+        # The location's own mode field wins over words in its label.
+        wheres = [where for _, where in parts if where]
+        found = [Entry(location.mode.mode, wheres, [(location.mode.ref, location.mode.quote), *cite])]
+    else:
+        # Hybrid and on-site work happens at the label's places. A bare Remote entry names no place.
+        shared = next((mode for mode in placeless if mode != "remote"), None)
+        for modes, where in parts:
+            for mode in ((modes or [shared]) if labelled else [None]) if where else ():
+                groups.setdefault(mode, []).append(where)
+        found = [Entry(mode, wheres, cite) for mode, wheres in groups.items()]
+        if "remote" in placeless:
+            found.insert(0, Entry("remote" if labelled else None, [], cite, bare=True))
+        if shared and labelled and not groups:
+            # A label that names only a mode, such as `Hybrid`, states that mode at no named place.
+            found.append(Entry(shared, [], cite))
+    for entry in found:
+        for where in entry.where:
+            area, site, reached, grounded = located(where, location.country)
+            entry.areas += [area] if area else []
+            entry.sites += [site] if site else []
+            entry.reached += reached
+            if grounded:
+                entry.cites = [*entry.cites, location.country_field]
+    return found
+
+
+def option(mode, entries_, cites=(), areas=None):
+    hiring = [area for entry in entries_ for area in entry.areas] + list(areas or ())
+    # An option that states a hiring area is hirable in every country it names a worksite in, too.
+    hiring += [country for entry in entries_ for country in entry.reached] if hiring else []
+    sites = [site for entry in entries_ for site in entry.sites]
+    return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
+                  "worksites": list(dict.fromkeys(sites))},
+                 [*cites, *(cite for entry in entries_ for cite in entry.cites)])
+
+
+def by_mode(found):
+    """One option per mode. Locations listed in separate fields are alternatives of one option, not sources that
+    disagree."""
+    groups = {}
+    for entry in found:
+        groups.setdefault(entry.mode, []).append(entry)
+    return [option(mode, group) for mode, group in groups.items()]
+
+
+def work_options(places, modes=(), applicants=None):
+    """Compose the work options from posting-wide mode fields, location fields, and applicant-location fields.
+
+    `applicants` holds the cited applicant-location fields and the countries they resolve to, or None when any of
+    them names a place that is not a country. A location list that holds a Remote entry with no place, or an
+    applicant-location field, leaves the other locations out of the remote option's hiring area.
+    """
+    modes = [item for item in modes if item]
+    found = [entry for location in places if location for entry in entries(location, not modes and not applicants)]
+    if not modes and not applicants:
+        return by_mode(found)
+    remote_area = applicants is not None or any(entry.bare for entry in found)
+    sited = [entry for entry in found if not entry.bare]
+    claims, attached = [], False
+    if applicants and not any(item.mode == "remote" for item in modes):
+        modes.insert(0, None)
+    for item in modes:
+        cites = [(item.ref, item.quote)] if item else []
+        if item is None or (item.mode == "remote" and remote_area):
+            cited, areas = applicants or ([], None)
+            claims.append(option("remote", [entry for entry in found if entry.bare], [*cites, *cited], areas))
+        else:
+            claims.append(option(item.mode, sited, cites))
+            attached = True
+    return claims + ([] if attached else by_mode(sited))
+
+
+# Other facts
+
+
+def employment(ref, value):
+    """Each type a label names. An explicit list is split on its delimiters and each part is read as a whole label.
+    A list with a part that no type names could hold another option, so it fails the fact."""
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        raise Malformed(ref)
+    label = plain(value)
+    parts = [label] if employment_terms(label) else [part for part in map(plain, _LIST_SEPARATOR.split(label)) if part]
+    found = [employment_terms(part) for part in parts]
+    if any(found) and not all(found):
+        raise Malformed(ref)
+    return [claim(term, [(ref, label)]) for term in dict.fromkeys(term for terms in found for term in terms)]
+
+
+def source(record, key, prefix=""):
+    """A raw field with the ref that names it."""
+    return (f"{prefix}.{key}" if prefix else key), record.get(key)
+
+
+def word(field):
+    ref, value = field or ("", None)
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str):
+        raise Malformed(ref)
+    return value.strip()
+
+
+def amount(field):
+    ref, value = field
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise Malformed(ref)
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation:
+        raise Malformed(ref) from None
+    return number if number.is_finite() and 0 < number < 10**12 else None
+
+
+def pay(low, high, currency, period=None, market=None, *, scale=1):
+    """One published range, when it has a currency and an amount. Each argument is a raw field with its ref, and the
+    claim cites every field it used, quoted as published. A range for a named market that is not a country leaves the
+    posting's whole pay to the description, because the ranges that remain would not be all of it."""
+    amounts = [amount(field) for field in (low, high)]
+    minimum, maximum = (number / scale if number else None for number in amounts)
+    currency_code = word(currency).upper()
+    match = _PERIOD.fullmatch(word(period))
+    market_label = plain(word(market))
+    # A market is a place label, such as `Remote (United States)`.
+    if market_label and not (countries := code(label_part(market_label)[1])):
+        raise Unattributed(market[0])
+    if not re.fullmatch(r"[A-Z]{3}", currency_code) or not (minimum or maximum) or (minimum and maximum and minimum > maximum):
+        return []
+    used = [field for field, number in ((low, minimum), (high, maximum)) if number]
+    used += [currency, *([period] if match else []), *([market] if market_label else [])]
+    return [claim({"minimum": minimum, "maximum": maximum, "currency": currency_code,
+                   "period": _PERIODS[match[1].casefold()] if match else None,
+                   "market": [countries] if market_label else None},
+                  [(ref, value if isinstance(value, str) else json.dumps(value)) for ref, value in used])]
+
+
+def language(ref, value):
+    tag = value.strip().casefold() if isinstance(value, str) else ""
+    return [claim(tag, [(ref, value)])] if re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", tag) else []
+
+
+# One mapping per board kind: the facts its payload can state, each read by one function.
+
+
+def ashby_country(item, secondary):
+    """The country of an address as a raw field with its ref, from the item at `secondary`, or the posting at -1."""
+    postal = feeds.ashby_address(item)
+    path = "address" if postal is item.get("address") else "address.postalAddress"
+    return source(postal, "addressCountry", f"secondaryLocations[{secondary}].{path}" if secondary >= 0 else path)
+
+
+def ashby(raw):
+    def locations():
+        for index, item in enumerate([raw, *(child(raw, "secondaryLocations", list))]):
+            if not isinstance(item, dict):
+                raise Malformed("secondaryLocations")
+            ref = "location" if index == 0 else f"secondaryLocations[{index - 1}].location"
+            yield place(ref, text(item, "location"), ashby_country(item, index - 1))
+
+    def compensation():
+        found = []
+        for tier_path, tier in records(child(raw, "compensation"), "compensationTiers"):
+            tier_path = f"compensation.{tier_path}"
+            for part_path, part in records(tier, "components"):
+                if part.get("compensationType") == "Salary":
+                    prefix = f"{tier_path}.{part_path}"
+                    found += pay(source(part, "minValue", prefix), source(part, "maxValue", prefix),
+                                 source(part, "currencyCode", prefix), source(part, "interval", prefix),
+                                 source(tier, "title", tier_path))
+        return found
+
+    return {
+        "work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"))
+                                                           or flagged(raw, "isRemote", "remote")]),
+        "employment_types": lambda: employment("employmentType", raw.get("employmentType")),
+        "pay": compensation,
+    }
+
+
+def lever(raw):
+    categories = lambda: child(raw, "categories")
+
+    def locations():
+        primary = text(categories(), "location")
+        yield place("categories.location", primary, source(raw, "country"))
+        for path, label in records(categories(), "allLocations", str):
+            if plain(label) != primary:
+                yield place(f"categories.{path}", label)
+
+    def salary():
+        terms = child(raw, "salaryRange")
+        return pay(*(source(terms, key, "salaryRange") for key in ("min", "max", "currency", "interval")))
+
+    return {
+        "work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"))]),
+        "employment_types": lambda: employment("categories.commitment", categories().get("commitment")),
+        "pay": salary,
+    }
+
+
+def greenhouse(raw):
+    def metadata(names):
+        for path, item in records(raw, "metadata"):
+            if plain(item.get("name")).casefold() in names:
+                values = item.get("value") if isinstance(item.get("value"), list) else [item.get("value")]
+                for position, value in enumerate(values):
+                    yield f"{path}.value" + (f"[{position}]" if isinstance(item.get("value"), list) else ""), value
+
+    def ranges():
+        found = []
+        for path, item in records(raw, "pay_input_ranges"):
+            # The public range has no dependable period field.
+            found += pay(source(item, "min_cents", path), source(item, "max_cents", path),
+                         source(item, "currency_type", path), market=source(item, "title", path), scale=100)
+        return found
+
+    return {
+        "work_options": lambda: work_options([place("location.name", text(child(raw, "location"), "name"))],
+                                             [mode(path, value) for path, value in metadata(MODE_FIELDS)]),
+        "employment_types": lambda: [item for path, value in metadata(EMPLOYMENT_FIELDS)
+                                     for item in employment(path, value)],
+        "pay": ranges,
+    }
+
+
+def workable(raw):
+    def locations():
+        for path, item in records(raw, "locations"):
+            yield composed(*(source(item, key, path) for key in ("city", "region", "country")),
+                           country=first(source(item, "countryCode", path), source(item, "country", path)))
+
+    return {"work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"))
+                                                               or flagged(raw, "telecommuting", "remote")])}
+
+
+def workday_(raw):
+    info = lambda: child(raw, "jobPostingInfo")
+
+    def options():
+        details = info()
+        additional = child(details, "additionalLocations", list)
+        remote_type = mode("jobPostingInfo.remoteType", details.get("remoteType"))
+        ref, alpha2, descriptor = workday.requisition_country(details)
+        # With other locations listed, the remote type describes the primary location only.
+        primary = place("jobPostingInfo.location", text(details, "location"),
+                        first((f"jobPostingInfo.{ref}.alpha2Code", alpha2),
+                              (f"jobPostingInfo.{ref}.descriptor", descriptor)),
+                        remote_type if additional else None)
+        others = [place(f"jobPostingInfo.{path}", label)
+                  for path, label in records(details, "additionalLocations", str)]
+        return work_options([primary, *others], [] if additional else [remote_type])
+
+    return {"work_options": options,
+            "employment_types": lambda: employment("jobPostingInfo.timeType", info().get("timeType"))}
+
+
+def breezy(raw):
+    def locations():
+        for path, item in list(records(raw, "locations")) or records(raw, "location"):
+            country = child(item, "country")
+            ref, name = (path + ".name", text(item, "name")) if text(item, "name") else (
+                path + ".country.name", text(country, "name"))
+            yield place(ref, name, first(source(country, "id", path + ".country"),
+                                         source(country, "name", path + ".country")),
+                        flagged(item, "is_remote", "remote", path + "."))
+
+    return {"work_options": lambda: work_options(locations())}
+
+
+def labels(raw):
+    return {"work_options": lambda: work_options(place(path, label) for path, label in records(raw, "place_labels", str))}
+
+
+def smartrecruiters(raw):
+    def modes():
+        for path, item in records(raw, "customField"):
+            if plain(item.get("fieldLabel")).casefold() in MODE_FIELDS:
+                if found := mode(f"{path}.valueLabel", item.get("valueLabel")):
+                    # An employer-entered field wins over the generic flags.
+                    return [found]
+        location = child(raw, "location")
+        return [flagged(location, "hybrid", "hybrid", "location.") or flagged(location, "remote", "remote", "location.")]
+
+    def location():
+        details = child(raw, "location")
+        if full := text(details, "fullLocation"):
+            return place("location.fullLocation", full, source(details, "country", "location"))
+        return composed(*(source(details, key, "location") for key in ("city", "region", "country")),
+                        country=source(details, "country", "location"))
+
+    def types():
+        kind = child(raw, "typeOfEmployment")
+        key = "label" if kind.get("label") else "id"
+        return employment(f"typeOfEmployment.{key}", kind.get(key))
+
+    return {"work_options": lambda: work_options([location()], modes()), "employment_types": types,
+            "language": lambda: language("language.code", text(child(raw, "language"), "code"))}
+
+
+def recruitee_(raw):
+    def locations():
+        for path, item in records(raw, "locations"):
+            yield place(path + ".name", text(item, "name"),
+                        first(source(item, "country_code", path), source(item, "country", path)))
+
+    def salary():
+        terms = child(raw, "salary")
+        return pay(*(source(terms, key, "salary") for key in ("min", "max", "currency", "period")))
+
+    return {
+        "work_options": lambda: work_options(locations(), [flagged(raw, key, term) for key, term in
+                                                           (("remote", "remote"), ("hybrid", "hybrid"),
+                                                            ("on_site", "onsite"))]),
+        "employment_types": lambda: employment("employment_type_code", raw.get("employment_type_code")),
+        "pay": salary,
+    }
+
+
+def personio(raw):
+    def offices():
+        yield place("office", text(raw, "office"))
+        for path, office in records(raw, "additionalOffices", str):
+            yield place(path, office)
+
+    def salary():
+        terms = child(raw, "salaryInformation")
+        return pay(*(source(terms, key, "salaryInformation") for key in ("min", "max", "currencyCode", "type")))
+
+    return {
+        "work_options": lambda: work_options(offices()),
+        "employment_types": lambda: [*employment("employmentType", raw.get("employmentType")),
+                                     *employment("timeType", raw.get("timeType"))],
+        "pay": salary,
+    }
+
+
+def pinpoint_(raw):
+    def salary():
+        if not pinpoint.pay(raw):
+            return []
+        return pay(*(source(raw, key) for key in ("compensation_minimum", "compensation_maximum",
+                                                  "compensation_currency", "compensation_frequency")))
+
+    return {
+        "work_options": lambda: work_options([place("location.name", text(child(raw, "location"), "name"))],
+                                             [mode("workplace_type", raw.get("workplace_type"))]),
+        "employment_types": lambda: employment("employment_type", raw.get("employment_type")),
+        "pay": salary,
+    }
+
+
+def bamboohr_(raw):
+    def options():
+        path, city, region, country = bamboohr.location(raw)
+        location_type = text(raw, "locationType")
+        # The location type is the dedicated field. The remote flag is older and generic.
+        workplace = bamboohr.WORKPLACES.get(location_type)
+        return work_options([composed((path, city), (path, region), (path, country), country=(path, country))],
+                            [Mode(mode_term(workplace), "locationType", location_type) if workplace
+                             else flagged(raw, "isRemote", "remote")])
+
+    return {"work_options": options,
+            "employment_types": lambda: employment("employmentStatusLabel", raw.get("employmentStatusLabel"))}
+
+
+def rippling_(raw):
+    def locations():
+        listed = list(records(raw, "locations"))
+        for path, item in listed:
+            yield place(path + ".name", text(item, "name"), first(source(item, "countryCode", path), source(item, "country", path)),
+                        mode(path + ".workplaceType", item.get("workplaceType")))
+        if not listed:
+            for path, label in records(raw, "workLocations", str):
+                yield place(path, label)
+
+    def ranges():
+        found = []
+        for path, item in records(raw, "payRangeDetails"):
+            found += pay(*(source(item, key, path) for key in ("rangeStart", "rangeEnd", "currency", "frequency",
+                                                               "location")))
+        return found
+
+    return {"work_options": lambda: work_options(locations()),
+            "employment_types": lambda: employment("employmentType", raw.get("employmentType")),
+            "pay": ranges}
+
+
+def oracle(raw):
+    job = lambda: child(raw, "requisition")
+
+    def locations():
+        details = job()
+        yield place("requisition.PrimaryLocation", text(details, "PrimaryLocation"),
+                    source(details, "PrimaryLocationCountry", "requisition"))
+        for path, item in records(details, "secondaryLocations"):
+            yield place(f"requisition.{path}.Name", text(item, "Name"), source(item, "CountryCode", f"requisition.{path}"))
+
+    return {"work_options": lambda: work_options(locations(), [mode("requisition.WorkplaceType",
+                                                                    job().get("WorkplaceType"))]),
+            "employment_types": lambda: employment("requisition.JobSchedule", job().get("JobSchedule"))}
+
+
+def job_posting(raw):
+    """Schema.org JobPosting markup, as career.schema_posting saves it."""
+    job = lambda: child(raw, "jobPosting")
+
+    def applicants(details):
+        """The cited applicant-location fields and the countries they resolve to, or None when any names a place
+        that is not a country. A requirement that identifies its place only by `@id` is cited by it."""
+        cited, areas = [], []
+        for path, item in records(details, "applicantLocationRequirements"):
+            name = text(item, "name")
+            if field := first((f"jobPosting.{path}.name", name), (f"jobPosting.{path}.@id", text(item, "@id"))):
+                cited.append(field)
+            areas.append("anywhere" if name.casefold() in _ANYWHERE else code(name))
+        return (cited, areas if all(areas) else None) if areas else None
+
+    def addresses(details):
+        """Each jobLocation, with its address as a PostalAddress or as text, which schema.org allows."""
+        for path, item in records(details, "jobLocation"):
+            address = item.get("address")
+            if address is not None and not isinstance(address, (str, dict)):
+                raise Malformed(f"{path}.address")
+            yield path, item, address
+
+    def country_of(address):
+        country = address.get("addressCountry")
+        return country.get("name") if isinstance(country, dict) else country
+
+    def locations(details):
+        for path, item, address in addresses(details):
+            ref = f"jobPosting.{path}.address"
+            if isinstance(address, str):
+                found = place(ref, address)
+            else:
+                address = address or {}
+                found = composed(source(address, "addressLocality", ref), source(address, "addressRegion", ref),
+                                 (f"{ref}.addressCountry", country_of(address)),
+                                 country=(f"{ref}.addressCountry", country_of(address)))
+            yield found or place(f"jobPosting.{path}.name", text(item, "name"))
+
+    def worksite_countries(details):
+        """The countries the worksites are in, when every worksite states one. For remote work with no applicant
+        requirement, Google defines the posting as remote in that country or at the worksite."""
+        cited = []
+        for path, _, address in addresses(details):
+            country = country_of(address) if isinstance(address, dict) else None
+            if not isinstance(country, str) or not code(country):
+                return None
+            cited.append((f"jobPosting.{path}.address.addressCountry", country))
+        return (cited, [code(country) for _, country in cited]) if cited else None
+
+    def options():
+        details = job()
+        telecommute = details.get("jobLocationType") == "TELECOMMUTE"
+        remote = [Mode("remote", "jobPosting.jobLocationType", "TELECOMMUTE")] if telecommute else []
+        # The worksite country states the hiring area only when no applicant requirement exists. A requirement
+        # the code cannot resolve to countries, even one with no name, states none.
+        hiring = applicants(details)
+        if hiring is None and telecommute:
+            hiring = worksite_countries(details)
+        return work_options(locations(details), remote, hiring)
+
+    def types():
+        value = job().get("employmentType")
+        listed = ([(f"employmentType[{index}]", item) for index, item in enumerate(value)] if isinstance(value, list)
+                  else [("employmentType", value)])
+        return [item for path, label in listed for item in employment(f"jobPosting.{path}", label)]
+
+    def salary():
+        terms = child(job(), "baseSalary")
+        figures = terms.get("value")
+        if isinstance(figures, dict):
+            minimum, maximum = (source(figures, key, "jobPosting.baseSalary.value") for key in ("minValue", "maxValue"))
+            exact = source(figures, "value", "jobPosting.baseSalary.value")
+            low, high = (field if field[1] not in (None, 0, "") else exact for field in (minimum, maximum))
+            period = source(figures, "unitText", "jobPosting.baseSalary.value")
+        else:
+            low = high = source(terms, "value", "jobPosting.baseSalary")
+            period = None
+        return pay(low, high, source(terms, "currency", "jobPosting.baseSalary"), period)
+
+    return {"work_options": options, "employment_types": types, "pay": salary}
+
+
+def jobtech_(raw):
+    """JobStream states one workplace address. Its employment labels are Swedish, so the description step reads them."""
+    def location():
+        address = child(raw, "workplace_address")
+        return composed(*(source(address, key, "workplace_address")
+                          for key in ("city" if address.get("city") else "municipality", "region", "country")),
+                        country=source(address, "country", "workplace_address"))
+
+    return {"work_options": lambda: work_options([location()])}
+
+
+def forem_(raw):
+    """Le Forem lists towns, or regions when it names none, and the NUTS codes of those regions. Its contract labels
+    are French, so the description step reads them."""
+    def locations():
+        country = next(((f"lieuxtravailregionnuts[{index}]", value) for index, value
+                        in enumerate(raw.get("lieuxtravailregionnuts") or []) if isinstance(value, str) and len(value) == 2),
+                       None)
+        towns = forem.localities(raw)
+        for index, label in enumerate(towns or forem.places(raw)):
+            yield place(f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, country)
+
+    return {"work_options": lambda: work_options(locations())}
+
+
+MAPPINGS = {
+    "ashby": ashby, "lever": lever, "greenhouse": greenhouse, "workable": workable, "workday": workday_,
+    "breezy": breezy, "codelitt": labels, "smartrecruiters": smartrecruiters, "strider": job_posting,
+    "teamtailor": job_posting, "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
+    "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
+    "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
+    "jobtech": jobtech_, "forem": forem_,
+    # A page verified on an employer site, saved by web_postings.verify_pages with its employer and location.
+    "web": labels,
+}
+
+
+def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
+    """The facts a board states in its fields. A fact the board does not publish stays unstated, and a payload
+    that is missing or malformed leaves every fact its mapping reads unread with read_failed."""
+    facts = {}
+    if employer := plain(posting.get("company")):
+        facts["employer"] = {"claims": [claim(employer, [("company", employer)])]}
+    readers = MAPPINGS[kind](raw if isinstance(raw, dict) else {})
+    for name, read in readers.items():
+        try:
+            facts[name] = {"claims": read()} if isinstance(raw, dict) else {"unread_cause": "read_failed"}
+        except Malformed:
+            facts[name] = {"unread_cause": "read_failed"}
+        except Unattributed:
+            facts[name] = {}
+    return PostingFacts.model_validate(facts)
