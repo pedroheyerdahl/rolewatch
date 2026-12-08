@@ -383,6 +383,17 @@ both from the environment settings, whose network allowlist includes the
 gateway host. Send one statement per call. Keep queries bounded with `LIMIT`
 and filters, since results return in one response.
 
+Roles are not in database dumps, so after a restore onto a new cluster
+recreate the login as the database owner:
+
+```sql
+CREATE ROLE agent_ro LOGIN BYPASSRLS CONNECTION LIMIT 5 PASSWORD '...';
+GRANT pg_read_all_data, pg_monitor TO agent_ro;
+ALTER ROLE agent_ro SET default_transaction_read_only = on;
+ALTER ROLE agent_ro SET statement_timeout = '60s';
+ALTER ROLE agent_ro SET idle_in_transaction_session_timeout = '60s';
+```
+
 To rotate the gateway password, change `PGWEB_AUTH_PASS` and update each copy.
 To rotate the database password, run `ALTER ROLE agent_ro PASSWORD '...'` as the
 database owner and update `PGWEB_DATABASE_URL`. If the API moves to another
