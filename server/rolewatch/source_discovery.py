@@ -72,7 +72,7 @@ class SourcePlan(BaseModel):
     queries: list[SourceQuery] = Field(max_length=QUERIES_PER_PLAN)
 
 
-def _employer_key(name):
+def _name_key(name):
     return " ".join(name.casefold().split())
 
 
@@ -89,10 +89,10 @@ def plan_queries():
     except (ModelRefusalError, LengthFinishReasonError, ValidationError) as error:
         event("source_discovery_plan_failed", level="warn", reason=failure_reason(error))
         return []
-    seen = {_employer_key(row["query"]) for row in history}
+    seen = {_name_key(row["query"]) for row in history}
     queries = []
     for item in plan.queries:
-        if (key := _employer_key(item.query)) not in seen:
+        if (key := _name_key(item.query)) not in seen:
             seen.add(key)
             queries.append({"query": item.query, "scope": item.scope})
     return queries
@@ -133,7 +133,7 @@ def due_employers():
         known, _ = index_store.harvest_skips(conn, "")
     employers = {}
     for miss in misses:
-        key = _employer_key(miss.get("employer") or "")
+        key = _name_key(miss.get("employer") or "")
         if not key or key in waiting or key in employers:
             continue
         if (board := candidate_board(miss["url"])) and board["url"] in known:
