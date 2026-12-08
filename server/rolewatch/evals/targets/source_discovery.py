@@ -81,7 +81,7 @@ def run(case):
         cell["covered"] += ref in covered
     return {"budget_usd": float(budget), "spent_usd": float(spent),
             "searches": report.get("searches", {}).get("count", 0), "sources_added": added,
-            "first_read_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
+            "sources_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
             "openings": saved["openings"], "leads": saved["leads"], "employers": saved["employers"],
             "misses_covered": by_sample, "added_by_kind": {kind: counts.get("new", 0) for kind, counts in report.items()
                                                            if kind != "searches"}}

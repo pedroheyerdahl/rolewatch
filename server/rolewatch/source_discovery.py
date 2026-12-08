@@ -198,12 +198,12 @@ def run_round(label, searches, report):
         boards |= item["boards"]
         listed |= item["listed"]
     added = _register(label, boards, listed, report)
-    rows = []
-    for item in done:
-        rows.append({"query": item["query"], "scope": item["scope"], "results": item["results"],
-                     "candidates": len(item["boards"]), "new_sources": sum(added.pop(url, 0) for url in item["boards"])})
     with db(control=True) as conn:
-        index_store.record_discovery_searches(conn, rows)
+        # Popping a board's count credits it to the first search that named it.
+        index_store.record_discovery_searches(conn, [
+            {"query": item["query"], "scope": item["scope"], "results": item["results"],
+             "candidates": len(item["boards"]), "new_sources": sum(added.pop(url, 0) for url in item["boards"])}
+            for item in done])
     report["searches"]["count"] += len(done)
     return attempted, halted or stop
 
