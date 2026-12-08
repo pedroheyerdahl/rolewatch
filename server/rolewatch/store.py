@@ -23,8 +23,8 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import (consolidate, coverage_bench, enterprise_sites, first_matches_email, job_index, product_feedback,
-                         registry_harvest, run_steps, work_leases)
+from .migrations import (consolidate, coverage_bench, enterprise_sites, first_matches_email, index_match, job_index,
+                         product_feedback, registry_harvest, run_steps, work_leases)
 from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -33,7 +33,7 @@ POLICY = "2026-12-application-hiring-evidence"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
-              (16, enterprise_sites.migrate))
+              (16, enterprise_sites.migrate), (17, index_match.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -803,17 +803,39 @@ def profile_independent_exclusion(result):
     )
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
-    """Insert one assessment per material version and profile/policy context."""
-    raw = posting.get("raw") or {}
+def _posting_kind(posting):
     lead = ats_lead(posting.get("url", ""))
-    kind = lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
+    return lead, lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
+
+
+def screening_input(posting: dict, profile: dict):
+    """The posting as a workspace stores it, and the envelope that screens it."""
+    raw = posting.get("raw") or {}
+    _, kind = _posting_kind(posting)
     _, workplace, evidence = posting_location(kind, raw)
     posting = {**posting, "workplace": workplace or posting.get("workplace"),
                "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
                "location_evidence": evidence if evidence != "Not disclosed" else
                (posting.get("location_evidence") or posting.get("location") or evidence),
                "location_scope": "unknown"}
+    facts = posting.get("source_facts")
+    if facts is None:
+        facts = structured_source_facts(kind, raw)
+    if facts:
+        posting["source_facts"] = facts
+    else:
+        posting.pop("source_facts", None)
+    # Raw ATS representations include display markup and volatile fetch metadata.
+    material = {key: value for key, value in posting.items() if key != "raw"}
+    if employment := posting_employment(raw):
+        material["board_employment"] = employment
+    return posting, {"posting": material, "profile": screening_profile(profile), "policy": POLICY}
+
+
+def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
+    """Insert one assessment per material version and profile/policy context."""
+    raw = posting.get("raw") or {}
+    lead, kind = _posting_kind(posting)
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
                                      posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
@@ -827,14 +849,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
         posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
                                       salary=current["salary"] or posting["salary"])
-        raw = posting["raw"]
-    facts = posting.get("source_facts")
-    if facts is None:
-        facts = structured_source_facts(kind, raw)
-    if facts:
-        posting["source_facts"] = facts
-    else:
-        posting.pop("source_facts", None)
+    posting, envelope = screening_input(posting, profile)
+    raw = posting.get("raw") or {}
+    material, profile = envelope["posting"], envelope["profile"]
     fingerprint = review_fingerprint(posting)
     if current and current["status"] != "Not applied yet":
         conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s,review_fingerprint=%s
@@ -843,13 +860,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                      (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
                       job_id, Jsonb(posting), fingerprint))
         return False
-    # Raw ATS representations include display markup and volatile fetch metadata.
-    material = {key: value for key, value in posting.items() if key != "raw"}
-    if employment := posting_employment(raw):
-        material["board_employment"] = employment
-    profile = screening_profile(profile)
     version = assessment_version(material, profile, POLICY)
-    envelope = {"posting": material, "profile": profile, "policy": POLICY}
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
     if current and current["current_version"] == version:
@@ -934,13 +945,16 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=()):
-    """Resolve a job once for both discovery and watched boards before queuing screening."""
+def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(),
+                   known_keys=()):
+    """Resolve a job once for discovery, watched boards, and the index before queuing screening.
+
+    known_keys adds aliases another source already established, such as an index opening's identity keys."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
     if suppression == "excluded":
         return None, False, suppression
-    keys = identity_keys(posting)
+    keys = sorted({*identity_keys(posting), *known_keys})
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
         # Serialize identity resolution within the bound workspace.

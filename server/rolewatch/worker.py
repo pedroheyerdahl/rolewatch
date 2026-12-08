@@ -4,6 +4,7 @@ import os
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -17,24 +18,26 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import graph, index_crawl, index_harvest, index_store, screening_runs
-from .boards import is_jobgether_repost_board
+from . import graph, index_crawl, index_harvest, index_match, index_store, screening_runs
+from .boards import ats_identity_key, is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
+from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_match_mode, jev_api_key, model_configured,
+                     pilot_enabled, screening_engine, validate_pilot_limits)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import ScreeningAttempt, build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_first_matches_email, send_invite_request_email
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, measure_spend
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, connection_pool, db, digest,
-                    ingest_posting, lock_board_for_write, profile_data,
+from .store import (PENDING_INVITE_REQUEST, POLICY, SCREENING_DAY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
+                    check_run_cancelled, connection_pool, db, digest, identity_keys,
+                    ingest_posting, lead_suppression, lock_board_for_write, posting_id, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    saved_criteria, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    saved_criteria, screening_input, search_rule, stop_worker_work_on_exit, version_posting,
+                    workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -45,7 +48,14 @@ JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
+# Shadow index matches screen at most this many candidates per workspace and UTC day, in a dry run.
+INDEX_SHADOW_DAILY_SCREENINGS = 100
+INDEX_SHADOW_CONCURRENCY = 4
 SCREENING_GRAPH = build_graph()
+
+
+def title_brief(criteria):
+    return {field: sorted(values, key=str.casefold) for field, values in stage_brief(criteria, "title_triage").items()}
 
 
 def board_title_filter(source, brief):
@@ -174,7 +184,7 @@ def source_run(run, *, tracked_board_keys=None):
 
         finished = {row["step_id"] for row in conn.execute(
             "SELECT step_id FROM run_steps WHERE run_id=%s", (run["id"],))}
-    brief = {field: sorted(values, key=str.casefold) for field, values in stage_brief(criteria, "title_triage").items()}
+    brief = title_brief(criteria)
     filters = {}
     checks = []
     saved_triage = {source['id']: source['title_triage'] for source in sources}
@@ -290,19 +300,162 @@ def process_rescreen(run):
                 return
 
 
+def index_candidates(conn, opening_ids):
+    """Each ranked opening's current posting, identity keys, and source board, in rank order."""
+    rows = {row["id"]: row for row in conn.execute("""
+        SELECT o.id, o.identity_keys, v.posting, s.url AS source_url FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        JOIN rolewatch_index.sources s ON s.id=v.source_id
+        WHERE o.id=ANY(%s)""", (opening_ids,))}
+    return [rows[opening_id] for opening_id in opening_ids if opening_id in rows]
+
+
+def ingest_index_candidates(run_id, candidates, dropped):
+    """Send candidates to the inbox the way a watched board does, reusing any job the workspace has."""
+    for batch in batched(candidates, BOARD_WRITE_BATCH_SIZE):
+        with db() as conn:
+            check_run_cancelled(conn, run_id, lock=True)
+            profile = profile_data(conn, lock=True)
+            new, seen = 0, []
+            for candidate in batch:
+                posting = candidate["posting"]
+                job_id, queued, _ = ingest_posting(conn, posting, profile, run_id, allow_new=posting["title"] not in dropped,
+                                                   known_keys=candidate["identity_keys"])
+                new += queued
+                if job_id:
+                    record_presence(conn, digest(candidate["source_url"])[:20], [job_id])
+                    seen.append(job_id)
+            screening_runs.record_run_progress(conn, run_id, new_versions=new, inbox_changed=bool(seen))
+
+
+def dry_run_candidate(candidate, profile, dropped):
+    """What entering the workspace would do to a candidate, without writing to it."""
+    posting = candidate["posting"]
+    keys = sorted({*identity_keys(posting), *candidate["identity_keys"]})
+    with db() as conn:
+        if lead_suppression(conn, posting.get("url", ""), posting.get("company", "")):
+            return {"decision": "blocked_employer"}
+        job = conn.execute("""SELECT j.id,a.result FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version
+                              WHERE j.duplicate_of IS NULL AND (j.identity_keys && %s OR j.id=%s)
+                              ORDER BY j.id LIMIT 1""", (keys, posting_id(posting))).fetchone()
+    if job:
+        return {"decision": "in_workspace", "job_id": job["id"], **index_match.screening_summary(job["result"])}
+    if posting["title"] in dropped:
+        return {"decision": "title_dropped"}
+    return {"decision": "screen", "input": screening_input(posting, profile)[1]}
+
+
+def dry_run_screening(envelope):
+    try:
+        with index_match.index_ledger():
+            output = SCREENING_GRAPH.invoke({"input": envelope})
+    except CancelledError:
+        raise
+    except Exception as exc:
+        return {"decision": "screening_failed", "reason": failure_reason(exc)}
+    return {"decision": "screened", **index_match.screening_summary(screening_result(output))}
+
+
+def path_comparison(conn, run_id, candidates):
+    """Which openings discovery found in this run, and which of them the match also found."""
+    found = conn.execute("""SELECT DISTINCT j.id,j.identity_keys,j.posting->>'key' AS key FROM discovery_leads l
+                            JOIN jobs j ON j.id=l.job_id WHERE l.run_id=%s""", (run_id,)).fetchall()
+    keys = {job["id"]: {*(job["identity_keys"] or ()), ats_identity_key(job["key"])} for job in found}
+    matched = [{"opening_id": candidate["id"], "keys": set(candidate["identity_keys"])} for candidate in candidates]
+    indexed = conn.execute("SELECT identity_keys FROM rolewatch_index.openings WHERE identity_keys && %s",
+                           (sorted(set().union(*keys.values())),)).fetchall() if keys else []
+    indexed_keys = set().union(*(row["identity_keys"] for row in indexed))
+    both = {job_id for job_id, aliases in keys.items() if any(aliases & row["keys"] for row in matched)}
+    return {
+        "discovery_jobs": sorted(keys),
+        "both": sorted(both),
+        "discovery_only": {"ranked_out": sorted(job_id for job_id in keys.keys() - both if keys[job_id] & indexed_keys),
+                           "not_in_index": sorted(job_id for job_id in keys.keys() - both
+                                                  if not keys[job_id] & indexed_keys)},
+        "match_only": [row["opening_id"] for row in matched
+                       if not any(row["keys"] & aliases for aliases in keys.values())],
+    }
+
+
+def index_match_run(run, mode, discovery_spend):
+    """Match a full search from the index. Live sends candidates to the inbox. Shadow only records a comparison."""
+    run_id = run["id"]
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM index_matches WHERE run_id=%s", (run_id,)).fetchone():
+            return
+        profile = profile_data(conn)
+        last = conn.execute("""SELECT matched_through,title_triage FROM index_matches
+                               ORDER BY created_at DESC LIMIT 1""").fetchone() or {}
+        screened_today = conn.execute(f"""SELECT COALESCE(sum((report#>>'{{match,screened}}')::int),0) AS n
+                                          FROM index_matches WHERE created_at>={SCREENING_DAY}""").fetchone()["n"]
+    with db() as conn:
+        until = index_store.embedded_through(conn)
+    criteria = criteria_from(profile)
+    since = last.get("matched_through")
+    source = {"title_triage": last.get("title_triage")}
+    with measure_spend() as match_spend:
+        opening_ids = index_match.match(stage_brief(criteria, "index_match"), since, until)
+        with db() as conn:
+            candidates = index_candidates(conn, opening_ids)
+        brief = title_brief(criteria)
+        dropped = set()
+        if candidates and (brief["titles"] or brief["skills"]):
+            # Index titles share the board path's batches, cap, failure handling, and cache key.
+            with index_match.index_ledger() if mode == "shadow" else nullcontext():
+                dropped = board_title_filter(source, brief)(candidate["posting"]["title"] for candidate in candidates)
+    with measure_spend() as screening_spend:
+        if mode == "live":
+            ingest_index_candidates(run_id, candidates, dropped)
+            outcomes = [{"decision": "ingested"} for _ in candidates]
+        else:
+            outcomes = [dry_run_candidate(candidate, profile, dropped) for candidate in candidates]
+            queued = [index for index, outcome in enumerate(outcomes) if outcome["decision"] == "screen"]
+            allowed = queued[:max(0, INDEX_SHADOW_DAILY_SCREENINGS - screened_today)]
+            with ThreadPoolExecutor(max_workers=INDEX_SHADOW_CONCURRENCY) as pool:
+                screened = [pool.submit(copy_context().run, dry_run_screening, outcomes[index]["input"])
+                            for index in allowed]
+                for index, future in zip(allowed, screened, strict=True):
+                    outcomes[index] = future.result()
+            for outcome in outcomes:
+                if outcome.pop("input", None) is not None:
+                    outcome["decision"] = "not_screened"
+    with db() as conn:
+        report = {
+            "window": {"since": since and since.isoformat(), "until": until.isoformat()},
+            "discovery": {"spend_usd": {key: float(value) for key, value in discovery_spend.items()}},
+            "match": {
+                "candidates": [{"opening_id": candidate["id"], "title": candidate["posting"]["title"], **outcome}
+                               for candidate, outcome in zip(candidates, outcomes, strict=True)],
+                "screened": sum(outcome["decision"] in ("screened", "screening_failed") for outcome in outcomes),
+                "title_triage": {key: source[key] for key in ("title_triage_usage", "triage_deferred") if key in source},
+                "spend_usd": {"matching": {key: float(value) for key, value in match_spend.items()},
+                              "screening": {key: float(value) for key, value in screening_spend.items()}},
+            },
+            "paths": path_comparison(conn, run_id, candidates),
+        }
+        conn.execute("""INSERT INTO index_matches (run_id,mode,matched_through,title_triage,report)
+                        VALUES (%s,%s,%s,%s,%s)""",
+                     (run_id, mode, until, Jsonb(source["title_triage"]), Jsonb(report)))
+
+
 def process_run(run):
     if run["kind"] == "rescreen":
         process_rescreen(run)
         return
     with stage("collection"):
         source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
-    with stage("preferred_discovery"):
-        search_preferred_companies(run)
-    if run["kind"] == "search":
-        with stage("discovery"):
-            discovery_run(run["id"])
-    else:
-        verify_board_leads(run["id"])
+    with measure_spend() as discovery_spend:
+        with stage("preferred_discovery"):
+            search_preferred_companies(run)
+        if run["kind"] == "search":
+            with stage("discovery"):
+                discovery_run(run["id"])
+        else:
+            verify_board_leads(run["id"])
+    mode = index_match_mode() if run["kind"] == "search" else "off"
+    if mode == "live":
+        with stage("index_match"):
+            index_match_run(run, mode, discovery_spend)
     with stage("settle_run"):
         run_id = run["id"]
         open_assessments = f"""
@@ -340,6 +493,15 @@ def process_run(run):
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
+    if mode == "shadow":
+        # After settling, so the dry run neither delays the run nor can fail it.
+        with stage("index_match"):
+            try:
+                index_match_run(run, mode, discovery_spend)
+            except CancelledError:
+                raise
+            except Exception as exc:
+                event("index_match_failed", level="error", reason=failure_reason(exc))
 
 
 def process_assessment(task, graph, *, attempt):
@@ -662,6 +824,7 @@ def main():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     if screening_engine() == "jev" and not jev_api_key():
         raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
+    index_match_mode()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

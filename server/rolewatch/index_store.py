@@ -14,6 +14,8 @@ SOURCE_FAILURE_LIMIT = 5
 CRAWL_SLOTS = ("05:00", "17:00")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
+# Embedding writes share this lock, and a match takes it alone to read a time no uncommitted embedding precedes.
+EMBEDDING_LOCK = 111923
 
 
 def register_source(conn, kind, url, employer, origin):
@@ -258,6 +260,35 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
                      (run["id"], source["id"], step["state"], step["seen"], new_openings, new_versions,
                       step["closed"], error, duration_ms))
     return {**step, "held_for_review": closed is None}
+
+
+def openings_to_embed(conn, model, after, limit):
+    """Open openings after an ID with no embedding from this model, in ID order, with their current posting."""
+    return conn.execute("""
+        SELECT o.id, v.posting FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        LEFT JOIN rolewatch_index.embeddings e ON e.opening_id=o.id
+        WHERE o.state='open' AND o.id>%s AND e.model IS DISTINCT FROM %s
+        ORDER BY o.id LIMIT %s
+    """, (after, model, limit)).fetchall()
+
+
+def save_embeddings(conn, model, embeddings):
+    """Store each opening's vector, replacing one from another model. Takes (opening_id, vector) pairs."""
+    conn.execute("SELECT pg_advisory_xact_lock_shared(%s)", (EMBEDDING_LOCK,))
+    with conn.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO rolewatch_index.embeddings (opening_id,model,embedding,embedded_at)
+            VALUES (%s,%s,%s::vector,clock_timestamp())
+            ON CONFLICT (opening_id) DO UPDATE SET model=EXCLUDED.model,embedding=EXCLUDED.embedding,
+                embedded_at=EXCLUDED.embedded_at
+        """, [(opening_id, model, "[" + ",".join(map(str, vector)) + "]") for opening_id, vector in embeddings])
+
+
+def embedded_through(conn):
+    """A time at or after every committed embedding and before every later one. Commit before matching."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (EMBEDDING_LOCK,))
+    return conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
 
 
 def index_summary(conn):

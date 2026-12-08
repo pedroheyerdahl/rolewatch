@@ -55,6 +55,14 @@ def screening_engine(*, default="luna"):
     return engine
 
 
+def index_match_mode():
+    """off, shadow to also match full searches from the index in a dry run, or live to send matches to the inbox."""
+    mode = os.getenv("INDEX_MATCH_MODE", "off")
+    if mode not in ("off", "shadow", "live"):
+        raise RuntimeError("INDEX_MATCH_MODE must be off, shadow, or live")
+    return mode
+
+
 def jev_api_key():
     return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 

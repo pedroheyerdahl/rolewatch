@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from zlib import crc32
 
-from . import index_store, source_http
+from . import index_match, index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards
@@ -138,8 +138,16 @@ def crawl_tick(worker_id, *, now=None):
             index_store.finish_crawl(conn, run, "failed" if totals is None else "complete")
     except CancelledError:
         return
+    try:
+        # A failed crawl still saved its new openings. Any opening left unembedded waits for the next crawl.
+        embedded = index_match.embed_openings()
+    except CancelledError:
+        return
+    except Exception as exc:
+        event("index_embedding_failed", level="warn", reason=failure_reason(exc))
+        embedded = None
     if totals is not None:
-        event("index_crawl_completed", duration_ms=round((monotonic() - started) * 1000), **totals)
+        event("index_crawl_completed", duration_ms=round((monotonic() - started) * 1000), embedded=embedded, **totals)
         try:
             index_coverage.after_crawl(run["id"])
         except Exception as exc:

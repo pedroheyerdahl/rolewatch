@@ -1,6 +1,8 @@
 """Reserve provider capacity and record reported usage per workspace."""
+import base64
 import json
 import re
+from array import array
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
@@ -8,6 +10,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
+from threading import Lock
 from time import monotonic
 
 from langchain.chat_models import init_chat_model
@@ -17,7 +20,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import ConfigurableField
 from langchain_openai.chat_models.base import OpenAIRefusalError
-from openai import ContentFilterFinishReasonError, LengthFinishReasonError
+from openai import ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
@@ -43,6 +46,12 @@ OPENAI_TOKEN_RATES = {
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), Decimal("5.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.01"), Decimal("0.125"), Decimal("0.50")),
 }
+# Standard USD per million input tokens.
+EMBEDDING_TOKEN_RATES = {"text-embedding-3-small": Decimal("0.02")}
+EMBEDDING_TIMEOUT = 60
+# Estimated dollars per provider for a caller that reports its own spend, such as an index match.
+_spend = ContextVar("spend", default=None)
+_spend_lock = Lock()
 
 
 @contextmanager
@@ -183,9 +192,23 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
     return workspace, day, provider, reserved
 
 
+@contextmanager
+def measure_spend():
+    """Sum the estimated dollars of the paid calls made in this context, including threads copied from it."""
+    totals = {}
+    token = _spend.set(totals)
+    try:
+        yield totals
+    finally:
+        _spend.reset(token)
+
+
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
     workspace, day, provider, reserved = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
+    if (totals := _spend.get()) is not None:
+        with _spend_lock:
+            totals[provider] = totals.get(provider, Decimal(0)) + (reserved if cost is None else cost)
     if not (reserved or input_tokens or output_tokens) and cost is None:
         return
     # A completed attempt without usage can still be billed at up to its reservation.
@@ -403,3 +426,41 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     if model.include_raw:
         return {"raw": raw, "parsed": parsed, "parsing_error": error}
     return parsed
+
+
+def invoke_embedding(model, texts, *, dimensions, step):
+    """Embed texts with one OpenAI request on the embedding ledger. Returns one vector per text."""
+    rate = EMBEDDING_TOKEN_RATES[model]
+    # A token covers at least one UTF-8 byte.
+    maximum_cost = sum(len(text.encode()) for text in texts) * rate / 1_000_000
+    observer = provider_observer.get()
+
+    def invoke():
+        call = reserve_call("embedding", maximum_cost)
+        started = monotonic()
+        tokens = None
+        try:
+            response = OpenAI(max_retries=0, timeout=EMBEDDING_TIMEOUT).embeddings.create(
+                model=model, input=texts, dimensions=dimensions, encoding_format="base64")
+            tokens = response.usage.prompt_tokens
+        finally:
+            dollars = None if tokens is None else tokens * rate / 1_000_000
+            if call is not None:
+                record_usage(call, input_tokens=tokens or 0, estimated_dollars=dollars)
+        # Base64 float32 keeps a recorded reply exact and compact.
+        vectors = [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
+        return provider_reply(vectors, started, input_tokens=tokens, output_tokens=0, dollars=dollars)
+
+    if observer is None:
+        reply = invoke()
+    else:
+        request = {"model": model, "dimensions": dimensions, "input": texts}
+        reply = observe_provider_call("embedding", step, request, maximum_cost, invoke)
+    vectors = []
+    for encoded in reply["parsed"]:
+        vector = array("f")
+        vector.frombytes(base64.b64decode(encoded))
+        vectors.append(vector.tolist())
+    if len(vectors) != len(texts) or any(len(vector) != dimensions for vector in vectors):
+        raise ValueError("The embedding reply does not match the request")
+    return vectors
