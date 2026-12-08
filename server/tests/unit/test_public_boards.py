@@ -149,7 +149,7 @@ def test_workday_cooldown_defers_only_the_throttled_tenant(workday_http, capsys)
         results = list(collector.collect_boards(checks, collector.collect))
 
     # The other tenants keep the lane's pace instead of waiting out the throttled tenant's cooldown.
-    assert [at for host, _, at in calls[:4] if host.endswith("myworkdayjobs.com")] == [100.0, 100.5, 101.0, 101.5]
+    assert [at for _, _, at in calls[:4]] == [100.0, 100.5, 101.0, 101.5]
     assert calls[-1] == (calls[0][0], "GET", 160.0)
     assert sum(len(postings) for _, _, postings, _ in results) == 3
     failures = [failure for _, _, _, failure in results if failure is not None]
