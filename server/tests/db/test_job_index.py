@@ -441,12 +441,14 @@ def index_state(conn, opening_id):
         FROM rolewatch_index.openings o WHERE o.id=%s""", (opening_id,)).fetchone()
 
 
+def dated_posting(number, day):
+    return index_posting(number, raw={"publishedAt": f"2026-06-{day:02}T00:00:00+00:00"})
+
+
 def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn):
-    older = list_posting(index_conn, BOARD, index_posting(1))
-    newer = list_posting(index_conn, OTHER_BOARD, index_posting(2))
+    older = list_posting(index_conn, BOARD, dated_posting(1, 10))
+    newer = list_posting(index_conn, OTHER_BOARD, dated_posting(2, 1))
     # The merged opening's earlier publication date is the survivor's until the merge reverses.
-    index_conn.execute("""UPDATE rolewatch_index.openings SET published_at=CASE id WHEN %s THEN '2026-06-01'::timestamptz
-                          ELSE '2026-06-10'::timestamptz END WHERE id IN (%s,%s)""", (newer, older, newer))
     before = {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)}
 
     assert index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
@@ -487,6 +489,23 @@ def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index
     assert index_store.unmerge_opening(index_conn, third)
     assert [index_state(index_conn, opening)["postings"] for opening in (first, second, third)] == [
         ["custom:1"], ["custom:2"], ["custom:3"]]
+
+
+def test_reversing_one_of_several_merges_restores_what_that_merge_moved(index_conn):
+    first, second, third = (list_posting(index_conn, BOARD, dated_posting(number, day))
+                            for number, day in ((1, 10), (2, 1), (3, 5)))
+    for opening in (second, third):
+        assert index_store.merge_openings(index_conn, opening, first, "model", {})
+    assert index_store.unmerge_opening(index_conn, second)
+    # The survivor dates from its earliest remaining posting, not from before either merge.
+    assert index_state(index_conn, first)["published_at"].day == 5
+    # A posting whose new link reaches an older opening merges its own opening there, and the reversal returns it.
+    bridged = list_posting(index_conn, OTHER_BOARD, index_posting(4))
+    assert list_posting(index_conn, OTHER_BOARD, index_posting(4, application_url=index_posting(1)["url"])) == first
+    assert index_store.unmerge_opening(index_conn, bridged)
+    assert index_state(index_conn, bridged) | {"identity_keys": None, "published_at": None} == {
+        "state": "open", "merged_into": None, "identity_keys": None, "published_at": None,
+        "postings": ["custom:4", "custom:4"], "sources": [OTHER_BOARD]}
 
 
 LINKS = """SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence

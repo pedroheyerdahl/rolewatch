@@ -24,10 +24,9 @@ DEDUP_MODEL = OPENAI_MODEL
 DEDUP_MERGES = True
 # Model calls one crawl's dedup makes at most. The openings left wait for the next crawl.
 DEDUP_MODEL_CALLS_PER_CRAWL = 400
-# A pair with matching normalized titles and places whose descriptions overlap at least DEDUP_SAME merges. One word can
-# carry the shift or level, so only identical text merges without the model. A pair whose shorter description shares
-# less than DEDUP_DIFFERENT of its text with the other stays separate. The model decides the rest.
-DEDUP_SAME = 1.0
+# A pair with matching normalized titles, places, and descriptions merges. One word can carry the shift or level, and
+# near-identical text can still differ in it, so only identical text merges without the model. A pair whose shorter
+# description shares less than DEDUP_DIFFERENT of its text with the other stays separate. The model decides the rest.
 DEDUP_DIFFERENT = 0.5
 # A candidate's normalized title must be at least this similar to the new opening's.
 DEDUP_TITLE_FLOOR = 0.8
@@ -116,6 +115,8 @@ def similarity(first, second):
             # Every part counts here, so Remote, Austria and Remote, Switzerland differ.
             "same_places": _places(first.get("location"), every_part=True)
             == _places(second.get("location"), every_part=True),
+            "same_text": bool(text_key(first.get("description"))) and text_key(first.get("description"))
+            == text_key(second.get("description")),
             "overlap": shared / len(first_text | second_text) if first_text | second_text else 0.0,
             "containment": shared / min(len(first_text), len(second_text)) if first_text and second_text else None}
 
@@ -138,7 +139,7 @@ def model_verdict(first, second):
 
 def similarity_verdict(scores):
     """Same or different when the similarity bands settle a candidate pair, else None for the model."""
-    if scores["same_title"] and scores["same_places"] and scores["overlap"] >= DEDUP_SAME:
+    if scores["same_title"] and scores["same_places"] and scores["same_text"]:
         return "same"
     if scores["containment"] is not None and scores["containment"] < DEDUP_DIFFERENT:
         return "different"
