@@ -45,7 +45,7 @@ idx-4a, idx-4b, and idx-4c start now, beside idx-3a and each other. idx-5 needs 
 | | [idx-3b. Structured-data sites](idx-3b-structured-data-sites.md) | `JobPosting` JSON-LD crawled from sitemaps | Neutral for users | \$0 | Merge |
 | | [idx-3c. Public employment services](idx-3c-employment-services.md) | National vacancy feeds with open or keyed APIs | Neutral for users | \$0 | API keys and terms per feed |
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
-| **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | Daily budget | Set the daily budget |
+| **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$50 a day | Aggregator keys |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
 | | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where mode or hiring area is undetermined, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
 | **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank, check, cut, and screen index candidates in a dry run next to discovery, measured per stage | Behavior-changing, shadow only | \$15 | Merge |
