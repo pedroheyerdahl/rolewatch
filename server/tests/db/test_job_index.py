@@ -294,7 +294,7 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
 
     site = "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/{}/jobs".format
     captured = ["https://nvidia.wd5.myworkdayjobs.com/en-US/External/job/Engineer_JR1",
-                "https://nvidia.wd5.myworkdayjobs.com/External"]
+                "https://nvidia.wd5.myworkdayjobs.com/en-US/External/job/Analyst_JR2"]
     probed = []
 
     def tenant_sites(urls):
