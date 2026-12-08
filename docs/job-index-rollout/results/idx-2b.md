@@ -14,6 +14,25 @@ Scored 2026-12-08 at about 22:00 UTC against the production index (259,087 openi
 
 Capture-recapture: no country or family cell had an overlap between two samples, so no total can be estimated yet.
 
+## Recall by country and family
+
+Top countries by references (user finds / licensed / Adzuna). "unknown" is a user find whose location names no country.
+
+| Country | User finds | Licensed | Adzuna |
+|---|---:|---:|---:|
+| unknown | 775/1,088 | - | - |
+| US | 217/505 | 7/489 | 0/76 |
+| BR | 278/348 | 0/23 | 0/56 |
+| IN | 45/110 | 1/38 | 2/79 |
+| FR | 46/55 | 0/45 | 1/60 |
+| GB | 29/45 | 0/42 | 0/76 |
+| CA | 29/44 | 0/30 | 4/79 |
+| DE | 27/35 | 0/42 | 0/77 |
+| SG | 23/26 | 1/2 | 2/74 |
+| JP | 7/12 | 0/53 | - |
+
+Adzuna by family: software engineer 3/184, accountant 3/180, sales representative 2/184, teacher 2/173, customer service 1/170, marketing manager 0/182, registered nurse 0/107, warehouse operative 0/103. User finds and licensed references carry no family.
+
 ## What it means
 
 - The index finds what per-user search finds on the ATS boards it reads (87 to 92% on Ashby and Greenhouse). Workday is the gap: 5% of the Workday openings users found, because most Workday reads fail on rate limits or, before #363, on listing rows without a link.
