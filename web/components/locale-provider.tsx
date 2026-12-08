@@ -4,7 +4,6 @@ import { useRouter } from 'next/navigation';
 import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'react';
 import {
   localeCookieHeader,
-  readLocale,
   translate,
   translator,
   type MessageValues,
@@ -44,9 +43,8 @@ export function useTranslateText(messages: Messages) {
   return (text: string, values?: MessageValues) => translate(locale, messages, text, values);
 }
 
-function rememberLocale(language: string) {
-  const locale = readLocale(language);
-  if (locale) document.cookie = localeCookieHeader(locale, window.location.protocol === 'https:');
+function rememberLocale(locale: Locale) {
+  document.cookie = localeCookieHeader(locale, window.location.protocol === 'https:');
 }
 
 function navigateLanguageOptions(event: KeyboardEvent<HTMLDetailsElement>) {
@@ -64,18 +62,17 @@ function navigateLanguageOptions(event: KeyboardEvent<HTMLDetailsElement>) {
   next?.focus();
 }
 
-const languages = Object.keys(languageNames);
+const languages = Object.keys(languageNames) as Locale[];
 
 export function LanguageMenu({
   account,
   links,
-}: { account: true; links?: never } | { account?: never; links?: Record<string, string> }) {
+}:
+  { account: true; links?: never } | { account?: never; links?: Partial<Record<Locale, string>> }) {
   const router = useRouter();
   const locale = useLocale();
   const languageLabel = translate(locale, languageMessages, 'Language');
-  const options = links
-    ? Object.keys({ ...languageNames, ...links }).filter((language) => links[language])
-    : languages;
+  const options = links ? languages.filter((language) => links[language]) : languages;
 
   return (
     <Popup
@@ -104,17 +101,12 @@ export function LanguageMenu({
       <ul className={account ? 'language-options' : 'popup-panel language-options'}>
         {options.map((language) => {
           const href = links?.[language];
-          const supportedLocale = readLocale(language);
           const label = (
             <>
-              {supportedLocale && (
-                <svg className="language-flag" aria-hidden="true" focusable="false">
-                  <use href={`/landing/language-flags.svg#${supportedLocale}`} />
-                </svg>
-              )}
-              {supportedLocale
-                ? languageNames[supportedLocale]
-                : new Intl.DisplayNames(language, { type: 'language' }).of(language)}
+              <svg className="language-flag" aria-hidden="true" focusable="false">
+                <use href={`/landing/language-flags.svg#${language}`} />
+              </svg>
+              {languageNames[language]}
             </>
           );
           return (

@@ -34,7 +34,7 @@ export async function proxy(request: NextRequest) {
     !readLocale(request.cookies.get(localeCookie)?.value);
   const documentLocale = initializeLocale
     ? guide
-      ? readLocale(findGuideEdition(path)?.guide.language)
+      ? findGuideEdition(path)?.guide.language
       : landingLocales.get(path)
     : undefined;
   function rememberDocumentLocale(response: NextResponse) {

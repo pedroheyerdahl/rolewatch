@@ -65,7 +65,7 @@ export default async function Landing({
   const openSignup = openSignupEnabled();
   const query = await searchParams;
   const campaign = campaignQuery(query);
-  const registrationPath = signupEntryPath(campaign);
+  const registrationPath = signupEntryPath(campaign, 'landing');
   const source = inviteSource(query.utm_source);
   const requestingInvite = !openWorkspace && !openSignup;
   const landingEvent = openWorkspace

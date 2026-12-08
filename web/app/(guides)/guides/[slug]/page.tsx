@@ -13,8 +13,6 @@ import {
 } from 'react';
 import { GuideView } from '../../../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
-import { getLocale } from '../../../../lib/server-locale';
-import { readLocale } from '../../../../lib/locale';
 import { findGuideEdition } from '../../../../lib/guides';
 import {
   campaignPath,
@@ -31,10 +29,7 @@ type GuidePageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-const guideLabels: Record<
-  string,
-  { index: string; signup: string; freeBeta: string; learn: string }
-> = {
+const guideLabels = {
   en: {
     index: 'All guides',
     signup: 'Find jobs with Rolewatch',
@@ -134,9 +129,8 @@ export async function generateMetadata({ params }: GuidePageProps): Promise<Meta
 
 export default async function GuidePage({ params, searchParams }: GuidePageProps) {
   const { guide, editions } = findEdition((await params).slug);
-  const guideLocale = readLocale(guide.language);
-  const locale = guideLocale ?? (await getLocale());
-  const labels = guideLabels[guide.language] ?? guideLabels.en;
+  const locale = guide.language;
+  const labels = guideLabels[locale];
   const showSignup = pilotEnabled() && openSignupEnabled();
   const websiteId = showSignup ? process.env.UMAMI_WEBSITE_ID : undefined;
   const visit = websiteId ? `${guide.slug}:${randomUUID()}` : undefined;

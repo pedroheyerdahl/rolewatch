@@ -14,7 +14,7 @@ export async function PublicInfo({
   children: ReactNode;
   campaign: URLSearchParams;
   guideLocale?: Locale;
-  languageLinks?: Record<string, string>;
+  languageLinks?: Partial<Record<Locale, string>>;
   signupHref?: string;
 }) {
   const locale = guideLocale ?? (await getLocale());

@@ -24,7 +24,7 @@ import {
   withInviteSource,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
-import { readGuideTopics } from '../../../lib/guides';
+import { findGuideEdition } from '../../../lib/guides';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -84,6 +84,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const query = await searchParams;
   const campaign = campaignQuery(query);
   const registrationPath = signupEntryPath(campaign);
+  const signInPath = campaignPath('/sign-in', campaign);
   const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
@@ -92,11 +93,12 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
   const websiteId = process.env.UMAMI_WEBSITE_ID;
-  const guideVisit = signup === 'register' && !verifying ? parseGuideSignupEntry(entry) : undefined;
-  const knownGuide =
-    guideVisit &&
-    readGuideTopics().some(({ editions }) => editions.some(({ path }) => path === guideVisit.path));
-  const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || knownGuide);
+  const recordingSignup = signup === 'register' && !verifying;
+  const candidate = recordingSignup ? parseGuideSignupEntry(entry) : undefined;
+  const guideVisit = candidate && findGuideEdition(candidate.path) ? candidate : undefined;
+  const explicitEntry = entry === 'landing' || Boolean(guideVisit);
+  const trackEntry =
+    recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));
   const heading = requesting
     ? t('Request a beta invite')
     : verifying
@@ -135,6 +137,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           websiteId={websiteId}
           campaign={campaign.toString()}
           guideVisit={guideVisit}
+          explicitEntry={explicitEntry}
         />
       )}
       <PublicHeader
@@ -216,7 +219,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
               )}
               {signup && (
                 <p>
-                  {t('Already have an account?')} <a href="/sign-in">{t('Sign in')}</a>
+                  {t('Already have an account?')} <a href={signInPath}>{t('Sign in')}</a>
                 </p>
               )}
               {!signup &&
@@ -231,7 +234,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           )}
         </div>
         {requesting && (
-          <a className="sign-in-back" href="/sign-in">
+          <a className="sign-in-back" href={signInPath}>
             {t('Back to sign in')}
           </a>
         )}

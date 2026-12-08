@@ -26,9 +26,9 @@ Start with the written offer and check which country the employer can hire you i
 See also [how to find international remote jobs](/guides/remote-jobs-from-your-country).
 ```
 
-To add a translation, add a file such as `pt-BR.md` in the same folder with
-its own slug, title, description, and date. The Guides index, language links,
-and search metadata update automatically.
+Use `en.md`, `pt-BR.md`, or `es.md` for each edition. Give each translation
+its own slug, title, description, and date in the same topic folder. The
+Guides index, language links, and search metadata update automatically.
 
 Link to related editions at `/guides/<slug>`. Keep published slugs and any
 existing `{#section-id}` suffixes when editing so shared links keep working.

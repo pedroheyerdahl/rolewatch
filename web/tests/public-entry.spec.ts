@@ -390,6 +390,11 @@ test('the guides list shows only editions in the selected language', async ({ pa
   await expect(page).toHaveURL(/\/guides$/);
   await page.goto('/guides/remote-jobs-from-brazil');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  await menu.press('Enter');
+  await expect(page.getByRole('link', { name: 'Português', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await page.getByRole('link', { name: 'Todos os guias' }).click();
   await expect(page.getByRole('heading', { name: 'Guías', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');

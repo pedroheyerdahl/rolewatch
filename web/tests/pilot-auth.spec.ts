@@ -296,6 +296,18 @@ test('desktop signup radar reveals seven jobs and respects reduced motion', asyn
   await expect(preview).toBeVisible();
   await expect(pause).toHaveCount(0);
 
+  for (const [width, height] of [
+    [1280, 720],
+    [1440, 900],
+    [1920, 1080],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(preview.getByRole('heading')).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollHeight))
+      .toBe(height);
+  }
+
   await page.setViewportSize({ width: 1280, height: 440 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const spaceAboveHeadline = await preview.evaluate((panel) => {
@@ -645,7 +657,7 @@ test.describe('open signup', () => {
     await expect(page).toHaveURL(`/guides${guidesCampaign}`);
     await page.getByRole('banner').getByRole('link', { name: 'Criar conta' }).click();
     await expect(page).toHaveURL(
-      '/sign-in?mode=register&utm_source=community&utm_campaign=guide-index&signup_entry=landing',
+      '/sign-in?mode=register&utm_source=community&utm_campaign=guide-index',
     );
     await page.getByLabel('Nome', { exact: true }).fill('Pilot');
     await page.getByLabel('Sobrenome').fill('Tester');
@@ -723,6 +735,9 @@ test.describe('open signup', () => {
     await expect.poll(() => tracked.at(-1)).toBe(translationClick);
     await signup.getByLabel('Idioma', { exact: true }).click();
     await signup.getByRole('button', { name: 'English', exact: true }).click();
+    await signup.getByRole('main').getByRole('link', { name: 'Sign in', exact: true }).click();
+    await expect(signup.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
+    await signup.getByRole('main').getByRole('link', { name: 'Sign up', exact: true }).click();
     await fillSignupDetails(signup, `guide-signup-${Date.now()}@example.test`);
     await submitSignupPasswords(signup);
     await signup.getByLabel('Verification code').fill('123456');

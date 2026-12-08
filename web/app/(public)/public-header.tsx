@@ -29,7 +29,7 @@ export async function PublicHeader({
 }: {
   locale: Locale;
   campaign: URLSearchParams;
-  languageLinks?: Record<string, string>;
+  languageLinks?: Partial<Record<Locale, string>>;
   signupHref?: string;
   trackSignup?: boolean;
 }) {
