@@ -18,7 +18,8 @@ _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({SITE_SLUG})(/job/(?:[^/?#]+/)*[^/?#]+)")
 
-# Tenants and workspace workers share one Workday request slot per egress IP.
+# Tenants and workspace workers share one Workday request slot per egress IP. A 429 cools down only its tenant:
+# with dedicated proxy IPs Workday throttles single tenants, and a lane-wide cooldown let one stall every other.
 _WORKDAY_LOCKS = {}
 _WORKDAY_INTERVAL = 0.5
 _WORKDAY_INLINE_RETRY = 15
@@ -26,7 +27,8 @@ _WORKDAY_COOLDOWN = 60
 _WORKDAY_RETRY_WINDOW = 60  # One cooldown: production retries after a second one never succeeded.
 _workday_retry_until = ContextVar("workday_retry_until", default=0.0)
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
-_workday_ready_at = defaultdict(float)  # Keyed by egress lane, and written only under that lane's lock.
+_lane_ready_at = defaultdict(float)  # Keyed by egress lane, and written only under that lane's lock.
+_workday_ready_at = defaultdict(float)  # Keyed by tenant host (None for direct reads), and written only under its lane's lock.
 
 
 class WorkdayRateLimited(HTTPError):
@@ -37,32 +39,39 @@ class WorkdayRateLimited(HTTPError):
 
 def _fetch_workday(request, timeout):
     lane = source_http.egress_lane(request.full_url)
+    host = urlsplit(request.full_url).hostname
+    # Proxied IPs are throttled per tenant, but a direct read shares one IP, so every tenant cools down together.
+    cooling = host if lane is not None else None
     check_cancelled = _check_cancelled.get()
     retrying = False
     while True:
         with _WORKDAY_LOCKS.setdefault(lane, Lock()):  # setdefault is atomic, so a lane gets one lock.
             if check_cancelled:
                 check_cancelled()
-            wait = _workday_ready_at[lane] - monotonic()
+            wait = max(_lane_ready_at[lane], _workday_ready_at[cooling]) - monotonic()
             inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
             if wait <= 0:
-                _workday_ready_at[lane] = monotonic() + _WORKDAY_INTERVAL
+                _lane_ready_at[lane] = monotonic() + _WORKDAY_INTERVAL
+                # This pacing owns the backoff, so the crawl's per-host slot must not also sleep under the lane lock.
+                slot = source_http.request_slot.set(None)
                 try:
                     return source_http.read_response(request, timeout)
                 except HTTPError as error:
-                    if error.code != 429:
+                    if error.code not in (429, 503):
                         raise
                     event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code,
-                          host=urlsplit(request.full_url).hostname, lane=lane)
+                          host=host, lane=lane)
                     with error:
                         delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
                     wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
-                    _workday_ready_at[lane] = monotonic() + wait
+                    _workday_ready_at[cooling] = monotonic() + wait
                     if retrying:
                         break
                     retrying = True
                     continue
-            if wait > inline_wait and (retrying or _workday_ready_at[lane] > _workday_retry_until.get()):
+                finally:
+                    source_http.request_slot.reset(slot)
+            if wait > inline_wait and (retrying or monotonic() + wait > _workday_retry_until.get()):
                 break
         # Release the shared request slot while waiting and allow a cancelled run to leave early.
         sleep(min(wait, 1) if check_cancelled else wait)
@@ -114,7 +123,7 @@ def tenant_sites(urls):
     hosts = dict.fromkeys(host for url in urls if (host := urlsplit(url).hostname) and _WORKDAY_HOST.fullmatch(host))
     for host in hosts:
         try:
-            # Each tenant waits out a cooldown another tenant set, instead of being skipped unread.
+            # A tenant the crawl left cooling down is waited out within the retry window, not skipped.
             robots = request_context(None, retry=True).run(
                 _fetch_workday, source_http.build_request(f"https://{host}/robots.txt", "text/plain"), 25)
         except (OSError, ValueError):
