@@ -326,10 +326,12 @@ def audit_engines(*, scheduled=False):
 
 def audit_references(engines):
     """Job search results, one query per country, occupation family and engine, matched on employer, title, and location."""
-    references, aliases, cells = {}, set(), []
+    references, aliases, cells, capped = {}, set(), [], set()
     for country in AUDIT_COUNTRIES:
         for family in AUDIT_FAMILIES:
             for engine in engines:
+                if engine in capped:
+                    continue
                 cell = {"country": country, "family": family, "engine": engine}
                 added = 0
                 try:
@@ -338,9 +340,10 @@ def audit_references(engines):
                     cells.append({**cell, "references": 0, "error": str(error)})
                     continue
                 except PaidUsageLimit as error:
-                    # Keep what the paid searches found. The stored scorecard is marked incomplete.
+                    # Only this engine stops. Its error cell marks the stored scorecard incomplete.
                     cells.append({**cell, "references": 0, "error": str(error)})
-                    return list(references.values()), cells, False
+                    capped.add(engine)
+                    continue
                 for url, employer, title, location in results[:AUDIT_RESULTS_PER_QUERY]:
                     if not (url and employer and title) or url in references:
                         continue
@@ -353,7 +356,7 @@ def audit_references(engines):
                     references[url] = ref
                     added += 1
                 cells.append({**cell, "references": added})
-    return list(references.values()), cells, True
+    return list(references.values()), cells
 
 
 def build(sample, engines=None):
@@ -366,9 +369,9 @@ def build(sample, engines=None):
     engines = audit_engines() if engines is None else engines
     if not engines:
         raise ValueError("Set SERPAPI_API_KEY, or ADZUNA_APP_ID and ADZUNA_APP_KEY.")
-    references, cells, finished = audit_references(engines)
+    references, cells = audit_references(engines)
     # A failed search leaves its cell unmeasured, so the panel is complete only when every cell answered.
-    complete = finished and not any("error" in cell for cell in cells)
+    complete = not any("error" in cell for cell in cells)
     per_country = defaultdict(int)
     for cell in cells:
         per_country[cell["country"]] += cell["references"]
