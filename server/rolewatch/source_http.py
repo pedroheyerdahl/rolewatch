@@ -50,10 +50,20 @@ class _PublicOnly:
         if self._tunnel_host:  # Behind a proxy the proxy connects, so check the host it is asked to reach.
             public_addresses(self._tunnel_host, self._tunnel_port)
             return super().connect()
-        address = public_addresses(self.host, self.port)[0][4][0]
-        # Connect to the address just checked rather than resolving the name again.
-        self._create_connection = lambda _target, *args: socket.create_connection((address, self.port), *args)
+        addresses = public_addresses(self.host, self.port)
+        # Connect to the addresses just checked rather than resolving the name again.
+        self._create_connection = lambda _target, *args: _connect_first(addresses, *args)
         return super().connect()
+
+
+def _connect_first(addresses, *args):
+    """A connection to the first address that answers, in resolver order, as socket.create_connection makes."""
+    for index, (*_, address) in enumerate(addresses):
+        try:
+            return socket.create_connection(address[:2], *args)
+        except OSError:
+            if index == len(addresses) - 1:
+                raise
 
 
 class _PublicHTTPConnection(_PublicOnly, HTTPConnection):
