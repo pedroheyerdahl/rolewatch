@@ -11,17 +11,6 @@
         ]
       }
     ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash|mcp__.*pull_request",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/review_cycle.py\" hook"
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [

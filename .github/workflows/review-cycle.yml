@@ -15,9 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .claude/hooks
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Require the review cycle in the PR body
+      - name: Require a completed review cycle for this pull request's code
         env:
           BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s' "$BODY" | python3 .claude/hooks/review_cycle.py check
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: printf '%s' "$BODY" | python3 .claude/hooks/review_cycle.py check "$BASE_SHA" "$HEAD_SHA"
