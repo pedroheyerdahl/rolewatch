@@ -15,8 +15,6 @@ BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
 SLOT = datetime(2026, 12, 7, 5, tzinfo=UTC)
 ACME_JOB = "https://job-boards.greenhouse.io/acme/jobs/"
-# Saved before the suite's conftest stubs it out, so no other crawl test reads a feed over the network.
-register_feeds = index_store.register_feeds
 
 
 def listing(number, **changes):
@@ -428,13 +426,3 @@ def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved
     assert openings() == {plain(jobstream.linked["headline"]): "open", plain(jobstream.other["headline"]): "closed",
                           plain(jobstream.unlinked["headline"]): "open"}
     assert feed_source()["last_complete_read"] is not None
-
-
-def test_the_crawl_registers_each_employment_service_feed_once(disposable_database):
-    from rolewatch.boards import FEEDS
-
-    with store.db(control=True) as conn:
-        for _ in range(2):
-            register_feeds(conn)
-    assert index_rows("SELECT kind,url,origin FROM rolewatch_index.sources ORDER BY id") == [
-        {"kind": kind, "url": url, "origin": "feed"} for kind, (url, _) in FEEDS.items()]

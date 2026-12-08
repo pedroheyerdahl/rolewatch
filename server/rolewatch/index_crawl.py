@@ -95,7 +95,7 @@ def read_changes(run, source):
     except CancelledError:
         raise
     except Exception as exc:
-        error = f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}"
+        error = _error_detail(exc)
         event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
     # Overlapping windows can carry an ad twice, so count each opening the read saved once.
     totals["seen"] = len(read.get("saved", ()))
@@ -119,7 +119,7 @@ def run_crawl(run):
     for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled):
         error = None
         if failure is not None:
-            error = f"{type(failure).__name__}: {str(failure)[:ERROR_DETAIL_LIMIT]}"
+            error = _error_detail(failure)
             if not isinstance(failure, PartialBoardRead):
                 postings = ()
         try:
@@ -129,7 +129,7 @@ def run_crawl(run):
             raise
         except Exception as exc:
             step = index_store.record_source_read(run, source, (), complete=False,
-                                                  error=f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}",
+                                                  error=_error_detail(exc),
                                                   duration_ms=duration_ms)
             failure = exc
         if failure is not None:
@@ -141,6 +141,10 @@ def run_crawl(run):
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
     totals["detail_reads"] = sum(detail_reads)
     return dict(totals)
+
+
+def _error_detail(exc):
+    return f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}"
 
 
 def _add_step(totals, step):

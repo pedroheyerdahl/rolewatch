@@ -24,7 +24,7 @@ def no_worker_harvest(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_crawled_feeds(monkeypatch):
-    """A crawl would read the public employment-service feeds over the network. A feed test registers its own."""
+    """A crawl would read the public employment-service feeds over the network. A feed test registers its feed."""
     monkeypatch.setattr(index_store, "register_feeds", lambda conn: None)
 
 
