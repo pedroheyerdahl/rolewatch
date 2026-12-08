@@ -52,4 +52,5 @@ ADAPTER = Adapter(
     read_board=_read_board, places=places, salary=_salary,
     description=lambda raw: format_description([((raw.get(header) or "Details") if header else "Role", raw.get(field))
                                                 for field, header in _SECTIONS]),
+    search_domains=("pinpointhq.com",),
 )

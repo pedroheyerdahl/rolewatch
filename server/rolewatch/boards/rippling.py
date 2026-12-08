@@ -68,4 +68,5 @@ ADAPTER = Adapter(
     public_host=("ats.rippling.com",), detail_targets=_targets, fetch_detail=_detail, salary=_salary,
     description=lambda raw: format_description([("Role", raw["description"].get("role")),
                                                 ("Company", raw["description"].get("company"))]),
+    search_domains=("ats.rippling.com",),
 )

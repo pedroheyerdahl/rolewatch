@@ -10,8 +10,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import (application, ats_lead, canonical_ats_url, posting_employment, posting_key,
-                              structured_source_facts, validate_source, workday)
+from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
+                              canonical_ats_url, posting_employment, posting_key, structured_source_facts,
+                              validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
 
@@ -304,6 +305,16 @@ def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missi
     lead, closed = ats_lead(case["closed"])
     assert lead["url"] == board["url"]
     assert collector.match_board_requisitions(board, {closed}, postings, None)[1] == {closed}
+
+
+def test_new_ats_domains_feed_the_harvest_but_not_discovery_search():
+    for kind in INDEX_ONLY_KINDS:
+        assert ADAPTERS[kind].search_domains
+        assert not set(ADAPTERS[kind].search_domains) & set(PUBLIC_JOB_DOMAINS)
+    for case in ATS_FEEDS:
+        job_url = case["closed"]
+        assert any(urlsplit(job_url).hostname.endswith(domain) for domain in ADAPTERS[case["kind"]].search_domains)
+        assert watchable_board(job_url) == (case["kind"], case["board"])
 
 
 @pytest.mark.parametrize(("url", "location", "workplace", "salary", "annual_maximum", "employment"), [

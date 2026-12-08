@@ -55,4 +55,5 @@ ADAPTER = Adapter(
     read_board=_read_board, places=places, salary=_salary,
     description=lambda raw: format_description([("Role", raw.get("description")),
                                                 ("Requirements", raw.get("requirements"))]),
+    search_domains=("recruitee.com",),
 )

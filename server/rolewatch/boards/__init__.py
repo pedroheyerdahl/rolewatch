@@ -21,9 +21,11 @@ ADAPTERS = {
     "rippling": rippling.ADAPTER,
 }
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
+# The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c.
+INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling"})
 PUBLIC_JOB_DOMAINS = [
     *feeds.PUBLIC_FEEDS,
-    *(domain for adapter in ADAPTERS.values() for domain in adapter.search_domains),
+    *(domain for kind, adapter in ADAPTERS.items() if kind not in INDEX_ONLY_KINDS for domain in adapter.search_domains),
 ]
 
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
