@@ -9,14 +9,16 @@ calls then pass until the code changes. CI enforces the result: it fails a pull
 request unless its body has the line and the named tree belongs to one of the
 pull request's commits.
 
-The hooks are registered in .claude/settings.json, which Claude Code only reads
-when a session starts inside a trusted checkout. Cloud sessions start outside
-the repository and new worktrees start untrusted, so `install` also registers
-them for the user. Both copies run the same command, which Claude Code runs
-once, and it does nothing outside a checkout that has this script.
+Claude Code gets the hooks from the user's settings, not the project's, because
+cloud sessions start in the folder above the checkout and new worktrees start
+untrusted, and project hooks load in neither. `install` copies this script to
+~/.claude/hooks and registers that copy, so no checkout's own code runs as a
+hook. The copy acts only in Rolewatch checkouts: the one holding the session's
+folder, or the one directly inside it. Run `install` again after changing this
+file. Codex reads .codex/hooks.json from the checkout.
 
   review_cycle.py hook               PreToolUse/Stop hook for Claude Code and Codex
-  review_cycle.py install            register the hooks in ~/.claude/settings.json
+  review_cycle.py install            copy this script and register it for Claude Code
   review_cycle.py check BASE HEAD    CI: verify the PR body on stdin
 """
 
@@ -29,6 +31,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+REPO = "pedroheyerdahl/rolewatch"
+INSTALLED = Path.home() / ".claude" / "hooks" / "rolewatch_review_cycle.py"
+HOOK = {
+    "type": "command",
+    "command": 'python3 "$HOME/.claude/hooks/rolewatch_review_cycle.py" hook',
+}
 MARKER = "Review cycle: complete"
 MARKER_LINE = re.compile(rf"^\s*{MARKER} ([0-9a-f]{{40}})\s*$", re.MULTILINE)
 
@@ -141,9 +149,26 @@ def gate(session, cwd):
     return f"Before this pull request opens, do the following and reply:\n\n{first}"
 
 
+def checkout(folder):
+    """The Rolewatch checkout holding the folder, or the one directly inside it."""
+    for path in [folder, *sorted(Path(folder).glob("*/.git"))]:
+        top = run(
+            Path(path).parent if Path(path).name == ".git" else path,
+            "git",
+            "rev-parse",
+            "--show-toplevel",
+        )
+        origin = top and run(top, "git", "remote", "get-url", "origin")
+        if origin and REPO in origin:
+            return top
+    return None
+
+
 def hook():
     event = json.load(sys.stdin)
-    cwd = event.get("cwd") or "."
+    cwd = checkout(event.get("cwd") or ".")
+    if cwd is None:
+        return 0
     session = event.get("session_id")
     if event.get("hook_event_name") == "Stop":
         state_file, state, branch = load(cwd)
@@ -160,18 +185,24 @@ def hook():
 
 
 def install():
-    """Put this repository's Claude Code hooks in the user's settings."""
-    project = json.loads(
-        Path(__file__).resolve().parent.parent.joinpath("settings.json").read_text()
-    )
+    """Copy this script to INSTALLED and register it, replacing older entries."""
+    INSTALLED.parent.mkdir(parents=True, exist_ok=True)
+    INSTALLED.write_text(Path(__file__).read_text())
     user_file = Path.home() / ".claude" / "settings.json"
     settings = json.loads(user_file.read_text()) if user_file.exists() else {}
     hooks = settings.setdefault("hooks", {})
-    for event, groups in project["hooks"].items():
-        # Replace any older copy: two different commands would both run.
-        kept = [g for g in hooks.get(event, []) if Path(__file__).name not in str(g)]
-        hooks[event] = kept + groups
-    user_file.parent.mkdir(parents=True, exist_ok=True)
+    wanted = {"PreToolUse": "Bash|mcp__.*pull_request", "Stop": None}
+    for event, matcher in wanted.items():
+        groups = []
+        for group in hooks.get(event, []):
+            # Drop older review-cycle handlers but keep their siblings.
+            group["hooks"] = [
+                h for h in group["hooks"] if "review_cycle" not in h.get("command", "")
+            ]
+            if group["hooks"]:
+                groups.append(group)
+        new = {"hooks": [HOOK]} | ({"matcher": matcher} if matcher else {})
+        hooks[event] = groups + [new]
     user_file.write_text(json.dumps(settings, indent=2) + "\n")
     return 0
 
