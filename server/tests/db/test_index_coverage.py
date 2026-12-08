@@ -2,6 +2,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import pytest
+
 from rolewatch import index_crawl, index_store, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
@@ -128,3 +130,27 @@ def test_a_daily_limit_saves_the_audit_as_incomplete(disposable_database, monkey
         card, = conn.execute("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchall()
     assert card["scorecard"]["complete"] is False
     assert card["scorecard"]["references_by_country"] == {"GB": 1, "US": 0}
+
+
+def test_index_workspace_is_bound_only_by_the_shared_daily_limit(disposable_database, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT", "4")
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "4")
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        for _ in range(4):
+            paid_usage.reserve_call("serpapi", job_search_apis.SERPAPI_SEARCH_COST)
+        with pytest.raises(paid_usage.PaidUsageLimit):
+            paid_usage.reserve_call("serpapi", job_search_apis.SERPAPI_SEARCH_COST)
+
+
+def test_a_fully_failed_audit_is_not_saved_so_the_next_crawl_retries(disposable_database, monkeypatch):
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT", "10")
+    monkeypatch.setattr(index_coverage, "AUDIT_COUNTRIES", ("GB",))
+
+    def unavailable(request, **_):
+        raise OSError("SerpApi unavailable")
+
+    monkeypatch.setattr(job_search_apis, "read_response", unavailable)
+    index_coverage.after_crawl(None)
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT 1 FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchone() is None

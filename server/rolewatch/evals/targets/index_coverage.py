@@ -379,6 +379,8 @@ def after_crawl(run_id):
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         references, notes = build("audit")
+    if all("error" in cell for cell in notes["cells"]):
+        return  # Nothing was measured, so the next crawl retries.
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
 

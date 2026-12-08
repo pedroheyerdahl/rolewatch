@@ -167,7 +167,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
                 (workspace, INDEX_WORKSPACE_ID, provider, day)).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] >= limit
-            if shared_limit_reached or usage["workspace_calls"] >= max(1, limit // seats):
+            # Global work belongs to no seat, so only the shared limit bounds it.
+            seat_limit_reached = workspace != INDEX_WORKSPACE_ID and usage["workspace_calls"] >= max(1, limit // seats)
+            if shared_limit_reached or seat_limit_reached:
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(
                     f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",
