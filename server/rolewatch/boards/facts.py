@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from ..countries import COUNTRIES, country_code
 from ..criteria import WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
-from . import bamboohr, feeds, pinpoint, workday
+from . import bamboohr, feeds, forem, pinpoint, workday
 from .common import employment_terms, plain
 
 # Labels of employer-defined fields that hold the work mode or the employment type.
@@ -733,12 +733,38 @@ def job_posting(raw):
     return {"work_options": options, "employment_types": types, "pay": salary}
 
 
+def jobtech_(raw):
+    """JobStream states one workplace address. Its employment labels are Swedish, so the description step reads them."""
+    def location():
+        address = child(raw, "workplace_address")
+        return composed(*(source(address, key, "workplace_address")
+                          for key in ("city" if address.get("city") else "municipality", "region", "country")),
+                        country=source(address, "country", "workplace_address"))
+
+    return {"work_options": lambda: work_options([location()])}
+
+
+def forem_(raw):
+    """Le Forem lists towns, or regions when it names none, and the NUTS codes of those regions. Its contract labels
+    are French, so the description step reads them."""
+    def locations():
+        country = next(((f"lieuxtravailregionnuts[{index}]", value) for index, value
+                        in enumerate(raw.get("lieuxtravailregionnuts") or []) if isinstance(value, str) and len(value) == 2),
+                       None)
+        towns = forem.localities(raw)
+        for index, label in enumerate(towns or forem.places(raw)):
+            yield place(f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, country)
+
+    return {"work_options": lambda: work_options(locations())}
+
+
 MAPPINGS = {
     "ashby": ashby, "lever": lever, "greenhouse": greenhouse, "workable": workable, "workday": workday_,
     "breezy": breezy, "codelitt": labels, "smartrecruiters": smartrecruiters, "strider": job_posting,
     "teamtailor": job_posting, "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
     "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
     "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
+    "jobtech": jobtech_, "forem": forem_,
     # A page verified on an employer site, saved by web_postings.verify_pages with its employer and location.
     "web": labels,
 }

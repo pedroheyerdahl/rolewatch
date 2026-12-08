@@ -443,7 +443,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| Description facts come from one user-independent extraction step | 2.4, 3.3 | The model receives the residence country and returns eligibility verdicts | [6c](ai-workflow-rollout/6c-description-facts.md) |
 | Screening is the funnel, and unknowns carry reasons | 2.3, 3.3, 5.5 | One large assessment call runs before the simple checks. Up to five model calls can decide location. | [7](ai-workflow-rollout/7-funnel.md) |
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
 | Engine chosen per fact stage | 4 | One route setting for all of screening | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |

@@ -3,20 +3,22 @@ from contextlib import nullcontext
 from contextvars import ContextVar
 from collections import defaultdict, deque
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from html import escape
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from rolewatch import collector, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
-                              canonical_ats_url, jsonld, posting_employment, posting_key, structured_source_facts,
+                              canonical_ats_url, jobtech, jsonld, posting_employment, posting_key, structured_source_facts,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
@@ -984,8 +986,6 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
 
 
 def test_each_known_posting_is_reread_once_every_refresh_cycle_of_crawls():
-    from datetime import datetime, timedelta, timezone
-
     from rolewatch import index_crawl
 
     first = datetime(2026, 12, 8, 5, tzinfo=timezone.utc)
@@ -1032,6 +1032,145 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
     assert source_http.opener("https://notoraclecloud.com/") is source_http.OPENER
     lanes = {source_http.egress_lane(f"https://t{n}.wd1.myworkdayjobs.com/") for n in range(20)}
     assert lanes == {0, 1}
+
+
+# Trimmed public employment-service responses saved from the live feeds.
+SERVICES = json.loads((Path(__file__).parents[1] / "fixtures" / "employment_services.json").read_text())
+_JOBSTREAM = "https://jobstream.api.jobtechdev.se/v2/stream"
+_FOREM = "https://www.odwb.be/api/explore/v2.1/catalog/datasets/offres-d-emploi-forem/exports/json"
+
+
+def _changes(since):
+    return list(collector.collect_changes({"kind": "jobtech", "url": _JOBSTREAM, "name": "Arbetsförmedlingen"}, since))
+
+
+def test_jobstream_halves_a_window_too_large_to_read(monkeypatch):
+    spans = []
+
+    def fetch(url, **_):
+        query = parse_qs(urlsplit(url).query)
+        span = datetime.fromisoformat(query["updated-before"][0]) - datetime.fromisoformat(query["updated-after"][0])
+        spans.append(span)
+        if span > timedelta(minutes=20):
+            raise source_http.ResponseTooLarge("Too many changes")
+        return []
+
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    since = datetime.now(timezone.utc) - timedelta(hours=1, minutes=50)
+    _changes(since)
+    # A split window is halved until it reads, and the next window starts at the full width again.
+    assert spans[:4] == [jobtech.WINDOW, jobtech.WINDOW / 2, jobtech.WINDOW / 4, jobtech.WINDOW]
+    monkeypatch.setattr(jobtech, "MIN_WINDOW", timedelta(hours=1))
+    with pytest.raises(source_http.ResponseTooLarge):
+        _changes(since)
+
+
+def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
+    requests = []
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(url) or SERVICES["jobtech"]["window"])
+    since = datetime.now(timezone.utc) - timedelta(minutes=30)
+    (postings, removed, through), = _changes(since)
+
+    query = parse_qs(urlsplit(requests[0]).query)
+    # The stream reads Swedish local time, from a little before the last read.
+    start = (since - jobtech.OVERLAP).astimezone(ZoneInfo("Europe/Stockholm"))
+    assert query["updated-after"] == [start.strftime("%Y-%m-%dT%H:%M:%S")]
+    assert through > since and removed == ["jobtech:jobstream.api.jobtechdev.se:stream:31720797"]
+    linked, other, unlinked = postings
+    assert linked["key"] == "jobtech:jobstream.api.jobtechdev.se:stream:31821670"
+    assert linked["url"] == "https://arbetsformedlingen.se/platsbanken/annonser/31821670"
+    assert linked["application_url"] == "https://forenadecare.teamtailor.com/jobs/8848190-personlig-assistent"
+    assert linked["company"] == "Hela Sveriges Assistans AB" and linked["title"] == "Personlig assistent till man i Jakobsberg"
+    assert linked["location"] == "JÄRFÄLLA, Stockholms län, Sverige"
+    assert linked["source_facts"]["worksites"] == [{"source": "workplace_address", "value": {
+        "label": "JÄRFÄLLA, Stockholms län, Sverige", "country": "Sverige", "region": "Stockholms län", "city": "JÄRFÄLLA"}}]
+    assert linked["description"] and "text_formatted" not in linked["raw"]["description"]
+    assert linked["raw"]["first_published"].endswith("+01:00")
+    # Both employer links survive normalization, including the link outside a supported ATS.
+    assert ats_lead(linked["application_url"])[0]["kind"] == "teamtailor"
+    assert other["application_url"] and not ats_lead(other["application_url"])
+    assert unlinked["application_url"] is None
+
+
+def test_jobstream_reads_each_hour_since_the_last_read_in_its_own_window(monkeypatch):
+    requests = []
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(parse_qs(urlsplit(url).query)) or [])
+    batches = _changes(datetime.now(timezone.utc) - timedelta(hours=3))
+    assert len(batches) == len(requests) == 4  # Three hours and the overlap.
+    windows = [(query["updated-after"][0], query["updated-before"][0]) for query in requests]
+    assert all(end == following for (_, end), (following, _) in zip(windows, windows[1:]))
+    assert [through for _, _, through in batches] == sorted(through for _, _, through in batches)
+
+
+class _Trickle:
+    """A response body that arrives a few bytes at a time, splitting characters and items."""
+
+    def __init__(self, body, size=7):
+        self.body, self.size = body, size
+
+    def read(self, _limit):
+        chunk, self.body = self.body[:self.size], self.body[self.size:]
+        return chunk
+
+
+def test_jobstream_first_read_streams_the_snapshot_in_batches(monkeypatch):
+    # A malformed or titleless ad is skipped rather than failing the read.
+    ads = [{"id": None, "headline": "Broken"}, {**SERVICES["jobtech"]["window"][0], "id": "1", "headline": " "},
+           *SERVICES["jobtech"]["window"][:3]]
+
+    @contextmanager
+    def open_response(request, timeout):
+        assert request.full_url == "https://jobstream.api.jobtechdev.se/v2/snapshot"
+        assert request.get_header("User-agent") == source_http.USER_AGENT
+        yield _Trickle(json.dumps(ads, ensure_ascii=False, indent=1).encode())
+
+    monkeypatch.setattr(source_http, "open_response", open_response)
+    monkeypatch.setattr(jobtech, "SNAPSHOT_BATCH", 2)
+    batches = _changes(None)
+    assert [len(postings) for postings, _, _ in batches] == [0, 2, 1]
+    # A whole listing reports no removals. Only its last batch reads through, so a snapshot cut short is read again.
+    assert all(removed is None for _, removed, _ in batches)
+    assert [through is None for _, _, through in batches] == [True, True, False]
+    assert [posting["raw"]["id"] for postings, _, _ in batches for posting in postings] == [ad["id"] for ad in ads[2:]]
+
+
+@pytest.mark.parametrize("body", [b"", b'[{"id": "1"}', b'{"hits": []}', b'[{"id": "1" "x"}' + b" " * 40])
+def test_jobstream_snapshot_that_is_not_a_whole_listing_fails_the_read(monkeypatch, body):
+    # A malformed item fails once the reader holds more than any ad could need, not at the end of the download.
+    monkeypatch.setattr(jobtech, "MAX_PENDING_CHARS", 30)
+    with pytest.raises(ValueError):
+        list(jobtech.array_items(_Trickle(body)))
+
+
+def test_forem_export_maps_current_offers_to_le_forem_pages(monkeypatch):
+    # Saved offers stay current whatever day the test runs. The expired one ended in 2025.
+    current = [{**offer, "datefindiffusion": "9999-12-31"} for offer in SERVICES["forem"][:2]]
+    townless = {**current[0], "numerooffreforem": "1", "lieuxtravaillocalite": None, "nomemployeur": None}
+    malformed = {**current[0], "numerooffreforem": None}
+    monkeypatch.setattr(source_http, "fetch_json",
+                        lambda url, **_: [*current, SERVICES["forem"][2], townless, malformed])
+    direct, partner, regional = collector.collect({"kind": "forem", "url": _FOREM, "name": "Le Forem"})
+    # An offer that names no employer is not credited to Le Forem.
+    assert regional["company"] == "Not disclosed"
+    assert regional["location"] == "Belgique, Province de Liège, RÉGION WALLONNE"
+    assert {posting["key"] for posting in (direct, partner)} == {
+        "forem:www.odwb.be:offres-d-emploi-forem:2177353", "forem:www.odwb.be:offres-d-emploi-forem:2177023"}
+    assert direct["url"] == "https://www.leforem.be/recherche-offres/offre-detail/2177353"
+    assert direct["application_url"] is None and direct["company"] == "S.C.T.R."
+    assert "Languages:\nFrançais, Anglais, Néerlandais, Roumain" in direct["description"]
+    # The feed repeats a town in another case, and names the partner board the offer came from.
+    assert partner["location"] == "BLEGNY" and partner["raw"]["source"] == "Jobat"
+    assert partner["source_facts"]["worksites"] == [{"source": "lieuxtravaillocalite[0]",
+                                                     "value": {"label": "BLEGNY", "country": "BE"}}]
+
+
+@pytest.mark.parametrize("url", [_JOBSTREAM, _FOREM])
+def test_employment_service_feeds_are_index_sources_that_no_workspace_watches(url):
+    from rolewatch.boards import FEEDS
+
+    assert url in {feed for feed, _ in FEEDS.values()}
+    with pytest.raises(ValueError):
+        watchable_board(url)
 
 
 def test_egress_proxy_accepts_urls_and_webshare_list_lines():

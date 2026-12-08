@@ -1,10 +1,11 @@
 """The only writer of the shared job index in schema rolewatch_index."""
+from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
-from .boards import ats_identity_key, is_jobgether_repost_board, validate_source
+from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
@@ -34,6 +35,12 @@ def register_source(conn, kind, url, employer, origin, *, aggregator=False):
     if new and aggregator:  # Earlier migrations register sources before the aggregator column exists.
         conn.execute("UPDATE rolewatch_index.sources SET aggregator=true WHERE url=%s", (url,))
     return new
+
+
+def register_feeds(conn):
+    """Register every public employment-service feed. A feed paused by kind stays paused."""
+    for kind, (url, publisher) in FEEDS.items():
+        register_source(conn, kind, url, publisher, "feed")
 
 
 def register_workspace_board(conn, kind, url, employer):
@@ -165,7 +172,7 @@ def crawl_sources(conn, run_id):
 
     host_slot caps requests per host, so sources on one host in a row would hold every crawl slot while they wait."""
     return conn.execute("""
-        SELECT s.id, s.kind, s.url, s.employer AS name, s.aggregator
+        SELECT s.id, s.kind, s.url, s.employer AS name, s.aggregator, s.last_complete_read
         FROM rolewatch_index.sources s
         WHERE s.state='active' AND NOT EXISTS (
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=s.id)
@@ -198,18 +205,68 @@ def _published_at(raw):
     return published if published.tzinfo else published.replace(tzinfo=timezone.utc)
 
 
+def _page_keys(posting, url):
+    """Keys for the exact published page, without aliases from forms or identifiers shared across sites."""
+    if not url:
+        return []
+    return [key for key in identity_keys({"url": url, "title": posting["title"], "company": posting["company"]})
+            if key.startswith(("url:", "ats:"))]
+
+
 def _posting_keys(posting):
-    return {*identity_keys(posting), ats_identity_key(posting["key"])}
+    """A posting's identity keys. A feed ad also carries its employer link's page keys, prefixed so they match only
+    the publisher of that page (see _linked_opening), never as an alias of other postings."""
+    keys = {*identity_keys(posting), ats_identity_key(posting["key"])}
+    if posting["key"].partition(":")[0] in FEEDS:
+        keys.update("feed-lead:" + key for key in _page_keys(posting, posting.get("application_url")))
+    return keys
+
+
+def _linked_opening(conn, page_keys, *, feed):
+    """The one opening a feed ad and the employer posting it links to share, found from either side, or None."""
+    lookup = page_keys if feed else ["feed-lead:" + key for key in page_keys]
+    candidates = conn.execute("""
+        SELECT o.id,o.identity_keys,v.posting
+        FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        JOIN rolewatch_index.sources s ON s.id=p.source_id
+        WHERE o.identity_keys && %s AND o.state<>'merged' AND p.present AND (s.kind=ANY(%s))<>%s
+        ORDER BY o.id FOR UPDATE OF o
+    """, (lookup, list(FEEDS), feed)).fetchall()
+    field = "url" if feed else "application_url"
+    page_keys = set(page_keys)
+    matches = {row["id"]: row for row in candidates
+               if page_keys.intersection(_page_keys(row["posting"], row["posting"].get(field)))}
+    return next(iter(matches.values())) if len(matches) == 1 else None
+
+
+def _published_by_employers(conn, opening_ids):
+    """The openings among these that an employer's own source, not a feed, lists now."""
+    return {row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT p.opening_id FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.sources s ON s.id=p.source_id
+        WHERE p.opening_id=ANY(%s) AND p.present AND s.kind<>ALL(%s)""", (list(opening_ids), list(FEEDS)))}
 
 
 def upsert_posting(conn, source_id, posting):
-    """Store a posting as a version of the opening its identity keys resolve to."""
+    """Store a posting as a version of the opening its identity keys resolve to.
+
+    A feed ad and the employer posting it links to share one opening, whichever is read first. The ad stands for the
+    opening until the employer's board lists it. If both already have openings, the ad's merges with the board's, so
+    the link stays reversible like any merge. An ad whose opening an employer posting already holds stays there."""
     keys = sorted(_posting_keys(posting))
+    feed = posting["key"].partition(":")[0] in FEEDS
     # The raw payload carries display markup and fetch metadata, so it does not define a version.
     version = digest({key: value for key, value in posting.items() if key != "raw"})
     matches = conn.execute("""SELECT id,identity_keys FROM rolewatch_index.openings
                               WHERE identity_keys && %s AND state<>'merged' ORDER BY id FOR UPDATE""",
-                           (keys,)).fetchall()
+                           ([key for key in keys if not key.startswith("feed-lead:")],)).fetchall()
+    page = _page_keys(posting, posting.get("application_url") if feed else posting["url"])
+    if page and (not matches or feed and not _published_by_employers(conn, [row["id"] for row in matches])):
+        linked = _linked_opening(conn, page, feed=feed)
+        if linked and all(row["id"] != linked["id"] for row in matches):
+            matches = sorted([*matches, linked], key=lambda row: row["id"])
     if len(matches) > 1:
         # A reversed merge is an explicit decision to keep these openings apart, even if
         # an old bridge still carries their shared alias or one side now has a different opening ID.
@@ -239,8 +296,8 @@ def upsert_posting(conn, source_id, posting):
     # A posting whose keys reach several openings shows they are one opening. Merging before the posting moves keeps
     # the posting's former opening in the merge record, so reversing it returns the posting there.
     for duplicate in matches[1:]:
-        merge_openings(conn, duplicate["id"], opening["id"], "identity_key",
-                       {"keys": sorted(set(duplicate["identity_keys"]) & set(keys))})
+        shared = set(duplicate["identity_keys"]) & set(keys)
+        merge_openings(conn, duplicate["id"], opening["id"], "identity_key", {"keys": sorted(shared or page)})
     published = _published_at(posting.get("raw") or {})
     new_opening = opening is None
     if new_opening:
@@ -286,7 +343,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     absent = linked - present_ids
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     if held:
-        conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+        _pause(conn, source_id)
     if listed_keys and not held:
         conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
                         WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
@@ -295,6 +352,28 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
                         WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
         absent = set()
     return _refresh_openings(conn, sorted(absent | gone)), held
+
+
+def _pause(conn, source_id):
+    conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+
+
+def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
+    """Close the ads a change feed reports removed. Returns the count closed and whether the batch was held.
+
+    As for a board read, a batch that would close most of what the source lists is held: the source is paused and
+    closes nothing, since a feed reporting a mass removal is more likely broken than right."""
+    removed = sorted(set(removed_keys) - set(read_keys))
+    # Only ads still present count, so a removal the overlapping window replays is not counted twice.
+    gone = _listed_openings(conn, source_id, removed) - present_ids
+    if gone and len(gone) > MAX_CLOSURE_SHARE * conn.execute("""
+            SELECT count(DISTINCT p.opening_id) AS n FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
+            WHERE p.source_id=%s AND p.present""", (source_id,)).fetchone()["n"]:
+        _pause(conn, source_id)
+        return 0, True
+    # Every removed ad is marked absent, also when another ad keeps its opening open.
+    return close_absent(conn, source_id, [], present_ids, read_keys, gone_keys=removed)
 
 
 def pages_without_posting(conn, source_id):
@@ -337,52 +416,116 @@ def posting_hosts(conn):
     """).fetchall()
 
 
+def _listed_keys(conn, source_id):
+    return [row["posting_key"] for row in conn.execute(
+        "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
+
+
+def _save_postings(conn, source, postings):
+    """Save a read's postings. Returns the openings they belong to now and the counts for the step.
+
+    A feed ad that links a supported board registers that board. The openings an employer's board already publishes
+    for the feed's ads are its leads."""
+    counts, feed = Counter(new_openings=0, new_versions=0, new_sources=0), source.get("kind") in FEEDS
+    for posting in postings:
+        lead = ats_lead(posting.get("application_url") or "") if feed else None
+        if lead and not is_jobgether_repost_board(lead[0]["url"]):
+            board, _ = lead
+            counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
+        _, opened, versioned = upsert_posting(conn, source["id"], posting)
+        counts["new_openings"] += opened
+        counts["new_versions"] += versioned
+    # A later posting in the read can move an earlier posting to a different opening.
+    present = {row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)""",
+        (source["id"], [posting["key"] for posting in postings]))}
+    leads = _published_by_employers(conn, present) if present and feed else set()
+    return present, leads, counts
+
+
+def _record_step(conn, run, source, step, error, duration_ms):
+    if step["state"] != "complete":
+        conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
+                            state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
+                            updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
+    # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
+    check_crawl_claim(conn, run, lock=True)
+    conn.execute("""INSERT INTO rolewatch_index.crawl_steps
+                        (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                 (run["id"], source["id"], step["state"], step["seen"], step["new_openings"], step["new_versions"],
+                  step["closed"], error, duration_ms))
+
+
+def _completed(conn, source_id, through, seen):
+    conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,last_yield=%s,
+                        updated_at=now() WHERE id=%s""", (through, seen, source_id))
+
+
 def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None, gone=(), without_posting=()):
     """Save one source read of a crawl and its step in one transaction.
 
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
     found no posting on."""
     with db(control=True) as conn:
-        new_openings, new_versions, closed, held = 0, 0, 0, False
-        keys = [posting["key"] for posting in postings]
+        keys, closed, held = [posting["key"] for posting in postings], 0, False
         if source.get("aggregator"):
             save_leads(conn, source["id"], postings, gone)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
             without_posting = {*without_posting, *gone}
-            seen = len(postings)
+            seen, counts = len(postings), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
-            listed = [row["posting_key"] for row in conn.execute("""
-                SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present""",
-                (source["id"],))] if complete else []
-            for posting in postings:
-                _, opened, versioned = upsert_posting(conn, source["id"], posting)
-                new_openings += opened
-                new_versions += versioned
-            # A later posting in the read can move an earlier posting to a different opening.
-            present = {row["opening_id"] for row in conn.execute("""
-                SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence
-                WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], keys))}
+            listed = _listed_keys(conn, source["id"]) if complete else []
+            present, leads, counts = _save_postings(conn, source, postings)
+            counts["feed_leads"] = len(leads)
             closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone)
             _refresh_openings(conn, sorted(present))
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], without_posting, keys)
         if complete:
-            conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=now(),
-                                last_yield=%s,updated_at=now() WHERE id=%s""", (seen, source["id"]))
-        else:
-            conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
-                                state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                                updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
-        step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen,
-                "new_openings": new_openings, "new_versions": new_versions, "closed": closed}
-        # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
-        check_crawl_claim(conn, run, lock=True)
-        conn.execute("""INSERT INTO rolewatch_index.crawl_steps
-                            (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                     (run["id"], source["id"], step["state"], step["seen"], new_openings, new_versions,
-                      step["closed"], error, duration_ms))
+            _completed(conn, source["id"], datetime.now(timezone.utc), seen)
+        step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
+                "closed": closed}
+        _record_step(conn, run, source, step, error, duration_ms)
     return {**step, "held_for_review": held}
+
+
+def record_changes(run, source, postings, removed_keys, through, read):
+    """Save one batch of a change feed in its own transaction, and close the ads it reports removed.
+
+    A whole listing (removed_keys None) is read in batches, and its last batch closes what the listing left out of
+    what the source listed before it began. read carries one read across its batches: the keys listed before it, and
+    the posting keys and openings it saved. A batch that reads through a time advances the source to it, unless its
+    closures were held for review."""
+    with db(control=True) as conn:
+        if removed_keys is None and "listed" not in read:
+            read["listed"] = _listed_keys(conn, source["id"])
+        present, leads, counts = _save_postings(conn, source, postings)
+        _refresh_openings(conn, sorted(present))
+        read.setdefault("saved", set()).update(present)
+        read.setdefault("feed_leads", set()).update(leads)
+        keys = read.setdefault("keys", set())
+        keys.update(posting["key"] for posting in postings)
+        if removed_keys is None:
+            closed, held = (close_absent(conn, source["id"], read["listed"], read["saved"], sorted(keys))
+                            if through else (0, False))
+        else:
+            closed, held = close_removed(conn, source["id"], removed_keys, present,
+                                         [posting["key"] for posting in postings])
+        if through is not None and not held:
+            listed = conn.execute("""SELECT count(*) AS n FROM rolewatch_index.posting_presence
+                                     WHERE source_id=%s AND present""", (source["id"],)).fetchone()["n"]
+            _completed(conn, source["id"], through, listed)
+        check_crawl_claim(conn, run, lock=True)
+    return {"seen": len(present), **counts, "closed": closed, "held_for_review": held}
+
+
+def record_change_step(run, source, totals, *, error=None, duration_ms=None):
+    """Record a change feed's step once its batches are saved. As for a board, a read held for review is complete."""
+    step = {**totals, "state": "complete" if error is None else "partial" if totals["seen"] else "error"}
+    with db(control=True) as conn:
+        _record_step(conn, run, source, step, error, duration_ms)
+    return step
 
 
 def index_summary(conn):
@@ -455,8 +598,10 @@ def _refresh_openings(conn, opening_ids):
                    max(p.last_seen) OVER (PARTITION BY p.opening_id) AS last_seen
             FROM rolewatch_index.posting_presence p
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+            JOIN rolewatch_index.sources s ON s.id=p.source_id
             WHERE p.opening_id=ANY(%s)
-            ORDER BY p.opening_id,p.present DESC,p.last_seen DESC,p.version
+            -- An employer's own posting shows ahead of a feed ad for the same opening.
+            ORDER BY p.opening_id,p.present DESC,(s.kind=ANY(%s)),p.last_seen DESC,p.version
         )
         UPDATE rolewatch_index.openings o SET
             current_version=COALESCE(latest.version,o.current_version),
@@ -472,7 +617,7 @@ def _refresh_openings(conn, opening_ids):
         )
         WHERE o.id=old.id AND old.id=ANY(%s)
         RETURNING o.state
-    """, (opening_ids, opening_ids)).fetchall()
+    """, (opening_ids, list(FEEDS), opening_ids)).fetchall()
     return sum(row["state"] == "closed" for row in rows)
 
 
@@ -516,7 +661,11 @@ def unmerge_opening(conn, opening_id):
 
 def dedup_pending_employers(conn):
     """Employer keys with openings the dedup step has not compared yet, the longest waiting first, so a run cut short
-    by a spending limit leaves the newest for the next crawl instead of the same employers every time."""
+    by a spending limit leaves the newest for the next crawl instead of the same employers every time.
+
+    Feed ads that do not name their employer share no employer, so they are marked compared without comparing."""
+    conn.execute("""UPDATE rolewatch_index.openings SET dedup_checked_at=now()
+                    WHERE dedup_checked_at IS NULL AND state<>'merged' AND employer=%s""", (UNDISCLOSED_EMPLOYER,))
     return [row["employer"] for row in conn.execute(f"""
         SELECT {COMPANY_NAME_KEY_SQL.format('employer')} AS employer FROM rolewatch_index.openings
         WHERE dedup_checked_at IS NULL AND state<>'merged' GROUP BY 1 ORDER BY min(id)""")]

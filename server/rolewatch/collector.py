@@ -7,8 +7,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlunsplit
 
 from . import source_http
-from .boards import (ADAPTERS, ENTERPRISE_KINDS, ats_lead, career, posting_key, posting_location,
-                     structured_source_facts, validate_source, with_greenhouse_pay, workday)
+from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead, career, posting_key,
+                     posting_location, structured_source_facts, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
 
 
@@ -112,7 +112,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
     adapter = ADAPTERS[kind]
     if adapter.read_board and not (exact_urls and adapter.fetch_detail):
         rows = adapter.read_board(source)
-        if adapter.fetch_detail:
+        # Detail boards and feeds name each row's employer.
+        if adapter.fetch_detail or adapter.feed:
             return _normalize_board_rows(source, rows)
         return [_normalize(source, row) for row in rows]
     if adapter.fetch_detail:
@@ -216,6 +217,17 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
     return [_normalize(source, raw) for raw in jobs]
 
 
+def collect_changes(source, since):
+    """Read a change feed after since, or whole when since is None, as batches of postings, removed posting keys,
+    and the time each batch reads through. A batch of a whole read has no removals (None), and only its last batch
+    reads through a time."""
+    kind = source["kind"]
+    source = {**source, "url": validate_source(kind, source["url"])}
+    for rows, removed, through in ADAPTERS[kind].read_changes(source, since):
+        yield (_normalize_board_rows(source, rows),
+               None if removed is None else [posting_key(kind, source["url"], req.lower()) for req in removed], through)
+
+
 def _job_url(value):
     parts = https_parts(value)
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
@@ -223,8 +235,9 @@ def _job_url(value):
 
 def _normalize_board_rows(source, rows):
     postings = {}
+    fallback = UNDISCLOSED_EMPLOYER if ADAPTERS[source["kind"]].feed else source["name"]
     for row in rows:
-        posting = _normalize({**source, "company": career.employer_name(row.get("company")) or source["name"]}, row)
+        posting = _normalize({**source, "company": career.employer_name(row.get("company")) or fallback}, row)
         postings[posting["key"]] = posting
     return list(postings.values())
 
