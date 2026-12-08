@@ -109,7 +109,7 @@ export function WorkspaceSidebar({
       href: '/admin',
       label: 'Admin',
       icon: 'shield',
-      current: pathname === '/admin',
+      current: pathname === '/admin' || pathname.startsWith('/admin/'),
     });
   }
   const navigation = (onNavigate?: () => void) => (

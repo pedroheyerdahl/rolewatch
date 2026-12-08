@@ -7,3 +7,10 @@ def migrate(conn, _version):
             received_at timestamptz NOT NULL DEFAULT now()
         )
     """)
+
+
+def remember_last_seen(conn, _version):
+    conn.execute("""
+        ALTER TABLE rolewatch_control.workspaces
+        ADD COLUMN product_feedback_seen_id bigint NOT NULL DEFAULT 0
+    """)
