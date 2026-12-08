@@ -24,7 +24,7 @@ Turn everything a board publishes as a field into posting facts, in the adapters
 ## Build
 
 1. **`board_facts(kind, raw, posting) -> PostingFacts`** in `server/rolewatch/boards/`, pure, with one mapping per adapter in `ADAPTERS`. Each claim has source `board_field` and a `ref` naming the provider field.
-   - `work_options`: the mode from the workplace field, from an employer custom field such as a role type, and from a location label that carries a mode, including labels with several parts. Worksites from location fields. `hiring_area` from applicant-location fields, from the location list of a posting its board marks remote, and from a label that pairs remote with countries.
+   - `work_options`: the mode from the workplace field, from an employer custom field such as a role type, and from a location label that carries a mode, including labels with several parts, such as `Burlington, MA | Hybrid`, and employer custom fields such as SmartRecruiters' `Role Type`. Worksites from location fields. `hiring_area` from applicant-location fields, from the location list of a posting its board marks remote, and from a label that pairs remote with countries.
    - `employment_types`, `pay`, `employer`, and `language`.
    - When fields in one payload disagree, the adapter decides and emits one claim. An employer-entered field wins over a generic flag. Say which field won in the `ref`.
    - A field the board does not publish leaves the fact `unstated` for this source. A payload that is missing or malformed leaves it `unread` with `read_failed`.
