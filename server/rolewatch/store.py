@@ -33,7 +33,8 @@ POLICY = "2026-12-application-hiring-evidence"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
-              (16, enterprise_sites.migrate), (17, posting_click.migrate))
+              (16, enterprise_sites.migrate), (17, posting_click.migrate),
+              (18, posting_click.remember_first_open))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"

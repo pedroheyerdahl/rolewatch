@@ -29,7 +29,7 @@ type Workspace = {
   latest_search: Search | null;
   searches: number;
   matches: number;
-  open_jobs?: number;
+  opened_posts?: number;
   applications: number;
   skipped?: number;
   openai_calls: number;
@@ -585,7 +585,7 @@ export function PilotAdmin() {
                       {t('Matches')}
                     </th>
                     <th scope="col" role="columnheader">
-                      {t('Open jobs')}
+                      {t('Post opened')}
                     </th>
                     <th scope="col" role="columnheader">
                       {t('Applied')}
@@ -648,8 +648,10 @@ export function PilotAdmin() {
                         <td role="cell" data-label={t('Matches')}>
                           {number.format(row.matches)}
                         </td>
-                        <td role="cell" data-label={t('Open jobs')}>
-                          {row.open_jobs == null ? t('Unrecorded') : number.format(row.open_jobs)}
+                        <td role="cell" data-label={t('Post opened')}>
+                          {row.opened_posts == null
+                            ? t('Unrecorded')
+                            : number.format(row.opened_posts)}
                         </td>
                         <td role="cell" data-label={t('Applied')}>
                           {number.format(row.applications)}

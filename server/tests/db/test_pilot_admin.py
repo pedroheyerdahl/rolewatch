@@ -499,31 +499,33 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
 
     with store.bind_workspace(store.workspace_id_for_subject("user_alice")), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-            VALUES ('open-job','Old listing','Example','https://example.test/open','v1','{}')""")
+            VALUES ('clicked-job','Untouched listing','Example','https://example.test/clicked','v1','{}')""")
     workspace_id = store.workspace_id_for_subject("user_bob")
+    skipped_version = "d" * 64
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-            VALUES ('private-job','Private title','Example','https://example.test/job','v1',%s,'Not applied yet'),
-                   ('imported-job','Imported title','Example','https://example.test/imported','v2',%s,'Stage unknown'),
-                   ('open-job','Open title','Example','https://example.test/open','v3','{}','Not applied yet'),
-                   ('skipped-job','Skipped title','Example','https://example.test/skipped','v4','{}','Decided not to apply')""",
-                     (Jsonb({}), Jsonb({})))
-        store.record_presence(conn, "test-board", ["private-job", "open-job", "skipped-job"])
-        store.record_presence(conn, "another-board", ["open-job"])
+            VALUES ('private-job','Private title','Example','https://example.test/job','v1','{}','Not applied yet'),
+                   ('imported-job','Imported title','Example','https://example.test/imported','v2','{}','Stage unknown'),
+                   ('clicked-job','Clicked title','Example','https://example.test/clicked','v3','{}','Not applied yet'),
+                   ('skipped-job','Skipped title','Example','https://example.test/skipped',%s,'{}','Not applied yet')""",
+                     (skipped_version,))
         first = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))
         store.enqueue_run(conn, "search")
         conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
               VALUES ('v1','private-job',%s,'complete','{}',%s)""",
                      (first, Jsonb({'outcome': 'plausible'})))
+    for job_id in ("private-job", "clicked-job", "clicked-job", "skipped-job"):
+        assert pilot_client.patch(f"/api/jobs/{job_id}/posting-click", headers=bob, json={"action": "open"}).status_code == 200
     assert pilot_client.put("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
+    assert pilot_client.post("/api/jobs/skipped-job/skip", headers=bob, json={"version": skipped_version}).status_code == 200
     rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
-    assert (rows["user_alice"]["open_jobs"], rows["user_alice"]["applications"], rows["user_alice"]["skipped"]) == (0, 0, 0)
+    assert (rows["user_alice"]["opened_posts"], rows["user_alice"]["applications"], rows["user_alice"]["skipped"]) == (0, 0, 0)
     assert (rows["user_alice"]["searches"], rows["user_alice"]["matches"]) == (0, 0)
     row = rows["user_bob"]
     assert row["email"] == "bob-updated@example.test"
     assert row["joined_at"] < row["last_activity_at"]
-    assert (row["open_jobs"], row["applications"], row["skipped"]) == (1, 2, 1)
+    assert (row["opened_posts"], row["applications"], row["skipped"]) == (3, 2, 1)
     assert (row["searches"], row["matches"]) == (2, 1)
     assert row["latest_search"]["phase"] == "queued"
     assert "Private title" not in str(rows)
@@ -532,6 +534,11 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert pilot_client.get("/api/session/access", headers=alice).json()["is_admin"]
     after = pilot_client.get(path, headers=alice).json()["workspaces"]
     assert next(item for item in after if item["auth_subject"] == "user_bob") == row
+
+    assert pilot_client.post("/api/jobs/skipped-job/restore", headers=bob, json={"version": skipped_version}).status_code == 200
+    after = pilot_client.get(path, headers=alice).json()["workspaces"]
+    restored = next(item for item in after if item["auth_subject"] == "user_bob")
+    assert (restored["opened_posts"], restored["skipped"]) == (3, 0)
 
 
 def test_provider_usage_shares_the_rollback_transaction(conn):

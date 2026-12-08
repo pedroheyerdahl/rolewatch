@@ -831,7 +831,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await test.step('shows job counts and fits a saved admin note', async () => {
     const account = usage.getByRole('row', { name: /pilot@example\.test/ });
     for (const [label, count] of [
-      ['Open jobs', '17'],
+      ['Post opened', '17'],
       ['Applied', '7'],
       ['Skipped', '4'],
     ]) {

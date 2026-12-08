@@ -78,7 +78,7 @@ export const adminMessages = {
   'Last active': ['Última atividade', 'Última actividad'],
   Searches: ['Buscas', 'Búsquedas'],
   Matches: ['Vagas compatíveis', 'Ofertas compatibles'],
-  'Open jobs': ['Vagas em aberto', 'Vacantes abiertas'],
+  'Post opened': ['Link da vaga aberto', 'Enlace de la oferta abierto'],
   Applied: ['Candidaturas', 'Postuladas'],
   Skipped: ['Puladas', 'Omitidas'],
   Unknown: ['Desconhecido', 'Desconocido'],

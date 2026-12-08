@@ -27,7 +27,7 @@ const workspace = {
   searches: 0,
   matches: 0,
   latest_search: null,
-  open_jobs: 17,
+  opened_posts: 17,
   applications: 7,
   skipped: 4,
   openai_calls: 127,
