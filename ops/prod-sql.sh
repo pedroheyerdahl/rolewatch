@@ -8,7 +8,8 @@ set -eu
 format=json
 if [ "${1:-}" = "--csv" ]; then format=csv; shift; fi
 
-env_file="$(dirname "$0")/../.env"
+# The main checkout's .env, so the script also works from a git worktree.
+env_file="$(dirname "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)")/.env"
 from_env_file() { [ -f "$env_file" ] && sed -n "s/^$1=//p" "$env_file" | tail -n 1; }
 url=${ROLEWATCH_PROD_SQL_URL:-$(from_env_file ROLEWATCH_PROD_SQL_URL || true)}
 password=${ROLEWATCH_PROD_SQL_PASSWORD:-$(from_env_file ROLEWATCH_PROD_SQL_PASSWORD || true)}
