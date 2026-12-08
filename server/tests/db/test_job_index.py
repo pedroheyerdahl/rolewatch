@@ -294,7 +294,7 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
 
     site = "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/{}/jobs".format
     captured = ["https://nvidia.wd5.myworkdayjobs.com/en-US/External/job/Engineer_JR1",
-                "https://nvidia.wd5.myworkdayjobs.com/en-US/External/job/Analyst_JR2"]
+                "https://nvidia.wd5.myworkdayjobs.com/en-US/External"]
     probed = []
 
     def tenant_sites(urls):
@@ -303,6 +303,7 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
 
     monkeypatch.setattr(index_harvest, "captured_urls", lambda *_: iter(captured))
     monkeypatch.setattr(workday, "tenant_sites", tenant_sites)
+    # A landing page alone names the tenant too.
     assert index_harvest.harvest("CC-MAIN-2026-47") == {"workday": {"candidates": 2, "validated": 2, "new": 2}}
     assert probed == captured and boards.reads == []
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [

@@ -132,13 +132,15 @@ def harvest(crawl):
     """Find boards in one crawl, validate the unknown ones with one read each, and return counts per kind."""
     boards, workday_urls = {}, []
     for url in captured_urls(crawl, harvest_domains()):
-        if (board := candidate_board(url)) and board["kind"] == "workday":
-            workday_urls.append(url)
-        elif board:
+        workday_urls.append(url)  # tenant_sites keeps only Workday hosts, once each, including landing pages.
+        if (board := candidate_board(url)) and board["kind"] != "workday":
             boards.setdefault(board["url"], board)
     # A Workday tenant's robots.txt lists every career site, including ones the crawl did not capture.
     listed = set()
     for host, sites in workday.tenant_sites(workday_urls):
+        check_worker_stopping()
+        with db(control=True) as conn:
+            index_store.renew_harvest(conn, crawl)  # Paced tenant reads can outlast the stale threshold.
         for url in sites:
             listed.add(url)
             boards.setdefault(url, {"kind": "workday", "url": url, "name": host.split(".")[0]})

@@ -66,9 +66,13 @@ def harvest_skips(conn, crawl):
     return known, rejected
 
 
+def renew_harvest(conn, crawl):
+    conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now() WHERE crawl=%s", (crawl,))
+
+
 def record_harvested_board(conn, crawl, board, outcome):
     """Register a validated board, or record why it was rejected. A transient failure records nothing."""
-    conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now() WHERE crawl=%s", (crawl,))
+    renew_harvest(conn, crawl)
     if outcome == "validated":
         return register_source(conn, board["kind"], board["url"], board["name"], "harvest")
     if outcome == "failed":
