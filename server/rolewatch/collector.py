@@ -3,11 +3,12 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from itertools import batched
 from time import monotonic
+from urllib.error import HTTPError
 from urllib.parse import urlunsplit
 
 from . import source_http
-from .boards import (ADAPTERS, ats_lead, career, posting_key, posting_location, structured_source_facts,
-                     validate_source, with_greenhouse_pay, workday)
+from .boards import (ADAPTERS, ENTERPRISE_KINDS, ats_lead, career, posting_key, posting_location,
+                     structured_source_facts, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
 
 
@@ -46,8 +47,14 @@ def _board_result(future):
     return ((), failure) if failure else (future.result(), None)
 
 
+def _throttled(source, cause):
+    if isinstance(cause, workday.WorkdayRateLimited):
+        return True
+    return source["kind"] in ENTERPRISE_KINDS and isinstance(cause, HTTPError) and cause.code in (429, 503)
+
+
 def collect_boards(checks, collect_board, *, check_cancelled=None):
-    """Finish other board checks before giving throttled Workday boards a second pass."""
+    """Finish other board checks before giving throttled enterprise boards a second pass."""
     deferred = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         for batch in batched(checks, 4):
@@ -65,9 +72,9 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
                 source, options, started = fetching[future]
                 postings, failure = _board_result(future)
                 cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
-                if isinstance(cause, workday.WorkdayRateLimited):
+                if _throttled(source, cause):
                     closed = failure.closed_requisitions if isinstance(failure, PartialBoardRead) else frozenset()
-                    deferred.append((cause.attempted, source, options, started, postings, closed))
+                    deferred.append((getattr(cause, "attempted", True), source, options, started, postings, closed))
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
 
@@ -89,8 +96,12 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=()) -> list[dict]:
-    """Fetch one ATS board and return its listed postings, normalized."""
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
+            known_postings=None, refresh=None) -> list[dict]:
+    """Fetch one ATS board and return its listed postings, normalized.
+
+    With known_postings (posting key to posting), a detail board reuses those postings instead of reading
+    their details again, except the ones refresh(key) selects."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
     adapter = ADAPTERS[kind]
@@ -106,6 +117,16 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                    if kind == "workday" and not exact_urls and skip_titles else {})
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
+        reused = {}
+        if known_postings:
+            unread = []
+            for target in targets:
+                key = posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
+                if key in known_postings and not refresh(key):
+                    reused[key] = known_postings[key]
+                else:
+                    unread.append(target)
+            targets = unread
         rows, error = [], None
         missing_schema = {}
         closed_targets = set()
@@ -140,7 +161,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                 error = error or exc
             # A page without structured data and absent from the feed is still unverified.
             error = error or next(iter(unresolved.values()), None)
-        postings = _normalize_board_rows(source, rows)
+        postings = list({**reused, **{posting["key"]: posting for posting in _normalize_board_rows(source, rows)}}.values())
         if error:
             closed = workday.confirmed_closures(source, exact, targets, closed_targets) if closed_targets else ()
             if not postings and not closed:

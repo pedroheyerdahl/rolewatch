@@ -36,7 +36,7 @@ def _teamtailor_opening(parts, path):
     return None
 
 
-class _JobBoardHTML(HTMLParser):
+class JobBoardHTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links, self.scripts = [], []
@@ -67,7 +67,7 @@ def _structured_job_detail(source, path, *, suffix="", identify=None):
         if exc.code in (404, 410):
             return None
         raise
-    parser = _JobBoardHTML()
+    parser = JobBoardHTML()
     parser.feed(html)
     jobs = []
     for script in parser.scripts:
@@ -104,6 +104,11 @@ def _structured_job(source, url, job, *, identify=None, requisitions=None):
         raise ValueError(f"Invalid {kind} posting identity or description")
     if parts.hostname == _KEYRUS_BOARD_HOST:
         url = parts._replace(netloc=teamtailor_public_host(parts.hostname)).geturl()
+    return schema_posting(job, req, url)
+
+
+def schema_posting(job, req, url):
+    """Map a validated JobPosting to the raw row every structured-data adapter returns."""
     requirements = job.get("applicantLocationRequirements") or []
     if isinstance(requirements, dict):
         requirements = [requirements]
@@ -158,7 +163,7 @@ def _teamtailor_feed(source, *, requisitions=None):
 def _index_targets(source, exact, *, exact_only, suffix=""):
     if not exact_only:
         index = source["url"] + suffix
-        parser = _JobBoardHTML()
+        parser = JobBoardHTML()
         parser.feed(source_http.fetch(index, "text/html").decode("utf-8"))
         listed = dict(exact_routes(source, ADAPTERS[source["kind"]],
                                    [urljoin(index, link) for link in parser.links], strict=False))

@@ -283,9 +283,8 @@ def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(mon
     assert "acmeats.example" in index_harvest.harvest_domains()
     assert index_harvest.candidate_board("https://globex.acmeats.example/jobs/42") == {
         "kind": "acmeats", "url": "https://globex.acmeats.example/jobs", "name": "globex"}
-    # Board index pages resolve too, and Workday tenants are left to tenant discovery.
+    # Board index pages resolve too.
     assert index_harvest.candidate_board("https://jobs.lever.co/acme")["url"] == "https://api.lever.co/v0/postings/acme"
-    assert "myworkdayjobs.com" not in index_harvest.harvest_domains()
 
 
 

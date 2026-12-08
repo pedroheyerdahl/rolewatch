@@ -3,7 +3,8 @@ import re
 from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from . import bamboohr, breezy, career, codelitt, feeds, personio, pinpoint, recruitee, rippling, smartrecruiters, workday
+from . import (bamboohr, breezy, career, codelitt, feeds, icims, oracle, personio, pinpoint, recruitee, rippling,
+               smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
 
@@ -19,10 +20,16 @@ ADAPTERS = {
     "pinpoint": pinpoint.ADAPTER,
     "bamboohr": bamboohr.ADAPTER,
     "rippling": rippling.ADAPTER,
+    "icims": icims.ADAPTER,
+    "oracle": oracle.ADAPTER,
+    "taleo": taleo.ADAPTER,
+    "successfactors": successfactors.ADAPTER,
 }
+# Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
+ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
 # The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c.
-INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling"})
+INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling", *ENTERPRISE_KINDS - {"workday"}})
 PUBLIC_JOB_DOMAINS = [
     *feeds.PUBLIC_FEEDS,
     *(domain for kind, adapter in ADAPTERS.items() if kind not in INDEX_ONLY_KINDS for domain in adapter.search_domains),
@@ -49,8 +56,9 @@ def validate_source(kind: str, url: str) -> str:
         raise ValueError("Unsupported public ATS endpoint")
     parts = https_parts(url)
     hostname = career.teamtailor_board_host(parts.hostname) if kind == "teamtailor" else parts.hostname
-    hosts, route, _ = ADAPTERS[kind].route
-    match = route.fullmatch(parts.path)
+    adapter = ADAPTERS[kind]
+    hosts, route, _ = adapter.route
+    match = route.fullmatch(adapter.route_target(parts))
     slug = unquote(match.group(1)) if match else ""
     host = matches_host(hosts, hostname)
     if (not host or parts.fragment or not match
@@ -58,7 +66,7 @@ def validate_source(kind: str, url: str) -> str:
             or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
         raise ValueError("Unsupported public ATS endpoint")
     # Query parameters are not part of board identity and can carry provider options.
-    return urlunsplit(("https", hostname, parts.path.rstrip("/"), "", ""))
+    return urlunsplit(("https", hostname, parts.path.rstrip("/"), parts.query if adapter.query_route else "", ""))
 
 
 def posting_key(kind: str, board_url: str, requisition: str) -> str:
@@ -171,6 +179,18 @@ def structured_source_facts(kind, raw):
         info = raw.get("jobPostingInfo") or {}
         if isinstance(info, dict):
             workday.location_fields(info, facts)
+    elif kind == "oracle":
+        job = raw.get("requisition") or {}
+        if isinstance(job, dict):
+            place("worksites", "PrimaryLocation, PrimaryLocationCountry", job.get("PrimaryLocation"),
+                  job.get("PrimaryLocationCountry"))
+            for index, location in enumerate(job.get("secondaryLocations") or []):
+                if isinstance(location, dict):
+                    place("worksites", f"secondaryLocations[{index}]", location.get("Name"), location.get("CountryCode"))
+            mode("WorkplaceType", job.get("WorkplaceType"))
+    elif kind == "taleo":
+        for index, label in enumerate(raw.get("place_labels") or []):
+            place("worksites", f"requisitionList.column[locations][{index}]", label)
     elif kind == "smartrecruiters":
         location = raw.get("location") or {}
         if isinstance(location, dict):

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import index_crawl, index_store, source_http
-from .boards import ADAPTERS, ats_lead, watchable_board
+from .boards import ADAPTERS, ats_lead, watchable_board, workday
 from .boards.feeds import PUBLIC_FEEDS
 from .store import check_worker_stopping, db
 from .telemetry import event, failure_reason
@@ -26,19 +26,14 @@ INDEX_RETRY_SECONDS = (10, 30, 90, 270)
 INDEX_TIMEOUT_SECONDS = 300
 VALIDATION_CONCURRENCY = 4  # per ATS kind
 HARVEST_CHECK_SECONDS = 6 * 60 * 60
-# idx-2d discovers Workday tenants from the same index. A validation read here fetches every
-# posting's detail through the throttled production egress.
-UNHARVESTED_KINDS = frozenset({"workday"})
-
 _next_check = 0.0
 
 
 def harvest_domains():
     """Public posting hosts of every harvested adapter. Read at call time, so a new adapter needs no edit here."""
     return list(dict.fromkeys([
-        *(host for host, (kind, _, _) in PUBLIC_FEEDS.items() if kind not in UNHARVESTED_KINDS),
-        *(domain for kind, adapter in ADAPTERS.items() if kind not in UNHARVESTED_KINDS
-          for domain in adapter.search_domains),
+        *PUBLIC_FEEDS,
+        *(domain for adapter in ADAPTERS.values() for domain in adapter.search_domains),
     ]))
 
 
@@ -115,8 +110,6 @@ def candidate_board(url):
         kind, board_url = watchable_board(url)
     except ValueError:
         return None
-    if kind in UNHARVESTED_KINDS:
-        return None
     lead = ats_lead(url)
     return {"kind": kind, "url": board_url, "name": lead[0]["name"] if lead else urlsplit(url).path.strip("/")}
 
@@ -137,10 +130,18 @@ def _validate(board):
 
 def harvest(crawl):
     """Find boards in one crawl, validate the unknown ones with one read each, and return counts per kind."""
-    boards = {}
+    boards, workday_urls = {}, []
     for url in captured_urls(crawl, harvest_domains()):
-        if board := candidate_board(url):
+        if (board := candidate_board(url)) and board["kind"] == "workday":
+            workday_urls.append(url)
+        elif board:
             boards.setdefault(board["url"], board)
+    # A Workday tenant's robots.txt lists every career site, including ones the crawl did not capture.
+    listed = set()
+    for host, sites in workday.tenant_sites(workday_urls):
+        for url in sites:
+            listed.add(url)
+            boards.setdefault(url, {"kind": "workday", "url": url, "name": host.split(".")[0]})
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, crawl)
     report = defaultdict(Counter)
@@ -152,6 +153,11 @@ def harvest(crawl):
             counts["known"] += 1
         elif board["url"] in rejected:
             counts["rejected_earlier"] += 1
+        elif board["url"] in listed:
+            # A site Workday lists needs no validation read, which would fetch every posting's detail.
+            with db(control=True) as conn:
+                counts["new"] += index_store.record_harvested_board(conn, crawl, board, "validated")
+            counts["validated"] += 1
         else:
             pending.append(board)
     event("index_harvest_validating", crawl=crawl, candidates=len(boards), reads=len(pending))

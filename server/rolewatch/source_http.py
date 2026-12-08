@@ -1,11 +1,13 @@
 """Bounded HTTP reads shared by public source clients."""
 import json
+import os
 from contextlib import nullcontext
 from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from time import time
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 60_000_000
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
@@ -23,6 +25,18 @@ class _NoRedirect(HTTPRedirectHandler):
 
 # Every outbound request targets an allowlisted host and must not be redirected off it.
 OPENER = build_opener(_NoRedirect())
+# Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress. A fixed-IP proxy reaches them.
+PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
+                   "oraclecloud.com")
+_PROXY_URL = os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").strip()
+PROXY_OPENER = build_opener(_NoRedirect(), ProxyHandler({"https": _PROXY_URL})) if _PROXY_URL else None
+
+
+def opener(url):
+    host = urlsplit(url).hostname or ""
+    if PROXY_OPENER and any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS):
+        return PROXY_OPENER
+    return OPENER
 
 
 def build_request(url, accept, payload=None):
@@ -42,7 +56,7 @@ def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
 
 def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
     slot = request_slot.get()
-    with slot(request.full_url) if slot else nullcontext(), OPENER.open(request, timeout=timeout) as response:
+    with slot(request.full_url) if slot else nullcontext(), opener(request.full_url).open(request, timeout=timeout) as response:
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ResponseTooLarge("ATS response exceeded the size limit")
