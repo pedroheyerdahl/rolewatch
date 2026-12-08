@@ -2,6 +2,10 @@
   "version": "posting-facts-eval-v1",
   "profiles": {
     "remote-br": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -26,6 +30,10 @@
       "missing_skills": []
     },
     "remote-br-us-authorized": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -50,6 +58,10 @@
       "missing_skills": []
     },
     "remote-br-ca-authorized": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -74,6 +86,10 @@
       "missing_skills": []
     },
     "remote-br-excludes-portuguese-postings": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -99,6 +115,10 @@
       "missing_skills": []
     },
     "remote-br-no-local-payroll": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -124,6 +144,10 @@
       "missing_skills": []
     },
     "remote-br-americas-europe-employers": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -149,6 +173,10 @@
       "missing_skills": []
     },
     "remote-br-declines-on-call": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -174,6 +202,10 @@
       "missing_skills": []
     },
     "remote-br-missing-kotlin": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -198,6 +230,10 @@
       "missing_skills": ["Kotlin"]
     },
     "remote-br-blocks-employer": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -222,6 +258,10 @@
       "missing_skills": []
     },
     "remote-br-basic-german": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],
@@ -246,6 +286,10 @@
       "missing_skills": []
     },
     "remote-br-staff-target": {
+      "facts": [
+        {"id": "data", "text": "Built production data pipelines and owned a warehouse and analytics platform."},
+        {"id": "agents", "text": "Built and operated agent orchestration, retrieval, and evaluation services."}
+      ],
       "criteria": {
         "residence": "BR",
         "work_arrangements": ["remote"],

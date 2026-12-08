@@ -303,8 +303,10 @@ def score(case, output):
     status = "ok"
     item = {"result": decision}
     if issues := output.get("screening_issues"):
-        status = "incomplete"
         item["screening_issues"] = issues
+    if issues and not case.get("fixture"):
+        # A fixture simulates its own issues, such as deferred research, and its expectation scores the result.
+        status = "incomplete"
     elif not decision or decision.get("outcome") not in OUTCOMES:
         status = "unavailable"
     item.update(status=status, current=decision["outcome"] if status == "ok" else "unavailable")

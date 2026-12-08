@@ -1,0 +1,1 @@
+{"parsed": {"questions": [{"id": "questions[0]", "requirements": [{"kind": "onsite_attendance", "countries": [], "elsewhere": false, "visas": [], "alternatives": [], "stated": true}]}]}, "input_tokens": 899, "output_tokens": 122, "dollars": 0.0001509, "latency_ms": 1502.932841999609, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}

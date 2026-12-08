@@ -1,7 +1,7 @@
 {
   "header": {
     "target": "screening",
-    "revision": "d036bafe323d844f11818b024856c4447536f80f",
+    "revision": "ef17634cece60bc44abc3bf42f73397c2fb36b41",
     "dataset": "tests/fixtures/screening_challenge.json",
     "dataset_version": "screening-challenge-v3",
     "dataset_digest": "b4bc033ca39aaae81b785d9815e25d99375fb3587b281fb9f3a070cad41d6877",
@@ -42,7 +42,7 @@
       "qualification_confirmation": "770c62949466a3564a6463db3fca0cc3265aa5dacfd00e0c634b4d134a202799",
       "requirement_confirmation": "b930b62ebdbb32531ece1494bf7969fc921ba8350f372394e7f75c6cde9d1b73",
       "research_facts": "32a717877235a6999be1db0e8585332a8a300afacce0a55e8eda16d206bb87f2",
-      "screening_fit": "39b255dea8ffaac48222327c32b207da03fdd62d523c403460fee83e6189ddfd"
+      "screening_fit": "47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d"
     },
     "providers": [
       "openai"
@@ -50,7 +50,7 @@
     "pricing_date": "2026-12-06",
     "budget": {
       "max_usd": 5.0,
-      "max_calls": 120
+      "max_calls": 200
     },
     "repeat": 1,
     "shared_replies": false,
@@ -120,31 +120,31 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00016454,
-          "latency_ms": 3219.7938959999988,
+          "dollars": 0.00011975,
+          "latency_ms": 2460.638278999795,
           "input_tokens": 2648,
-          "output_tokens": 265
+          "output_tokens": 186
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2648,
-        "output_tokens": 265
+        "output_tokens": 186
       },
       "path": "description_facts",
-      "cost_usd": 0.00016454,
-      "latency_ms": 3219.7938959999988,
-      "elapsed_ms": 5185.746
+      "cost_usd": 0.00011975,
+      "latency_ms": 2460.638278999795,
+      "elapsed_ms": 3923.973
     },
     {
       "version": "residence-office-address-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating production data pipelines and improving warehouse reliability, which closely matches the candidate’s experience owning pipelines and a warehouse platform.",
+        "outcome": "strong",
+        "reason": "The role’s primary work is building and operating data pipelines and improving warehouse reliability, directly matching the candidate’s production data pipeline and platform ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -153,12 +153,9 @@
             ]
           }
         ],
-        "uncertainties": [
-          "The assessment could not verify the quoted main responsibility.",
-          "The opening’s primary responsibility is unclear."
-        ],
-        "primary_work": "unclear",
-        "central_duty": null,
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
         "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "unknown",
@@ -203,7 +200,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -220,30 +217,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000140165,
-          "latency_ms": 3002.5736470000056,
+          "dollars": 0.0001003,
+          "latency_ms": 2316.3622359998044,
           "input_tokens": 2653,
-          "output_tokens": 215
+          "output_tokens": 147
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00028442,
-          "latency_ms": 4958.584690999998,
-          "input_tokens": 2015,
-          "output_tokens": 528
+          "dollars": 0.000200985,
+          "latency_ms": 2655.3642159997253,
+          "input_tokens": 2045,
+          "output_tokens": 312
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4668,
-        "output_tokens": 743
+        "input_tokens": 4698,
+        "output_tokens": 459
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000424585,
-      "latency_ms": 7961.158338000004,
-      "elapsed_ms": 9970.007
+      "cost_usd": 0.000301285,
+      "latency_ms": 4971.72645199953,
+      "elapsed_ms": 6317.916
     },
     {
       "version": "residence-unmarked-location-conflict",
@@ -308,43 +305,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00012179,
-          "latency_ms": 3077.254260000004,
+          "dollars": 0.00011727,
+          "latency_ms": 2618.2202579993827,
           "input_tokens": 2650,
-          "output_tokens": 179
+          "output_tokens": 181
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2650,
-        "output_tokens": 179
+        "output_tokens": 181
       },
       "path": "description_facts",
-      "cost_usd": 0.00012179,
-      "latency_ms": 3077.254260000004,
-      "elapsed_ms": 5029.827
+      "cost_usd": 0.00011727,
+      "latency_ms": 2618.2202579993827,
+      "elapsed_ms": 3947.648
     },
     {
       "version": "residence-unmarked-location-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership experience.",
+        "outcome": "strong",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and data-platform ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -399,7 +396,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -416,30 +413,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000114915,
-          "latency_ms": 2868.3872609999953,
+          "dollars": 0.00013174,
+          "latency_ms": 2732.637330000216,
           "input_tokens": 2647,
-          "output_tokens": 166
+          "output_tokens": 210
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00019186,
-          "latency_ms": 3314.6514360000056,
-          "input_tokens": 2009,
-          "output_tokens": 343
+          "dollars": 0.000229735,
+          "latency_ms": 2994.0607480002654,
+          "input_tokens": 2039,
+          "output_tokens": 371
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4656,
-        "output_tokens": 509
+        "input_tokens": 4686,
+        "output_tokens": 581
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000306775,
-      "latency_ms": 6183.038697000001,
-      "elapsed_ms": 8105.824
+      "cost_usd": 0.000361475,
+      "latency_ms": 5726.6980780004815,
+      "elapsed_ms": 7140.575
     },
     {
       "version": "remote-unplaced-label-conflict",
@@ -511,38 +508,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00016129,
-          "latency_ms": 2380.8439639999933,
+          "dollars": 0.00013523,
+          "latency_ms": 2251.0906610004895,
           "input_tokens": 2646,
-          "output_tokens": 259
+          "output_tokens": 217
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2646,
-        "output_tokens": 259
+        "output_tokens": 217
       },
       "path": "description_facts",
-      "cost_usd": 0.00016129,
-      "latency_ms": 2380.8439639999933,
-      "elapsed_ms": 2396.43
+      "cost_usd": 0.00013523,
+      "latency_ms": 2251.0906610004895,
+      "elapsed_ms": 2262.623
     },
     {
       "version": "remote-unplaced-label-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership experience.",
-        "evidence": [],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
+        "outcome": "strong",
+        "reason": "The role owns production data pipelines, warehouse reliability, and data quality alerts, matching the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
+        "evidence": [
+          {
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
         ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -588,7 +590,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -605,30 +607,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00016173,
-          "latency_ms": 2588.0194020000004,
+          "dollars": 0.00013373,
+          "latency_ms": 2079.5780050002577,
           "input_tokens": 2646,
-          "output_tokens": 270
+          "output_tokens": 214
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00021185,
-          "latency_ms": 4510.278821,
-          "input_tokens": 2008,
-          "output_tokens": 383
+          "dollars": 0.00022811,
+          "latency_ms": 3256.96916600009,
+          "input_tokens": 2038,
+          "output_tokens": 368
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4654,
-        "output_tokens": 653
+        "input_tokens": 4684,
+        "output_tokens": 582
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00037358,
-      "latency_ms": 7098.298223000001,
-      "elapsed_ms": 7118.554
+      "cost_usd": 0.00036184,
+      "latency_ms": 5336.547171000348,
+      "elapsed_ms": 5353.137
     },
     {
       "version": "remote-broader-description-conflict",
@@ -700,21 +702,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.829e-05,
-          "latency_ms": 1627.5182420000078,
+          "dollars": 9.973e-05,
+          "latency_ms": 1664.693957000054,
           "input_tokens": 2646,
-          "output_tokens": 133
+          "output_tokens": 146
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2646,
-        "output_tokens": 133
+        "output_tokens": 146
       },
       "path": "description_facts",
-      "cost_usd": 9.829e-05,
-      "latency_ms": 1627.5182420000078,
-      "elapsed_ms": 1643.219
+      "cost_usd": 9.973e-05,
+      "latency_ms": 1664.693957000054,
+      "elapsed_ms": 1677.94
     },
     {
       "version": "remote-broader-description-twin",
@@ -724,19 +726,21 @@
       "original_queue": null,
       "result": {
         "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which matches the candidate’s production data-platform experience.",
+        "reason": "The role is centered on building and operating data pipelines and improving a warehouse, which closely matches the candidate’s production pipeline and platform ownership. The profile does not specify streaming pipelines or data quality alerts.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
         "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
+          "The profile does not establish experience with streaming pipelines or owning data quality alerts."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "gaps",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -778,7 +782,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -795,30 +799,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000213415,
-          "latency_ms": 2909.450610999997,
+          "dollars": 0.00016736,
+          "latency_ms": 2212.469314000373,
           "input_tokens": 2659,
-          "output_tokens": 360
+          "output_tokens": 281
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00025348,
-          "latency_ms": 3632.338942000004,
-          "input_tokens": 2021,
-          "output_tokens": 466
+          "dollars": 0.000449735,
+          "latency_ms": 17969.822574000318,
+          "input_tokens": 2051,
+          "output_tokens": 808
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4680,
-        "output_tokens": 826
+        "input_tokens": 4710,
+        "output_tokens": 1089
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000466895,
-      "latency_ms": 6541.789553000001,
-      "elapsed_ms": 6560.649
+      "cost_usd": 0.000617095,
+      "latency_ms": 20182.29188800069,
+      "elapsed_ms": 20199.782
     },
     {
       "version": "remote-unclear-hybrid-conflict",
@@ -890,21 +894,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000159165,
-          "latency_ms": 2341.6737419999977,
+          "dollars": 0.00012072,
+          "latency_ms": 1669.5362999998906,
           "input_tokens": 2645,
-          "output_tokens": 255
+          "output_tokens": 188
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2645,
-        "output_tokens": 255
+        "output_tokens": 188
       },
       "path": "description_facts",
-      "cost_usd": 0.000159165,
-      "latency_ms": 2341.6737419999977,
-      "elapsed_ms": 2367.841
+      "cost_usd": 0.00012072,
+      "latency_ms": 1669.5362999998906,
+      "elapsed_ms": 1681.236
     },
     {
       "version": "remote-unclear-hybrid-twin",
@@ -914,19 +918,21 @@
       "original_queue": null,
       "result": {
         "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving data-platform reliability, which matches the candidate’s production pipeline and platform ownership experience.",
+        "reason": "The role centers on operating data pipelines and improving warehouse reliability, which aligns with the candidate’s production pipeline and warehouse ownership. The profile does not establish experience with streaming pipelines or data quality alerts.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
         "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
+          "The profile does not specify experience with streaming pipelines or data quality alerts."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "gaps",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -975,7 +981,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -992,30 +998,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020379,
-          "latency_ms": 2721.4743870000007,
+          "dollars": 0.00014927,
+          "latency_ms": 1949.607355999433,
           "input_tokens": 2650,
-          "output_tokens": 343
+          "output_tokens": 245
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00018039,
-          "latency_ms": 2959.420326,
-          "input_tokens": 2012,
-          "output_tokens": 320
+          "dollars": 0.00025811,
+          "latency_ms": 3187.715136999941,
+          "input_tokens": 2042,
+          "output_tokens": 427
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4662,
-        "output_tokens": 663
+        "input_tokens": 4692,
+        "output_tokens": 672
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00038418,
-      "latency_ms": 5680.894713000001,
-      "elapsed_ms": 5699.363
+      "cost_usd": 0.00040738,
+      "latency_ms": 5137.322492999374,
+      "elapsed_ms": 5158.803
     },
     {
       "version": "authorization-citizenship-conflict",
@@ -1069,21 +1075,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00011204,
-          "latency_ms": 1664.4602329999998,
+          "dollars": 0.00013675,
+          "latency_ms": 1894.3203519993403,
           "input_tokens": 2648,
-          "output_tokens": 160
+          "output_tokens": 220
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2648,
-        "output_tokens": 160
+        "output_tokens": 220
       },
       "path": "description_facts",
-      "cost_usd": 0.00011204,
-      "latency_ms": 1664.4602329999998,
-      "elapsed_ms": 1682.514
+      "cost_usd": 0.00013675,
+      "latency_ms": 1894.3203519993403,
+      "elapsed_ms": 1906.797
     },
     {
       "version": "authorization-citizenship-twin",
@@ -1093,7 +1099,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and warehouse ownership experience.",
+        "reason": "The role's primary work is building and operating data pipelines and improving data-platform reliability, which directly matches the candidate's production pipeline and platform ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1110,7 +1116,9 @@
         "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
-          "places": [],
+          "places": [
+            "project office"
+          ],
           "evidence": {
             "quote": "The United States worksite is the project office; teams also work remotely.",
             "fact_ids": [],
@@ -1168,30 +1176,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00027229,
-          "latency_ms": 4759.482692999995,
+          "dollars": 0.00021931,
+          "latency_ms": 2849.923738000143,
           "input_tokens": 2654,
-          "output_tokens": 479
+          "output_tokens": 385
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00018493,
-          "latency_ms": 3164.2747420000032,
-          "input_tokens": 2016,
-          "output_tokens": 329
+          "dollars": 0.00020611,
+          "latency_ms": 2657.9672170000777,
+          "input_tokens": 2046,
+          "output_tokens": 322
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4670,
-        "output_tokens": 808
+        "input_tokens": 4700,
+        "output_tokens": 707
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00045722,
-      "latency_ms": 7923.757434999999,
-      "elapsed_ms": 7945.271
+      "cost_usd": 0.00042542,
+      "latency_ms": 5507.890955000221,
+      "elapsed_ms": 5524.623
     },
     {
       "version": "authorization-right-to-work-conflict",
@@ -1245,21 +1253,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000147665,
-          "latency_ms": 2560.568527000001,
+          "dollars": 0.0001318,
+          "latency_ms": 4216.89441000035,
           "input_tokens": 2653,
-          "output_tokens": 230
+          "output_tokens": 210
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2653,
-        "output_tokens": 230
+        "output_tokens": 210
       },
       "path": "description_facts",
-      "cost_usd": 0.000147665,
-      "latency_ms": 2560.568527000001,
-      "elapsed_ms": 2574.463
+      "cost_usd": 0.0001318,
+      "latency_ms": 4216.89441000035,
+      "elapsed_ms": 4229.073
     },
     {
       "version": "authorization-right-to-work-twin",
@@ -1269,7 +1277,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production data-platform experience.",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which aligns directly with the candidate’s production pipeline and platform ownership experience.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1342,30 +1350,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000109415,
-          "latency_ms": 2990.5095740000006,
+          "dollars": 0.00012078,
+          "latency_ms": 1809.6549349993438,
           "input_tokens": 2651,
-          "output_tokens": 154
+          "output_tokens": 188
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001579,
-          "latency_ms": 2500.25574,
-          "input_tokens": 2013,
-          "output_tokens": 275
+          "dollars": 0.000261235,
+          "latency_ms": 3252.0317320004324,
+          "input_tokens": 2043,
+          "output_tokens": 433
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4664,
-        "output_tokens": 429
+        "input_tokens": 4694,
+        "output_tokens": 621
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000267315,
-      "latency_ms": 5490.765314,
-      "elapsed_ms": 5515.097
+      "cost_usd": 0.000382015,
+      "latency_ms": 5061.686666999776,
+      "elapsed_ms": 5077.89
     },
     {
       "version": "attendance-weekly-quarterly-conflict",
@@ -1378,7 +1386,7 @@
         "reason": "The posting rules out your selected work arrangements.",
         "evidence": [
           {
-            "quote": "Everyone in this position must attend the office in São Paulo each Wednesday.",
+            "quote": "The rest of the time is remote within Brazil.\nEveryone in this position must attend the office in São Paulo each Wednesday.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/attendance-weekly-quarterly-conflict"
           }
@@ -1388,7 +1396,7 @@
         "screening_stage": "description_facts",
         "location_scope": "excluded",
         "remote_evidence": {
-          "quote": "Everyone in this position must attend the office in São Paulo each Wednesday.",
+          "quote": "The rest of the time is remote within Brazil.\nEveryone in this position must attend the office in São Paulo each Wednesday.",
           "fact_ids": [],
           "source_url": "https://example.test/jobs/attendance-weekly-quarterly-conflict"
         },
@@ -1419,38 +1427,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00027941,
-          "latency_ms": 3865.518144999996,
+          "dollars": 0.00034541,
+          "latency_ms": 4301.633054999911,
           "input_tokens": 2664,
-          "output_tokens": 505
+          "output_tokens": 637
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2664,
-        "output_tokens": 505
+        "output_tokens": 637
       },
       "path": "description_facts",
-      "cost_usd": 0.00027941,
-      "latency_ms": 3865.518144999996,
-      "elapsed_ms": 3886.829
+      "cost_usd": 0.00034541,
+      "latency_ms": 4301.633054999911,
+      "elapsed_ms": 4315.326
     },
     {
       "version": "attendance-weekly-quarterly-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which closely matches the candidate’s production pipeline and platform ownership.",
-        "evidence": [],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
+        "outcome": "strong",
+        "reason": "The role’s primary work is building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and data platform experience.",
+        "evidence": [
+          {
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
         ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -1484,7 +1497,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -1501,30 +1514,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00023542,
-          "latency_ms": 3434.189626999995,
+          "dollars": 0.00022492,
+          "latency_ms": 3222.063278999485,
           "input_tokens": 2665,
-          "output_tokens": 417
+          "output_tokens": 396
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00018754,
-          "latency_ms": 3279.491570999994,
-          "input_tokens": 2027,
-          "output_tokens": 334
+          "dollars": 0.000232985,
+          "latency_ms": 2926.7104099999415,
+          "input_tokens": 2057,
+          "output_tokens": 373
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4692,
-        "output_tokens": 751
+        "input_tokens": 4722,
+        "output_tokens": 769
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00042296,
-      "latency_ms": 6713.681197999989,
-      "elapsed_ms": 6733.536
+      "cost_usd": 0.000457905,
+      "latency_ms": 6148.773688999427,
+      "elapsed_ms": 6164.926
     },
     {
       "version": "attendance-weekly-occasional-conflict",
@@ -1557,7 +1570,7 @@
             "Brazil"
           ],
           "evidence": {
-            "quote": "The team works remotely from Brazil.",
+            "quote": "The team works remotely from Brazil.\nThis role requires an in-person office day every week.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/attendance-weekly-occasional-conflict"
           }
@@ -1589,44 +1602,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020735,
-          "latency_ms": 2608.264645999995,
+          "dollars": 0.00023235,
+          "latency_ms": 3612.016308999955,
           "input_tokens": 2658,
-          "output_tokens": 361
+          "output_tokens": 411
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2658,
-        "output_tokens": 361
+        "output_tokens": 411
       },
       "path": "description_facts",
-      "cost_usd": 0.00020735,
-      "latency_ms": 2608.264645999995,
-      "elapsed_ms": 2630.217
+      "cost_usd": 0.00023235,
+      "latency_ms": 3612.016308999955,
+      "elapsed_ms": 3625.252
     },
     {
       "version": "attendance-weekly-occasional-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on production data pipelines and warehouse operations, which the candidate has built and owned. The profile does not specify streaming pipelines or data quality alerts.",
+        "outcome": "strong",
+        "reason": "The role centers on building and operating data pipelines, improving warehouse reliability, and owning data quality alerts. The profile directly supports production pipeline and warehouse ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
-        "uncertainties": [
-          "The profile does not establish experience with streaming pipelines or owning data quality alerts.",
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -1660,7 +1672,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -1677,30 +1689,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00014833,
-          "latency_ms": 2142.1611819999953,
+          "dollars": 0.00018583,
+          "latency_ms": 2455.742551000185,
           "input_tokens": 2656,
-          "output_tokens": 243
+          "output_tokens": 318
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00030195,
-          "latency_ms": 4892.651393999998,
-          "input_tokens": 2018,
-          "output_tokens": 563
+          "dollars": 0.00024036,
+          "latency_ms": 2924.7009119999348,
+          "input_tokens": 2048,
+          "output_tokens": 390
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4674,
-        "output_tokens": 806
+        "input_tokens": 4704,
+        "output_tokens": 708
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00045028,
-      "latency_ms": 7034.812575999993,
-      "elapsed_ms": 7056.24
+      "cost_usd": 0.00042619,
+      "latency_ms": 5380.44346300012,
+      "elapsed_ms": 5400.472
     },
     {
       "version": "timezone-physical-range-conflict",
@@ -1710,7 +1722,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production data-platform experience.",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which closely matches the candidate’s production pipeline and warehouse platform experience.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1719,7 +1731,9 @@
             ]
           }
         ],
-        "uncertainties": [],
+        "uncertainties": [
+          "The profile does not specify experience owning data quality alerts."
+        ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
         "requirements_fit": "met",
@@ -1790,30 +1804,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000212165,
-          "latency_ms": 3316.67517999999,
+          "dollars": 0.00014734,
+          "latency_ms": 2013.240331999441,
           "input_tokens": 2657,
-          "output_tokens": 358
+          "output_tokens": 241
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00025896,
-          "latency_ms": 3751.8846610000055,
-          "input_tokens": 2019,
-          "output_tokens": 477
+          "dollars": 0.000249485,
+          "latency_ms": 3711.6001609992963,
+          "input_tokens": 2049,
+          "output_tokens": 408
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4676,
-        "output_tokens": 835
+        "input_tokens": 4706,
+        "output_tokens": 649
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000471125,
-      "latency_ms": 7068.559840999996,
-      "elapsed_ms": 7099.679
+      "cost_usd": 0.000396825,
+      "latency_ms": 5724.840492998737,
+      "elapsed_ms": 5741.357
     },
     {
       "version": "timezone-physical-range-twin",
@@ -1823,7 +1837,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership experience.",
+        "reason": "The role centers on production data pipelines and warehouse operations, which the candidate has built and owned.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1896,30 +1910,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00013629,
-          "latency_ms": 2294.018851999994,
+          "dollars": 0.00017535,
+          "latency_ms": 2368.765655000061,
           "input_tokens": 2658,
-          "output_tokens": 206
+          "output_tokens": 297
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020447,
-          "latency_ms": 3780.8299849999967,
-          "input_tokens": 2020,
-          "output_tokens": 368
+          "dollars": 0.00029211,
+          "latency_ms": 3700.0007130000085,
+          "input_tokens": 2050,
+          "output_tokens": 493
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4678,
-        "output_tokens": 574
+        "input_tokens": 4708,
+        "output_tokens": 790
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00034076,
-      "latency_ms": 6074.84883699999,
-      "elapsed_ms": 6095.612
+      "cost_usd": 0.00046746,
+      "latency_ms": 6068.76636800007,
+      "elapsed_ms": 6090.116
     },
     {
       "version": "timezone-physical-team-hours-conflict",
@@ -1929,20 +1943,21 @@
       "original_queue": null,
       "result": {
         "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving a warehouse, which closely matches the candidate’s production pipeline and warehouse-platform ownership.",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which aligns with the candidate’s production pipeline and warehouse-platform ownership. The profile does not specify batch and streaming work or ownership of data quality alerts.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
         "uncertainties": [
-          "The profile does not specify experience with streaming pipelines or data quality alerts.",
-          "The assessment could not verify evidence of fit with your experience."
+          "The profile does not specify experience with batch and streaming pipelines or data quality alerts."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "gaps",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "pay_fit": "unknown",
@@ -1986,7 +2001,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {
@@ -2010,40 +2025,40 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000169665,
-          "latency_ms": 2843.136909000009,
+          "dollars": 0.00019388,
+          "latency_ms": 2439.254228000209,
           "input_tokens": 2661,
-          "output_tokens": 272
+          "output_tokens": 334
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002705,
-          "latency_ms": 4619.559168999998,
-          "input_tokens": 2023,
-          "output_tokens": 500
+          "dollars": 0.000282485,
+          "latency_ms": 3180.913450999469,
+          "input_tokens": 2053,
+          "output_tokens": 473
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4684,
-        "output_tokens": 772
+        "input_tokens": 4714,
+        "output_tokens": 807
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000440165,
-      "latency_ms": 7462.696078000007,
-      "elapsed_ms": 7486.122
+      "cost_usd": 0.000476365,
+      "latency_ms": 5620.167678999678,
+      "elapsed_ms": 5639.416
     },
     {
       "version": "timezone-physical-team-hours-twin",
       "original_result": null,
-      "current": "strong",
+      "current": "plausible",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate's production pipeline and warehouse-platform experience.",
+        "outcome": "plausible",
+        "reason": "The role’s primary work is building and operating data pipelines and improving warehouse reliability, which aligns with the candidate’s production pipeline and platform ownership. The profile does not establish experience with streaming pipelines or data quality alerts.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -2052,10 +2067,12 @@
             ]
           }
         ],
-        "uncertainties": [],
+        "uncertainties": [
+          "The profile does not specify batch versus streaming pipeline experience or ownership of data quality alerts."
+        ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "gaps",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "pay_fit": "unknown",
@@ -2116,30 +2133,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000210915,
-          "latency_ms": 3930.1169520000058,
+          "dollars": 0.0001594,
+          "latency_ms": 2604.3797969996376,
           "input_tokens": 2663,
-          "output_tokens": 354
+          "output_tokens": 265
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00025752,
-          "latency_ms": 4535.902828000005,
-          "input_tokens": 2025,
-          "output_tokens": 474
+          "dollars": 0.000313735,
+          "latency_ms": 3694.00986599976,
+          "input_tokens": 2055,
+          "output_tokens": 535
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4688,
-        "output_tokens": 828
+        "input_tokens": 4718,
+        "output_tokens": 800
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000468435,
-      "latency_ms": 8466.019780000011,
-      "elapsed_ms": 8485.075
+      "cost_usd": 0.000473135,
+      "latency_ms": 6298.389662999398,
+      "elapsed_ms": 6314.535
     },
     {
       "version": "skill-required-azure-factory-conflict",
@@ -2210,57 +2227,63 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00027979,
-          "latency_ms": 3960.0360280000045,
+          "dollars": 0.00024085,
+          "latency_ms": 3047.6644620002844,
           "input_tokens": 2658,
-          "output_tokens": 493
+          "output_tokens": 428
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00060799,
-          "latency_ms": 9050.889444000006,
-          "input_tokens": 2022,
-          "output_tokens": 1175
+          "dollars": 0.00060436,
+          "latency_ms": 6990.077880999706,
+          "input_tokens": 2052,
+          "output_tokens": 1117
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.03e-05,
-          "latency_ms": 1731.5672949999907,
+          "dollars": 7.63e-05,
+          "latency_ms": 1653.7753809998321,
           "input_tokens": 218,
-          "output_tokens": 137
+          "output_tokens": 109
         }
       ],
       "usage": {
         "model_calls": 3,
-        "input_tokens": 4898,
-        "output_tokens": 1805
+        "input_tokens": 4928,
+        "output_tokens": 1654
       },
       "path": "description_facts → screening_fit → preference_confirmation",
-      "cost_usd": 0.00097808,
-      "latency_ms": 14742.492767000002,
-      "elapsed_ms": 14949.692
+      "cost_usd": 0.00092151,
+      "latency_ms": 11691.517723999823,
+      "elapsed_ms": 11712.601
     },
     {
       "version": "skill-required-azure-factory-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production data platform experience.",
-        "evidence": [],
+        "outcome": "strong",
+        "reason": "The role centers on building and operating data pipelines and improving a warehouse, which closely matches the candidate’s production pipeline and platform ownership experience. Azure Data Factory experience is preferred, but is not established by the profile.",
+        "evidence": [
+          {
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
         "uncertainties": [
-          "Azure Data Factory is preferred, and the candidate lists Azure as a missing skill.",
-          "The assessment could not verify evidence of fit with your experience."
+          "Production experience with Azure Data Factory is not established; it is a preferred qualification."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "gaps",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -2287,7 +2310,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -2304,30 +2327,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00031629,
-          "latency_ms": 4837.621687000009,
+          "dollars": 0.00030835,
+          "latency_ms": 3731.8098050000117,
           "input_tokens": 2658,
-          "output_tokens": 566
+          "output_tokens": 563
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020199,
-          "latency_ms": 3375.37200700001,
-          "input_tokens": 2022,
-          "output_tokens": 363
+          "dollars": 0.00040236,
+          "latency_ms": 4647.377668000445,
+          "input_tokens": 2052,
+          "output_tokens": 713
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4680,
-        "output_tokens": 929
+        "input_tokens": 4710,
+        "output_tokens": 1276
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00051828,
-      "latency_ms": 8212.993694000019,
-      "elapsed_ms": 8235.829
+      "cost_usd": 0.00071071,
+      "latency_ms": 8379.187473000457,
+      "elapsed_ms": 8397.945
     },
     {
       "version": "skill-required-azure-synapse-conflict",
@@ -2398,61 +2421,61 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000245665,
-          "latency_ms": 4151.126724000008,
+          "dollars": 0.00024784,
+          "latency_ms": 3164.000484999633,
           "input_tokens": 2657,
-          "output_tokens": 425
+          "output_tokens": 442
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00033548,
-          "latency_ms": 5200.573913999989,
-          "input_tokens": 2021,
-          "output_tokens": 630
+          "dollars": 0.000392235,
+          "latency_ms": 4539.785422999557,
+          "input_tokens": 2051,
+          "output_tokens": 693
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001076,
-          "latency_ms": 1876.0820509999974,
+          "dollars": 7.56e-05,
+          "latency_ms": 1396.4320060003956,
           "input_tokens": 216,
-          "output_tokens": 172
+          "output_tokens": 108
         }
       ],
       "usage": {
         "model_calls": 3,
-        "input_tokens": 4894,
-        "output_tokens": 1227
+        "input_tokens": 4924,
+        "output_tokens": 1243
       },
       "path": "description_facts → screening_fit → preference_confirmation",
-      "cost_usd": 0.000688745,
-      "latency_ms": 11227.782688999994,
-      "elapsed_ms": 11259.929
+      "cost_usd": 0.000715675,
+      "latency_ms": 9100.217913999586,
+      "elapsed_ms": 9118.535
     },
     {
       "version": "skill-required-azure-synapse-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role’s primary work is building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership experience.",
+        "outcome": "strong",
+        "reason": "The role’s main work is building and operating data pipelines and improving a warehouse, which directly matches the candidate’s production pipeline and warehouse ownership experience. Azure Synapse experience is optional.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -2469,13 +2492,6 @@
         "pay_fit": "unknown",
         "unknowns": [
           {
-            "criterion": "employment_types",
-            "fact": "employment_types",
-            "state": "unstated",
-            "unread_cause": null,
-            "disagreement": false
-          },
-          {
             "criterion": "salary_minimum",
             "fact": "pay",
             "state": "unstated",
@@ -2486,7 +2502,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -2503,30 +2519,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00022654,
-          "latency_ms": 3100.8052020000036,
+          "dollars": 0.00024437,
+          "latency_ms": 3133.919418000005,
           "input_tokens": 2660,
-          "output_tokens": 386
+          "output_tokens": 435
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00022401,
-          "latency_ms": 3235.042254000007,
-          "input_tokens": 2024,
-          "output_tokens": 407
+          "dollars": 0.00042361,
+          "latency_ms": 5766.299252999488,
+          "input_tokens": 2054,
+          "output_tokens": 755
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4684,
-        "output_tokens": 793
+        "input_tokens": 4714,
+        "output_tokens": 1190
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00045055,
-      "latency_ms": 6335.84745600001,
-      "elapsed_ms": 6355.657
+      "cost_usd": 0.00066798,
+      "latency_ms": 8900.218670999493,
+      "elapsed_ms": 8917.502
     },
     {
       "version": "pay-brazil-versus-us-conflict",
@@ -2586,21 +2602,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000251915,
-          "latency_ms": 3850.9406709999894,
+          "dollars": 0.00020144,
+          "latency_ms": 2879.940362000525,
           "input_tokens": 2667,
-          "output_tokens": 435
+          "output_tokens": 349
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2667,
-        "output_tokens": 435
+        "output_tokens": 349
       },
       "path": "description_facts",
-      "cost_usd": 0.000251915,
-      "latency_ms": 3850.9406709999894,
-      "elapsed_ms": 3872.374
+      "cost_usd": 0.00020144,
+      "latency_ms": 2879.940362000525,
+      "elapsed_ms": 2900.425
     },
     {
       "version": "pay-brazil-versus-us-twin",
@@ -2610,7 +2626,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s experience owning production data pipelines and a warehouse platform.",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which the profile directly supports through production pipeline and warehouse ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -2666,30 +2682,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00024704,
-          "latency_ms": 3448.00155599998,
+          "dollars": 0.00027703,
+          "latency_ms": 3379.1925969999284,
           "input_tokens": 2676,
-          "output_tokens": 423
+          "output_tokens": 500
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00023815,
-          "latency_ms": 3798.4696160000058,
-          "input_tokens": 2038,
-          "output_tokens": 435
+          "dollars": 0.00021786,
+          "latency_ms": 2643.864616999963,
+          "input_tokens": 2068,
+          "output_tokens": 340
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4714,
-        "output_tokens": 858
+        "input_tokens": 4744,
+        "output_tokens": 840
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00048519,
-      "latency_ms": 7246.471171999986,
-      "elapsed_ms": 7410.088
+      "cost_usd": 0.00049489,
+      "latency_ms": 6023.057213999891,
+      "elapsed_ms": 6040.946
     },
     {
       "version": "pay-hard-cap-versus-mixed-currency-conflict",
@@ -2749,44 +2765,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00039379,
-          "latency_ms": 5704.467972000003,
+          "dollars": 0.00041539,
+          "latency_ms": 4570.071058000394,
           "input_tokens": 2662,
-          "output_tokens": 720
+          "output_tokens": 777
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2662,
-        "output_tokens": 720
+        "output_tokens": 777
       },
       "path": "description_facts",
-      "cost_usd": 0.00039379,
-      "latency_ms": 5704.467972000003,
-      "elapsed_ms": 5720.269
+      "cost_usd": 0.00041539,
+      "latency_ms": 4570.071058000394,
+      "elapsed_ms": 4686.32
     },
     {
       "version": "pay-hard-cap-versus-mixed-currency-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role’s main work is building and operating data pipelines and improving warehouse reliability, which matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
+        "outcome": "strong",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability. The profile directly supports this work with production pipeline and warehouse-platform ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
-        "uncertainties": [
-          "The profile does not specifically mention owning data quality alerts.",
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -2813,7 +2828,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -2830,30 +2845,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000332415,
-          "latency_ms": 5418.590012999999,
+          "dollars": 0.00032798,
+          "latency_ms": 4305.433984000047,
           "input_tokens": 2671,
-          "output_tokens": 595
+          "output_tokens": 602
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002681,
-          "latency_ms": 4602.436576999991,
-          "input_tokens": 2033,
-          "output_tokens": 495
+          "dollars": 0.000197735,
+          "latency_ms": 2547.7713629998107,
+          "input_tokens": 2063,
+          "output_tokens": 301
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4704,
-        "output_tokens": 1090
+        "input_tokens": 4734,
+        "output_tokens": 903
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000600515,
-      "latency_ms": 10021.02658999999,
-      "elapsed_ms": 10040.627
+      "cost_usd": 0.000525715,
+      "latency_ms": 6853.205346999857,
+      "elapsed_ms": 6870.45
     },
     {
       "version": "duty-on-call-voluntary-conflict",
@@ -2923,56 +2938,61 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00026429,
-          "latency_ms": 4034.719977000009,
+          "dollars": 0.00026689,
+          "latency_ms": 3335.616807000406,
           "input_tokens": 2662,
-          "output_tokens": 461
+          "output_tokens": 480
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00035205,
-          "latency_ms": 5184.369957000001,
-          "input_tokens": 2028,
-          "output_tokens": 663
+          "dollars": 0.00038911,
+          "latency_ms": 4066.542080000545,
+          "input_tokens": 2058,
+          "output_tokens": 685
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 3.74e-05,
-          "latency_ms": 825.1680109999882,
+          "dollars": 3.79e-05,
+          "latency_ms": 758.1742390002546,
           "input_tokens": 229,
-          "output_tokens": 29
+          "output_tokens": 30
         }
       ],
       "usage": {
         "model_calls": 3,
-        "input_tokens": 4919,
-        "output_tokens": 1153
+        "input_tokens": 4949,
+        "output_tokens": 1195
       },
       "path": "description_facts → screening_fit → preference_confirmation",
-      "cost_usd": 0.00065374,
-      "latency_ms": 10044.257944999998,
-      "elapsed_ms": 10072.495
+      "cost_usd": 0.0006939,
+      "latency_ms": 8160.3331260012055,
+      "elapsed_ms": 8178.945
     },
     {
       "version": "duty-on-call-voluntary-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating data pipelines and improving a warehouse, which closely matches the candidate’s production pipeline and platform experience.",
-        "evidence": [],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
+        "outcome": "strong",
+        "reason": "The role centers on building and operating data pipelines and maintaining warehouse reliability, which aligns directly with the candidate’s production pipeline and warehouse-platform experience.",
+        "evidence": [
+          {
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
         ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -2999,7 +3019,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -3016,30 +3036,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00021479,
-          "latency_ms": 3259.0703309999753,
+          "dollars": 0.00035535,
+          "latency_ms": 4186.909055999422,
           "input_tokens": 2658,
-          "output_tokens": 363
+          "output_tokens": 657
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00018901,
-          "latency_ms": 3252.808119000008,
-          "input_tokens": 2024,
-          "output_tokens": 337
+          "dollars": 0.00025661,
+          "latency_ms": 3404.406730000119,
+          "input_tokens": 2054,
+          "output_tokens": 421
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4682,
-        "output_tokens": 700
+        "input_tokens": 4712,
+        "output_tokens": 1078
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.0004038,
-      "latency_ms": 6511.878449999983,
-      "elapsed_ms": 6535.38
+      "cost_usd": 0.00061196,
+      "latency_ms": 7591.315785999541,
+      "elapsed_ms": 7608.069
     },
     {
       "version": "duty-on-call-shared-conflict",
@@ -3109,39 +3129,39 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00028079,
-          "latency_ms": 4205.706074999995,
+          "dollars": 0.00022089,
+          "latency_ms": 2705.612994999683,
           "input_tokens": 2662,
-          "output_tokens": 494
+          "output_tokens": 388
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00054755,
-          "latency_ms": 8031.287039000006,
-          "input_tokens": 2028,
-          "output_tokens": 1054
+          "dollars": 0.00033561,
+          "latency_ms": 3425.959382999281,
+          "input_tokens": 2058,
+          "output_tokens": 578
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 6.24e-05,
-          "latency_ms": 1552.0755910000048,
+          "dollars": 4.44e-05,
+          "latency_ms": 966.3469249999252,
           "input_tokens": 229,
-          "output_tokens": 79
+          "output_tokens": 43
         }
       ],
       "usage": {
         "model_calls": 3,
-        "input_tokens": 4919,
-        "output_tokens": 1627
+        "input_tokens": 4949,
+        "output_tokens": 1009
       },
       "path": "description_facts → screening_fit → preference_confirmation",
-      "cost_usd": 0.00089074,
-      "latency_ms": 13789.068705000005,
-      "elapsed_ms": 13816.267
+      "cost_usd": 0.0006009,
+      "latency_ms": 7097.919302998889,
+      "elapsed_ms": 7117.355
     },
     {
       "version": "duty-on-call-shared-twin",
@@ -3151,7 +3171,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role’s central work is building and operating data pipelines and improving data-platform reliability, which closely matches the candidate’s production pipeline and warehouse ownership. The posting also says the infrastructure team shares weekend on-call coverage, which conflicts with the candidate’s stated avoidance of on-call rotation.",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which closely matches the candidate’s production pipeline and warehouse-platform ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -3207,39 +3227,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00028054,
-          "latency_ms": 3865.651830000019,
+          "dollars": 0.00031541,
+          "latency_ms": 4199.056573999769,
           "input_tokens": 2664,
-          "output_tokens": 493
+          "output_tokens": 577
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00037707,
-          "latency_ms": 5791.823878000003,
-          "input_tokens": 2030,
-          "output_tokens": 713
-        },
-        {
-          "provider": "openai",
-          "step": "preference_confirmation",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.0001045,
-          "latency_ms": 1942.6845760000049,
-          "input_tokens": 225,
-          "output_tokens": 164
+          "dollars": 0.00034186,
+          "latency_ms": 4252.034090000052,
+          "input_tokens": 2060,
+          "output_tokens": 590
         }
       ],
       "usage": {
-        "model_calls": 3,
-        "input_tokens": 4919,
-        "output_tokens": 1370
+        "model_calls": 2,
+        "input_tokens": 4724,
+        "output_tokens": 1167
       },
-      "path": "description_facts → screening_fit → preference_confirmation",
-      "cost_usd": 0.00076211,
-      "latency_ms": 11600.160284000027,
-      "elapsed_ms": 11628.498
+      "path": "description_facts → screening_fit",
+      "cost_usd": 0.00065727,
+      "latency_ms": 8451.090663999821,
+      "elapsed_ms": 8469.065
     },
     {
       "version": "employment-internship-conflict",
@@ -3299,21 +3310,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000215665,
-          "latency_ms": 3036.935753000023,
+          "dollars": 0.00019734,
+          "latency_ms": 2354.417008999917,
           "input_tokens": 2657,
-          "output_tokens": 365
+          "output_tokens": 341
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2657,
-        "output_tokens": 365
+        "output_tokens": 341
       },
       "path": "description_facts",
-      "cost_usd": 0.000215665,
-      "latency_ms": 3036.935753000023,
-      "elapsed_ms": 3058.712
+      "cost_usd": 0.00019734,
+      "latency_ms": 2354.417008999917,
+      "elapsed_ms": 2367.805
     },
     {
       "version": "employment-internship-twin",
@@ -3323,7 +3334,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform experience.",
+        "reason": "The role’s central work is building and operating data pipelines and improving warehouse reliability. The profile directly supports that work with production pipeline and warehouse-platform ownership.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -3379,30 +3390,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000236415,
-          "latency_ms": 3416.592028999986,
+          "dollars": 0.0002399,
+          "latency_ms": 2822.2486579998076,
           "input_tokens": 2663,
-          "output_tokens": 405
+          "output_tokens": 426
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020052,
-          "latency_ms": 3200.162038000002,
-          "input_tokens": 2025,
-          "output_tokens": 360
+          "dollars": 0.000221235,
+          "latency_ms": 2636.8923460004225,
+          "input_tokens": 2055,
+          "output_tokens": 350
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4688,
-        "output_tokens": 765
+        "input_tokens": 4718,
+        "output_tokens": 776
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000436935,
-      "latency_ms": 6616.754066999988,
-      "elapsed_ms": 6645.741
+      "cost_usd": 0.000461135,
+      "latency_ms": 5459.14100400023,
+      "elapsed_ms": 5475.894
     },
     {
       "version": "employment-payroll-only-conflict",
@@ -3451,21 +3462,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000163915,
-          "latency_ms": 2531.839085999991,
+          "dollars": 0.00014132,
+          "latency_ms": 2333.618937999745,
           "input_tokens": 2655,
-          "output_tokens": 262
+          "output_tokens": 229
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2655,
-        "output_tokens": 262
+        "output_tokens": 229
       },
       "path": "description_facts",
-      "cost_usd": 0.000163915,
-      "latency_ms": 2531.839085999991,
-      "elapsed_ms": 2550.663
+      "cost_usd": 0.00014132,
+      "latency_ms": 2333.618937999745,
+      "elapsed_ms": 2348.499
     },
     {
       "version": "employment-payroll-only-twin",
@@ -3475,7 +3486,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role’s central work is building and operating data pipelines and improving warehouse reliability, directly matching the candidate’s production pipeline and platform ownership experience.",
+        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which closely matches the candidate’s production data-pipeline and platform ownership experience.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -3541,30 +3552,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000171165,
-          "latency_ms": 2633.3875539999954,
+          "dollars": 0.0001558,
+          "latency_ms": 2149.425820999568,
           "input_tokens": 2653,
-          "output_tokens": 277
+          "output_tokens": 258
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020892,
-          "latency_ms": 3793.434779999984,
-          "input_tokens": 2015,
-          "output_tokens": 377
+          "dollars": 0.000195985,
+          "latency_ms": 2791.23857400009,
+          "input_tokens": 2045,
+          "output_tokens": 302
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4668,
-        "output_tokens": 654
+        "input_tokens": 4698,
+        "output_tokens": 560
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000380085,
-      "latency_ms": 6426.8223339999795,
-      "elapsed_ms": 6448.135
+      "cost_usd": 0.000351785,
+      "latency_ms": 4940.664394999658,
+      "elapsed_ms": 4957.906
     },
     {
       "version": "headquarters-toronto-conflict",
@@ -3629,21 +3640,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000254665,
-          "latency_ms": 3484.1921129999773,
+          "dollars": 0.00027792,
+          "latency_ms": 3112.6738759994623,
           "input_tokens": 2665,
-          "output_tokens": 441
+          "output_tokens": 502
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2665,
-        "output_tokens": 441
+        "output_tokens": 502
       },
       "path": "description_facts",
-      "cost_usd": 0.000254665,
-      "latency_ms": 3484.1921129999773,
-      "elapsed_ms": 3501.797
+      "cost_usd": 0.00027792,
+      "latency_ms": 3112.6738759994623,
+      "elapsed_ms": 3131.866
     },
     {
       "version": "headquarters-toronto-twin",
@@ -3653,7 +3664,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership.",
+        "reason": "The role centers on building and operating data pipelines and improving a warehouse, which directly matches the candidate’s production pipeline and data-platform experience.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -3714,30 +3725,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000250665,
-          "latency_ms": 3876.5074179999883,
+          "dollars": 0.00024754,
+          "latency_ms": 3180.930043999979,
           "input_tokens": 2677,
-          "output_tokens": 430
+          "output_tokens": 441
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00017716,
-          "latency_ms": 3004.876480000007,
-          "input_tokens": 2039,
-          "output_tokens": 313
+          "dollars": 0.000202985,
+          "latency_ms": 2414.70652299995,
+          "input_tokens": 2069,
+          "output_tokens": 310
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4716,
-        "output_tokens": 743
+        "input_tokens": 4746,
+        "output_tokens": 751
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000427825,
-      "latency_ms": 6881.3838979999955,
-      "elapsed_ms": 6902.695
+      "cost_usd": 0.000450525,
+      "latency_ms": 5595.636566999929,
+      "elapsed_ms": 5612.943
     },
     {
       "version": "headquarters-madrid-conflict",
@@ -3802,21 +3813,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000283415,
-          "latency_ms": 4120.1484000000055,
+          "dollars": 0.0002124,
+          "latency_ms": 2969.654327999706,
           "input_tokens": 2663,
-          "output_tokens": 499
+          "output_tokens": 371
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2663,
-        "output_tokens": 499
+        "output_tokens": 371
       },
       "path": "description_facts",
-      "cost_usd": 0.000283415,
-      "latency_ms": 4120.1484000000055,
-      "elapsed_ms": 4143.859
+      "cost_usd": 0.0002124,
+      "latency_ms": 2969.654327999706,
+      "elapsed_ms": 2983.121
     },
     {
       "version": "headquarters-madrid-twin",
@@ -3826,7 +3837,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership experience.",
+        "reason": "The role centers on building and operating production data pipelines and improving a warehouse, directly matching the candidate’s experience owning production pipelines and a warehouse platform.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -3887,30 +3898,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000321915,
-          "latency_ms": 4099.6937010000065,
+          "dollars": 0.00032702,
+          "latency_ms": 3705.8942149997165,
           "input_tokens": 2675,
-          "output_tokens": 573
+          "output_tokens": 600
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00025964,
-          "latency_ms": 3905.8803199999943,
-          "input_tokens": 2037,
-          "output_tokens": 478
+          "dollars": 0.000201235,
+          "latency_ms": 2617.0639539996046,
+          "input_tokens": 2067,
+          "output_tokens": 307
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4712,
-        "output_tokens": 1051
+        "input_tokens": 4742,
+        "output_tokens": 907
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000581555,
-      "latency_ms": 8005.574021,
-      "elapsed_ms": 8033.492
+      "cost_usd": 0.000528255,
+      "latency_ms": 6322.958168999321,
+      "elapsed_ms": 6341.317
     },
     {
       "version": "work-presales-deliverable-conflict",
@@ -3980,30 +3991,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000252415,
-          "latency_ms": 3622.602228000005,
+          "dollars": 0.00031078,
+          "latency_ms": 4192.289147000338,
           "input_tokens": 2651,
-          "output_tokens": 440
+          "output_tokens": 568
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0003284,
-          "latency_ms": 5319.853977999997,
-          "input_tokens": 2013,
-          "output_tokens": 616
+          "dollars": 0.000290735,
+          "latency_ms": 3687.817641000038,
+          "input_tokens": 2043,
+          "output_tokens": 492
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4664,
-        "output_tokens": 1056
+        "input_tokens": 4694,
+        "output_tokens": 1060
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000580815,
-      "latency_ms": 8942.456206000003,
-      "elapsed_ms": 8965.825
+      "cost_usd": 0.000601515,
+      "latency_ms": 7880.106788000376,
+      "elapsed_ms": 7899.784
     },
     {
       "version": "work-presales-deliverable-twin",
@@ -4013,17 +4024,13 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening’s primary deliverable is production ingestion pipelines, directly matching the search for production data pipelines and platforms. The profile shows ownership of production pipelines and a warehouse and analytics platform; pre-sales support is only occasional.",
+        "reason": "The primary deliverable is production ingestion pipelines, matching the target data-platform work; the profile confirms production pipeline and platform ownership. Pre-sales demos are only occasional, not the main work.",
         "evidence": [
           {
             "quote": "Your primary deliverable is production ingestion pipelines.",
             "fact_ids": [
               "data"
             ]
-          },
-          {
-            "quote": "You will occasionally help pre-sales prepare technical demos.",
-            "fact_ids": []
           }
         ],
         "uncertainties": [],
@@ -4073,30 +4080,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020429,
-          "latency_ms": 2751.765391000021,
+          "dollars": 0.00025573,
+          "latency_ms": 2970.560875999581,
           "input_tokens": 2646,
-          "output_tokens": 345
+          "output_tokens": 458
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00028385,
-          "latency_ms": 4169.895467000004,
-          "input_tokens": 2008,
-          "output_tokens": 527
+          "dollars": 0.00021461,
+          "latency_ms": 2860.2666180004235,
+          "input_tokens": 2038,
+          "output_tokens": 341
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4654,
-        "output_tokens": 872
+        "input_tokens": 4684,
+        "output_tokens": 799
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00048814,
-      "latency_ms": 6921.660858000025,
-      "elapsed_ms": 6948.484
+      "cost_usd": 0.00047034,
+      "latency_ms": 5830.827494000005,
+      "elapsed_ms": 5849.247
     },
     {
       "version": "work-predictive-models-deliverable-conflict",
@@ -4166,30 +4173,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00029354,
-          "latency_ms": 4061.613287,
+          "dollars": 0.00021475,
+          "latency_ms": 2961.943770000289,
           "input_tokens": 2648,
-          "output_tokens": 523
+          "output_tokens": 376
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020887,
-          "latency_ms": 3621.8472630000065,
-          "input_tokens": 2010,
-          "output_tokens": 377
+          "dollars": 0.00041136,
+          "latency_ms": 5275.103581999247,
+          "input_tokens": 2040,
+          "output_tokens": 734
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4658,
-        "output_tokens": 900
+        "input_tokens": 4688,
+        "output_tokens": 1110
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00050241,
-      "latency_ms": 7683.460550000006,
-      "elapsed_ms": 7703.785
+      "cost_usd": 0.00062611,
+      "latency_ms": 8237.047351999536,
+      "elapsed_ms": 8257.327
     },
     {
       "version": "work-predictive-models-deliverable-twin",
@@ -4199,10 +4206,10 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role primarily owns production warehouse pipelines and reliable data feeds, which matches the target data-platform work. The profile directly supports that work with production pipeline and platform ownership.",
+        "reason": "The role’s primary work is building warehouse pipelines and reliable data feeds, which matches the candidate’s production pipeline and warehouse-platform experience. Predictive model training is done by a partner team, not the role.",
         "evidence": [
           {
-            "quote": "building warehouse pipelines and shipping reliable data feeds",
+            "quote": "The principal responsibility is building warehouse pipelines and shipping reliable data feeds.",
             "fact_ids": [
               "data"
             ]
@@ -4255,30 +4262,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000257415,
-          "latency_ms": 3406.3780460000144,
+          "dollars": 0.00026078,
+          "latency_ms": 3062.817248999636,
           "input_tokens": 2651,
-          "output_tokens": 450
+          "output_tokens": 468
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001969,
-          "latency_ms": 3083.6429860000007,
-          "input_tokens": 2013,
-          "output_tokens": 353
+          "dollars": 0.000190735,
+          "latency_ms": 2663.701241000126,
+          "input_tokens": 2043,
+          "output_tokens": 292
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4664,
-        "output_tokens": 803
+        "input_tokens": 4694,
+        "output_tokens": 760
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000454315,
-      "latency_ms": 6490.021032000015,
-      "elapsed_ms": 6511.38
+      "cost_usd": 0.000451515,
+      "latency_ms": 5726.518489999762,
+      "elapsed_ms": 5747.727
     },
     {
       "version": "remote-us-label-conflict",
@@ -4343,21 +4350,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00010304,
-          "latency_ms": 1742.6108850000048,
+          "dollars": 0.00011313,
+          "latency_ms": 2482.199922000291,
           "input_tokens": 2636,
-          "output_tokens": 145
+          "output_tokens": 173
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2636,
-        "output_tokens": 145
+        "output_tokens": 173
       },
       "path": "description_facts",
-      "cost_usd": 0.00010304,
-      "latency_ms": 1742.6108850000048,
-      "elapsed_ms": 1755.23
+      "cost_usd": 0.00011313,
+      "latency_ms": 2482.199922000291,
+      "elapsed_ms": 2491.199
     },
     {
       "version": "remote-us-label-twin",
@@ -4367,7 +4374,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on production ingestion pipelines, warehouse reliability, and data quality operations, matching the candidate’s experience building production data pipelines and owning a warehouse and analytics platform.",
+        "reason": "The role’s main work is operating production data pipelines and warehouse reliability, which the candidate has directly owned.",
         "evidence": [
           {
             "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
@@ -4437,30 +4444,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000138415,
-          "latency_ms": 2192.0922680000103,
+          "dollars": 0.00013724,
+          "latency_ms": 1892.7835519998553,
           "input_tokens": 2647,
-          "output_tokens": 213
+          "output_tokens": 221
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00017087,
-          "latency_ms": 2687.921345999996,
-          "input_tokens": 2010,
-          "output_tokens": 301
+          "dollars": 0.00019686,
+          "latency_ms": 2516.6490810006508,
+          "input_tokens": 2040,
+          "output_tokens": 305
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4657,
-        "output_tokens": 514
+        "input_tokens": 4687,
+        "output_tokens": 526
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000309285,
-      "latency_ms": 4880.013614000006,
-      "elapsed_ms": 4900.432
+      "cost_usd": 0.0003341,
+      "latency_ms": 4409.432633000506,
+      "elapsed_ms": 4426.31
     },
     {
       "version": "remote-country-label-list-conflict",
@@ -4526,7 +4533,7 @@
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
           "dollars": 9.813e-05,
-          "latency_ms": 1521.506240000008,
+          "latency_ms": 1882.0827599993208,
           "input_tokens": 2636,
           "output_tokens": 143
         }
@@ -4538,8 +4545,8 @@
       },
       "path": "description_facts",
       "cost_usd": 9.813e-05,
-      "latency_ms": 1521.506240000008,
-      "elapsed_ms": 1539.894
+      "latency_ms": 1882.0827599993208,
+      "elapsed_ms": 1892.179
     },
     {
       "version": "remote-country-label-list-twin",
@@ -4549,7 +4556,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on production data pipelines, warehouse reliability, and data quality—work directly supported by the candidate’s production pipeline and data platform experience.",
+        "reason": "The role centers on operating production ingestion pipelines and maintaining data-platform reliability, which closely matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
@@ -4613,30 +4620,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00010913,
-          "latency_ms": 1950.8161109999946,
+          "dollars": 0.00010213,
+          "latency_ms": 1551.9878760005668,
           "input_tokens": 2636,
-          "output_tokens": 165
+          "output_tokens": 151
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00017776,
-          "latency_ms": 2589.3820940000014,
-          "input_tokens": 1999,
-          "output_tokens": 315
+          "dollars": 0.000221485,
+          "latency_ms": 2636.23309400009,
+          "input_tokens": 2029,
+          "output_tokens": 357
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4635,
-        "output_tokens": 480
+        "input_tokens": 4665,
+        "output_tokens": 508
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00028689,
-      "latency_ms": 4540.198204999996,
-      "elapsed_ms": 4554.39
+      "cost_usd": 0.000323615,
+      "latency_ms": 4188.220970000657,
+      "elapsed_ms": 4204.525
     },
     {
       "version": "mixed-location-us-hiring-conflict",
@@ -4701,21 +4708,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000162915,
-          "latency_ms": 3014.922193000018,
+          "dollars": 0.00015878,
+          "latency_ms": 2104.54097299953,
           "input_tokens": 2651,
-          "output_tokens": 261
+          "output_tokens": 264
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2651,
-        "output_tokens": 261
+        "output_tokens": 264
       },
       "path": "description_facts",
-      "cost_usd": 0.000162915,
-      "latency_ms": 3014.922193000018,
-      "elapsed_ms": 3027.432
+      "cost_usd": 0.00015878,
+      "latency_ms": 2104.54097299953,
+      "elapsed_ms": 2116.462
     },
     {
       "version": "mixed-location-us-hiring-twin",
@@ -4725,7 +4732,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role’s central work is operating production data pipelines and a warehouse, which matches the candidate’s experience building pipelines and owning a warehouse and analytics platform.",
+        "reason": "The role owns production data ingestion, warehouse reliability, and data quality, which directly matches the candidate’s experience building production pipelines and owning a warehouse platform.",
         "evidence": [
           {
             "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
@@ -4734,12 +4741,10 @@
             ]
           }
         ],
-        "uncertainties": [
-          "The profile does not specifically mention maintaining warehouse reliability or owning data quality alerts."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "gaps",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -4804,30 +4809,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.713e-05,
-          "latency_ms": 1716.987998999997,
+          "dollars": 0.00011113,
+          "latency_ms": 1661.5360989999317,
           "input_tokens": 2636,
-          "output_tokens": 141
+          "output_tokens": 169
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00037526,
-          "latency_ms": 5267.649110999997,
-          "input_tokens": 1999,
-          "output_tokens": 710
+          "dollars": 0.00012406,
+          "latency_ms": 2036.9405470000856,
+          "input_tokens": 2029,
+          "output_tokens": 207
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4635,
-        "output_tokens": 851
+        "input_tokens": 4665,
+        "output_tokens": 376
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00047239,
-      "latency_ms": 6984.637109999994,
-      "elapsed_ms": 7004.122
+      "cost_usd": 0.00023519,
+      "latency_ms": 3698.4766460000174,
+      "elapsed_ms": 3716.208
     },
     {
       "version": "hybrid-advertised-remote-only-conflict",
@@ -4898,43 +4903,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00010863,
-          "latency_ms": 1624.4752669999798,
+          "dollars": 0.00010313,
+          "latency_ms": 1560.565255000256,
           "input_tokens": 2636,
-          "output_tokens": 164
+          "output_tokens": 153
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2636,
-        "output_tokens": 164
+        "output_tokens": 153
       },
       "path": "description_facts",
-      "cost_usd": 0.00010863,
-      "latency_ms": 1624.4752669999798,
-      "elapsed_ms": 1639.142
+      "cost_usd": 0.00010313,
+      "latency_ms": 1560.565255000256,
+      "elapsed_ms": 1570.218
     },
     {
       "version": "hybrid-advertised-remote-only-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on production data pipelines and warehouse reliability, which closely matches the candidate’s experience building pipelines and owning a warehouse and analytics platform.",
+        "outcome": "strong",
+        "reason": "The role centers on production data pipelines, warehouse reliability, and data quality, and the profile shows direct experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
-            "fact_ids": []
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -4968,7 +4973,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -4985,30 +4990,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00028354,
-          "latency_ms": 3664.421579999981,
+          "dollars": 0.00022137,
+          "latency_ms": 2742.8804090004633,
           "input_tokens": 2660,
-          "output_tokens": 500
+          "output_tokens": 389
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002065,
-          "latency_ms": 2952.792903000017,
-          "input_tokens": 2023,
-          "output_tokens": 372
+          "dollars": 0.000219485,
+          "latency_ms": 2713.8167980001526,
+          "input_tokens": 2053,
+          "output_tokens": 347
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4683,
-        "output_tokens": 872
+        "input_tokens": 4713,
+        "output_tokens": 736
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00049004,
-      "latency_ms": 6617.214482999998,
-      "elapsed_ms": 6636.864
+      "cost_usd": 0.000440855,
+      "latency_ms": 5456.697207000616,
+      "elapsed_ms": 5472.453
     },
     {
       "version": "structured-remote-applicant-countries-conflict",
@@ -5073,21 +5078,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.763e-05,
-          "latency_ms": 1664.7852410000041,
+          "dollars": 9.663e-05,
+          "latency_ms": 1571.1643919994458,
           "input_tokens": 2636,
-          "output_tokens": 142
+          "output_tokens": 140
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2636,
-        "output_tokens": 142
+        "output_tokens": 140
       },
       "path": "description_facts",
-      "cost_usd": 9.763e-05,
-      "latency_ms": 1664.7852410000041,
-      "elapsed_ms": 1677.891
+      "cost_usd": 9.663e-05,
+      "latency_ms": 1571.1643919994458,
+      "elapsed_ms": 1580.132
     },
     {
       "version": "structured-remote-applicant-countries-twin",
@@ -5097,7 +5102,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on production data pipelines and warehouse reliability, which matches the candidate’s experience building pipelines and owning a warehouse and analytics platform.",
+        "reason": "The role centers on production data pipelines, warehouse reliability, and data quality operations, which closely match the candidate’s experience building production pipelines and owning a warehouse platform.",
         "evidence": [
           {
             "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
@@ -5161,30 +5166,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00010713,
-          "latency_ms": 1850.8836540000004,
+          "dollars": 0.00010413,
+          "latency_ms": 1644.305087000248,
           "input_tokens": 2636,
-          "output_tokens": 161
+          "output_tokens": 155
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00024276,
-          "latency_ms": 3829.57651000001,
-          "input_tokens": 1999,
-          "output_tokens": 445
+          "dollars": 0.00016056,
+          "latency_ms": 2341.418764000082,
+          "input_tokens": 2029,
+          "output_tokens": 280
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4635,
-        "output_tokens": 606
+        "input_tokens": 4665,
+        "output_tokens": 435
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00034989,
-      "latency_ms": 5680.46016400001,
-      "elapsed_ms": 5695.697
+      "cost_usd": 0.00026469,
+      "latency_ms": 3985.72385100033,
+      "elapsed_ms": 3998.353
     },
     {
       "version": "dash-separated-remote-label-conflict",
@@ -5254,21 +5259,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00012429,
-          "latency_ms": 1887.5734849999901,
+          "dollars": 0.00015327,
+          "latency_ms": 2276.778775999446,
           "input_tokens": 2650,
-          "output_tokens": 184
+          "output_tokens": 253
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2650,
-        "output_tokens": 184
+        "output_tokens": 253
       },
       "path": "description_facts",
-      "cost_usd": 0.00012429,
-      "latency_ms": 1887.5734849999901,
-      "elapsed_ms": 1913.894
+      "cost_usd": 0.00015327,
+      "latency_ms": 2276.778775999446,
+      "elapsed_ms": 2289.597
     },
     {
       "version": "dash-separated-remote-label-twin",
@@ -5333,21 +5338,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.613e-05,
-          "latency_ms": 1704.9412430000075,
+          "dollars": 0.00010563,
+          "latency_ms": 1793.987553000079,
           "input_tokens": 2636,
-          "output_tokens": 139
+          "output_tokens": 158
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2636,
-        "output_tokens": 139
+        "output_tokens": 158
       },
       "path": "description_facts",
-      "cost_usd": 9.613e-05,
-      "latency_ms": 1704.9412430000075,
-      "elapsed_ms": 1714.951
+      "cost_usd": 0.00010563,
+      "latency_ms": 1793.987553000079,
+      "elapsed_ms": 1802.781
     },
     {
       "version": "reported-remote-us-board-label",
@@ -5412,43 +5417,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00013779,
-          "latency_ms": 1857.9812990000164,
+          "dollars": 0.00011323,
+          "latency_ms": 1810.736944999917,
           "input_tokens": 2646,
-          "output_tokens": 212
+          "output_tokens": 173
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2646,
-        "output_tokens": 212
+        "output_tokens": 173
       },
       "path": "description_facts",
-      "cost_usd": 0.00013779,
-      "latency_ms": 1857.9812990000164,
-      "elapsed_ms": 1868.106
+      "cost_usd": 0.00011323,
+      "latency_ms": 1810.736944999917,
+      "elapsed_ms": 1820.607
     },
     {
       "version": "reported-remote-us-board-label-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating production retrieval, agent orchestration, and evaluation services, which directly matches the candidate’s experience.",
+        "outcome": "strong",
+        "reason": "The role’s central work is building and operating production retrieval and agent orchestration services, and the profile directly supports that experience.",
         "evidence": [
           {
             "quote": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
-            "fact_ids": []
+            "fact_ids": [
+              "agents"
+            ]
           }
         ],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -5489,7 +5494,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -5506,30 +5511,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000151165,
-          "latency_ms": 2582.9530899999895,
+          "dollars": 0.00018734,
+          "latency_ms": 2655.9622100003253,
           "input_tokens": 2657,
-          "output_tokens": 236
+          "output_tokens": 321
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00020595,
-          "latency_ms": 3183.653282000023,
-          "input_tokens": 2018,
-          "output_tokens": 371
+          "dollars": 0.00026236,
+          "latency_ms": 3366.4561289997437,
+          "input_tokens": 2048,
+          "output_tokens": 434
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4675,
-        "output_tokens": 607
+        "input_tokens": 4705,
+        "output_tokens": 755
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.000357115,
-      "latency_ms": 5766.606372000013,
-      "elapsed_ms": 5791.307
+      "cost_usd": 0.0004497,
+      "latency_ms": 6022.418339000069,
+      "elapsed_ms": 6040.312
     },
     {
       "version": "reported-bare-singapore-label",
@@ -5594,43 +5599,43 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000101415,
-          "latency_ms": 2186.35021099999,
+          "dollars": 0.0001002,
+          "latency_ms": 1815.7075350000014,
           "input_tokens": 2643,
-          "output_tokens": 140
+          "output_tokens": 147
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2643,
-        "output_tokens": 140
+        "output_tokens": 147
       },
       "path": "description_facts",
-      "cost_usd": 0.000101415,
-      "latency_ms": 2186.35021099999,
-      "elapsed_ms": 2201.277
+      "cost_usd": 0.0001002,
+      "latency_ms": 1815.7075350000014,
+      "elapsed_ms": 1825.132
     },
     {
       "version": "reported-bare-brazil-label-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role centers on building and operating production retrieval and agent orchestration services, which directly matches the candidate’s experience building and operating those services.",
+        "outcome": "strong",
+        "reason": "The role’s primary work is building and operating production retrieval and agent orchestration services, which the profile directly supports.",
         "evidence": [
           {
             "quote": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
-            "fact_ids": []
+            "fact_ids": [
+              "agents"
+            ]
           }
         ],
-        "uncertainties": [
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "unknown",
         "work_location": {
@@ -5671,7 +5676,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -5688,30 +5693,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 9.87e-05,
-          "latency_ms": 1938.0048080000165,
+          "dollars": 0.0001047,
+          "latency_ms": 1615.1135109994357,
           "input_tokens": 2643,
-          "output_tokens": 144
+          "output_tokens": 156
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00017031,
-          "latency_ms": 2736.64229900001,
-          "input_tokens": 2004,
-          "output_tokens": 300
+          "dollars": 0.00019461,
+          "latency_ms": 2370.2780910007277,
+          "input_tokens": 2034,
+          "output_tokens": 302
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4647,
-        "output_tokens": 444
+        "input_tokens": 4677,
+        "output_tokens": 458
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00026901,
-      "latency_ms": 4674.647107000026,
-      "elapsed_ms": 4694.274
+      "cost_usd": 0.00029931,
+      "latency_ms": 3985.3916020001634,
+      "elapsed_ms": 3998.625
     },
     {
       "version": "reported-remote-city-chile",
@@ -5776,21 +5781,21 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001087,
-          "latency_ms": 2242.6468139999824,
+          "dollars": 9.72e-05,
+          "latency_ms": 1453.810429999976,
           "input_tokens": 2643,
-          "output_tokens": 164
+          "output_tokens": 141
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 2643,
-        "output_tokens": 164
+        "output_tokens": 141
       },
       "path": "description_facts",
-      "cost_usd": 0.0001087,
-      "latency_ms": 2242.6468139999824,
-      "elapsed_ms": 2252.736
+      "cost_usd": 9.72e-05,
+      "latency_ms": 1453.810429999976,
+      "elapsed_ms": 1463.591
     },
     {
       "version": "reported-remote-city-brazil-twin",
@@ -5800,7 +5805,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating production retrieval, agent orchestration, and evaluation services. The candidate has directly built and operated those services.",
+        "reason": "The role centers on production retrieval and agent orchestration, evaluation, and customer-facing LLM features. The candidate has built and operated closely matching agent, retrieval, and evaluation services.",
         "evidence": [
           {
             "quote": "Design and operate production retrieval and agent orchestration services, own evaluation harnesses, and ship LLM features to customers.",
@@ -5863,30 +5868,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001152,
-          "latency_ms": 1994.412058999984,
+          "dollars": 0.0001032,
+          "latency_ms": 1703.8963069999227,
           "input_tokens": 2643,
-          "output_tokens": 177
+          "output_tokens": 153
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00018931,
-          "latency_ms": 2850.5742520000013,
-          "input_tokens": 2004,
-          "output_tokens": 338
+          "dollars": 0.00022561,
+          "latency_ms": 3211.358976000156,
+          "input_tokens": 2034,
+          "output_tokens": 364
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4647,
-        "output_tokens": 515
+        "input_tokens": 4677,
+        "output_tokens": 517
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00030451,
-      "latency_ms": 4844.986310999985,
-      "elapsed_ms": 4867.927
+      "cost_usd": 0.00032881,
+      "latency_ms": 4915.255283000079,
+      "elapsed_ms": 4936.525
     },
     {
       "version": "reported-recruiting-role",
@@ -5963,53 +5968,52 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00019454,
-          "latency_ms": 2830.9950019999806,
+          "dollars": 0.00019453,
+          "latency_ms": 2300.1373369997964,
           "input_tokens": 2676,
-          "output_tokens": 318
+          "output_tokens": 335
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00024463,
-          "latency_ms": 3522.007149000018,
-          "input_tokens": 2036,
-          "output_tokens": 448
+          "dollars": 0.00031661,
+          "latency_ms": 4253.342396999869,
+          "input_tokens": 2066,
+          "output_tokens": 538
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4712,
-        "output_tokens": 766
+        "input_tokens": 4742,
+        "output_tokens": 873
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00043917,
-      "latency_ms": 6353.002150999999,
-      "elapsed_ms": 6378.032
+      "cost_usd": 0.00051114,
+      "latency_ms": 6553.479733999666,
+      "elapsed_ms": 6570.619
     },
     {
       "version": "reported-recruiting-role-twin",
       "original_result": null,
-      "current": "plausible",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "plausible",
-        "reason": "The role’s central work is building and operating production agent orchestration and retrieval services, which directly matches the candidate’s experience operating those services and evaluation systems.",
+        "outcome": "strong",
+        "reason": "The role’s primary work is building and operating production agent orchestration and retrieval services and owning their evaluation harnesses. The profile directly supports this work.",
         "evidence": [
           {
             "quote": "Build and operate the production agent orchestration and retrieval services behind our recruiting products, and own their evaluation harnesses.",
-            "fact_ids": []
+            "fact_ids": [
+              "agents"
+            ]
           }
         ],
-        "uncertainties": [
-          "The profile does not describe experience partnering with recruiters to learn their workflows.",
-          "The assessment could not verify evidence of fit with your experience."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate the production agent orchestration and retrieval services behind our recruiting products, and own their evaluation harnesses.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "screening_stage": "fit",
         "location_scope": "eligible",
         "work_location": {
@@ -6043,7 +6047,7 @@
       },
       "status": "ok",
       "screening_features": {
-        "recommended": false,
+        "recommended": true,
         "profile_question": null
       },
       "failed_checks": {},
@@ -6060,30 +6064,30 @@
           "provider": "openai",
           "step": "description_facts",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00013529,
-          "latency_ms": 2232.6604440000037,
+          "dollars": 0.00017893,
+          "latency_ms": 2432.453704999716,
           "input_tokens": 2666,
-          "output_tokens": 202
+          "output_tokens": 304
         },
         {
           "provider": "openai",
           "step": "screening_fit",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00029103,
-          "latency_ms": 3807.621102000013,
-          "input_tokens": 2026,
-          "output_tokens": 541
+          "dollars": 0.00022036,
+          "latency_ms": 2680.391980999957,
+          "input_tokens": 2056,
+          "output_tokens": 348
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 4692,
-        "output_tokens": 743
+        "input_tokens": 4722,
+        "output_tokens": 652
       },
       "path": "description_facts → screening_fit",
-      "cost_usd": 0.00042632,
-      "latency_ms": 6040.2815460000165,
-      "elapsed_ms": 6060.64
+      "cost_usd": 0.00039929,
+      "latency_ms": 5112.845685999673,
+      "elapsed_ms": 5129.722
     }
   ],
   "quality": {
@@ -6150,16 +6154,16 @@
     "by_error": {}
   },
   "cost": {
-    "usd": 0.0234163,
-    "usd_per_item": 0.00035479242424242427,
-    "usd_per_1000_items": 0.3547924242424243,
-    "estimated_spend_usd": 0.0234163,
+    "usd": 0.02370693,
+    "usd_per_item": 0.0003591959090909091,
+    "usd_per_1000_items": 0.3591959090909091,
+    "estimated_spend_usd": 0.02370693,
     "unreported_live_cost_upper_bound_usd": 0.0,
-    "live_calls": 112,
+    "live_calls": 111,
     "by_provider": {
       "openai": {
-        "calls": 112,
-        "usd": 0.0234163,
+        "calls": 111,
+        "usd": 0.02370693,
         "unpriced_calls": 0,
         "basis": "usage estimate"
       }
@@ -6167,17 +6171,17 @@
     "by_step": {
       "description_facts": {
         "calls": 66,
-        "usd": 0.01258829,
+        "usd": 0.01239532,
         "unpriced_calls": 0
       },
       "preference_confirmation": {
-        "calls": 5,
-        "usd": 0.0004022,
+        "calls": 4,
+        "usd": 0.0002342,
         "unpriced_calls": 0
       },
       "screening_fit": {
         "calls": 41,
-        "usd": 0.01042581,
+        "usd": 0.01107741,
         "unpriced_calls": 0
       }
     }
@@ -6185,54 +6189,54 @@
   "latency": {
     "item": {
       "count": 66,
-      "p50_ms": 5903.443959000015,
-      "p95_ms": 11227.782688999994
+      "p50_ms": 5016.706559499653,
+      "p95_ms": 8900.218670999493
     },
     "by_step": {
       "description_facts": {
         "count": 66,
-        "p50_ms": 2888.9189359999964,
-        "p95_ms": 4759.482692999995
+        "p50_ms": 2458.19041499999,
+        "p95_ms": 4216.89441000035
       },
       "preference_confirmation": {
-        "count": 5,
-        "p50_ms": 1731.5672949999907,
-        "p95_ms": 1942.6845760000049
+        "count": 4,
+        "p50_ms": 1181.3894655001604,
+        "p95_ms": 1653.7753809998321
       },
       "screening_fit": {
         "count": 41,
-        "p50_ms": 3751.8846610000055,
-        "p95_ms": 5791.823878000003
+        "p50_ms": 3180.913450999469,
+        "p95_ms": 5766.299252999488
       }
     },
     "by_path": {
       "description_facts": {
         "count": 25,
-        "p50_ms": 2380.8439639999933,
-        "p95_ms": 4120.1484000000055
+        "p50_ms": 2276.778775999446,
+        "p95_ms": 4301.633054999911
       },
       "description_facts → screening_fit": {
-        "count": 36,
-        "p50_ms": 6616.984274999993,
-        "p95_ms": 8942.456206000003
+        "count": 37,
+        "p50_ms": 5724.840492998737,
+        "p95_ms": 8900.218670999493
       },
       "description_facts → screening_fit → preference_confirmation": {
-        "count": 5,
-        "p50_ms": 11600.160284000027,
-        "p95_ms": 14742.492767000002
+        "count": 4,
+        "p50_ms": 8630.275520000396,
+        "p95_ms": 11691.517723999823
       }
     },
     "wall_clock": {
       "count": 66,
-      "p50_ms": 5925.9735,
-      "p95_ms": 11259.929
+      "p50_ms": 5103.8060000000005,
+      "p95_ms": 8917.502
     }
   },
   "downstream": {
     "outcomes": {
       "excluded": 32,
-      "plausible": 16,
-      "strong": 18
+      "strong": 30,
+      "plausible": 4
     },
     "forwarded": 34,
     "cost_usd": null

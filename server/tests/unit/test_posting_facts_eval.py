@@ -139,7 +139,7 @@ def test_profiles_are_valid_settings():
     for name, profile in FIXTURE["profiles"].items():
         criteria = {key: value for key, value in profile["criteria"].items() if key != "salary_target"}
         SearchCriteria(**criteria)
-        assert profile.keys() == {"criteria", "blocked_employers", "languages", "missing_skills"}, name
+        assert profile.keys() == {"criteria", "facts", "blocked_employers", "languages", "missing_skills"}, name
 
 
 def test_case_ids_are_unique_and_twins_share_a_group():

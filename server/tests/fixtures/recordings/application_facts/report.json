@@ -4,7 +4,7 @@
     "revision": "d036bafe323d844f11818b024856c4447536f80f",
     "dataset": "tests/fixtures/posting_facts_eval.json",
     "dataset_version": "posting-facts-eval-v1",
-    "dataset_digest": "a2eae249c377a4885a4f96ccfaa70fb1e7fbe13fa0ce85c175bd5c09ebdce229",
+    "dataset_digest": "09570531f40e797dd681c2c7ab7a64b33feee6636141e8650410e55e22516182",
     "split": [
       "challenge"
     ],
@@ -41,7 +41,7 @@
   },
   "panel": {
     "version": "posting-facts-eval-v1",
-    "digest": "a2eae249c377a4885a4f96ccfaa70fb1e7fbe13fa0ce85c175bd5c09ebdce229"
+    "digest": "09570531f40e797dd681c2c7ab7a64b33feee6636141e8650410e55e22516182"
   },
   "items": [
     {

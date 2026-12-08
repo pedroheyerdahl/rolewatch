@@ -1,0 +1,1 @@
+{"parsed": {"headquarters": {"country": "India", "quote": "Saffronline is headquartered in Pune, India.", "source": 0}, "work_options": []}, "input_tokens": 888, "output_tokens": 66, "dollars": 0.0001218, "latency_ms": 1047.5851310002326, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}
