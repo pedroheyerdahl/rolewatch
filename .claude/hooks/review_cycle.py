@@ -166,19 +166,18 @@ def checkout(folder):
 
 def hook():
     event = json.load(sys.stdin)
-    cwd = checkout(event.get("cwd") or ".")
-    if cwd is None:
-        return 0
     session = event.get("session_id")
     if event.get("hook_event_name") == "Stop":
-        state_file, state, branch = load(cwd)
+        cwd = checkout(event.get("cwd") or ".")
+        state_file, state, branch = load(cwd) if cwd else (None, {}, None)
         cycle = state.get(branch)
         if cycle and cycle["session"] == session and "reviewed" not in cycle:
             message = hand_out(state_file, state, branch, cwd)
             print(json.dumps({"decision": "block", "reason": message}))
         return 0
     if opens_or_readies_pr(event.get("tool_name", ""), event.get("tool_input") or {}):
-        if message := gate(session, cwd):
+        cwd = checkout(event.get("cwd") or ".")
+        if cwd and (message := gate(session, cwd)):
             print(message, file=sys.stderr)
             return 2
     return 0
