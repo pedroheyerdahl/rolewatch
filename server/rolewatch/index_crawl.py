@@ -1,9 +1,11 @@
 """Read every active index source at the crawl slots with the existing board adapters."""
 from collections import Counter, defaultdict
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from datetime import datetime, timezone
-from threading import BoundedSemaphore, Lock
+from queue import Full, Queue
+from threading import BoundedSemaphore, Event, Lock
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -19,6 +21,7 @@ from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
 # Sources read at once. Most sources are on hosts of their own, and host_slot keeps each host at its own cap.
 CRAWL_CONCURRENCY = 32
+WORKDAY_LANE_CONCURRENCY = 4
 CRAWL_HOST_CONCURRENCY = 2
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
@@ -96,6 +99,56 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
     return postings
 
 
+def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
+    """Read every source, yielding results as they finish.
+
+    Workday throttles per egress IP and per tenant, and a read can take minutes. Each proxy IP reads its own tenants
+    in a lane of its own, so a slow or throttled tenant holds up only its IP, and the other sources never wait for it.
+    """
+    groups = defaultdict(list)
+    for source in sources:
+        lane = source_http.egress_lane(source["url"]) if source["kind"] == "workday" else None
+        groups[lane, source["kind"] == "workday"].append(
+            (source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}))
+    # Bounded, so lanes never read far ahead of the writer, and a deploy rereads only a few finished reads.
+    results, stopped = Queue(maxsize=2 * len(groups)), Event()
+
+    def cancelled():
+        if stopped.is_set():
+            raise CancelledError
+        check_cancelled()
+
+    def put(result):
+        while True:
+            try:
+                return results.put(result, timeout=0.1)
+            except Full:
+                if stopped.is_set():
+                    raise CancelledError
+
+    def produce(checks, concurrency):
+        try:
+            for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency):
+                put(result)
+            put(None)
+        except BaseException as error:  # The consumer raises it and stops every lane.
+            if not stopped.is_set():
+                put(error)
+
+    with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
+        for (_, is_workday), checks in groups.items():
+            # A proxy IP serves one Workday request at a time, so its lane needs only a few reads in flight.
+            pool.submit(copy_context().run, produce, checks, WORKDAY_LANE_CONCURRENCY if is_workday else CRAWL_CONCURRENCY)
+        try:
+            for _ in range(len(groups)):
+                while (result := results.get()) is not None:
+                    if isinstance(result, BaseException):
+                        raise result
+                    yield result
+        finally:
+            stopped.set()
+
+
 def read_changes(run, source):
     """Read a change feed from where its last read ended, saving each batch as it arrives, and record its step."""
     slot_token = source_http.request_slot.set(host_slot)
@@ -131,12 +184,10 @@ def run_crawl(run):
         index_store.register_feeds(conn)
         sources = index_store.crawl_sources(conn, run["id"])
     feeds = [source for source in sources if ADAPTERS[source["kind"]].read_changes]
+    boards = [source for source in sources if not ADAPTERS[source["kind"]].read_changes]
     outcomes = {source["id"]: {} for source in sources}
-    checks = [(source, {"crawl_slot": run["slot"], "outcomes": outcomes[source["id"]]})
-              for source in sources if not ADAPTERS[source["kind"]].read_changes]
     totals = defaultdict(int)
-    for source, duration_ms, postings, failure in collect_boards(checks, read_source, check_cancelled=check_cancelled,
-                                                                     concurrency=CRAWL_CONCURRENCY):
+    for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled):
         error = None
         if failure is not None:
             error = _error_detail(failure)
