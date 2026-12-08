@@ -174,7 +174,7 @@ Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step 
 
 In a local snapshot of 30,866 completed assessments from early December, taken under an earlier and more aggressive location policy, 73% ended at the location stage without a model call and 16% ended on different primary work. Boards filled the workplace field on 44% of postings and an applicant-country field on none, and 85% of postings were on Greenhouse, Lever, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. Block 5b measures them again on current data.
 
-Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, stages 1 to 3 are stored on the opening, and matching filters on them before a workspace screens anything.
+Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, matching filters on board facts before a workspace screens anything. Application and description facts are read the first time any workspace screens a posting version, and saved for every other workspace.
 
 ## 4. Conventions every step follows
 

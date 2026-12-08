@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-5 - ` |
-| Batch | idx-5, alone. Wave G. |
+| Batch | idx-5, alone. Wave F. |
 | Starts after | idx-4 is merged, AI workflow rollout 9 is merged, and idx-3a has run in shadow for at least four weeks |
 | Class | Behavior-changing |
 | Paid runs | Final shadow comparison and re-measurement on index traffic, capped at \$20 |

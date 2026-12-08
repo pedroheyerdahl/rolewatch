@@ -43,7 +43,7 @@ No prompt depends on another prompt in its own batch.
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | Daily budget | Set the daily budget |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
-| | [idx-4c. Shared enrichment](idx-4c-shared-enrichment.md) | Model-read posting facts extracted once per opening and reused by every workspace | Behavior-changing | \$8 | Gate decision |
+| | [idx-4c. Match on posting facts](idx-4c-match-on-facts.md) | The match step drops candidates that `check` excludes on their board facts, in shadow | Behavior-changing, shadow only | \$0 | Merge |
 | **idx-5** | [idx-5. Cutover](idx-5-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
 | **idx-6** | [idx-6. Cadence and spend review](idx-6-cadence-and-spend.md) | Bench-driven decision on crawl frequency and discovery budget, folder deleted | Tooling | \$10 | Decide cadence and budget |
 
@@ -51,7 +51,7 @@ No prompt depends on another prompt in its own batch.
 
 This section schedules the job index against the AI workflow rollout, which is still running. The AI workflow rollout's block 9 deletes its own folder, so nothing else here depends on it.
 
-Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). The index stores it on the opening, matching filters on it with the same `check` function screening uses, and no index prompt defines a second shape for the same facts.
+Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Application and description facts are saved once per posting version by block 7 and reused by every workspace. Matching filters on board facts with the same `check` function screening uses. No index prompt defines a second shape for the same facts.
 
 The two rollouts run as interleaved waves. In each wave, one rollout batch and one index batch start from the same `main` and touch different code. A wave is finished when both batches are merged or closed. Within a wave, merge the rollout's pull requests first, then rebase and merge the index ones.
 
@@ -59,12 +59,11 @@ The two rollouts run as interleaved waves. In each wave, one rollout batch and o
 |---|---|---|---|
 | 0 | Batch 3 | None | idx-1 adds a migration and changes `worker.py`, which 3c also changes. Start idx-1 from the `main` that has batch 3. |
 | A | 4a and 4c | idx-1 | The rollout stays in `graph.py` and the title triage step. idx-1 adds a schema and a crawl loop. |
-| B | 5a and 5b | idx-2a to idx-2d | Batch 5 adds two new modules and fixtures that nothing calls. |
-| C | 6a to 6c | idx-3b to idx-3d | 6a maps every adapter in `ADAPTERS` to facts. New sources in idx-3b and idx-3c emit `PostingFacts` directly, using the model from 5a. idx-3d adds its own model step. |
-| D | 7 | idx-4a and idx-4b | Block 7 replaces the screening graph. The discovery agent and extractors stay out of it. |
-| E | 8a to 8d | idx-3a | idx-3a filters the index with `check` on stored facts and feeds the funnel in shadow. It waits for block 7 so that it is built once. |
-| F | 9 | idx-4c | Shared enrichment moves the saved application and description facts from the workspace to the opening in the index. Cleanup stays in screening remnants and the docs. |
-| G | None | idx-5, then idx-6 | Cutover and the cadence review. |
+| B | 5a and 5b | idx-2a to idx-2d | Batch 5 adds two new modules and fixtures that nothing calls. The idx-2 pull requests do not wait for 5a and 5b to merge. |
+| C | 6a to 6c | idx-3a to idx-3d | 6a maps every kind in `ADAPTERS` to board facts, including the idx-2 kinds. idx-3b and idx-3c merge after 6a and add their kinds to `board_facts` on rebase. idx-3a calls the screening graph in shadow and never edits it. idx-3d adds its own model step. |
+| D | 7 | idx-4a to idx-4c | Block 7 replaces the screening graph, saves fact-step results once per posting version for every workspace, and moves idx-3a's shadow dry run onto the funnel. idx-4c filters candidates with `check` in `index_match.py` only. |
+| E | 8a to 8d, then 9 | None | The index waits for screening cleanup. |
+| F | None | idx-5, then idx-6 | Cutover and the cadence review. |
 
 The AI workflow rollout retires 4b and 4d, because idx-5 deletes the code they tune. Its 3d keeps the discovery search budget unchanged, and its `discovery_run` target is the baseline idx-5 measures against.
 
@@ -73,6 +72,7 @@ Places where two prompts in one batch touch the same file:
 | Batch | File | Who touches what |
 |---|---|---|
 | idx-2 | `server/rolewatch/boards/__init__.py` | idx-2c and idx-2d each add entries to `ADAPTERS`. Keep both. |
+| idx-2 | `MIGRATIONS` | idx-2a, idx-2b, and idx-2d each add migration 14. Renumber in merge order. |
 | idx-3 | `server/rolewatch/index_store.py` and `MIGRATIONS` | idx-3a adds embeddings, idx-3d adds merge records. Each adds its own functions and its own migration, numbered in merge order. |
 
 ## Merging a batch
@@ -92,11 +92,11 @@ Places where two prompts in one batch touch the same file:
 6. **Closures need a complete read.** A source read that failed, was partial, returned an empty listing where the last read had openings, or dropped more than the named threshold never closes openings. The last known state is preserved. This is the global form of the rule in [AGENTS.md](../../AGENTS.md).
 7. **Aggregators are leads.** An aggregator's ad is never the opening. A public employment service is the publisher of an opening only when no employer posting exists. [Publishers and aggregators](../AI_WORKFLOWS.md#31-publishers-and-aggregators)
 8. **Crawling is polite.** Identify the crawler in the `User-Agent` with a contact URL, honour robots.txt, cap concurrency per host, back off on 429 and 503, and never fetch behind a login. LinkedIn, Indeed, and Glassdoor are out of scope.
-9. **Sources emit posting facts.** From wave C on, a new adapter or source maps what it publishes to `PostingFacts`, the record defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). It does not add a field to the posting for a fact that record already holds.
+9. **One place maps sources to facts.** After 6a, every kind in `ADAPTERS` has a mapping in `board_facts`, and a unit test fails for a kind without one. A source kind added after 6a adds its mapping there, from the fields its adapter already saves in `raw`. Schema.org `JobPosting` data is parsed by the existing parser in `server/rolewatch/boards/career.py`, so idx-2d, idx-3b, and 6a share it. [Posting facts](../AI_WORKFLOWS.md#32-posting-facts)
 10. **Leave section 8 of AI workflows alone.** It belongs to the AI workflow rollout. A prompt that changes a standing decision writes it into the section that owns it. idx-5 writes the standing description of the index.
 11. Each prompt has a section named **Owner actions**. End the pull request description with a section of that name, and repeat it as the last thing in your final message. List every step the owner must take by hand, in order, under three headings: before merge, after merge, and at deploy. Start from the prompt's list, drop what you already did, and add what you found. Give exact inputs for each Model regression run, the directory each downloaded recording is committed to, every environment variable to set or remove on the API or the worker, every migration or backfill with its command, whether saved assessments re-version and what re-screening costs, and the rollback. Write "None" under a heading with no step. A step you could not do yourself is never reported as done.
-11. Paid runs use evaluation keys, pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`.
-12. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
+12. Paid runs use evaluation keys, pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`.
+13. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
 
 ## Decisions recorded
 

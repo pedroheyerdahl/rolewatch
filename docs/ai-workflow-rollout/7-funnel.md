@@ -27,7 +27,7 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
    - Every fact node merges its claims into `facts` and goes to `check`.
    - `check` goes to `publish` on an exclusion. Otherwise it goes to the next fact node that has not run and can supply a fact in `needs`. When none can, it goes to `fit`.
    - `STAGE_ORDER` names the order of the fact nodes and is listed in `ai_steps`.
-2. **Saved facts.** A table for application and description facts, keyed by the posting's content digest and the step digest, written through `store.py`. A fact node reads it first and calls its step only on a miss. A settings change therefore re-runs `check` and `fit` and no fact step.
+2. **Saved facts.** One table for application and description facts, keyed by the posting's content digest and the step digest, with no workspace key, written in a control transaction through `store.py`. The facts describe the posting only, so every workspace and the job index reuse one read. The workspace that misses pays for the call. A fact node reads the table first and calls its step only on a miss. A settings change therefore re-runs `check` and `fit` and no fact step.
 3. **Research as facts.** `research_facts` runs only when `needs` names `employer_hq_country` or a work option's hiring area. The existing first-party retrieval stays. Its follow-up model step returns claims with quotes and a source URL, and receives no settings.
 4. **Fit.** The assessment step keeps what needs judgment about the user: whether the work is the target work, declined duties, missing skills, qualification conflicts, the narrative, and the profile question. Remove everything `check` now decides from its prompt and schema: eligibility, work options, employer country, employment type, work authorization, local payroll, pay, and role level. Keep the confirmation of a fit exclusion against its quoted passage.
 5. **Card.** Keep the result fields the API and the web read today, filled from `Check` and the fit result. Add `unknowns`: each unresolved setting with its fact state and cause. Show them under Things to confirm with one sentence per cause.
@@ -38,6 +38,7 @@ Make screening the funnel in the spec: fact stages from cheapest to most open-en
    - The node targets `screening_early_exclusion`, `screening_confirm`, `screening_assessment`, and `screening_research`, and the `screening_jev` recording.
 7. **Targets.** `screening` invokes the new graph. Add `eligibility_check` over the incident set's expected facts, and `screening_fit`. Record every screening panel again.
 8. **Policy version.** Change `POLICY` once.
+9. **Index shadow.** The job index's shadow dry run from idx-3a calls the screening graph. Point it at the new graph in this pull request.
 
 ## Measure
 

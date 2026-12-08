@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-6 - ` |
-| Batch | idx-6, alone. Wave G, after idx-5. |
+| Batch | idx-6, alone. Wave F, after idx-5. |
 | Starts after | idx-5 is merged and the index has run live for two weeks |
 | Class | Tooling, plus constant changes the owner approves |
 | Paid runs | Extra crawls and bench runs, capped at \$10 |

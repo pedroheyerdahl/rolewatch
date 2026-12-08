@@ -19,6 +19,7 @@ Turn everything a board publishes as a field into posting facts, in the adapters
 - `_normalize` in `server/rolewatch/collector.py`, and `structured_source_facts`, `posting_location`, and `ADAPTERS` in `server/rolewatch/boards/`.
 - In `server/rolewatch/graph.py`: `posting_sources`, `remote_only_arrangement`, `applicant_country_conflict`, and `workplace_labels`. They hold the label and payload parsing that moves here.
 - `Opening` in `server/rolewatch/web_postings.py`, for postings verified from employer sites.
+- The adapters the job index added in idx-2c and idx-2d, and their branches in `structured_source_facts`. Reuse their field parsing rather than reading the payload a second way. A kind added after this pull request adds its own mapping, as the job index rollout's rule 9 says.
 
 ## Build
 
@@ -27,7 +28,7 @@ Turn everything a board publishes as a field into posting facts, in the adapters
    - `employment_types`, `pay`, `employer`, and `language`.
    - When fields in one payload disagree, the adapter decides and emits one claim. An employer-entered field wins over a generic flag. Say which field won in the `ref`.
    - A field the board does not publish leaves the fact `unstated` for this source. A payload that is missing or malformed leaves it `unread` with `read_failed`.
-2. **Employer sites.** Map schema.org `JobPosting` markup and the verified `Opening` fields the same way.
+2. **Employer sites.** Map schema.org `JobPosting` markup, as parsed by `server/rolewatch/boards/career.py`, and the verified `Opening` fields the same way. The job index sources (`jsonld` from idx-3b, and the enterprise kinds from idx-2d) use the same parser, so this is the one mapping for that markup.
 3. **Target `posting_facts_board`.** One case is a payload from the incident set. `run` calls `board_facts`. The score is facts missed and facts wrong, per field and per board kind. It makes no provider call.
 4. **Tests.** For each adapter, one fixture payload with every field it can publish, and one with none.
 
