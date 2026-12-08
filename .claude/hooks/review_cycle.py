@@ -168,8 +168,9 @@ def hook():
     event = json.load(sys.stdin)
     session = event.get("session_id")
     if event.get("hook_event_name") == "Stop":
-        cwd = checkout(event.get("cwd") or ".")
-        state_file, state, branch = load(cwd) if cwd else (None, {}, None)
+        if not (cwd := checkout(event.get("cwd") or ".")):
+            return 0
+        state_file, state, branch = load(cwd)
         cycle = state.get(branch)
         if cycle and cycle["session"] == session and "reviewed" not in cycle:
             message = hand_out(state_file, state, branch, cwd)

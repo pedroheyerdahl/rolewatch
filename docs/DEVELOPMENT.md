@@ -159,6 +159,8 @@ npm --prefix web run build
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
 
+Every pull request needs a completed review cycle, which the `review-cycle` check verifies. Claude Code and Codex sessions hand out its steps through hooks. On a new machine, run `python3 .claude/hooks/review_cycle.py install` once for Claude Code, and again after that script changes. The cloud environment's setup script runs it for each session.
+
 ### Browser checks
 
 Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). For the hosted browser tests, use `ROLEWATCH_TEST_PILOT_URL` for the invite-only WorkOS fixture, `ROLEWATCH_TEST_OPEN_SIGNUP_URL` for the open signup fixture with `UMAMI_WEBSITE_ID=fixture`, and `ROLEWATCH_TEST_UNCONFIGURED_URL` for the unconfigured Railway fixture.
