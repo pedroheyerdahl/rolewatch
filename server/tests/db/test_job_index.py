@@ -175,7 +175,7 @@ def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_databa
 
 def test_index_migration_registers_each_workspace_board_once(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before_index:
-        before_index.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        before_index.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 13])
         store.migrate()
     workspace = uuid4()
     with store.db(control=True) as conn:
@@ -189,7 +189,7 @@ def test_index_migration_registers_each_workspace_board_once(unmigrated_database
             conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,board,state)
                             VALUES (%s,%s,'Engineer','','query',%s,'verified')""",
                          (run_id, url, Jsonb({"kind": "greenhouse", "name": "Board", "url": board})))
-    assert store.migrate() == 1
+    assert store.migrate() == len([step for step in store.MIGRATIONS if step[0] >= 13])
     rows = index_rows("SELECT url,origin FROM rolewatch_index.sources ORDER BY url")
     assert rows == [{"url": BOARD, "origin": "workspace"}, {"url": OTHER_BOARD, "origin": "workspace"}]
 
@@ -210,3 +210,35 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
     crawl()
     assert locked == [0]
     assert openings() == {"Engineer 1": "open"}
+
+
+def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_crawl(boards, monkeypatch):
+    from urllib.error import HTTPError
+
+    from rolewatch import index_harvest
+
+    board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
+    boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None),
+                    board("broken"): ValueError("Not a board listing"), board("flaky"): TimeoutError()}
+    captured = [f"https://job-boards.greenhouse.io/{slug}/jobs/1" for slug in ("acme", "newco", "gone", "broken")]
+    captured += ["https://job-boards.greenhouse.io/flaky", "https://job-boards.greenhouse.io/newco/jobs/2"]
+
+    monkeypatch.setattr(index_harvest, "captured_urls", lambda *_: iter(captured))
+    assert index_harvest.run_harvest("CC-MAIN-2026-47") == {"greenhouse": {
+        "candidates": 5, "known": 1, "validated": 1, "new": 1, "not_found": 1, "invalid": 1, "failed": 1}}
+    assert index_rows("SELECT url,origin FROM rolewatch_index.sources WHERE origin='harvest'") == [
+        {"url": board("newco"), "origin": "harvest"}]
+    assert index_rows("SELECT url,reason FROM rolewatch_index.harvest_rejections ORDER BY url") == [
+        {"url": board("broken"), "reason": "invalid"}, {"url": board("gone"), "reason": "not_found"}]
+    # The worker never harvests a crawl twice.
+    assert index_harvest.run_harvest("CC-MAIN-2026-47") is None
+
+    # A resumed harvest of the same crawl reads only the board that failed transiently.
+    boards.reads.clear()
+    assert index_harvest.harvest("CC-MAIN-2026-47")["greenhouse"] == {
+        "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
+    assert boards.reads == [board("flaky")]
+    # A later crawl that sees a rejected board again reads it again.
+    boards.reads.clear()
+    index_harvest.harvest("CC-MAIN-2027-03")
+    assert sorted(boards.reads) == [board("broken"), board("flaky"), board("gone")]

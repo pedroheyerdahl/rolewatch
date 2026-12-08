@@ -363,19 +363,38 @@ test('a localized landing starts the preference and ordinary home visits preserv
 });
 
 test('the guides list shows only editions in the selected language', async ({ page }) => {
-  await page.goto('/guides');
+  await page.goto('/pt-br', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('link', { name: 'Guias', exact: true }).click();
+  await expect(page).toHaveURL(/\/guides$/);
+
   const main = page.getByRole('main');
-  const picker = page.getByRole('combobox');
-  for (const locale of ['en', 'pt-BR', 'es']) {
-    if (locale !== 'en') await picker.selectOption(locale);
+  const menu = page.getByLabel(/^(Language|Idioma)$/);
+  for (const [locale, key, name] of [
+    ['pt-BR'],
+    ['en', 'ArrowDown', 'English'],
+    ['es', 'ArrowUp', 'Español'],
+  ]) {
+    if (key) {
+      await menu.press(key);
+      const option = page.getByRole('button', { name, exact: true });
+      await expect(option).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(menu).toBeFocused();
+      await expect(option).toBeHidden();
+    }
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await expect(main.locator(`h2 a[hreflang="${locale}"]`).first()).toBeVisible();
     await expect(main.locator(`a[hreflang]:not([hreflang="${locale}"])`)).toHaveCount(0);
   }
+  await expect(page).toHaveURL(/\/guides$/);
   await page.goto('/guides/remote-jobs-from-brazil');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await page.getByRole('link', { name: 'Todos os guias' }).click();
   await expect(page.getByRole('heading', { name: 'Guías', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
-  await expect(page.getByRole('combobox')).toHaveValue('es');
+  await menu.press('Enter');
+  await expect(page.getByRole('button', { name: 'Español', exact: true })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
 });
