@@ -6,7 +6,7 @@ This document is the design behind prompts idx-3a, idx-4c, idx-5, and idx-6. It 
 
 The paused idx-3a draft ranked the 79,832 open openings in the index by embedding similarity to the Search Brief and cut at the top 300. Of the 80 openings the owner applied to that the index holds, 16% made the cut. Filtering location and remote work before ranking raised that to 26% at 300 and 53% at 1,000, and 90% needed about 4,300 candidates.
 
-The ranking was not the main fault. For a remote-only brief from Brazil, the filter cut the pool from 80,000 to 38,000 and stopped there, because 26,500 of those openings state neither a work mode nor a hiring area in any board field. Treating that unknown as a conflict shrank the pool to about 13,100 and raised recall to 53% at 300, 69% at 600, and 89% at 1,000. That is an optimistic bound on what known facts would give, because reading those postings will show some of them are open to a Brazil resident and enlarge the pool. The missing piece is a fact about each posting, not a better similarity score, and a fact about a posting is the same for every user.
+The ranking was not the main fault. For a remote-only brief from Brazil, the filter cut the pool from 80,000 to 38,000 and stopped there, because 26,500 of them leave the work mode or the hiring area undetermined by board fields. (The two pool counts that follow come from different cuts of the same snapshot and are not the difference of each other. idx-4c and idx-5 recompute them with one definition.) Treating that unknown as a conflict shrank the pool to about 13,100 and raised recall to 53% at 300, 69% at 600, and 89% at 1,000. That is an optimistic bound on what known facts would give, because reading those postings will show some of them are open to a Brazil resident and enlarge the pool. The missing piece is a fact about each posting, not a better similarity score, and a fact about a posting is the same for every user.
 
 | Candidates kept | Ranking only | Board facts filter | Facts known (estimate) |
 |---|---|---|---|
@@ -24,7 +24,7 @@ So the per-user process is a second, narrower search followed by detailed screen
 
 ```text
                      once per posting version, shared by every workspace
-crawl ─► dedup ─► board facts ─► description facts where match facts are unread ─► embedding ─► index
+crawl ─► dedup ─► board facts ─► description facts where mode or hiring area is undetermined ─► embedding ─► index
                                                                                                   │
           per workspace on every run; only new candidates reach screening                         │
 brief ─► relevance ranking ─► check on saved facts, in pages ─► cut to the screening budget ─► screening funnel ─► inbox
@@ -39,7 +39,7 @@ Every stage before screening is free at query time. The order inside that free p
 | Crawl and change detection | Each crawl slot | Registry sources | New posting versions, by content digest | Requests | idx-1 to idx-4b |
 | Dedup | Each new opening | Openings | One opening per job | Rare model call | idx-3d |
 | Board facts | When needed | A version's saved `raw` | `PostingFacts` from fields | Free | AI 6a |
-| Description facts | Each new version whose board facts leave a match fact unread | Title and description | `PostingFacts` from prose, quotes checked in code | One small model call per version, shared | AI 6c, called by idx-4c |
+| Description facts | Each new version whose board facts leave a mode or hiring area undetermined | Title and description | `PostingFacts` from prose, quotes checked in code | One small model call per version, shared | AI 6c, called by idx-4c |
 | Embedding | Each new version | Title and description start | One vector | Fractions of a cent, shared | idx-3a |
 | Relevance ranking | Each run | Brief and the pool | Openings ordered by similarity | One brief embedding | idx-3a, idx-5 |
 | Check | Each run, in ranked pages | Saved facts and settings | Excluded with evidence, or continue with unknowns | Free | AI 5a, called by idx-5 |
@@ -48,7 +48,7 @@ Every stage before screening is free at query time. The order inside that free p
 
 Three choices in that table carry the design.
 
-**Description facts are read at index time, and only where they are needed.** `check` can only exclude on facts it has. For the remote-only brief above, board fields left the mode or hiring area unread on 26,500 of the 38,000 openings that survived the board facts filter, so idx-4c runs AI 6c's extraction on the versions whose board facts leave a match fact (a work option's mode or hiring area, or an application requirement's country) unread, and saves the result in the table AI 6c adds. Screening reads the same record, so the call moves earlier and is never repeated: a candidate that later reaches screening already has its description facts. A named daily budget caps the work, newest versions first, and a version past the cap stays `unread` with cause `deferred`, which `check` keeps. A second extractor, or a narrower workplace-only step, would duplicate 6c and drift from it.
+**Description facts are read at index time, and only where they are needed.** `check` can only exclude on facts it has. For the remote-only brief above, board fields left the mode or hiring area unread on 26,500 of the 38,000 openings that survived the board facts filter, so idx-4c runs AI 6c's extraction on the versions whose board facts leave a work option's mode or hiring area undetermined (no work option claim, or a remote or hybrid option with no hiring area), and saves the result in the table AI 6c adds. Screening reads the same record, so for those versions the call moves earlier and is never repeated. Versions whose board facts already state both reach screening with description facts unread and are read there on a miss. A named daily budget caps the work, newest versions first, and a version past the cap stays `unread` with cause `deferred`, which `check` keeps. A second extractor, or a narrower workplace-only step, would duplicate 6c and drift from it.
 
 **`check` runs in code on ranked pages, not as SQL before the ranking.** Filtering first and ranking the survivors returns the same openings as ranking first and checking pages until enough pass, because the filter never depends on the rank. The second form keeps one implementation of the rules in `check` and lets the match step use every fact `check` uses, including pay, language, and employment type, with no SQL copy of the policy. The draft's SQL columns for remote-only and applicant countries re-derived screening's rules and are dropped. A SQL prefilter comes back only if the measured match latency needs it, and then only on stored keys that a test proves never exclude an opening `check` keeps.
 
@@ -81,11 +81,11 @@ The gates are recorded before the measurement that applies them:
 |---|---|---|
 | Lexical leg | idx-3a | Fused recall at 1,000 is at least 3 points above dense alone, with no loss at 300 |
 | Per-title vectors | idx-3a | The same rule against the single brief vector |
-| Facts coverage | idx-4c | Among open openings, the share with an unread work mode or hiring area falls below 5% within the daily budget |
+| Facts coverage | idx-4c | Among open openings, the share for which `needs_description_facts` still holds falls below 5% within the daily budget |
 | No wrong drops | idx-5 | Every positive `check` drops is explained by a stated fact that the person's current settings exclude. A drop that traces to a wrong fact stops the prompt |
 | End-to-end recall | idx-5, idx-6 | Recall at the cut is at least 90% on at least 200 positives from at least 5 workspaces |
 | Title triage on index traffic | idx-5 | Kept only if it drops no positive and saves more screening spend than it costs |
-| Cost | idx-6 | A first run costs less than \$1.10 and a repeat run less than today's median search |
+| Cost | idx-6 | At the smallest `MATCH_CANDIDATES` that meets the recall gate, a first run costs less than \$1.50 and a repeat run less than today's median search |
 
 ## Cost per search
 

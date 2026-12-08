@@ -43,7 +43,7 @@ No prompt depends on another prompt in its own batch. Batches advance when their
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | Daily budget | Set the daily budget |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
-| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where a match fact is unread, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
+| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where mode or hiring area is undetermined, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
 | **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank, check, cut, and screen index candidates in a dry run next to discovery, measured per stage | Behavior-changing, shadow only | \$15 | Merge |
 | **idx-6** | [idx-6. Cutover](idx-6-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
 | **idx-7** | [idx-7. Cadence and spend review](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency, the three budgets, and the deferred matching items; folder deleted | Tooling | \$10 | Decide cadence and budgets |
@@ -52,7 +52,7 @@ No prompt depends on another prompt in its own batch. Batches advance when their
 
 This section schedules the job index against the AI workflow rollout, which is still running. The AI workflow rollout's block 9 deletes its own folder, so nothing else here depends on it.
 
-Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table, by the index for versions whose match facts are unread and by screening for the rest. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
+Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table, by the index for versions whose board facts leave a mode or hiring area undetermined and by screening for the rest. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
 
 The two rollouts run independently. Each follows its own batch order, and neither waits for the other's batches. These are the only links between them:
 
@@ -106,7 +106,7 @@ Places where two prompts in one batch touch the same file:
 | Licensed data is a benchmark | 2026-12-07 | A fresh licensed sample (TheirStack or Coresignal) measures coverage. It is not a source. |
 | Crawl twice a day, then decide by measurement | 2026-12-07 | idx-7 compares spend with missed and late openings and recommends the cadence. |
 | The discovery agent gets a real budget | 2026-12-07 | Not pegged to the cost of a user search. The owner sets the starting figure in idx-4a. |
-| Cheapest, most excluding checks first | 2026-12-08 | Matching and screening apply free checks on facts before ranking or any paid step, and AI comes last. [Matching design](matching-design.md#stages-and-their-contracts) |
+| Cheapest, most excluding checks first | 2026-12-08 | Matching and screening apply free checks on facts before any paid step, and AI comes last. Matching ranks first for free, then checks ranked pages in code. [Matching design](matching-design.md#stages-and-their-contracts) |
 | Unknown facts never exclude | 2026-12-08 | An opening with an unstated or unread fact stays in the cascade and reaches the inbox flagged for review. Only a stated conflict excludes. |
 | Matching is a cascade over the index | 2026-12-08 | idx-3a's top-300 ranking reached 16% recall of applied openings, so the per-user step became rank, check, cut, and screen, with facts read once at index time. [Matching design](matching-design.md) |
 

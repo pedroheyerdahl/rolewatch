@@ -89,6 +89,7 @@ The paired scorecards above, the adjudication counts, and the line count of `gra
 
 **At deploy**
 
+- If this pull request changes `description_facts`' prompt, model, engine, or grouping, say so: the job index re-reads its saved description facts under its daily budget.
 - The policy version changes. Follow the stop-before-start procedure in `docs/OPERATIONS.md`.
 - Remove `ROLEWATCH_SCREENING_ENGINE` from the API and the worker.
 - Each full search re-screens up to 100 visible jobs per workspace.
