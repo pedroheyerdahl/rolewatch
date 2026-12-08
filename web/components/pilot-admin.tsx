@@ -30,6 +30,9 @@ type Workspace = {
   searches: number;
   matches: number;
   applications: number;
+  // These counts can be absent while the web service is ahead of the API.
+  opened_posts?: number;
+  skipped?: number;
   openai_calls: number;
   openai_estimated_dollars?: number | null;
   exa_calls: number;
@@ -583,7 +586,13 @@ export function PilotAdmin() {
                       {t('Matches')}
                     </th>
                     <th scope="col" role="columnheader">
-                      {t('Applications')}
+                      {t('Post opened')}
+                    </th>
+                    <th scope="col" role="columnheader">
+                      {t('Applied')}
+                    </th>
+                    <th scope="col" role="columnheader">
+                      {t('Skipped')}
                     </th>
                     <th scope="col" role="columnheader">
                       OpenAI
@@ -596,7 +605,10 @@ export function PilotAdmin() {
                 <tbody role="rowgroup">
                   {rows.map((row) => (
                     <Fragment key={row.id}>
-                      <tr role="row">
+                      <tr
+                        role="row"
+                        className={row.blocked_at ? 'pilot-admin-blocked-row' : undefined}
+                      >
                         <th scope="row" role="rowheader">
                           <button
                             className="pilot-admin-account"
@@ -607,10 +619,8 @@ export function PilotAdmin() {
                           >
                             {row.email ?? row.auth_subject}
                           </button>
-                          {row.blocked_at ? (
-                            <small className="pilot-admin-blocked">{t('Blocked')}</small>
-                          ) : (
-                            <small>{t('Active')}</small>
+                          {row.blocked_at && (
+                            <span className="pilot-admin-blocked">{t('Blocked')}</span>
                           )}
                           {row.invite_source && (
                             <small>{t('Source: {source}', { source: row.invite_source })}</small>
@@ -640,8 +650,16 @@ export function PilotAdmin() {
                         <td role="cell" data-label={t('Matches')}>
                           {number.format(row.matches)}
                         </td>
-                        <td role="cell" data-label={t('Applications')}>
+                        <td role="cell" data-label={t('Post opened')}>
+                          {row.opened_posts == null
+                            ? t('Unrecorded')
+                            : number.format(row.opened_posts)}
+                        </td>
+                        <td role="cell" data-label={t('Applied')}>
                           {number.format(row.applications)}
+                        </td>
+                        <td role="cell" data-label={t('Skipped')}>
+                          {row.skipped == null ? t('Unrecorded') : number.format(row.skipped)}
                         </td>
                         {(
                           [
@@ -663,7 +681,7 @@ export function PilotAdmin() {
                       </tr>
                       {selected === row.id && (
                         <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>
-                          <td colSpan={8} role="cell">
+                          <td colSpan={10} role="cell">
                             <dl>
                               <div>
                                 <dt>{t('WorkOS ID')}</dt>

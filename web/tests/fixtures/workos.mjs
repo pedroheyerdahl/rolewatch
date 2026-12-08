@@ -18,17 +18,24 @@ const workspace = {
   last_activity_at: null,
   blocked_at: null,
   is_self: true,
-  last_admin_action: null,
+  last_admin_action: {
+    reason: 'https://support.example.test/case/' + 'aB3d5'.repeat(42),
+    blocked: false,
+    admin_subject: user.id,
+    recorded_at: '2026-12-08T12:00:00Z',
+  },
   searches: 0,
   matches: 0,
   latest_search: null,
-  applications: 0,
+  opened_posts: 17,
+  applications: 7,
+  skipped: 4,
   openai_calls: 127,
   input_tokens: 945038,
   output_tokens: 99630,
   openai_estimated_dollars: 0.704,
   exa_calls: 73,
-  exa_estimated_dollars: 0.767,
+  exa_estimated_dollars: 1234.56,
 };
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };
