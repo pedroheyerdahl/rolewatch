@@ -4,7 +4,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timezone
-from queue import Queue
+from queue import Full, Queue
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic, sleep
 from urllib.error import HTTPError
@@ -93,20 +93,35 @@ def read_lanes(sources, crawl_slot, detail_reads, check_cancelled):
         lane = source_http.egress_lane(source["url"]) if source["kind"] == "workday" else None
         groups[lane, source["kind"] == "workday"].append(
             (source, {"crawl_slot": crawl_slot, "detail_reads": detail_reads}))
-    results, stopped = Queue(), Event()
+    # Bounded, so lanes never read far ahead of the writer, and a deploy rereads only a few finished reads.
+    results, stopped = Queue(maxsize=2 * len(groups)), Event()
 
     def cancelled():
         if stopped.is_set():
             raise CancelledError
         check_cancelled()
 
+    def put(result):
+        while True:
+            try:
+                return results.put(result, timeout=0.1)
+            except Full:
+                if stopped.is_set():
+                    raise CancelledError
+
     def produce(checks):
         try:
             for result in collect_boards(checks, read_source, check_cancelled=cancelled):
-                results.put(result)
+                put(result)
         except BaseException as error:  # Handed to the consumer, which stops every lane.
-            results.put(error)
-        results.put(None)
+            try:
+                put(error)
+            except CancelledError:
+                pass
+        try:
+            put(None)
+        except CancelledError:
+            pass
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
         for checks in groups.values():
