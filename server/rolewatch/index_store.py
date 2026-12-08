@@ -153,13 +153,15 @@ def finish_crawl(conn, run, state):
 
 
 def crawl_sources(conn, run_id):
-    """Active sources this crawl has not finished."""
+    """Active sources this crawl has not finished, taking each host in turn.
+
+    host_slot caps requests per host, so sources on one host in a row would hold every crawl slot while they wait."""
     return conn.execute("""
         SELECT s.id, s.kind, s.url, s.employer AS name, s.aggregator
         FROM rolewatch_index.sources s
         WHERE s.state='active' AND NOT EXISTS (
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=s.id)
-        ORDER BY s.id
+        ORDER BY row_number() OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)') ORDER BY s.id), s.id
     """, (run_id,)).fetchall()
 
 

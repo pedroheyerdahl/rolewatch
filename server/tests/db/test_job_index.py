@@ -128,6 +128,14 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
+def test_crawl_takes_each_host_in_turn_so_one_host_cannot_fill_every_slot(boards):
+    lever = "https://api.lever.co/v0/postings/initech"
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "lever", lever, "Initech", "workspace")
+        order = [source["url"] for source in index_store.crawl_sources(conn, 0)]
+    assert order == [BOARD, lever, OTHER_BOARD]
+
+
 def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
     boards.rows[BOARD] = [listing(1)]
     crawl()
