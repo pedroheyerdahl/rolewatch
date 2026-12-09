@@ -33,7 +33,6 @@ _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
-_ONLY = re.compile(r"\W+only\Z", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
@@ -246,7 +245,9 @@ def located(where, country):
     of countries and regions such as `LATAM, US` or `US/Canada`, is a hiring area of all their countries. The last value tells
     whether the board's country shaped the answer."""
     # `Only` restates the place, as in `Remote - United States Only`.
-    where = _ONLY.sub("", where) or where
+    head, _, last = where.rpartition(" ")
+    if last.casefold() == "only" and head.rstrip(" -–—,;:/|"):
+        where = head.rstrip(" -–—,;:/|")
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
