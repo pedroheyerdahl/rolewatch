@@ -16,16 +16,19 @@ LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_
 
 def build(conn, destination):
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
-    postings = {row["id"]: row for row in conn.execute("""
-        SELECT o.id, v.posting->>'title' AS title, v.posting->>'description' AS description
-        FROM rolewatch_index.openings o
-        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-        WHERE o.id=ANY(%s)""", ([int(case["id"].partition(":")[2]) for case in labels["cases"]],))}
+    # Each label names the posting version it was written against, so a rebuild never scores changed text.
+    postings = {(row["id"], row["version"]): row for row in conn.execute("""
+        SELECT v.opening_id AS id, v.version, v.posting->>'title' AS title, v.posting->>'description' AS description
+        FROM unnest(%s::bigint[], %s::text[]) AS w(id, version)
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=w.id AND v.version=w.version""",
+        ([int(case["id"].partition(":")[2]) for case in labels["cases"]],
+         [case["posting_version"] for case in labels["cases"]]))}
     cases = []
     for case in labels["cases"]:
-        posting = postings.get(int(case["id"].partition(":")[2]))
+        posting = postings.get((int(case["id"].partition(":")[2]), case["posting_version"]))
         if posting is None:
-            raise ValueError(f"{case['id']} is not in this index. Build the panel on the production index or a restore.")
+            raise ValueError(f"{case['id']} has no saved posting at its labeled version. "
+                             "Build the panel on the production index or a restore.")
         for claim in case["expected_facts"]["work_options"]["claims"]:
             if claim["quote"] not in posting["description"]:
                 raise ValueError(f"The saved text of {case['id']} no longer holds its labeled quote. Relabel the case.")

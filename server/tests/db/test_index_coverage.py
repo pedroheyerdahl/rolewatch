@@ -248,18 +248,18 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
     with store.db(control=True) as conn:
-        opening = conn.execute("SELECT id FROM rolewatch_index.openings").fetchone()["id"]
+        opening = conn.execute("SELECT id, current_version FROM rolewatch_index.openings").fetchone()
     claim = {"value": {"mode": "hybrid", "hiring_area": None, "worksites": [], "attendance": None,
                        "located_utc_range": None}, "source": "description", "ref": "description", "quote": "This is a hybrid role"}
     labels = tmp_path / "labels.json"
-    case = {"id": f"prod:{opening}", "group": "g", "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
+    case = {"id": f"prod:{opening['id']}", "posting_version": opening["current_version"], "group": "g",
+            "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
     labels.write_text(json.dumps({"version": "v", "steps": ["description_location"], "cases": [case]}))
     monkeypatch.setattr(location_bench, "LABELS", labels)
     with store.db(control=True) as conn:
         assert location_bench.build(conn, tmp_path / "panel.json") == 1
         panel = json.loads((tmp_path / "panel.json").read_text())
         assert panel["cases"][0]["posting"]["description"] == "This is a hybrid role."
-        claim["quote"] = "This is a remote role"
-        labels.write_text(json.dumps({"version": "v", "cases": [case]}))
-        with pytest.raises(ValueError, match="no longer holds"):
+        labels.write_text(json.dumps({"version": "v", "cases": [case | {"posting_version": "an older version"}]}))
+        with pytest.raises(ValueError, match="no saved posting at its labeled version"):
             location_bench.build(conn, tmp_path / "other.json")
