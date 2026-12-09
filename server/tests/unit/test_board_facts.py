@@ -217,6 +217,10 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
     ("Engineer (Remote) - EMEA", "DE"),
     ("Data Engineer - Remote - LATAM - Argentina", "AR"),
     ("Partner Manager - Japan - Remote (US)", None),
+    # A place the reader cannot resolve beside the suffix, or a bare `Global`, may change it, so it states nothing.
+    ("Data Engineer - Remote - US - London", None),
+    ("Data Engineer - Remote - LATAM (excluding Brazil)", None),
+    ("Head of Sales - Global - Remote", None),
     # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
     ("Senior Software Engineer (Backend) - AI/ML", None),
     ("Remote Sensing Engineer - Brazil", None),

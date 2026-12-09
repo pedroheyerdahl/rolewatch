@@ -43,6 +43,10 @@ _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 _PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 # The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
 _TITLE_PART = re.compile(r"\s+[-–—|]\s+|[()]")
+# Titles are short. The cap bounds the work on a malformed one.
+TITLE_CHARS = 300
+# Words that take places out of an area, as in `LATAM (excluding Brazil)`.
+_EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", re.I)
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
 _AREA_LIST = re.compile(r"/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
@@ -936,26 +940,42 @@ def title_options(title):
     Latin America`. A board that lists such a posting once per city states only one of its places, so the title is a
     source of its own beside the board's location.
 
-    The suffix is a run of adjacent parts that each name a mode, only countries or regions, or both, as in `Remote -
-    LATAM - Argentina` or `(Remote) - EMEA`. Its parts narrow one another, so its hiring area is the countries every
-    place part holds: `LATAM - Argentina` is Argentina, and places that share no country, as in `Japan - Remote (US)`,
-    state none. A title with no such run states nothing."""
-    runs, run = [], []
-    for part in _TITLE_PART.split(title or ""):
-        if not part.strip():
-            continue
-        modes, where = label_part(part.strip())
-        area_ = title_place(where) if where else None
-        if (modes or area_) and (area_ or not where):
-            run.append((modes, area_))
-        elif run:
-            runs.append(run)
-            run = []
+    The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
+    or both, as in `Remote - LATAM - Argentina` or `(Remote) - EMEA`. Its parts narrow one another, so its hiring area
+    is the countries every place part holds, and places that share no country, as in `Japan - Remote (US)`, state none.
+    A part beside the run that may be a place the reader cannot resolve, such as a city or `excluding Brazil`, may
+    narrow it further, so the run states nothing then. Parts with no letters, such as a requisition number, are
+    skipped."""
+    text = " ".join((title or "").split())[:TITLE_CHARS]
+    parts = [part.strip() for part in _TITLE_PART.split(text) if re.search(r"[^\W\d_]", part)]
+    read = [title_part(part) for part in parts]
     found = []
-    for modes, areas in map(title_suffix, [*runs, run]):
-        found += [claim({"mode": mode_, "hiring_area": areas, "worksites": [], "worksite_countries": None},
-                        [("title", title)]) for mode_ in modes]
-    return found
+    for first, last in [(0, next((i for i, item in enumerate(read) if item is None), len(read))),
+                        (next((i + 1 for i in reversed(range(len(read))) if read[i] is None), 0), len(read))]:
+        neighbours = parts[last:last + 1] + parts[max(first - 1, 0):first]
+        if first == last or any(place_like(part) for part in neighbours):
+            continue
+        for mode_, areas in title_suffix(read[first:last]):
+            found.append(claim({"mode": mode_, "hiring_area": areas, "worksites": [], "worksite_countries": None},
+                               [("title", title)]))
+    return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
+
+
+def title_part(part):
+    """The modes and the countries a title part names, or None for a part that is not only about location. A bare
+    `Global` or `Worldwide` describes the role's scope, so it states an area only beside a mode, as `Remote Anywhere`."""
+    modes, where = label_part(part)
+    area_ = title_place(where) if where else None
+    if area_ == ["anywhere"] and not modes:
+        area_ = None
+    return (modes, area_) if (modes or area_) and (area_ or not where) else None
+
+
+def place_like(part):
+    """Whether a part may name a place: a city or country the reader resolves, or an exclusion."""
+    _, where = label_part(part)
+    areas, _, reached, _ = located(where, None) if where else ([], None, [], False)
+    return bool(areas or reached or _EXCLUSION.search(part))
 
 
 def title_place(where):
@@ -968,12 +988,12 @@ def title_place(where):
 
 
 def title_suffix(run):
-    """The modes a run of location parts names, and the hiring area its place parts share, or no modes when it
-    states no mode or no shared place."""
+    """One (mode, hiring area) per mode the run names, with the area its place parts share, or none when it states
+    no mode or no shared place."""
     modes = list(dict.fromkeys(mode_ for part_modes, _ in run for mode_ in part_modes))
     places = [areas for _, areas in run if areas and areas != ["anywhere"]]
-    if not modes or not any(areas for _, areas in run):
-        return [], None
+    if not any(areas for _, areas in run):
+        return []
     shared = [country for country in dict.fromkeys(places[0]) if all(country in areas for areas in places)] \
         if places else "anywhere"
-    return (modes, shared) if shared else ([], None)
+    return [(mode_, shared) for mode_ in modes] if shared else []
