@@ -70,14 +70,29 @@ def screen(posting, profile=REMOTE, **attempt):
                                       context=graph.ScreeningAttempt(**attempt))
 
 
-def test_a_board_conflict_excludes_with_no_model_call(model, reads):
-    pay = {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}}
-    result = screen(opening(pay))["result"]
+def test_a_board_conflict_on_a_fact_no_other_source_reads_excludes_with_no_model_call(model, reads):
+    result = screen(opening(), {**REMOTE, "blocked_employers": ["Northstar AI"]})["result"]
     assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
-        "excluded", "salary_minimum", "board_facts")
+        "excluded", "blocked_employers", "board_facts")
     assert (result["model_calls"], reads["description"], model.calls) == (0, 0, [])
     # `check` stopped before the location rules ran, so where the role hires is unknown.
     assert result["location_scope"] == "unknown"
+
+
+@pytest.mark.parametrize(("brazil_range", "outcome"), [(False, "excluded"), (True, "strong")])
+def test_a_board_pay_conflict_stands_only_when_the_description_sets_no_range_for_the_candidate(model, reads,
+                                                                                              brazil_range, outcome):
+    """A board range with no stated market may be another market's, and the description can publish the candidate's."""
+    if brazil_range:
+        reads["facts"] = PostingFacts.model_validate({"pay": claim(
+            {"minimum": 160000, "maximum": 180000, "currency": "USD", "period": "annual", "market": ["BR"]},
+            "In Brazil, annual base pay is USD 160,000 to 180,000.")})
+    pay = {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}}
+    result = screen(opening(pay, workplaceType="remote"))["result"]
+    assert (result["outcome"], reads["description"]) == (outcome, 1)
+    if outcome == "excluded":
+        assert (result["screening_criterion"], result["screening_stage"]) == ("salary_minimum", "board_facts")
+        assert model.calls == []
 
 
 @pytest.mark.parametrize(("offered", "outcome"), [(None, "excluded"), ("remote", "strong")])
@@ -107,6 +122,20 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
     assert result["evidence"] == [{"quote": question, "fact_ids": [], "source_url": "https://example.test/jobs/1"}]
     # The description is read before a location exclusion stands, and the fit step never runs.
     assert (result["model_calls"], reads["description"], model.calls) == (2, 1, [])
+
+
+def test_a_remote_label_waits_for_the_form_of_a_remote_only_search(monkeypatch, model, reads):
+    """Office days that only the application form states rule out the remote option the board labels."""
+    question = "Can you work from our São Paulo office three days a week?"
+    form = Form(state="read", questions=[{"id": "q1", "label": question, "required": True, "options": ["Yes", "No"]}])
+    monkeypatch.setattr(application_facts, "application_facts", lambda _form: PostingFacts.model_validate(
+        {"application_requirements": claim({"kind": "onsite_attendance", "country": "BR"}, question,
+                                           "application_form")}))
+    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Remote, Brazil"}}),
+                    read_form=lambda _url: form)["result"]
+    assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
+        "excluded", "work_arrangements", "application_facts")
+    assert model.calls == []
 
 
 def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):

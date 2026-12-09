@@ -159,12 +159,15 @@ def work_arrangements(facts, settings):
     if len(allowed) == len(WORK_ARRANGEMENTS):
         return CLEAR
     options, attendance = described_options(facts)
+    remote_only = allowed == ["remote"]
     if any(claim.value.mode in allowed for claim in options):
+        # Attendance that a source not read yet states removes the remote option, so a remote-only search waits for it.
+        if remote_only and facts.application_requirements.unread_cause in PENDING_CAUSES:
+            return [], [gap("work_arrangements", "application_requirements", facts.application_requirements)]
         return CLEAR
     # A location whose mode no source states may be worked on-site or hybrid, but it never says the posting has no
     # remote option: that needs a stated incompatible mode or an attendance requirement.
     unmoded = [claim for claim in options if not claim.value.mode]
-    remote_only = allowed == ["remote"]
     if unmoded and not remote_only:
         if {"hybrid", "onsite"} <= set(allowed):
             return CLEAR
@@ -275,7 +278,8 @@ def authorized(facts, settings):
             return citizenships, []
         return [], [inconclusive("authorized", "application_requirements", requirements, citizenships)]
     unplaced = any(not place.areas and not place.implied for place in places)
-    if unplaced and requirements.unread_cause:
+    # A citizenship requirement that a source not read yet states can rule out a candidate who saved authorizations.
+    if unplaced and requirements.unread_cause or settings.authorized and requirements.unread_cause in PENDING_CAUSES:
         return [], [gap("authorized", "application_requirements", requirements)]
     return CLEAR
 

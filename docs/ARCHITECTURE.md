@@ -70,8 +70,11 @@ from the cheapest to the most open-ended: the job board's own fields, the public
 application form, the description, and, only when a setting still needs it, research
 on the employer's own pages. After each stage, `check` in `eligibility.py` compares
 the facts read so far with the saved settings in code. A clear conflict publishes the
-exclusion at that stage. A location conflict first waits for the description, which can
-offer another option or a broader hiring area. Each fact stage saves what it read per
+exclusion at that stage. A conflict on a fact the description also reads (location,
+pay, employment type, payroll, headquarters) first waits for the description, which can
+offer another option, a broader hiring area or the candidate's own pay range. A remote
+label does not settle a remote-only search until the application form is read, since the
+form can require office days. Each fact stage saves what it read per
 posting version for every workspace and the job index, so a posting's description is
 read once, and a settings change re-runs `check` and the fit step without reading again.
 

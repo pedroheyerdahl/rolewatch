@@ -165,8 +165,10 @@ separate evaluation keys and their own spending caps.
 
 Screening reads facts in order: the job board's own fields, then the application
 form, the description, and employer research, and checks the saved settings in
-code after each stage. A clear conflict ends screening at that stage; a location
-conflict first waits for the description, which can offer another option. Facts read
+code after each stage. A clear conflict ends screening at that stage; a conflict on
+a fact the description also reads (location, pay, employment type, payroll,
+headquarters) first waits for the description, which can offer another option or
+the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
 description is read once and a settings change re-screens with no new read. The fit step runs last, only for openings that pass every check.
 

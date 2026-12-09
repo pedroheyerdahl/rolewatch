@@ -332,7 +332,7 @@ def remote_option(quote, hiring_area):
 
 
 @pytest.mark.parametrize(("path", "steps", "outcome", "state"), [
-    ("board_pay", [], "excluded", "complete"),
+    ("board_pay", ["description_facts"], "excluded", "complete"),
     ("board_location", ["description_facts"], "excluded", "complete"),
     ("description_location", ["description_facts"], "excluded", "complete"),
     ("retain", ["description_facts", "screening_fit"], "plausible", "complete"),

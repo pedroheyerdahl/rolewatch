@@ -154,12 +154,11 @@ def test_cli_rejects_an_unusable_baseline_before_replay(monkeypatch, capsys, ite
     assert "No usable baseline cases" in capsys.readouterr().err
 
 
-def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch):
+def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
     posting = next(posting for posting in screening_postings() if posting["key"] == "lowpay")
-    posting = on_board(posting, "lever", {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD",
-                                                          "interval": "per-year-salary"}})
+    posting = on_board(posting, "lever", {})
     row = {"version": "v1", "label": "consider", "stratum": "excluded",
-           "input": {"posting": posting, "profile": DEMO_PROFILE}}
+           "input": {"posting": posting, "profile": {**DEMO_PROFILE, "blocked_employers": [posting["company"]]}}}
     original_digest = screening.digest(row["input"])
     baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
@@ -170,8 +169,8 @@ def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch):
     item, = replay([row], baseline=baseline)
 
     assert item["current"] == "excluded"
-    assert item["result"]["pay_fit"] == "below_minimum"
-    assert item["result"]["screening_stage"] == "board_facts"
+    assert (item["result"]["screening_criterion"], item["result"]["screening_stage"]) == (
+        "blocked_employers", "board_facts")
     assert item["input_digest"] == screening.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0

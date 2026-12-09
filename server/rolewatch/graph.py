@@ -25,7 +25,7 @@ from .config import OPENAI_MODEL
 from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from,
                        stage_brief)
-from .eligibility import PERIODS_PER_YEAR, Check, Settings, allowed_modes, applying_pay, check
+from .eligibility import PERIODS_PER_YEAR, RULE_FACTS, Check, Settings, allowed_modes, applying_pay, check
 from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
@@ -169,9 +169,10 @@ def facts_of(state) -> PostingFacts:
 def next_stage(state, result: Check):
     stages = state.get("stages", {})
     if result.outcome == "excluded":
-        # A description can offer another option or a broader hiring area than the board or the form, and an option
-        # is ruled out only when every source rules it out. So a location exclusion waits for the description.
-        if result.criterion in LOCATION_RULES and FIT_INPUT_STAGE not in stages:
+        # A description can offer another option, a broader hiring area, another employment type or the pay range of
+        # the candidate's market, and a setting is ruled out only when every source rules it out. So an exclusion on
+        # a fact the description also reads waits for the description.
+        if set(RULE_FACTS[result.criterion]) & set(STAGES[FIT_INPUT_STAGE].fields) and FIT_INPUT_STAGE not in stages:
             return FIT_INPUT_STAGE
         return "publish"
     for name in STAGE_ORDER:
