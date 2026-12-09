@@ -11,11 +11,10 @@ from typing import Callable, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from . import description_facts, exa_client
+from . import exa_client
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
-from .countries import COUNTRIES
 from .description_facts import GROUPS, WorkOptionReading, country, in_quote, work_option
 from .paid_usage import invoke_openai, provider_observer, structured_model
 from .posting_facts import Claim, Fact, PostingFacts
@@ -31,16 +30,6 @@ RESEARCH_MODEL = OPENAI_MODEL
 POSTING_CONTEXT_CHARS = 1200
 STEP = "research_facts"
 EMPLOYER_PAGES_DAYS = 30
-# "followup" reads the pages with the model. "decisions" asks the headquarters search itself for the country and
-# keeps the answer only where a first-party page states it, and the model read stays the fallback.
-HEADQUARTERS_SOURCE = "followup"
-HEADQUARTERS_MIN_PROBABILITY = 0.9
-HEADQUARTERS_QUESTION = {
-    "type": "choice",
-    "instructions": "In which country is the hiring company's headquarters, its home base or primary company address? "
-                    "Answer from pages about the company described in the posting, not another business of the same name.",
-    "criteria": COUNTRIES["names"],
-}
 
 
 class PageStore(NamedTuple):
@@ -59,30 +48,13 @@ def linked_employer(text, board_url):
     return False
 
 
-def decided_country(found):
-    """The country the search's headquarters decision picked with enough probability, or None."""
-    answer = ((found.get("decisions") or {}).get("answers") or {}).get("headquarters")
-    if not isinstance(answer, dict) or answer.get("type") != "choice":
-        return None
-    probability = (answer.get("probabilities") or {}).get(answer.get("choice"))
-    if type(probability) in (int, float) and probability >= HEADQUARTERS_MIN_PROBABILITY and answer["choice"] in COUNTRIES["names"]:
-        return answer["choice"]
-    return None
-
-
 @lru_cache(maxsize=256)
-def _research(query, official_domain, board_url, company, opening, _day):
-    """The first-party pages for a search. With an `opening`, the search also decides the headquarters country, and
-    each page keeps the decided one for `decided_headquarters` to check against its text."""
+def _research(query, official_domain, board_url, company, _day):
     found = exa_client.post("search", {
         "query": query, "type": "auto", "numResults": RESEARCH_RESULT_LIMIT,
         "contents": {"text": {"maxCharacters": RESEARCH_TEXT_CHARS}, "highlights": True},
         **({"includeDomains": [official_domain]} if official_domain else {}),
-        **({"decisions": {
-            "decisionPrompt": f"The employer is {company}. Its job posting begins: {opening}",
-            "questions": {"headquarters": HEADQUARTERS_QUESTION}}} if opening else {}),
     }, step="eligibility_research")
-    decided = decided_country(found) if opening else None
 
     sources = []
     brand = employer_brand(company)
@@ -100,21 +72,20 @@ def _research(query, official_domain, board_url, company, opening, _day):
         if site == official_domain or (not official_domain and board_url and same_brand):
             highlights = page.get("highlights")
             excerpts = [item.replace("\x00", "") for item in highlights if isinstance(item, str)][:3] if isinstance(highlights, list) else []
-            sources.append({"url": url, "text": "\n\n".join(excerpts)[:3000] + "\n\n" + text[:RESEARCH_TEXT_CHARS],
-                            **({"decided_country": decided} if decided else {})})
+            sources.append({"url": url, "text": "\n\n".join(excerpts)[:3000] + "\n\n" + text[:RESEARCH_TEXT_CHARS]})
     return tuple(sources)
 
 
-def _company_pages(pages, query, official_domain, board_url, company, opening):
+def _company_pages(pages, query, official_domain, board_url, company):
     """The pages for a question about the company alone, searched once per company and then read from `pages`."""
-    page_key = digest([query, official_domain, board_url, bool(opening)])
+    page_key = digest([query, official_domain, board_url])
     if (found := pages.load(page_key)) is not None:
         return found
     with pages.claim(page_key):
         # Another assessment may have saved this search while this one waited.
         if (found := pages.load(page_key)) is not None:
             return found
-        found = _research.__wrapped__(query, official_domain, board_url, company, opening, None)
+        found = _research.__wrapped__(query, official_domain, board_url, company, None)
         pages.save(page_key, found)
     return found
 
@@ -122,8 +93,7 @@ def _company_pages(pages, query, official_domain, board_url, company, opening):
 def research(posting, *, need_employer, need_hiring_area, pages: PageStore | None = None):
     """The employer's first-party pages that may state the needed facts, and the issue that stopped a search.
     The pages are None when no search provider is configured. With `pages`, the headquarters search runs once per
-    company instead of once per posting. When headquarters is the only fact needed and HEADQUARTERS_SOURCE is
-    "decisions", that search also decides the country."""
+    company instead of once per posting."""
     if not exa_configured():
         return None, None
     url = public_url(posting["url"])
@@ -146,13 +116,12 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
     board_url = board[0]["url"] if board else None
     # The observer handles caching for benchmark arms, including requests with different limits.
     research_query = _research if provider_observer.get() is None else _research.__wrapped__
-    opening = context(posting) if HEADQUARTERS_SOURCE == "decisions" and not need_hiring_area else ""
     for query, company_level in questions:
         try:
             if company_level and pages is not None and provider_observer.get() is None:
-                found = _company_pages(pages, query, official, board_url, company, opening)
+                found = _company_pages(pages, query, official, board_url, company)
             else:
-                found = research_query(query, official, board_url, company, opening if company_level else "", day)
+                found = research_query(query, official, board_url, company, day)
         except exa_client.ExaError as error:
             reason = failure_reason(error)
             event("employer_research_unavailable", level="warn", provider="exa", reason=reason)
@@ -163,19 +132,6 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
             continue
         sources.update((source["url"], source) for source in found)
     return tuple(sources.values())[:8], issue
-
-
-def decided_headquarters(sources) -> Fact | None:
-    """The headquarters the search decided, as a claim quoting the sentence of a first-party page that states it.
-    The decision carries no source of its own, so it stands only where such a sentence exists."""
-    for source in sources:
-        if not (name := COUNTRIES["names"].get(source.get("decided_country"))):
-            continue
-        for sentence in re.split(r"(?<=[.!?])\s+|\n+", source["text"]):
-            sentence = sentence.strip()
-            if 3 <= len(sentence) <= 800 and re.search(description_facts.HEADQUARTERS_WORDS, sentence, re.I) and in_quote(name, sentence):
-                return Fact(claims=[Claim(value=source["decided_country"], source="research", ref=source["url"], quote=sentence)])
-    return None
 
 
 class ResearchOption(WorkOptionReading):
