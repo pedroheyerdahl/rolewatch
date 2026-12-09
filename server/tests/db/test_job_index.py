@@ -1964,23 +1964,33 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
-    # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules
-    # are ignored, and a newer saved read drops them, until a scan recomputes them.
+    # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
+    # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
         _, _, keys = index_crawl.scan_index_facts(conn, digests([step])[step])
-        index_store.save_location_keys(conn, keys, revision, index_match.fact_steps())
+        index_store.save_location_keys(conn, keys, revision)
         assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
-        brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description",
-                       ref="description", quote=text)
+    # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
+    brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
+                   quote=text)
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.location_keys")
+    with store.db(control=True) as screening:
         store.save_posting_facts(index_match.fact_steps()[1], description_facts.read_key(excluded),
-                                 PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
+                                 PostingFacts(work_options=Fact(claims=[brazil])), conn=screening)
+        with store.db(control=True) as scan:
+            _, _, stale = index_crawl.scan_index_facts(scan, digests([step])[step])
+            assert [row[0] for row in stale.rows] == [excluded_id]
+            index_store.save_location_keys(scan, stale, revision)
+    with store.db(control=True) as conn:
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
-        # Keys computed before that read are not saved back.
-        index_store.save_location_keys(conn, keys, revision, index_match.fact_steps())
+        # The next scan sees the read and keeps the opening for Brazil.
+        _, _, keys = index_crawl.scan_index_facts(conn, digests([step])[step])
+        index_store.save_location_keys(conn, keys, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
 
 @pytest.fixture
@@ -2060,7 +2070,7 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
         store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
         _, _, keys = index_crawl.scan_index_facts(conn, index_match.fact_steps()[0])
-        index_store.save_location_keys(conn, keys, index_match.location_keys_revision(), index_match.fact_steps())
+        index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
 
     run_id = run("shadow")
     index_cascade.shadow_tick()

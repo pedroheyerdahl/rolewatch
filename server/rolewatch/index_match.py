@@ -63,12 +63,20 @@ def location_keys_revision():
 
 
 # A posting is kept unless its saved keys, computed from the facts the check reads, leave out the search's keys.
-# A posting with no current keys, such as one whose description is not read yet, is always kept.
+# Keys count only while they match what the check sees in the same snapshot: the rules, the board read, and every
+# saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
+# than its snapshot horizon, so a posting with a read saved since then, even one that scan could not see yet, keeps
+# no keys until the next scan. A posting with no current keys is always kept.
 KEPT_BY_LOCATION = """NOT EXISTS (
     SELECT FROM rolewatch_index.location_keys k
     WHERE (k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
       AND k.board_read = (p.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
       AND NOT (k.keys && %(search_keys)s::text[])
+      AND k.opening_id NOT IN (
+          SELECT later.opening_id FROM rolewatch_index.saved_facts f
+          JOIN rolewatch_index.location_keys later ON later.read_digests @> ARRAY[f.read_digest]
+          WHERE f.step_digest = ANY(%(fact_steps)s)
+            AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan))
 )"""
 
 RANK_POOL = sql.SQL("""
@@ -232,7 +240,7 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
 def _pool_params(settings, *, opening_ids=None, excluded=()):
     return {"model": embedding_model(), "ids": opening_ids, "chars": EMBEDDING_TEXT_CHARS, "excluded": list(excluded),
             "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
-            "search_keys": search_keys(settings)}
+            "search_keys": search_keys(settings), "fact_steps": list(fact_steps())}
 
 
 def rank(conn, brief, vectors, settings, limit=None, *, opening_ids=None, excluded=()):
@@ -261,10 +269,10 @@ def index_facts(board, saved, location, detail):
 
 
 def location_key_rows(conn, opening_ids):
-    """(opening ID, version, board read, read digests, reads saved at, keys) for the openings' current versions, from
+    """(opening ID, version, board read, read digests, reads saved, keys) for the openings' current versions, from
     the same facts the check on ranked pages reads."""
     location, detail = fact_steps()
-    return [(row["id"], row["version"], row["board_facts"] is not None, row["read_digests"], row["saved_at"],
+    return [(row["id"], row["version"], row["board_facts"] is not None, row["read_digests"], row["saved"],
              location_keys(index_facts(board, saved, location, detail)))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))]

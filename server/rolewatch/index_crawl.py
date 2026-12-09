@@ -331,7 +331,9 @@ def scan_index_facts(conn, step_digest):
     counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
     undetermined, board_tagged = {}, {}
     revision, (_, detail) = index_match.location_keys_revision(), index_match.fact_steps()
-    keys_due = []
+    # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
+    horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
+    keys_due, keys_left = [], []
     for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest, detail, revision)):
         if number % 500 == 0:
             store.check_worker_stopping()
@@ -343,10 +345,11 @@ def scan_index_facts(conn, step_digest):
             # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
             target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
             target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-        elif row["keys_due"] and len(keys_due) < KEYS_PER_SCAN:
-            keys_due.append(row["opening_id"])
+        elif row["keys_due"]:
+            (keys_due if len(keys_due) < KEYS_PER_SCAN else keys_left).append(row["opening_id"])
+    keys = index_store.LocationKeys(horizon, index_match.location_key_rows(conn, keys_due), keys_left)
     return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
-                                   if key not in undetermined}), index_match.location_key_rows(conn, keys_due)
+                                   if key not in undetermined}), keys
 
 
 def description_coverage(counts):
@@ -416,7 +419,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         with db(control=True) as conn:
             counts, backlogs, keys = scan_index_facts(conn, step_digest)
         with db(control=True) as conn:
-            index_store.save_location_keys(conn, keys, index_match.location_keys_revision(), index_match.fact_steps())
+            index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
             index_store.prune_location_keys(conn)
         report = {
             **description_coverage(sum(counts.values(), Counter())),
