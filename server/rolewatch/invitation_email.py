@@ -1,4 +1,4 @@
-"""Send Rolewatch invitations, invite request notifications, and first-match notices through Resend."""
+"""Send Rolewatch invitations, invite request notifications, first-match notices, and stop alerts through Resend."""
 import base64
 import hashlib
 import json
@@ -122,21 +122,39 @@ def send_invite_request_email(admin_email: str, requested_email: str) -> bool:
     return _send_email("invite_request", requested_email, message)
 
 
-def _send_email(kind: str, email: str, message: Callable[[str, str], dict], *,
-                delivery_version: datetime | None = None) -> bool:
+def send_stop_alert_email(admin_email: str, identity: str, subject: str, text: str) -> bool:
+    """Send the admin a stop alert. The identity names the stops it reports, so a retry is delivered once."""
+    return _send_email("stop_alert", identity, lambda sender, origin: {
+        "from": f"Rolewatch <{sender}>", "to": [admin_email], "subject": subject, "text": f"{text}\n\n{origin}/admin",
+    })
+
+
+def email_configured() -> bool:
+    return _email_config() is not None
+
+
+def _email_config():
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     sender = os.getenv("ROLEWATCH_INVITE_FROM_EMAIL", "").strip()
+    callback = urlsplit(os.getenv("ROLEWATCH_AUTH_CALLBACK_URL", "").strip())
+    if (not api_key or not sender or callback.scheme != "https" or not callback.hostname
+            or callback.username is not None or callback.path != "/auth/callback"):
+        return None
+    return api_key, sender, callback
+
+
+def _send_email(kind: str, identity: str, message: Callable[[str, str], dict], *,
+                delivery_version: datetime | None = None) -> bool:
     failure_event = f"{kind}_email_failed"
     try:
-        callback = urlsplit(os.getenv("ROLEWATCH_AUTH_CALLBACK_URL", "").strip())
-        if (not api_key or not sender or callback.scheme != "https" or not callback.hostname
-                or callback.username is not None or callback.path != "/auth/callback"):
+        if (config := _email_config()) is None:
             event(failure_event, level="warn", reason="missing_or_invalid_configuration")
             return False
+        api_key, sender, callback = config
         origin = f"{callback.scheme}://{callback.netloc}"
         request = build_request("https://api.resend.com/emails", "application/json", message(sender, origin))
         request.add_header("Authorization", f"Bearer {api_key}")
-        identity = f"{callback.netloc}\n{email}"
+        identity = f"{callback.netloc}\n{identity}"
         if delivery_version is not None:
             identity += f"\n{delivery_version.astimezone(UTC).isoformat()}"
         key = hashlib.sha256(identity.encode()).hexdigest()

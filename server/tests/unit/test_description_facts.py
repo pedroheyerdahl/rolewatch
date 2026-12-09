@@ -141,26 +141,46 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Applicants may work fully remotely from any country, including Brazil.\n"
            "Hybrid work is available only to Canadian residents.\n"
            "We hire remotely throughout the Americas and Latin America.\n"
+           "Salary: USD 100,000 per year. This role is fully remote within Brazil.\n"
            "Compensation\n"
            "Remote (Regardless of Location): $286,200 - $326,700\n"
+           "Remote, Canada:\nCAD 200,000 - 240,000\n"
            "Benefits\n"
            "We operate on a hybrid work model.\n"
            "Compensation\n"
-           "Work Schedule:\nHybrid working mode, 08:00 - 17:00.")
+           "Work Schedule:\nHybrid working mode, 08:00 - 17:00.\n"
+           "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.")
 
 
-def test_part_of_a_region_reads_as_the_region():
-    assert description_facts.countries(["United States", "Canada", "some countries in South America"]) == [
+def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
+    places = ["United States", "Canada", "some countries in South America"]
+    assert description_facts.countries(places, parts=True) == [
         "US", "CA", *description_facts.criteria.REGIONS["south america"]]
+    # A pay range for part of a region may not cover the candidate's country, so the market stays unknown, even
+    # when the market copied from the quote is the region alone.
+    assert description_facts.countries(places) is None
+    quote = "For hires in some countries in South America the range is USD 60,000 - 80,000 per year."
+    for market in (["some countries in South America"], ["South America"]):
+        reading = description_facts.PayReading(minimum="60,000", maximum="80,000", currency="USD", market=market,
+                                               quote=quote)
+        assert description_facts.pay_range(reading, quote).period is None
 
 
 @pytest.mark.parametrize("claim, expected", [
     # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
     (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
+    # A pay label stays one when the quote leaves out its amount.
+    (option("remote", "Remote (Regardless of Location):", hiring_area=["anywhere"]), None),
+    (option("remote", "Remote, Canada:", hiring_area=["Canada"]), None),
+    # Pay stated before the quote on its line is another statement.
+    (option("remote", "This role is fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
     # A benefits list is no pay heading: the employer's working model stated there is this role's mode. A quote that
     # opens with its own heading sits under it, not under the pay heading above.
     (option("hybrid", "We operate on a hybrid work model."), ("hybrid", None)),
     (option("hybrid", "Work Schedule:\nHybrid working mode, 08:00 - 17:00."), ("hybrid", None)),
+    # A heading is a pay tier only when the next line is a pay line, not a sentence that also names pay.
+    (option("remote", "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
+            hiring_area=["Canada"]), ("remote", ["CA"])),
     # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
     (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
     # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.

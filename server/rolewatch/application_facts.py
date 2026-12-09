@@ -37,8 +37,8 @@ or visa holder, is work_authorization.
 - sponsorship_declined: the form states that the employer will not sponsor a visa.
 - residency: living in a country or area.
 - relocation: moving to the role's location.
-- onsite_attendance: working from the employer's office or worksite, or from the listed location, instead of \
-remotely. Visiting or working at client, customer, or partner sites, and travel, are not attendance.
+- onsite_attendance: working from an office, a site, or the listed location. Visiting or working at client, \
+customer, or partner sites, and travel, are not attendance.
 
 One question can state several requirements, such as being able to work at the listed location or relocate to it. \
 A question that only collects information, such as the applicant's name, links, motivation, salary expectation, \

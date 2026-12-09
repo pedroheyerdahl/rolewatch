@@ -15,7 +15,19 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
-ON_BOARD = "EXISTS (SELECT FROM job_sources s WHERE s.job_id = j.id AND s.on_board)"
+ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id) = (j.workspace_id,j.id) AND s.on_board)
+    OR EXISTS (
+        WITH RECURSIVE lineage(id,state,merged_into) AS (
+            SELECT o.id,o.state,o.merged_into
+            FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+            WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
+            UNION ALL
+            SELECT o.id,o.state,o.merged_into
+            FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
+            WHERE l.state='merged'
+        )
+        SELECT FROM lineage WHERE state='open'
+    ))"""
 AWAITING_DECISION = "j.status = 'Not applied yet'"
 DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"

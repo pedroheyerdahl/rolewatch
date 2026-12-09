@@ -73,7 +73,9 @@ Each stage is measured by the positives it loses, so a recall loss can always be
 - **Pool size and precision.** Openings entering and leaving each stage, and the share of the cut's candidates that screening leaves visible.
 - **Cost and latency.** Paid dollars per run split by stage, and p50 and p95 match latency.
 
-A positive is an open opening in the index that the workspace applied to, or that the screening funnel left visible and a person did not dismiss. Dismissed openings are the negatives for precision. Coverage is measured apart by idx-2b's `index_coverage`, because an opening the index does not hold is a crawl miss, not a matching miss.
+A positive for the idx-5 gate is an open opening the workspace applied to, restored,
+explicitly saved, or hand-labeled. Dismissed openings form a separate comparison.
+Coverage is measured by idx-2b's `index_coverage`.
 
 The gates are recorded before the measurement that applies them:
 
@@ -84,8 +86,8 @@ The gates are recorded before the measurement that applies them:
 | Description read coverage | idx-4c | Under 5% of open postings lack a saved read for the current description and step digests within the daily budget |
 | No wrong drops | idx-5 | Every positive `check` drops is explained by a stated fact that the person's current settings exclude. A drop that traces to a wrong fact stops the prompt |
 | Recall at the cut | idx-5 | At least 90% on at least 200 positives from at least 5 workspaces. This shows where losses happen |
-| End-to-end recall | idx-5, idx-6 | At least 90% of independently labeled positives (applied, or labeled by hand from the sample builder, not chosen by screening) reach the inbox visible, on at least 200 positives from at least 5 workspaces. Yield counts only those |
-| Title triage on index traffic | idx-5 | Kept only if it drops no positive and saves more screening spend than it costs |
+| End-to-end recall | idx-6 | At least 90% of strong positives reach the inbox visible, on at least 200 positives from at least 5 workspaces |
+| Title triage on index traffic | idx-6 | Kept only if it drops no positive and saves more screening spend than it costs |
 | Total spend | idx-6 | Index spend (source discovery, description facts, embeddings) plus workspace spend over the same period at the observed run volume is at most today's discovery spend, or the owner accepts the difference |
 | Cost | idx-6 | At the smallest `MATCH_CANDIDATES` that meets the recall gate, a first run costs less than \$1.50 and a repeat run less than today's median search |
 
@@ -101,7 +103,7 @@ Today a full search costs about \$0.60, with a range of \$0.33 to \$1.89 across 
 | Description facts on new versions | Cost per version times new versions per day, capped by `INDEX_FACTS_DAILY_USD` | The index |
 | Embeddings | Under a cent per thousand versions | The index |
 
-A weekly schedule pays the first-run cost once and cents after it, against \$0.60 for every run today. The repeat-run figure is an estimate until idx-5 measures how many candidates enter the set between runs.
+A weekly schedule pays the first-run cost once and cents after it, against \$0.60 for every run today. The repeat-run figure is an estimate until idx-6 measures screening traffic.
 
 ## What this changes in the plan
 

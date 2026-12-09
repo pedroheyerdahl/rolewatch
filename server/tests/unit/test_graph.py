@@ -365,6 +365,31 @@ def test_a_fit_exclusion_applies_only_once_confirmed_against_its_quote(
         assert result["preference_conflict"]["quote"] == quote
 
 
+def test_the_card_shown_when_a_confirmation_cannot_finish_keeps_the_missing_skill_flag(monkeypatch, reads):
+    from rolewatch.paid_usage import PaidUsageLimit
+
+    duty, skill = "Join the on-call rotation.", "Proficiency with Cloud Platform pipelines is required."
+    fit = fit_reply(outcome="plausible", requirements_fit="gaps", preference_conflicts=[
+        {"kind": "required_duty", "preference": "on-call", "quote": duty},
+        {"kind": "missing_skill", "preference": "cloud platform", "quote": skill}])
+
+    def invoke(*_args, step, **_kwargs):
+        if step == "screening_fit":
+            return Model(fit)(*_args, step=step, **_kwargs)
+        raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
+
+    monkeypatch.setattr(graph, "invoke_screening", invoke)
+    profile = {**REMOTE, "missing_skills": ["Cloud Platform"],
+               "criteria": {**REMOTE["criteria"], "avoid_required_duties": ["on-call"]}}
+    posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
+                      description=f"{DUTY}\n{duty}\n{skill}")
+    attempt = graph.ScreeningAttempt(read_form=lambda _url: Form(state="no_reader"), research=lambda *a, **k: (None, None))
+    with pytest.raises(PaidUsageLimit):
+        graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}}, context=attempt)
+    flag = "The posting requires Cloud Platform, which you listed under Skills you don’t have."
+    assert flag in attempt.draft_result["uncertainties"]
+
+
 def test_a_qualification_conflict_cites_the_profile_fact_it_contradicts(monkeypatch, reads):
     requirement = "Clinical data experience is required."
     fact = {"id": "context", "text": "I have never worked with clinical data."}

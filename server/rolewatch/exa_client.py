@@ -59,7 +59,12 @@ def post(endpoint, payload, error_type=ExaError, *, step):
         total = None
         started = monotonic()
         try:
-            body = _read_body(request, endpoint, error_type, step=step)
+            try:
+                body = _read_body(request, endpoint, error_type, step=step)
+            except ExaError as error:
+                if isinstance(error.__cause__, HTTPError):
+                    total = 0  # Exa refused the request (credits, key, rate limit), so nothing was billed.
+                raise
             try:
                 result = _parse_result(body, endpoint, error_type)
             except ExaError as error:

@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `8a - ` |
 | Batch | 8 |
-| Starts after | Batch 7 is merged |
+| Starts after | Block 7, its location follow-ups (board-only places and area lists), and the screening label refresh have merged, and the decisions-set baseline has been rerun on `main` after them |
 | Class | Behavior-changing experiment |
 | Paid runs | Paired runs, capped at \$3 |
 | Needs the owner | The gate decision |

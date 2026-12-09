@@ -164,6 +164,12 @@ def described_options(facts):
     return options, attendance
 
 
+def site_bound(option):
+    """An option whose hiring area is only the countries its own worksites are in."""
+    return bool(option.worksite_countries) and isinstance(option.hiring_area, list) \
+        and set(option.hiring_area) <= set(option.worksite_countries)
+
+
 def work_arrangements(facts, settings):
     allowed = allowed_modes(settings)
     if len(allowed) == len(WORK_ARRANGEMENTS):
@@ -181,9 +187,10 @@ def work_arrangements(facts, settings):
         if {"hybrid", "onsite"} <= set(allowed):
             return CLEAR
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
-    # A posting that names worksites and never offers remote work has no remote option. That needs worksites in
-    # known countries: a bare country says where, not how, and a label no place reads may be a mode in other words.
-    open_ = [claim for claim in unmoded if not (claim.value.worksites and claim.value.hiring_area)]
+    # A posting that names worksites and never offers remote work has no remote option. That needs every worksite in
+    # a known country and no hiring area beyond those countries: a bare country says where, not how, a label no place
+    # reads may be a mode in other words, and an area beside a site, as in `Worldwide | London`, may be remote.
+    open_ = [claim for claim in unmoded if not site_bound(claim.value)]
     if len(open_) < len(options) or remote_only and attendance:
         return options + (attendance if "remote" in allowed else []), []
     if open_:

@@ -1,13 +1,18 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
 import os
 from collections import defaultdict
+from itertools import batched
 from decimal import Decimal, InvalidOperation
 
 from openai import OpenAIError
 from psycopg import sql
 
+from . import description_facts, index_store
+from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
+from .eligibility import check
+from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
 from .telemetry import event, failure_reason
@@ -28,6 +33,11 @@ EMBEDDING_STEP = "index_embedding"
 # The daily_budgets name INDEX_EMBEDDING_DAILY_USD bounds.
 EMBEDDING_BUDGET = "index_embedding"
 QUERY_STEP = "index_match"
+MATCH_PAGE = 250
+MATCH_CANDIDATES = 1000
+RANK_DEPTHS = (300, 600, 1000, 2000, 5000)
+SHADOW_CUTS = RANK_DEPTHS[2:]
+MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
     SELECT o.id, o.current_version AS version, v.posting, v.source_id
@@ -41,7 +51,7 @@ RANK_POOL = sql.SQL("""
     SELECT p.id, p.posting->>'title' AS title, p.posting->>'description' AS description, e.embedding
     FROM ({postings}) p
     LEFT JOIN rolewatch_index.embeddings e ON e.version = p.version AND e.model = %(model)s
-    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s))
+    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
 """).format(postings=sql.SQL(OPEN_POSTINGS))
 
 
@@ -202,15 +212,86 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
     return rank_legs(engine, limit, dense, lexical)
 
 
-def rank(brief, limit, opening_ids=None):
-    """Return (opening ID, score) pairs from the whole open index or the given open subset."""
-    ids = None if opening_ids is None else list(opening_ids)
-    if limit <= 0 or ids == []:
-        return []
-    engine = RANKING_ENGINE
-    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
-        vectors = query_vectors(brief, engine)
-    params = {"model": embedding_model(), "ids": ids,
-              "chars": EMBEDDING_TEXT_CHARS}
+def rank(conn, brief, vectors, limit=None, *, opening_ids=None, excluded=()):
+    """Return (opening ID, score) pairs from the open index in the caller's snapshot."""
+    params = {"model": embedding_model(), "ids": opening_ids,
+              "chars": EMBEDDING_TEXT_CHARS, "excluded": list(excluded)}
+    return rank_pool(conn, RANK_POOL, params, brief, RANKING_ENGINE, limit, vectors)
+
+
+def _check_posting(board, saved, location, detail, settings):
+    # Board claims stay provisional until the description group that can contradict them has run.
+    unread = {field: Fact(unread_cause="deferred")
+              for step, groups in ((location, description_facts.LOCATION_GROUPS), (detail, description_facts.DETAIL_GROUPS))
+              if step not in saved for group in groups for field in description_facts.GROUPS[group].fields}
+    if unread:
+        board = board.model_copy(update=unread)
+    return check(merge(board, *(saved[step] for step in (location, detail) if step in saved)), settings)
+
+
+def _fact_steps():
+    steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
+    return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
+
+
+def _label_drops(conn, openings, settings, location, detail):
+    drops = {}
+    for page in batched(sorted(openings), MATCH_PAGE):
+        for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
+            result = _check_posting(board, saved, location, detail, settings)
+            if result.outcome == "excluded":
+                drops[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
+    return drops
+
+
+def check_labels(openings, settings):
+    """Audit known postings even when replay data cannot support ranking."""
     with db(control=True, read_snapshot=True) as conn:
-        return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)
+        return _label_drops(conn, openings, settings, *_fact_steps())
+
+
+def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
+    """Fill the cut from the ranked index. An audit includes jobs with saved decisions."""
+    limit = MATCH_CANDIDATES if limit is None else limit
+    if limit <= 0:
+        return []
+    audit = watched is not None
+    excluded = []
+    if not audit:
+        with bind_workspace(workspace), db() as conn:
+            excluded = index_store.decided_openings(conn)
+    vectors = query_vectors(brief, RANKING_ENGINE)
+    location, detail = _fact_steps()
+    candidates, versions, rejected = [], {}, {}
+    with db(control=True, read_snapshot=True) as conn:
+        ranked = [opening for opening, _ in rank(conn, brief, vectors, excluded=excluded)]
+        # An embedding backlog must not hide verified openings.
+        embedded = len(ranked)
+        ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
+        pending = watched.intersection(ranked) if audit else set()
+        checked = 0
+        for page in batched(ranked, MATCH_PAGE):
+            for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
+                checked += 1
+                opening = row["id"]
+                result = _check_posting(board, saved, location, detail, settings)
+                pending.discard(opening)
+                if result.outcome == "continue":
+                    candidates.append(opening)
+                    if not audit:
+                        versions[opening] = row["version"]
+                    if len(candidates) == limit:
+                        break
+                elif audit and (opening in watched or checked <= max(RANK_DEPTHS)):
+                    rejected[str(opening)] = result.model_dump(mode="json", include={"criterion", "evidence"})
+            if len(candidates) == limit:
+                break
+        if audit:
+            # Audit every labeled opening, including those ranked below the last cut.
+            rejected.update(_label_drops(conn, pending, settings, location, detail))
+            evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
+                            ranked_labels=sorted(watched.intersection(ranked)),
+                            pool_size=len(ranked), embedded_pool=embedded, check_drops=rejected)
+        elif evidence is not None:
+            evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
+    return candidates

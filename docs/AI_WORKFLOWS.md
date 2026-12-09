@@ -315,7 +315,11 @@ These are product contracts over the screening result, checked through the worke
 under the daily spend cap. It embeds the title and the configured start of the
 description, and stores one half-precision vector per version. Matching embeds
 only the Search Brief's titles and target work, and returns a scored list of
-open index IDs. The ranker accepts the pool that eligibility rules leave.
+open index IDs. The shadow cascade reads that ranking in pages and checks each
+candidate's board and saved facts before applying the cut. Openings without
+embedding coverage follow the ranked pool. Shadow compares recall at three cuts
+using applications, active restores, and explicit labels. Live matching reuses
+the normal title filter, assessment versions, and screening funnel.
 
 **Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same
@@ -340,6 +344,10 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
+The [shadow scorecard](OPERATIONS.md#index-matching-shadow-run) measures ranking
+and eligibility on strong labels from multiple workspaces. The offline backtest
+uses recorded query replies when available. Screening yield and cost are
+measured during the idx-6 cutover.
 
 ### 5.12 Source discovery
 
@@ -507,6 +515,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
-| Engine chosen per fact stage | 4 | Every fact stage runs on Luna | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
+| Engine chosen for the application form stage | 4 | It runs on Luna. The description stage stays on Luna after the December 9 location benchmark. | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
 | Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
 | Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |

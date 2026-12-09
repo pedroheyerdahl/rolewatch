@@ -13,7 +13,7 @@ Each prompt is self-contained and is handed to one agent as written. [review.md]
                                                                           8b ─► 8d, only if 8b keeps a Jev engine ─┘
 ```
 
-Batches 1 to 6 have merged. 8a, 8b, and 8c each need the funnel from block 7. 8d tunes the client of Jev, which only matters if 8b keeps Jev for a stage. 9 removes what batch 8 leaves unused, so it waits for a recorded result from each of 8a to 8c, and from 8d unless 8b dropped it.
+Batches 1 to 7 have merged. 8a and 8b change screening decisions, so they start on a current decisions-set baseline: after block 7's location follow-ups and the screening label refresh merge, the baseline is rerun on `main`. 8c is judged by its own resolution check and starts now. 8d tunes the client of Jev, which only matters if 8b keeps its Jev engine. 9 removes what batch 8 leaves unused, so it waits for a recorded result from each of 8a to 8c, and from 8d unless 8b dropped it.
 
 ## Order
 
@@ -39,7 +39,7 @@ Batches 1 to 6 have merged. 8a, 8b, and 8c each need the funnel from block 7. 8d
 | | [6c. Description facts](6c-description-facts.md) | One user-independent extraction step with quotes checked in code, and the table that saves facts per posting version | Neutral | \$3 | Merge |
 | **7** | [7. The funnel](7-funnel.md) | Screening becomes the funnel. The old route is deleted. | Behavior-changing | \$12 | Adjudicate, decide, deploy |
 | **8** | [8a. Fit on facts](8a-fit-on-facts.md) | Experiment: the fit step reads facts in place of the description | Behavior-changing | \$3 | Gate decision |
-| | [8b. Fact stage engines](8b-fact-stage-engines.md) | Experiment: Jev for the closed questions in the fact stages | Behavior-changing | \$3 | Gate decision per stage |
+| | [8b. Form stage engine](8b-fact-stage-engines.md) | Experiment: Jev for the closed questions in the application form stage. The description stage stays on Luna after the December 9 benchmark. | Behavior-changing | \$3 | Gate decision |
 | | [8c. Exa Decisions](8c-exa-decisions.md) | Experiment: fill the headquarters fact | Behavior-changing | \$2 | Gate decision |
 | | [8d. Jev transport](8d-jev-transport.md) | Experiment: `langchain-typesafe`. Runs after 8b, and only if 8b keeps a Jev engine. | Behavior-changing | \$2 | Gate decision |
 | **9** | [9. Cleanup](9-cleanup.md) | Remnants removed, this folder deleted | Neutral | \$0 | Merge |
@@ -53,7 +53,7 @@ Batches 5 to 9 replace that route with the design in [the funnel](../AI_WORKFLOW
 - **What carries over unchanged.** The evaluation runner, recording and replay, the scorecard and impact gate, step names and digests, and every target outside screening. The screening panel, the challenge set, the 24 reviewed postings, and the sealed sample keep their value, because they are postings with expected decisions and do not depend on how the route is built. The decisions set supersedes the 24 reviewed postings as the screening gate.
 - **What is replaced.** The four screening node targets from 4a, the `screening_jev` recording, and the Jev early-exclusion route. Block 7 deletes them with the code they measure.
 - **What was missing and is added.** References at the level of a fact, application forms in the fixtures, a check that the same input gives the same decision three times, and the share of unknowns by cause as a reported measure.
-- **What the old batches 5 to 7 became.** The Jev or Luna route decision is now an engine choice per fact stage, in 8b. Jev confirmations are gone with the confirmation chain. Time zones decided in code are part of `check` in 5a. Exa Decisions and the Jev transport are 8c and 8d. Cleanup is 9.
+- **What the old batches 5 to 7 became.** The Jev or Luna route decision is now an engine choice for the application form stage, in 8b. The description stage stays on Luna, because Jev failed the December 9 location benchmark. Jev confirmations are gone with the confirmation chain. Time zones decided in code are part of `check` in 5a. Exa Decisions and the Jev transport are 8c and 8d. Cleanup is 9.
 
 **No change to screening merges outside these blocks until block 7 has merged.** A production miss found meanwhile is added to the incident set in 5b's fixture and waits for block 7.
 
