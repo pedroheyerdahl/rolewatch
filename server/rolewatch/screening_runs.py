@@ -25,8 +25,7 @@ CONCURRENT_ASSESSMENTS = 4
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
-ACTIONABLE_ASSESSMENT = f"""{CANONICAL_JOB} AND j.current_version=a.version AND j.status='Not applied yet'
-    AND EXISTS (SELECT FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board)"""
+ACTIONABLE_ASSESSMENT = f"{CANONICAL_JOB} AND j.current_version=a.version AND {OPEN}"
 
 
 class RunControlError(Exception):

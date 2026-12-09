@@ -27,8 +27,8 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
-                         extracted_sources, first_matches_email,
-                         index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
+                         extracted_sources, first_matches_email, index_cascade, index_dedup, index_facts, index_match,
+                         job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
                          source_discovery, stops, work_leases)
 from .posting_facts import PostingFacts
@@ -46,7 +46,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
               (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
-              (31, stops.migrate))
+              (31, index_cascade.migrate), (32, stops.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -111,7 +111,8 @@ def database_url() -> str:
     url = os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
     options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
     # Compilation can dominate execution time for short queries with high estimated costs.
-    return make_conninfo(url, options=f"{options} -c jit=off".strip())
+    # A process killed mid-transaction can leave its session open; the timeout releases its locks.
+    return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min".strip())
 
 
 def connection_pool(*, max_size=8, conninfo=None):
@@ -504,10 +505,24 @@ def _publisher_domain(publisher, url):
     return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
 
 
-def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources):
+# A confirmed current posting or open link owns a workspace job after an index split.
+INDEX_IDENTITY_CONFLICT = """
+    EXISTS (
+        SELECT FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+        WHERE x.job_id=j.id AND o.state='open' AND o.id<>%(opening)s
+    ) OR EXISTS (
+        SELECT FROM rolewatch_index.posting_presence p JOIN rolewatch_index.openings o ON o.id=p.opening_id
+        WHERE p.posting_key=j.posting->>'key' AND o.state='open' AND o.id<>%(opening)s
+    )
+"""
+
+
+def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, opening_id=None):
     rows = conn.execute(
-        """SELECT id, status, url, posting->>'key' AS key, posting #> '{raw,publisher}' AS publisher
-           FROM jobs WHERE duplicate_of IS NULL AND (identity_keys && %s OR id=%s)""", (keys, web_id),
+        f"""SELECT id, status, url, posting->>'key' AS key, posting #> '{{raw,publisher}}' AS publisher
+            FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %(keys)s OR j.id=%(native)s)
+              AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))""",
+        {"keys": keys, "native": web_id, "opening": opening_id},
     ).fetchall() if keys or web_id else []
     if redirect_sources:
         rows.extend(conn.execute(f"""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
@@ -908,17 +923,34 @@ def with_board_facts(posting, job):
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
 
 
+def normalize_screening_posting(posting):
+    kind = board_kind(posting, ats_lead(posting.get("url", "")))
+    _, workplace, evidence = posting_location(kind, posting.get("raw") or {})
+    return {**posting, "workplace": workplace or posting.get("workplace"),
+            "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
+            "location_evidence": evidence if evidence != "Not disclosed" else
+            (posting.get("location_evidence") or posting.get("location") or evidence)}
+
+
+def screening_posting(posting):
+    # Raw ATS representations include display markup and volatile fetch metadata.
+    material = {key: value for key, value in posting.items() if key != "raw"}
+    kind = board_kind(posting, ats_lead(posting.get("url", "")))
+    material["board_facts"] = posting_board_facts(kind, posting.get("raw") or {}, posting)
+    return material
+
+
+def screening_envelope(posting, profile):
+    return {"posting": screening_posting(posting), "profile": screening_profile(profile), "policy": POLICY}
+
+
 def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:
     """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
     an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
+    posting = normalize_screening_posting(posting)
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
     kind = board_kind(posting, lead)
-    _, workplace, evidence = posting_location(kind, raw)
-    posting = {**posting, "workplace": workplace or posting.get("workplace"),
-               "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
-               "location_evidence": evidence if evidence != "Not disclosed" else
-               (posting.get("location_evidence") or posting.get("location") or evidence)}
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
                                      posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
@@ -941,13 +973,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                      (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
                       job_id, Jsonb(posting), fingerprint))
         return False
-    # Raw ATS representations include display markup and volatile fetch metadata. Screening reads the facts the
-    # board's fields state, read once here.
-    material = {key: value for key, value in posting.items() if key != "raw"}
-    material["board_facts"] = posting_board_facts(kind, raw, posting)
-    profile = screening_profile(profile)
+    envelope = screening_envelope(posting, profile)
+    material, profile = envelope["posting"], envelope["profile"]
     version = assessment_version(material, profile, POLICY)
-    envelope = {"posting": material, "profile": profile, "policy": POLICY}
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
     if current and current["current_version"] == version:
@@ -1032,20 +1060,20 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=()):
+def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(), aliases=(), opening_id=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
     if suppression == "excluded":
         return None, False, suppression
-    keys = identity_keys(posting)
+    keys = sorted(set(aliases) if opening_id is not None else set(identity_keys(posting)).union(aliases))
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
         # Serialize identity resolution within the bound workspace.
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_setting('rolewatch.workspace_id'), %s))",
                      (JOB_IDENTITY_LOCK,))
     match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id,
-                                                 redirect_sources=redirect_sources)
+                                                 redirect_sources=redirect_sources, opening_id=opening_id)
     if blocked_web_id and not match:
         # The original URL still owns the row's key after a move.
         return None, False, "unverified"
@@ -1076,6 +1104,10 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
             return job_id, False, "verified"
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
         return job_id, queued, "verified"
+    if opening_id is not None and not match and conn.execute(
+            f"SELECT 1 FROM jobs j WHERE j.id=%(native)s AND ({INDEX_IDENTITY_CONFLICT})",
+            {"native": native, "opening": opening_id}).fetchone():
+        return None, False, "unverified"
     if not allow_new and not match and not conn.execute("SELECT 1 FROM jobs WHERE id=%s", (native,)).fetchone():
         return None, False, "title_filtered"
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))

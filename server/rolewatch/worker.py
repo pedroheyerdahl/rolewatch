@@ -4,6 +4,7 @@ import os
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -17,7 +18,8 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import employer, graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery, stops
+from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs,
+               source_discovery, stops)
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
@@ -308,6 +310,9 @@ def process_run(run):
         return
     with stage("collection"):
         source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
+    mode = index_cascade.match_mode() if run["kind"] == "search" else "off"
+    if mode == "shadow":
+        index_cascade.queue_shadow(run["id"])
     with stage("preferred_discovery"):
         search_preferred_companies(run)
     if run["kind"] == "search":
@@ -315,10 +320,24 @@ def process_run(run):
             discovery_run(run["id"])
     else:
         verify_board_leads(run["id"])
+    if mode == "live":
+        try:
+            with stage("index_match"):
+                index_cascade.live_run(run, board_title_filter)
+        except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
+            with db() as conn:
+                check_run_cancelled(conn, run["id"], lock=True)
+                screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="error",
+                                             error=failure_reason(error))
     with stage("settle_run"):
         run_id = run["id"]
+        # Look up the one current assessment by its key. A flat join can scan the workspace once per job.
         open_assessments = f"""
-            FROM jobs j JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
+            FROM jobs j JOIN LATERAL (
+                SELECT * FROM assessments a
+                WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version) AND a.job_id=j.id
+                LIMIT 1
+            ) a ON true
             WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
         """
         old_policy_match = f"""
@@ -615,11 +634,11 @@ def deliver_emails(admin):
     deliver_first_matches_email()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
+def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
-    facts = None
+    facts = shadow = None
     retry_reads = False
     last_tick = last_facts_poll = last_reads_selection = None
     while True:
@@ -661,6 +680,10 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if discovery is not None:
                     discovery.result()
                 discovery = runs.submit(copy_context().run, source_discovery.discovery_tick)
+            if shadows is not None and (shadow is None or shadow.done()):
+                if shadow is not None:
+                    shadow.result()
+                shadow = shadows.submit(copy_context().run, index_cascade.shadow_tick)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
@@ -693,6 +716,9 @@ def main():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     source_discovery_daily_usd()
     extractor_writer_daily_usd()
+    mode = index_cascade.match_mode()
+    index_cascade.candidate_limit()
+    index_cascade.title_triage_enabled()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()
@@ -703,14 +729,17 @@ def main():
         raise SystemExit("Set RESEND_API_KEY, ROLEWATCH_INVITE_FROM_EMAIL, ROLEWATCH_AUTH_CALLBACK_URL and "
                          "ROLEWATCH_ADMIN_SUBJECT on the hosted worker, which emails the admin about stops.")
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
+    shadow_connections = 2 if mode == "shadow" else 0
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
     with stops.recording():
         try:
-            with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
+            with (connection_pool(max_size=WORKER_POOL_SIZE + shadow_connections) as connections,
+                  bind_connection_pool(connections),
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
+                  (ThreadPoolExecutor(max_workers=1) if mode == "shadow" else nullcontext()) as shadows,
                   stop_worker_work_on_exit()):
-                worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
+                worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget, shadows=shadows)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise

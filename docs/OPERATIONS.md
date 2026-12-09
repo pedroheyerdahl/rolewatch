@@ -245,6 +245,13 @@ API's pre-deploy migration, so it polls for up to 180 seconds until the schema c
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
+can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
+(`LockNotAvailable`) until Postgres ends the session. The migration waits only 5 seconds for a lock, so to deploy
+sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`). Check
+that the container that opened them is gone, end them with `pg_terminate_backend(pid)` as the database owner, and
+redeploy the API.
+
 ### Changing the screening policy
 
 On Railway, pause autodeploys before merging a policy change. Stop incoming
@@ -400,6 +407,33 @@ After the first crawl with embedding enabled, check the worker log for
 `index_embedding_failed` and the `embedded` count in `index_crawl_completed`.
 If rate limits repeatedly stop embedding early, add a bounded retry through
 the spend ledger so it can reserve each attempt.
+
+### Index matching shadow run
+
+Run migration 31 with `python -m rolewatch.pilot migrate`. Set
+`INDEX_MATCH_MODE=shadow` on the worker to queue rank and eligibility comparisons
+for full searches. The worker defaults to `off`; use it to pause comparisons.
+Shadow uses the Search Brief query embedding and checks through 5,000 eligible
+openings. Title triage, screening, and inbox publication belong to live mode.
+
+From the repository root, export the shadow scorecard or run the offline backtest:
+
+```sh
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/idx-5-backtest.json"
+```
+
+Run the backtest against a local restore. Pass `--recorded-queries` with a
+private shared provider-reply directory to replay exact query embeddings. The
+restore must hold the production posting embeddings for the matching model.
+The backtest reports missing embedding evidence and still checks each labeled
+opening. Pass `--decisions` with a private owner `decisions.json` to report that
+panel separately. Both commands accept `--labels` with a private JSON array of
+objects containing `workspace` and `opening_id`.
+
+The report counts strong positives with ranking evidence, recall and dismissed
+exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
+Keep reports and input files under `data/evals/`.
 
 ## Backups and recovery
 
