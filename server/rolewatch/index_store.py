@@ -18,6 +18,7 @@ PLATFORM_HOST_SOURCES = 20
 MAX_CLOSURE_SHARE = 0.5
 SOURCE_FAILURE_LIMIT = 5
 DEADLOCK_ATTEMPTS = 3
+NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 CRAWL_SLOTS = ("05:00", "17:00")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
@@ -302,15 +303,8 @@ def _version(posting):
     return digest({key: value for key, value in posting.items() if key != "raw"})
 
 
-def upsert_posting(conn, source_id, posting):
-    """Store a posting as a version of the opening its identity keys resolve to.
-
-    A feed ad and the employer posting it links to share one opening, whichever is read first. The ad stands for the
-    opening until the employer's board lists it. If both already have openings, the ad's merges with the board's, so
-    the link stays reversible like any merge. An ad whose opening an employer posting already holds stays there."""
-    keys = sorted(_posting_keys(posting))
-    feed = posting["key"].partition(":")[0] in FEEDS
-    version = _version(posting)
+def _matching_openings(conn, source_id, posting, keys, feed):
+    """The openings a posting belongs to, locked: those its identity keys reach, or the one a feed link joins it to."""
     matches = conn.execute("""SELECT id,identity_keys FROM rolewatch_index.openings
                               WHERE identity_keys && %s AND state<>'merged' ORDER BY id FOR UPDATE""",
                            ([key for key in keys if not key.startswith("feed-lead:")],)).fetchall()
@@ -344,12 +338,33 @@ def upsert_posting(conn, source_id, posting):
                 if not any(frozenset((row["id"], other["id"])) in splits for other in selected):
                     selected.append(row)
             matches = sorted(selected, key=lambda row: row["id"])
+    return matches
+
+
+def upsert_posting(conn, source_id, posting):
+    """Store a posting as a version of the opening its identity keys resolve to.
+
+    A feed ad and the employer posting it links to share one opening, whichever is read first. The ad stands for the
+    opening until the employer's board lists it. If both already have openings, the ad's merges with the board's, so
+    the link stays reversible like any merge. An ad whose opening an employer posting already holds stays there."""
+    keys = sorted(_posting_keys(posting))
+    feed = posting["key"].partition(":")[0] in FEEDS
+    version = _version(posting)
+    matches = _matching_openings(conn, source_id, posting, keys, feed)
+    if not matches:
+        # Two writers can both find no opening for one job and each open one. Matching an existing opening locks its
+        # row, but a new one has no row to lock yet, so writers lock its keys until commit, in one order. A feed ad's
+        # link keys are locked as the employer page keys they name.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(key,%s)) FROM unnest(%s::text[]) AS key",
+                     (NEW_OPENING_LOCK, sorted({key.removeprefix("feed-lead:") for key in keys})))
+        matches = _matching_openings(conn, source_id, posting, keys, feed)
     opening = matches[0] if matches else None
     # A posting whose keys reach several openings shows they are one opening. Merging before the posting moves keeps
     # the posting's former opening in the merge record, so reversing it returns the posting there.
     for duplicate in matches[1:]:
-        shared = set(duplicate["identity_keys"]) & set(keys)
-        merge_openings(conn, duplicate["id"], opening["id"], "identity_key", {"keys": sorted(shared or page)})
+        shared = set(duplicate["identity_keys"]) & set(keys) or _page_keys(
+            posting, posting.get("application_url") if feed else posting["url"])
+        merge_openings(conn, duplicate["id"], opening["id"], "identity_key", {"keys": sorted(shared)})
     published = _published_at(posting.get("raw") or {})
     new_opening = opening is None
     if new_opening:
@@ -510,7 +525,11 @@ def _save_postings(conn, source, postings):
         SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)""",
         (source["id"], list(versions)))}
     leads = _published_by_employers(conn, present) if present and feed else set()
-    return present, present - (set(seen_again.values()) - saved), leads, counts
+    # A sighting can change which live copy an opening shows, the most recently seen one, when it has several.
+    shared = {row["opening_id"] for row in conn.execute("""
+        SELECT opening_id FROM rolewatch_index.posting_presence WHERE opening_id=ANY(%s) AND present
+        GROUP BY opening_id HAVING count(*)>1""", (sorted(set(seen_again.values())),))}
+    return present, present - (set(seen_again.values()) - saved - shared), leads, counts
 
 
 def _record_step(conn, run, source, step, error, duration_ms, write_ms):
@@ -548,16 +567,29 @@ def _write(save):
                 raise
 
 
-def record_source_read(run, source, postings, *, complete, error=None, duration_ms=None, gone=(), without_posting=()):
+def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
+                       without_posting=()):
     """Save one source read of a crawl and its step in one transaction.
 
+    started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
+    a read that began before the read this board last saved is not saved: it would replace newer postings with
+    older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
     found no posting on."""
     keys = [posting["key"] for posting in postings]
-    started = monotonic()
+    write_started = monotonic()
 
     def save(conn):
         closed, held, skipped = 0, False, without_posting
+        if not conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
+                               WHERE id=%(id)s AND (read_started_at IS NULL
+                                                    OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
+                               RETURNING 1""", {"started": started, "id": source["id"]}).fetchone():
+            step = {"state": "complete", "seen": 0, "new_openings": 0, "new_versions": 0, "closed": 0,
+                    "feed_leads": 0, "new_sources": 0}
+            _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
+                         round((monotonic() - write_started) * 1000))
+            return {**step, "held_for_review": False}
         if source.get("aggregator"):
             save_leads(conn, source["id"], postings, gone)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
@@ -575,7 +607,7 @@ def record_source_read(run, source, postings, *, complete, error=None, duration_
             _completed(conn, source["id"], datetime.now(timezone.utc), seen)
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
-        _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - started) * 1000))
+        _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000))
         return {**step, "held_for_review": held}
 
     step, write_ms = _write(save)
@@ -686,9 +718,13 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
 
 
 def _refresh_openings(conn, opening_ids):
-    """Show the latest live posting, or retain the last observation for a closed opening."""
+    """Show the latest live posting, or retain the last observation for a closed opening.
+
+    Writers save several sources at once. Each locks the openings first, so it decides from the postings the other
+    writers have committed, and two boards removing one opening at once cannot both leave it open."""
     if not opening_ids:
         return 0
+    conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
     rows = conn.execute("""
         WITH latest AS (
             SELECT DISTINCT ON (p.opening_id) p.opening_id,p.version,p.present,v.posting,

@@ -1001,6 +1001,30 @@ def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
         assert list(index_store.known_postings(conn, {"id": sources[OTHER_BOARD]})) == ["custom:3"]
 
 
+def test_an_unchanged_copy_seen_again_shows_and_an_older_read_never_overwrites_a_newer_one(boards):
+    sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    board, other = {"id": sources[BOARD]}, {"id": sources[OTHER_BOARD]}
+    crawls = iter(range(0, 120, 12))
+
+    def read(source, postings, **options):
+        run = claim(SLOT + timedelta(hours=next(crawls)))
+        step = index_store.record_source_read(run, source, postings, complete=True, **options)
+        with store.db(control=True) as conn:
+            index_store.finish_crawl(conn, run, "complete")
+        return step
+    read(board, [index_posting(1, title="Board title")])
+    # The other board lists the same job, so its copy shows until the first board sees its own again.
+    read(other, [index_posting(1, title="Other title")])
+    assert openings() == {"Other title": "open"}
+    read(board, [index_posting(1, title="Board title")])
+    assert openings() == {"Board title": "open"}
+    # A read that started before the source's latest saved read changes nothing.
+    started = datetime.now(UTC)
+    read(board, [index_posting(1, title="Board title")], started=started)
+    assert read(board, [index_posting(1, title="Stale title")], started=started - timedelta(minutes=5))["seen"] == 0
+    assert openings() == {"Board title": "open"}
+
+
 def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_later_merges(index_conn):
     older = list_posting(index_conn, BOARD, index_posting(1))
     survivor = list_posting(index_conn, OTHER_BOARD, index_posting(3))

@@ -106,7 +106,10 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
     """Read one board completely, through the crawl's per-host request slots.
 
     In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share, and
-    outcomes collects the pages it found without a posting and the detail reads it made."""
+    outcomes collects when the read began, the pages it found without a posting and the detail reads it made."""
+    if outcomes is not None:
+        # A throttled board is read again later, and keeps the start of its first read.
+        outcomes.setdefault("started", datetime.now(timezone.utc))
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
@@ -199,13 +202,14 @@ def save_read(run, source, duration_ms, postings, failure, pages):
             postings = ()
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
-                                              duration_ms=duration_ms, gone=pages.get("gone", ()),
+                                              duration_ms=duration_ms, started=pages["started"],
+                                              gone=pages.get("gone", ()),
                                               without_posting=pages.get("without_posting", ()))
     except CancelledError:
         raise
     except Exception as exc:
         step = index_store.record_source_read(run, source, (), complete=False, error=_error_detail(exc),
-                                              duration_ms=duration_ms)
+                                              duration_ms=duration_ms, started=pages["started"])
         failure = exc
     if failure is not None:
         event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
