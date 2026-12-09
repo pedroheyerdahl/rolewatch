@@ -8,6 +8,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime
 from threading import Event
+from time import monotonic, sleep
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
 
@@ -45,6 +46,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
               (28, employer_pages.migrate), (29, index_cascade.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
+SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -708,13 +710,21 @@ def _check_workspace_mode(conn, *, local: bool) -> bool:
     return row["has_local"]
 
 
-def require_database_schema(*, local: bool):
-    with db(control=True) as conn:
-        if _schema_version(conn) != MIGRATIONS[-1][0]:
+def require_database_schema(*, local: bool, wait_seconds: float = 0):
+    """Refuse to start on a different schema. With wait_seconds, a database that is only behind (the release's
+    migration is still running as the API's pre-deploy command) is polled until it catches up."""
+    deadline = monotonic() + wait_seconds
+    while True:
+        with db(control=True) as conn:
+            version = _schema_version(conn)
+            if version == MIGRATIONS[-1][0]:
+                has_local = _check_workspace_mode(conn, local=local)
+                if local and not has_local:
+                    raise RuntimeError("Local workspace is missing. Run python -m rolewatch.pilot migrate.")
+                return
+        if version > MIGRATIONS[-1][0] or monotonic() >= deadline:
             raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
-        has_local = _check_workspace_mode(conn, local=local)
-        if local and not has_local:
-            raise RuntimeError("Local workspace is missing. Run python -m rolewatch.pilot migrate.")
+        sleep(SCHEMA_POLL_SECONDS)
 
 
 def migrate(*, provision_local: bool = False) -> int:

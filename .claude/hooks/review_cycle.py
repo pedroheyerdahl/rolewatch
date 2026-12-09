@@ -4,7 +4,11 @@
 The first attempt to open a pull request, or to mark a draft ready, is blocked
 with the first review prompt. Each later prompt arrives only when the same chat
 finishes its reply, the way a person would send the next one. The cycle ends
-with a completion line naming the reviewed code (its git tree). Pull request
+with a completion line naming the reviewed code (its git tree). While a cycle
+is open, the chat can't end a reply silently (a project thread's last_message
+or no_reply_needed): the thread harness ends those turns by interrupting them,
+and Stop hooks don't run on an interrupt, so the next prompt would wait for
+another message. Pull request
 calls then pass until the code changes. CI enforces the result: it fails a pull
 request unless its body has the line and the named tree belongs to one of the
 pull request's commits.
@@ -94,6 +98,13 @@ def opens_or_readies_pr(tool_name, tool_input):
     )
 
 
+def ends_turn_silently(tool_name, tool_input):
+    """True for a project thread call that ends the turn by interrupting it."""
+    return tool_name.endswith("__no_reply_needed") or (
+        tool_name.endswith("__post_message") and bool(tool_input.get("last_message"))
+    )
+
+
 def run(cwd, *args, env=None):
     result = subprocess.run(
         args, cwd=cwd, capture_output=True, text=True, check=False, env=env
@@ -121,6 +132,10 @@ def load(cwd):
     return state_file, state, branch if common_dir else None
 
 
+def in_cycle(cycle, session):
+    return bool(cycle) and cycle["session"] == session and "reviewed" not in cycle
+
+
 def hand_out(state_file, state, branch, cwd):
     """Return the branch's next prompt, or the finish line after the last one."""
     cycle = state[branch]
@@ -142,16 +157,11 @@ def gate(session, cwd):
     cycle = state.get(branch)
     if cycle and cycle.get("reviewed") == content_id(cwd):
         return None
-    if cycle and cycle["session"] == session and "reviewed" not in cycle:
+    if in_cycle(cycle, session):
         return "Finish what you were asked and reply first."
     state[branch] = {"session": session, "sent": 0}
     first = hand_out(state_file, state, branch, cwd)
-    return (
-        "Before this pull request opens, do the following and reply. Each later"
-        " step arrives as soon as a reply ends, so until the review is done, end"
-        " each reply plainly: in a project thread, post it without last_message"
-        f" and don't call no_reply_needed.\n\n{first}"
-    )
+    return f"Before this pull request opens, do the following and reply.\n\n{first}"
 
 
 def checkout(folder):
@@ -176,16 +186,28 @@ def hook():
         if not (cwd := checkout(event.get("cwd") or ".")):
             return 0
         state_file, state, branch = load(cwd)
-        cycle = state.get(branch)
-        if cycle and cycle["session"] == session and "reviewed" not in cycle:
+        if in_cycle(state.get(branch), session):
             message = hand_out(state_file, state, branch, cwd)
             print(json.dumps({"decision": "block", "reason": message}))
         return 0
-    if opens_or_readies_pr(event.get("tool_name", ""), event.get("tool_input") or {}):
-        cwd = checkout(event.get("cwd") or ".")
-        if cwd and (message := gate(session, cwd)):
-            print(message, file=sys.stderr)
-            return 2
+    tool_name, tool_input = event.get("tool_name", ""), event.get("tool_input") or {}
+    silent = ends_turn_silently(tool_name, tool_input)
+    if not (silent or opens_or_readies_pr(tool_name, tool_input)):
+        return 0
+    if not (cwd := checkout(event.get("cwd") or ".")):
+        return 0
+    if silent:
+        _, state, branch = load(cwd)
+        message = in_cycle(state.get(branch), session) and (
+            "The review cycle is open, and its next step arrives only when a"
+            " turn ends normally. End this one with a post_message call that"
+            " doesn't set last_message."
+        )
+    else:
+        message = gate(session, cwd)
+    if message:
+        print(message, file=sys.stderr)
+        return 2
     return 0
 
 
@@ -196,7 +218,10 @@ def install():
     user_file = Path.home() / ".claude" / "settings.json"
     settings = json.loads(user_file.read_text()) if user_file.exists() else {}
     hooks = settings.setdefault("hooks", {})
-    wanted = {"PreToolUse": "Bash|mcp__.*pull_request", "Stop": None}
+    wanted = {
+        "PreToolUse": "Bash|mcp__.*pull_request|mcp__.*__(post_message|no_reply_needed)",
+        "Stop": None,
+    }
     for event, matcher in wanted.items():
         groups = []
         for group in hooks.get(event, []):

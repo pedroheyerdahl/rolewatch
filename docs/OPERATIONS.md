@@ -219,7 +219,8 @@ quotes. Replay leaves application queues untouched.
 
 For ordinary upgrades, Railway runs `python -m rolewatch.pilot migrate` as the
 API pre-deploy command with a 120-second timeout. Compose runs it through the
-`migrate` service. The API and worker check the shared schema version at startup.
+`migrate` service. The API and worker check the shared schema version at startup. The worker starts beside the
+API's pre-deploy migration, so it polls for up to 180 seconds until the schema catches up before it gives up.
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
