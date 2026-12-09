@@ -1,8 +1,9 @@
 """Freeze a private set of one workspace's real decisions as a screening gate.
 
 Applied and restored openings must stay visible. Openings the user declined must be screened out.
-The build reads production through ops/prod-sql.sh. Running it again adds new decisions and
-updates labels, so a decision is never dropped once frozen. A decision with no posting text, in the job or the job index, is counted but not frozen.
+The build reads production through ops/prod-sql.sh. Running it again follows the decisions as they stand: it adds new
+ones, updates labels, and drops withdrawn ones, while a frozen case keeps its posting. A decision with no posting text,
+in the job or the job index, is counted but not frozen.
 """
 import argparse
 import json
@@ -11,19 +12,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from ..store import APPLIED_STATUSES, POLICY, screening_profile
+from ..store import APPLIED_STATUSES, POLICY, screening_profile, with_board_facts
 from .recordings import Recorder, private_path
 
 DECISIONS_VERSION = "screening-decisions-v1"
 PROD_SQL = Path(__file__).resolve().parents[3] / "ops" / "prod-sql.sh"
 GOOD, BAD = "consider", "skip"
-JSON_COLUMNS = {"posting", "data", "board_employment"}
+JSON_COLUMNS = {"posting", "data"}
 
 STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
 JOBS = f"""
-SELECT j.id, j.status, j.restore_override IS NOT NULL AS restored,
-       j.posting AS posting
+SELECT j.id, j.status, j.posting
 FROM jobs j
 WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
   AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)
@@ -33,14 +33,9 @@ REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
 """
-EMPLOYMENT = """
-SELECT j.id, a.input#>'{posting,board_employment}' AS board_employment
-FROM jobs j JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version
-WHERE j.workspace_id=%(workspace)s AND a.input#>'{posting,board_employment}' IS NOT NULL
-"""
 # Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
 INDEXED = f"""
-SELECT DISTINCT ON (j.id) j.id, pv.posting AS posting
+SELECT DISTINCT ON (j.id) j.id, pv.posting
 FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
 WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
@@ -65,15 +60,16 @@ def prod_rows(query, workspace):
     return rows
 
 
-def labeled(row, reason):
-    if row["status"] in APPLIED_STATUSES or row["restored"]:
+def labeled(status, reason):
+    # The query selects applied, declined and restored jobs. A decline outlasts an earlier restore.
+    if status != "Decided not to apply":
         return GOOD, None
     # Saved reasons are codes such as country-restriction. Free text from older screening is one group.
     return BAD, "none" if not reason else "other" if " " in reason else reason
 
 
 def refresh(path, workspace):
-    """Return the set at `path` updated from production: new decisions added, labels refreshed."""
+    """Return the set at `path` rebuilt from production, keeping the postings already frozen."""
     path = private_path(path)
     saved = path / "decisions.json"
     frozen = {}
@@ -81,25 +77,20 @@ def refresh(path, workspace):
         data = json.loads(saved.read_text(encoding="utf-8"))
         if data.get("version") != DECISIONS_VERSION or data["workspace"] != str(workspace):
             raise ValueError("The saved decision set is for another workspace or version.")
-        frozen = {case["id"]: case for case in data["cases"]}
+        frozen = {case["id"]: case["posting"] for case in data["cases"]}
     profile = prod_rows(PROFILE, workspace)[0]["data"]
     jobs = prod_rows(JOBS, workspace)
     reasons = {row["id"]: row["reason"] for row in prod_rows(REASONS, workspace)}
     indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
-    employment = {row["id"]: row["board_employment"] for row in prod_rows(EMPLOYMENT, workspace)}
-    missing_text = 0
+    cases, missing_text = [], 0
     for job in jobs:
-        label, reason = labeled(job, reasons.get(job["id"]))
-        case = frozen.get(job["id"])
-        if case is None:
-            posting = job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"])
-            if posting is None:
-                missing_text += 1
-                continue
-            posting = {**posting, **({"board_employment": employment[job["id"]]} if job["id"] in employment else {})}
-            case = frozen[job["id"]] = {"id": job["id"], "posting": posting}
-        case.update(label=label, reason=reason, status=job["status"])
-    cases = sorted(frozen.values(), key=lambda case: case["id"])
+        posting = frozen.get(job["id"]) or (
+            job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"]))
+        if posting is None:
+            missing_text += 1
+            continue
+        label, reason = labeled(job["status"], reasons.get(job["id"]))
+        cases.append({"id": job["id"], "posting": posting, "label": label, "reason": reason, "status": job["status"]})
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace), "policy": POLICY,
             "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
             "profile": screening_profile(profile), "cases": cases}
@@ -107,13 +98,19 @@ def refresh(path, workspace):
     return data
 
 
+def screening_posting(posting):
+    """The frozen posting as versioning saves it, with current code reading the facts its board states."""
+    material = {key: value for key, value in posting.items() if key not in ("raw", "board_facts")}
+    return with_board_facts(material, posting)
+
+
 def decision_rows(path):
     data = json.loads((path / "decisions.json").read_text(encoding="utf-8"))
     if data.get("version") != DECISIONS_VERSION:
         raise ValueError("Unsupported decision set version.")
-    return [{"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": "inbox",
+    return [{"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": None, "private": True,
              "group": case["posting"].get("company") or case["id"],
-             "input": {"posting": case["posting"], "profile": data["profile"]}}
+             "input": {"posting": screening_posting(case["posting"]), "profile": data["profile"]}}
             for case in data["cases"]]
 
 

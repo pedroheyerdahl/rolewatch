@@ -365,12 +365,9 @@ test('runs explain partial results and report failed checks without employer det
             { name: 'Screening follow-up', category: 'account_lifetime', error: null },
             ...[
               'model_refusal',
-              'screening_confirmation_unavailable',
-              'pay_confirmation_deferred',
-              'pay_confirmation_unavailable',
-              'eligibility_followup_deferred',
-              'eligibility_followup_unavailable',
-              'early_exclusion_unavailable',
+              'application_facts_unavailable',
+              'description_facts_unavailable',
+              'research_facts_unavailable',
               'employer_research_unavailable',
             ].map((category) => ({ name: 'Screening follow-up', category, error: null })),
             {
@@ -393,12 +390,9 @@ test('runs explain partial results and report failed checks without employer det
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
   for (const label of [
     'The model could not assess an opening',
-    'A mandatory screening check was unavailable',
-    'Pay confirmation was deferred',
-    'Pay confirmation was unavailable',
-    'Eligibility follow-up was deferred',
-    'Eligibility follow-up was unavailable',
-    'The initial screening check was unavailable',
+    'The application form could not be read',
+    'The job description could not be read',
+    'Employer pages could not be read',
     'Employer research was unavailable',
   ]) {
     await expect(issues.getByText(`${label} (1)`, { exact: true })).toBeVisible();
@@ -678,7 +672,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
       id: 'billing-paused',
       kind: 'live',
       phase: 'paused',
-      error: 'jev_billing',
+      error: 'openai_billing',
       screening_billing_blocked: true,
       created_at: '2026-11-24T13:30:00Z',
       finished_at: null,
@@ -715,8 +709,8 @@ test('Search runs picks up a scheduled search without closing the previous run',
   const blocked = page.getByRole('region', { name: 'Search progress' }).filter({
     hasText: 'Screening blocked',
   });
-  await expect(blocked.getByText(/Jev billing needs attention/)).toBeVisible();
-  await expect(blocked.getByText(/once Jev billing is restored/)).toBeVisible();
+  await expect(blocked.getByText(/OpenAI billing needs attention/)).toBeVisible();
+  await expect(blocked.getByText(/once OpenAI billing is restored/)).toBeVisible();
   await expect(blocked.getByRole('button', { name: 'Resume screening' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
   await expect(collectionSteps).toBeVisible();

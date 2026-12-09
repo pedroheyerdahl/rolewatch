@@ -27,6 +27,8 @@ from .config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subj
 from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db, workspace_blocked
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
+# Global work can bound its paid calls by a dollar budget per UTC day: (name, dollars), set by daily_budget.
+_daily_budget = ContextVar("daily_budget", default=None)
 # The observer receives (provider, step, request, maximum_cost, live_call).
 # live_call returns a JSON-ready reply; replay can return that reply without calling it.
 provider_observer = ContextVar("provider_observer", default=None)
@@ -107,6 +109,18 @@ _provider_claim_check = ContextVar("provider_claim_check", default=None)
 
 
 @contextmanager
+def daily_budget(name, dollars: Decimal):
+    """Reserve each paid call inside at its worst-case cost against the bound workspace's budget for the UTC day.
+
+    A call that would take the day's reserved and spent dollars past the budget raises PaidUsageLimit."""
+    token = _daily_budget.set((name, dollars))
+    try:
+        yield
+    finally:
+        _daily_budget.reset(token)
+
+
+@contextmanager
 def bind_provider_claim_check(check):
     token = _provider_claim_check.set(check)
     try:
@@ -125,7 +139,7 @@ def check_unpaid_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_budget=None):
+def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -135,6 +149,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
         raise ValueError("A positive provider reservation is required")
     day = datetime.now(timezone.utc).date()
     limit = provider_call_limit(provider)
+    budget = _daily_budget.get()
     with db() as conn:
         # Order paid reservations and block changes on the same workspace row.
         access = conn.execute("""SELECT auth_subject, blocked_at FROM rolewatch_control.workspaces
@@ -143,7 +158,8 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
             raise WorkspaceBlocked
         # The lifetime budget is per user. Global work is bounded by the daily provider limits.
         lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
-        reserved = maximum_cost if lifetime_limited or daily_budget is not None else Decimal(0)
+        # A budgeted call holds its worst case in the provider ledger too, so a failed call without usage is still counted.
+        reserved = maximum_cost if lifetime_limited or budget else Decimal(0)
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
@@ -165,13 +181,6 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
                     "Other requests are holding the remaining lifetime provider budget. Try again shortly.",
                     None, reason=LIFETIME_RESERVATION_PENDING,
                 )
-        if daily_budget is not None:
-            usage = conn.execute("""SELECT COALESCE(estimated_dollars,0) + unreported_dollars + reserved_dollars AS total
-                FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day=%s AND provider=%s""",
-                (workspace, day, provider)).fetchone()
-            if (usage["total"] if usage else 0) + reserved > daily_budget:
-                raise PaidUsageLimit("The daily provider budget is used up for this workspace.", day,
-                                     reason=f"daily_{provider}_budget")
         if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
@@ -188,22 +197,39 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_
                     f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",
                     day, reason=f"{scope}_{provider}",
                 )
+        if budget is not None:
+            name, dollars = budget
+            used = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars FROM rolewatch_control.daily_budgets
+                WHERE workspace_id=%s AND day=%s AND budget=%s""", (workspace, day, name)).fetchone()
+            if (used["dollars"] if used else 0) + maximum_cost > dollars:
+                raise PaidUsageLimit(f"The daily {name} budget of ${dollars} is spent. It resumes after midnight UTC.",
+                                     day, reason=f"budget_{name}")
+            conn.execute("""INSERT INTO rolewatch_control.daily_budgets(workspace_id,day,budget,reserved_dollars)
+                VALUES (%s,%s,%s,%s) ON CONFLICT (workspace_id,day,budget)
+                DO UPDATE SET reserved_dollars=daily_budgets.reserved_dollars+excluded.reserved_dollars""",
+                         (workspace, day, name, maximum_cost))
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls,reserved_dollars)
             VALUES (%s,%s,%s,1,%s) ON CONFLICT (workspace_id,day,provider)
             DO UPDATE SET calls=provider_usage.calls+1,
                           reserved_dollars=provider_usage.reserved_dollars+excluded.reserved_dollars""",
                      (workspace, day, provider, reserved))
-    return workspace, day, provider, reserved
+    return workspace, day, provider, reserved, budget and (budget[0], maximum_cost)
 
 
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
-    workspace, day, provider, reserved = call
+    workspace, day, provider, reserved, budget_hold = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
-    if not (reserved or input_tokens or output_tokens) and cost is None:
+    if not (reserved or input_tokens or output_tokens or budget_hold) and cost is None:
         return
     # A completed attempt without usage can still be billed at up to its reservation.
     unreported = reserved if cost is None else Decimal(0)
     with db() as conn:
+        if budget_hold:
+            name, held = budget_hold
+            conn.execute("""UPDATE rolewatch_control.daily_budgets
+                SET reserved_dollars=reserved_dollars-%s, spent_dollars=spent_dollars+%s
+                WHERE workspace_id=%s AND day=%s AND budget=%s""",
+                         (held, held if cost is None else cost, workspace, day, name))
         conn.execute("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,
             reserved_dollars=reserved_dollars-%s,
@@ -423,14 +449,14 @@ def embedding_cost_upper_bound(model, texts):
     return sum(len(text.encode()) for text in texts) * EMBEDDING_TOKEN_RATES[model] / 1_000_000
 
 
-def invoke_embedding(model, texts, *, dimensions, step, daily_budget=None):
+def invoke_embedding(model, texts, *, dimensions, step):
     """Embed texts with one OpenAI request. Return the vectors and the recorded input cost."""
     rate = EMBEDDING_TOKEN_RATES[model]
     maximum_cost = embedding_cost_upper_bound(model, texts)
     observer = provider_observer.get()
 
     def invoke():
-        call = reserve_call("embedding", maximum_cost, daily_budget=daily_budget)
+        call = reserve_call("embedding", maximum_cost)
         started = monotonic()
         tokens = None
         try:

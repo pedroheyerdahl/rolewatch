@@ -38,7 +38,7 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Employment type | `employment_types` | Exclude when the types are stated and none is allowed. | Board, description |
 | Salary minimum, currency, and period | `pay` | Exclude when a cap that applies to the candidate's market is below the minimum on the same currency and period. An ambiguous range is shown and stays unverified. | Board, description |
 | Work arrangements | `work_options[].mode` | Keep only the options whose mode is allowed. Exclude when the modes are stated and none remains. A posting that names worksites and never offers remote work has no remote option. An empty selection allows all three. | Board, application, description |
-| Residence country | `work_options[].hiring_area`, `work_options[].located_utc_range`, `application_requirements` of kind `residency` | For each remaining option, the option is ruled out when its hiring area is stated and omits the residence country, or when it requires being located in a time-zone range the country falls outside. Exclude when every remaining option is ruled out. An office address, travel, or a working-hours overlap is not a hiring area. | Board, application, description, research |
+| Residence country | `work_options[].hiring_area`, `work_options[].located_utc_range`, `application_requirements` of kind `residency` | For each remaining option, the option is ruled out when its hiring area is stated and omits the residence country, or when it requires being located in a time-zone range the country falls outside. Exclude when every remaining option is ruled out. An office address, travel, or a working-hours overlap is not a hiring area, except that a remote option a board lists only at places in known countries, such as `Remote - Toronto`, hires in those countries. | Board, application, description, research |
 | Work authorization in other countries | `application_requirements` of kind `work_authorization`, `citizenship`, or `sponsorship_declined` | A posting or application that asks about authorization, a visa, sponsorship, or citizenship for a country hires in that country. That country becomes the hiring area of every work option whose hiring area no source states, including a remote option, and the residence rule then applies to it, with the saved permissions counted as allowed countries. The requirement excludes only through those hiring areas. Citizenship and work authorization stay separate facts. | Application, description |
 | Local payroll | `local_payroll_only` | Exclude when the role requires local payroll with no contractor route and the setting is on. | Description |
 | Employer headquarters regions | `employer_hq_country` | Exclude when the country is stated and outside the selected regions. A worksite does not establish headquarters. | Research |
@@ -339,6 +339,16 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
 
+### 5.12 Source discovery
+
+**Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery adds sources the index lacks: boards on the supported ATS hosts and employers' own careers sites. It looks for sources, never for jobs, because every source it adds is read on every crawl after. A registered source that publishes no jobs is the primary error. A day that ends with budget left while searches still add sources is the secondary error.
+
+**Structure.** Bench misses come first. For each employer in the latest `user_finds` and `audit` misses whose board or site the index does not read, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
+
+**Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
+
+**Parameters to tune first.** The daily budget, `QUERIES_PER_PLAN`, and the share of `ats` and `web` searches the plan returns.
+
 ## 6. Tooling
 
 Each tool is assigned the job it does better than hand-written code.
@@ -397,6 +407,8 @@ Replies are saved by step and request digest, and the request is never stored. T
 
 Use a separate directory for `--record` and a shared reply cache. A cache run can reuse replies from a per-case recording while keeping the original recording format. A recording directory admits one writer at a time.
 
+Recordings, reports and committed evaluation datasets are written by one function, `dump_json` in `evals/recordings.py`: compact JSON, with reports and datasets putting each top-level key and list item on its own line so diffs stay readable. Do not pretty-print them.
+
 To replay a shared cache with the same providers and overrides, save the run's report as `report.json` in the cache directory or pass the report with `--baseline`.
 
 A scorecard's cost and latency count every call at the cost and latency saved with its reply, including calls served from a recording. An arm that runs second on a shared cache therefore does not look cheaper. What a run actually spent is reported separately. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
@@ -419,7 +431,7 @@ References are specific to a stage:
 
 User decisions are weak labels that locate cases. An application suggests the opening should have been visible, a skip with a reason points at a criterion, and a restore marks a false drop.
 
-The screening gate set is the owner's real decisions. Applied and restored openings must stay visible. Declined openings, grouped by the reason the owner gave, must be screened out. Build or refresh it with `python -m rolewatch.evals.decision_set --out data/evals/screening-decisions --workspace <id>`, which reads production through `ops/prod-sql.sh`. Each refresh adds new decisions and updates labels, and a frozen case keeps its posting text, so runs replay. A job with no saved text, such as a tracker import, takes its text from the job index when the opening is still there. A decision with no text anywhere is counted, not frozen. Keep the set on the always-on Mac and refresh it weekly. Run it with `python -m rolewatch.evals screening --dataset data/evals/screening-decisions --max-usd <cap> --out <report> --markdown <report.md>` (12 cases at a time, so a full run takes minutes). The report leads with "Good kept X of N · bad removed Y of M" and breaks the removals down by reason.
+The screening gate set is the owner's real decisions. Applied and restored openings must stay visible. Declined openings, grouped by the reason the owner gave, must be screened out. Build or refresh it with `python -m rolewatch.evals.decision_set --out data/evals/screening-decisions --workspace <id>`, which reads production through `ops/prod-sql.sh`. A refresh follows the decisions as they stand: it adds new ones, updates labels, and drops withdrawn ones. A frozen case keeps its posting, so runs replay. A job with no saved text, such as a tracker import, takes its text from the job index when the opening is still there. A decision with no text anywhere is counted, not frozen. Keep the set on the always-on Mac and refresh it weekly. Run it with `python -m rolewatch.evals screening --dataset data/evals/screening-decisions --max-usd <cap> --out <report> --markdown <report.md>` (12 cases at a time, so a full run takes minutes). The report leads with "Good kept X of N · bad removed Y of M" and breaks the removals down by reason.
 
 For screening, draw first-assessment events uniformly from the frozen traffic window. Use the full draw for cost, latency, and early-exit frequency. Take a separate employer-balanced subset for finding quality regressions. Preserve membership and report both denominators.
 
@@ -479,8 +491,7 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| Screening is the funnel, and unknowns carry reasons | 2.3, 3.3, 5.5 | One large assessment call runs before the simple checks. Up to five model calls can decide location. | [7](ai-workflow-rollout/7-funnel.md) |
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
-| Engine chosen per fact stage | 4 | One route setting for all of screening | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
+| Engine chosen per fact stage | 4 | Every fact stage runs on Luna | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
 | Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
 | Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |

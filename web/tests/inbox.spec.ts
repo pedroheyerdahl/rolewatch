@@ -437,6 +437,38 @@ test('returning to the inbox refreshes auto-opened job details', async ({ page }
   await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
 });
 
+test('things to confirm explain each unknown setting once per cause', async ({ page, baseURL }) => {
+  const unknown = (criterion: string, unread_cause: string | null, state = 'unread') => ({
+    criterion,
+    fact: 'work_options',
+    state,
+    unread_cause,
+    disagreement: false,
+  });
+  const job = {
+    ...pollingJob,
+    uncertainties: ['Confirm the overlap with Pacific time.'],
+    unknowns: [
+      unknown('residence', 'no_reader'),
+      unknown('authorized', 'no_reader'),
+      unknown('salary_minimum', null, 'unstated'),
+    ],
+  };
+  await page.context().addCookies([{ name: 'rolewatch-locale', value: 'pt-BR', url: baseURL! }]);
+  await mockLatestRun(page, () => runSummary(false));
+  await mockBrowse(page, () => [job]);
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+
+  await page.goto('/inbox');
+  const notes = page.getByRole('group').filter({ hasText: 'Pontos a confirmar' });
+  await notes.getByText('Pontos a confirmar').click();
+  await expect(notes.locator('p')).toHaveText([
+    'Confirm the overlap with Pacific time.',
+    'O Rolewatch não consegue ler onde a vaga contrata e a autorização de trabalho exigida neste site.',
+    'A vaga não informa a remuneração.',
+  ]);
+});
+
 test('switching jobs locks the previous details and leaves a failed load for Retry', async ({
   page,
 }) => {

@@ -1,1 +1,1 @@
-{"parsed": {"ids": [1]}, "input_tokens": 376, "output_tokens": 71, "dollars": 7.31e-05, "latency_ms": 1313.458708114922, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}
+{"parsed":{"ids":[1]},"input_tokens":376,"output_tokens":71,"dollars":7.31e-05,"latency_ms":1313.458708114922,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

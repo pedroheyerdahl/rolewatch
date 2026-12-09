@@ -1,6 +1,6 @@
 """Evaluate skill extraction and supported fit claims on application batches."""
 from ... import application_stats as stats
-from ...graph import matching_posting_quote
+from ...screening_facts import matching_posting_quote
 from ...resume import contains_text
 from ..scorecard import completed
 from .profile_panel import case_input, parsed_outputs, read_panel

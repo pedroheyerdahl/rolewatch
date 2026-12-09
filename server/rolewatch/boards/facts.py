@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from ..countries import COUNTRIES, country_code
-from ..criteria import WORK_ARRANGEMENTS
+from ..criteria import REGIONS, WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
 from . import bamboohr, feeds, forem, pinpoint, workday
 from .common import employment_terms, plain
@@ -194,12 +194,14 @@ class Entry:
     mode: str | None
     where: list[str]
     cites: list[tuple[str, str]]
-    # A Remote entry that names no place.
+    # An entry that names no place, such as a bare Remote.
     bare: bool = False
     areas: list[str] = field(default_factory=list)
     sites: list[str] = field(default_factory=list)
     # The countries its worksites are in, when the label or the board says.
     reached: list[str] = field(default_factory=list)
+    # A place whose country neither the label nor the board states.
+    unplaced: bool = False
 
 
 def trimmed(value):
@@ -226,17 +228,21 @@ def label_part(part):
 def located(where, country):
     """What a place says: its hiring area when it is country-level, else its worksite and the countries that
     worksite is in. A label that is only the board's own country, even as a code, is the country, and a label that
-    names another country than the board's is a worksite, such as `Georgia` in the United States. The last value
-    tells whether the board's country shaped the answer."""
+    names another country than the board's is a worksite, such as `Georgia` in the United States. A region, or a list
+    of countries and regions such as `LATAM, US`, is a hiring area of all their countries. The last value tells
+    whether the board's country shaped the answer."""
     if where.casefold() in _ANYWHERE:
-        return "anywhere", None, [], False
+        return ["anywhere"], None, [], False
+    pieces = [piece.strip() for piece in where.split(",")]
+    areas = [REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in pieces]
+    if all(areas) and any(piece.casefold() in REGIONS for piece in pieces):
+        return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
-        return named, None, [], bool(country)
-    pieces = {code(piece.strip()) for piece in where.split(",")}
-    reached = [country] if country else [named for piece in where.split(",") if (named := country_named(piece.strip()))]
-    return None, where if not country or country in pieces else f"{where}, {country}", reached, bool(country)
-
+        return [named], None, [], bool(country)
+    reached = [country] if country else [named for piece in pieces if (named := country_named(piece))]
+    return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
+        bool(country)
 
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""
@@ -247,7 +253,7 @@ def entries(location, labelled):
     if location.mode:
         # The location's own mode field wins over words in its label.
         wheres = [where for _, where in parts if where]
-        found = [Entry(location.mode.mode, wheres, [(location.mode.ref, location.mode.quote), *cite])]
+        found = [Entry(location.mode.mode, wheres, [(location.mode.ref, location.mode.quote), *cite], bare=not wheres)]
     else:
         # Hybrid and on-site work happens at the label's places. A bare Remote entry names no place.
         shared = next((mode for mode in placeless if mode != "remote"), None)
@@ -262,10 +268,11 @@ def entries(location, labelled):
             found.append(Entry(shared, [], cite))
     for entry in found:
         for where in entry.where:
-            area, site, reached, grounded = located(where, location.country)
-            entry.areas += [area] if area else []
+            areas, site, reached, grounded = located(where, location.country)
+            entry.areas += areas
             entry.sites += [site] if site else []
             entry.reached += reached
+            entry.unplaced = entry.unplaced or not (areas or reached)
             if grounded:
                 entry.cites = [*entry.cites, location.country_field]
     return found
@@ -273,8 +280,11 @@ def entries(location, labelled):
 
 def option(mode, entries_, cites=(), areas=None):
     hiring = [area for entry in entries_ for area in entry.areas] + list(areas or ())
-    # An option that states a hiring area is hirable in every country it names a worksite in, too.
-    hiring += [country for entry in entries_ for country in entry.reached] if hiring else []
+    reached = [country for entry in entries_ for country in entry.reached]
+    # An option that states a hiring area is hirable in every country it names a worksite in, too. A remote option
+    # listed only at places in known countries, such as `Remote - Mexico City`, hires in those countries.
+    if hiring or mode == "remote" and reached and not any(entry.bare or entry.unplaced for entry in entries_):
+        hiring += reached
     sites = [site for entry in entries_ for site in entry.sites]
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
                   "worksites": list(dict.fromkeys(sites))},
@@ -603,11 +613,12 @@ def bamboohr_(raw):
     def options():
         path, city, region, country = bamboohr.location(raw)
         location_type = text(raw, "locationType")
-        # The location type is the dedicated field. The remote flag is older and generic.
         workplace = bamboohr.WORKPLACES.get(location_type)
-        return work_options([composed((path, city), (path, region), (path, country), country=(path, country))],
-                            [Mode(mode_term(workplace), "locationType", location_type) if workplace
-                             else flagged(raw, "isRemote", "remote")])
+        modes = [Mode(mode_term(workplace), "locationType", location_type)] if workplace else []
+        # The older remote flag can disagree with the location type. Both fields are the board's, so both options stand.
+        if not any(found.mode == "remote" for found in modes):
+            modes.append(flagged(raw, "isRemote", "remote"))
+        return work_options([composed((path, city), (path, region), (path, country), country=(path, country))], modes)
 
     return {"work_options": options,
             "employment_types": lambda: employment("employmentStatusLabel", raw.get("employmentStatusLabel"))}

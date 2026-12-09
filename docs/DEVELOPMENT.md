@@ -56,22 +56,27 @@ save them in the checkout.
 ## Screening evaluation panel
 
 Run the [synthetic panel](../server/tests/fixtures/screening_eval.json) from the
-repository root. Run both arms with the same dataset and a shared cache so that
-identical provider requests get identical replies.
+repository root, once on the baseline checkout and once on the candidate. Give both
+arms the same dataset and a shared cache so that identical provider requests get
+identical replies.
 
 ```sh
-ROLEWATCH_SCREENING_ENGINE=luna uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
   --dataset tests/fixtures/screening_eval.json --max-usd 1 \
   --cache "$PWD/data/evals/cache/screening" --out "$PWD/baseline.json"
 
-ROLEWATCH_SCREENING_ENGINE=jev uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+# On the candidate checkout:
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
   --dataset tests/fixtures/screening_eval.json --max-usd 1 \
   --cache "$PWD/data/evals/cache/screening" --baseline "$PWD/baseline.json" \
   --out "$PWD/candidate.json" --markdown "$PWD/screening-eval.md"
 ```
 
-Use the evaluation `OPENAI_API_KEY` for live screening. The Jev route also
-uses the evaluation `AI_GATEWAY_API_KEY`. The panel never
+The same target runs the challenge set (`tests/fixtures/screening_challenge.json`)
+and the incident set (`tests/fixtures/posting_facts_eval.json`). `eligibility_check`
+scores `check` alone on the incident set's expected facts, with no provider call.
+
+Use the evaluation `OPENAI_API_KEY` for live screening. The panel never
 queries the workspace or Exa. The attempt cap defaults to 120 and can be set
 with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
@@ -101,8 +106,7 @@ The **Model regression** workflow runs on trusted `main`. For `panel` and
 relative to `server/` that matches `^tests/fixtures/[A-Za-z0-9_/-]+\.json$`.
 An empty dataset uses `tests/fixtures/<target>_eval.json`. Set `overrides` to
 space-separated `module.CONSTANT=value` pairs to pass each one as `--set`, for
-example to record a panel on an engine that is not the default. For screening,
-select `luna` or `jev` for `engine`. Use the `model-regression` environment secrets
+example to record a panel on an engine that is not the default. Use the `model-regression` environment secrets
 `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and
 `ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY`. Choose `prompt-tests` for the
 targeted paid prompt tests.
@@ -112,9 +116,9 @@ ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server pyt
 ```
 
 Choose `record` to record a synthetic panel with a $1 cap and a 2 MB limit on
-recorded replies. Download the `evaluation-recording-<target>-<engine>`
+recorded replies. Download the `evaluation-recording-<target>`
 artifact and commit it under `server/tests/fixtures/recordings/<name>/`.
-The separate report artifact is named `evaluation-report-<target>-<engine>`.
+The separate report artifact is named `evaluation-report-<target>`.
 CI reads the target and relative dataset path from each committed report and
 replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
@@ -158,6 +162,8 @@ npm --prefix web run build
 ```
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
+
+Every pull request needs a completed review cycle, which the `review-cycle` check verifies. Claude Code and Codex sessions hand out its steps through hooks. On a new machine, run `python3 .claude/hooks/review_cycle.py install` once for Claude Code, and again after that script changes. The cloud environment's setup script runs it for each session.
 
 ### Browser checks
 

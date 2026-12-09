@@ -10,6 +10,7 @@ from ... import worker
 from ...boards import ADAPTERS, validate_source
 from ...collector import PartialBoardRead, collect
 from ...store import digest
+from ..recordings import write_json
 from ..scorecard import completed, index_cases, total
 
 
@@ -25,7 +26,7 @@ def read(path):
 
 
 def write(path, data):
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_json(path, data, rows=True)
 
 
 def build(directory, workspace):

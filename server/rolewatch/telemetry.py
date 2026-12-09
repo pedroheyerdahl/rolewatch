@@ -12,7 +12,6 @@ ERROR_DETAIL_LIMIT = 250
 # Stable reason codes shared by telemetry and Search runs.
 OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
-JEV_QUOTA_ERROR = 'jev_billing'
 LIFETIME_BUDGET_ERROR = 'account_lifetime'
 
 _context = ContextVar('telemetry_context', default={})
@@ -82,8 +81,6 @@ def classify_failure(exc):
         hostname = urlsplit(exc.url).hostname
         if hostname == 'api.exa.ai':
             return EXA_QUOTA_ERROR
-        if hostname == 'ai-gateway.vercel.sh':
-            return JEV_QUOTA_ERROR
     if status == 429:
         return 'rate_limited'
     if status in (401, 403):
@@ -109,7 +106,6 @@ def source_failure_category(reason):
     return {
         OPENAI_QUOTA_ERROR: OPENAI_QUOTA_ERROR,
         EXA_QUOTA_ERROR: EXA_QUOTA_ERROR,
-        JEV_QUOTA_ERROR: JEV_QUOTA_ERROR,
         LIFETIME_BUDGET_ERROR: LIFETIME_BUDGET_ERROR,
         'rate_limited': 'rate_limited',
         'authentication_failed': 'blocked',

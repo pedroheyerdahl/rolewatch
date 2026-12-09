@@ -278,10 +278,16 @@ def run_crawl(run):
         source_http.request_slot.reset(slots)
     if run["source_ids"] is not None:
         return dict(totals)  # A chosen subset leaves deduplication and embedding to the next full crawl.
-    totals.update(index_dedup.dedup_new_openings(check_cancelled))
+    totals.update(settle_openings(check_cancelled))
+    return dict(totals)
+
+
+def settle_openings(check_cancelled):
+    """Merge repeats among new openings and embed the ones missing an embedding, as every full crawl ends."""
+    totals = index_dedup.dedup_new_openings(check_cancelled)
     if model_configured():
         totals["embedded"] = index_match.embed_openings(check_cancelled)
-    return dict(totals)
+    return totals
 
 
 def _error_detail(exc):
@@ -349,7 +355,7 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
             with db(control=True) as conn:
                 index_store.renew_crawl_lease(conn, worker_id)
 
-    Thread(target=renew, daemon=True).start()
+    Thread(target=copy_context().run, args=(renew,), daemon=True).start()  # Renew on the caller's database.
     try:
         return run, finish(run)
     finally:

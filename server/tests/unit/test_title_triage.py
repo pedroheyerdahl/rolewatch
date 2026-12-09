@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import json
 from dataclasses import replace
 
@@ -39,7 +40,8 @@ def test_title_triage_keeps_decisions_from_batches_around_a_failure(monkeypatch)
 
 def test_invalid_reply_passes_titles_through_and_reports_tokens(monkeypatch):
     usage = {"model_calls": 1, "input_tokens": 20, "output_tokens": 2}
-    monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kw: ({"parsed": {"excluded": [7]}}, usage))
+    raw = SimpleNamespace(usage_metadata={"input_tokens": 20, "output_tokens": 2})
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kw: {"parsed": {"excluded": [7]}, "raw": raw})
     source = {"title_triage": None}
     assert worker.board_title_filter(source, BRIEF)(["Data Engineer"]) == set()
     assert source["title_triage"] is None

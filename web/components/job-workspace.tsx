@@ -703,9 +703,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       {runView === 'review' && runSummary?.screening_billing_blocked && (
         <WorkspaceNotice isError>
           <span>
-            {t('{provider} billing paused screening. Your queued jobs are saved.', {
-              provider: runSummary.screening_billing_issue === 'jev_billing' ? 'Jev' : 'OpenAI',
-            })}{' '}
+            {t('OpenAI billing paused screening. Your queued jobs are saved.')}{' '}
             <Link href="/runs">{t('View Search runs')}</Link>{' '}
             {t('to resume after billing is restored.')}
           </span>

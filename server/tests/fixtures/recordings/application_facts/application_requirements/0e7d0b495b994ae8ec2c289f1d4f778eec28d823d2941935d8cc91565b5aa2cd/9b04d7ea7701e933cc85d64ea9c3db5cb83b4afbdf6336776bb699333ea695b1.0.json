@@ -1,1 +1,1 @@
-{"parsed": {"questions": [{"id": "questions[0]", "requirements": []}]}, "input_tokens": 888, "output_tokens": 45, "dollars": 0.0001113, "latency_ms": 1348.0386749997706, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[]}]},"input_tokens":888,"output_tokens":42,"dollars":0.0001098,"latency_ms":1238.990393999984,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

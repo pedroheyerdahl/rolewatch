@@ -20,7 +20,7 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder, private_path, recording_metadata, write_atomic
+from .recordings import CaseCalls, CaseStopped, Recorder, dump_json, private_path, recording_metadata, write_atomic, write_json
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 12
@@ -79,7 +79,8 @@ def overrides_for(args, refs, stack, recorded):
 
 def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     calls = CaseCalls(item_id)
-    input_digest = digest(case["input"])
+    # A target can pair on the frozen input alone, leaving out what it derives from it with current code.
+    input_digest = digest(case.get("pairing_input", case["input"]))
     pair = {"input_digest": input_digest, "expected": case["expected"],
             "group": case["group"], "split": case["split"]}
     for field in ("label", "quality"):
@@ -164,7 +165,7 @@ def replay_settings(args):
         cache_header = read_json(report).get("header", {})
         if (cache_header.get("shared_replies", cache_header.get("mode") == "cache")
                 and cache_header.get("target") == args.target):
-            return metadata | {key: cache_header[key] for key in ("route", "providers", "overrides")
+            return metadata | {key: cache_header[key] for key in ("providers", "overrides")
                                if key in cache_header}
     return metadata or header
 
@@ -172,7 +173,6 @@ def replay_settings(args):
 def run(args, target, baseline, evidence):
     thresholds = scorecard.promotion_thresholds(evidence)
     recorded = replay_settings(args) if args.mode == "replay" else {}
-    args.recorded_route = recorded.get("route")
     if configure := getattr(target, "configure", None):
         configure(args, recorded)
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
@@ -183,11 +183,13 @@ def run(args, target, baseline, evidence):
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
         traffic_sample = bool(cases and cases[0].get("traffic"))
-        if traffic_sample:
+        # The traffic sample and the decision set hold real workspace data.
+        private = traffic_sample or bool(cases and cases[0].get("private"))
+        if private:
             if args.mode != "replay" and args.max_usd is None:
-                raise ValueError("Pass --max-usd for paid runs on a frozen sample.")
+                raise ValueError("Pass --max-usd for paid runs on a private set.")
             if args.out is None:
-                raise ValueError("A private sample report requires --out under data/evals/.")
+                raise ValueError("A private set's report requires --out under data/evals/.")
             args.out = private_path(args.out)
             if args.markdown:
                 args.markdown = private_path(args.markdown)
@@ -196,7 +198,7 @@ def run(args, target, baseline, evidence):
                 dataset = args.dataset.resolve()
                 inputs.add(dataset)
                 if dataset.is_dir():
-                    inputs.add((dataset / "sample.json").resolve())
+                    inputs.update((dataset / name).resolve() for name in ("sample.json", "decisions.json"))
             if args.baseline and args.baseline != "-":
                 inputs.add(Path(args.baseline).resolve())
             if args.promotion_evidence:
@@ -206,7 +208,6 @@ def run(args, target, baseline, evidence):
             if args.mode in ("record", "cache"):
                 args.directory = private_path(args.directory)
         panel = cases[0].get("panel") if cases else None
-        route = cases[0].get("route") if cases else None
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
@@ -223,8 +224,8 @@ def run(args, target, baseline, evidence):
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared_replies, private=traffic_sample and args.mode in ("record", "cache"))
-        with recorder.capture(providers, route=route, overrides=overrides, allow_recording_seed=True):
+                            shared_replies=shared_replies, private=private and args.mode in ("record", "cache"))
+        with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
             rows = run_cases(target, cases, args, baseline, recorder)
 
     header = {
@@ -235,7 +236,7 @@ def run(args, target, baseline, evidence):
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
         ),
         "split": sorted({case["split"] for case in cases}), "mode": args.mode,
-        "route": route or args.target,
+        "route": args.target,
         "policy": cases[0].get("policy") if cases else None,
         "models": models, "overrides": overrides,
         "step_digests": step_digests, "providers": sorted(providers),
@@ -285,11 +286,10 @@ def main(argv=None):
         baseline = scorecard.index_cases(args.baseline_report.get("items")) if args.baseline_report is not None else None
         evidence = read_json(args.promotion_evidence) if args.promotion_evidence else None
         report = run(args, target, baseline, evidence)
-        rendered = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out:
-            write_atomic(args.out, lambda file: file.write(rendered))
+            write_json(args.out, report, rows=True)
         else:
-            print(rendered, end="")
+            dump_json(report, sys.stdout, rows=True)
         if args.markdown:
             markdown = scorecard.markdown(report, target)
             write_atomic(args.markdown, lambda file: file.write(markdown))
