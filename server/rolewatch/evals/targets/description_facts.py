@@ -46,8 +46,12 @@ def cases(args):
                     for field, fact in row["expected_facts"].items() if field in FIELDS}
         quotes = {field: [claim["quote"] for claim in fact.get("claims", []) if claim["source"] == "description"]
                   for field, fact in row["expected_facts"].items() if field in STATEMENTS}
-        yield case_input(row, panel, STEPS, {"title": posting["title"], "description": posting["description"]},
-                         {"facts": expected, "quotes": quotes})
+        # A panel can limit the read to the steps it labels, such as the location read alone.
+        case = case_input(row, panel, tuple(data.get("steps", STEPS)),
+                          {"title": posting["title"], "description": posting["description"]},
+                          {"facts": expected, "quotes": quotes})
+        # A panel built from production text is private, so the runner keeps its reports and recordings under data/evals/.
+        yield case | {"private": True} if data.get("private") else case
 
 
 def places(text):
@@ -87,9 +91,8 @@ def sample_cases(args, directory):
 
 
 def run(case):
-    location, location_dropped = description_facts.read(case["input"], description_facts.LOCATION_STEP)
-    details, details_dropped = description_facts.read(case["input"], STEP)
-    return merge(location, details), location_dropped + details_dropped
+    reads = [description_facts.read(case["input"], step) for step in case["steps"]]
+    return merge(*(facts for facts, _ in reads)), sum((dropped for _, dropped in reads), Counter())
 
 
 def key(field, value):

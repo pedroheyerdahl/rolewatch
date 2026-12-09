@@ -43,7 +43,7 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Local payroll | `local_payroll_only` | Exclude when the role requires local payroll with no contractor route and the setting is on. | Description |
 | Employer headquarters regions | `employer_hq_country` | Exclude when the country is stated and outside the selected regions. A worksite does not establish headquarters. | Research |
 | Mandatory duties the user declines, such as on-call | `mandatory_duties` | The fit step matches each stated duty against the declined list. A mandatory match excludes an otherwise strong match. | Description |
-| Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill excludes. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
+| Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill is flagged on the card and sets requirements fit to gaps. It never hides the opening. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
 | Target responsibilities, skills, and work to avoid | `primary_work` | The fit step judges whether the work the role owns is the target work. Exclude only when it is clearly different or is avoided work. Mixed roles stay visible. | Description |
 | Languages the user speaks, from the profile | `required_languages` | The fit step matches them against the profile. Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
 | Target seniority | `role_level` | Ranking only. Making it a hard filter is a separate product decision. | Description |
@@ -317,10 +317,9 @@ description, and stores one half-precision vector per version. Matching embeds
 only the Search Brief's titles and target work, and returns a scored list of
 open index IDs. The shadow cascade reads that ranking in pages and checks each
 candidate's board and saved facts before applying the cut. Openings without
-embedding coverage follow the ranked pool. The worker reuses the normal title
-filter and funnel, and saves each screened posting version against the
-workspace's screening context. The shadow spend limit covers brief embeddings
-as well as title triage and screening.
+embedding coverage follow the ranked pool. Shadow compares recall at three cuts
+using applications, active restores, and explicit labels. Live matching reuses
+the normal title filter, assessment versions, and screening funnel.
 
 **Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same
@@ -345,8 +344,10 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
-The [shadow scorecard](OPERATIONS.md#index-matching-shadow-run) measures the
-later stages using completed funnel records from multiple workspaces.
+The [shadow scorecard](OPERATIONS.md#index-matching-shadow-run) measures ranking
+and eligibility on strong labels from multiple workspaces. The offline backtest
+uses recorded query replies when available. Screening yield and cost are
+measured during the idx-6 cutover.
 
 ### 5.12 Source discovery
 

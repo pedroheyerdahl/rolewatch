@@ -251,7 +251,7 @@ def test_the_worker_searches_a_companys_headquarters_once_for_every_workspace(wo
     posting = {"key": "lever:fixture:1", "company": "Fixture", "title": "Engineer", "url": "https://jobs.lever.co/fixture/1"}
     for number in ("1", "2"):
         found, issue = employer.research({**posting, "url": posting["url"][:-1] + number}, need_employer=True,
-                                         need_hiring_area=False, pages=graph.EMPLOYER_PAGES)
+                                         need_hiring_area=False, pages=worker.EMPLOYER_PAGES)
         assert issue is None
         assert [source["url"] for source in found] == ["https://fixture.com/contact"]
     assert len(exa_transport.requests) == 1

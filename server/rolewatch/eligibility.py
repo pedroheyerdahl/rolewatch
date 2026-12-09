@@ -235,9 +235,16 @@ def locations(facts, settings) -> list[Location]:
                  and not any(source == claim.source and (claim.quote in quote or quote in claim.quote)
                              for source, quote in scoped)]
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
+    # A location whose source states no mode can dispute the hiring area another source states for an option, as a
+    # board's `Latin America` does beside a description's "USA Contractor / 100% Remote". It never decides that area
+    # alone, and a source that states the mode of its other locations keeps it apart, as a board's bare Remote beside
+    # `Germany` does.
+    moded = {claim.source for claim in options if claim.value.mode}
+    disputing = [claim for claim in unmoded if claim.value.hiring_area and claim.source not in moded]
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
-    for group in groups.values() or [unmoded]:
+    for group in [group + disputing if any(claim.value.hiring_area for claim in group) else group
+                  for group in groups.values()] or [unmoded]:
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.

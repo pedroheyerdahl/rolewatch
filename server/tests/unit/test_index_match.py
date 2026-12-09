@@ -1,5 +1,4 @@
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -27,49 +26,22 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
     assert [opening_id for opening_id, _ in result] == expected
 
 
-def shadow_observation(run_id, stage, *, check_drop=None, dollars=0.1):
-    candidates = [] if check_drop else [
-        {"opening_id": 1, "stage": stage, "outcome": "strong" if stage == "screened" else None},
-    ]
-    return {"workspace_id": "workspace", "run_id": run_id, "created_at": datetime(2026, 12, 9, tzinfo=UTC), "ranks": {1: 1},
-            "report": {"candidates": candidates, "eligible_openings": [] if check_drop else [1],
-                       "checked_beyond_cut": [], "checked_through": 1,
-                       "check_drops": {"1": check_drop} if check_drop else {}, "positives": [1],
-                       "paths": {"discovery_only": {}, "both": [], "index_only": [], "discovery_jobs": []},
-                       "discovery": {"visible": 1, "latency_ms": 1, "screening": [], "spend_usd": {"openai": dollars}},
-                       "matching": {"latency_ms": 1, "spend_usd": {"embedding": dollars}},
-                       "title_triage": {"latency_ms": 1, "spend_usd": {"openai": .03}}, "screening_ms": 1, "repeat": False}}
-
-
-def test_partial_shadow_runs_do_not_count_towards_screening_or_cost():
-    partial = shadow_observation("partial", "screening_deferred", dollars=0.01)
-    labels = {"workspace": {1: None}}
-    score = match_target.score_shadow([partial], labels, {}, {})
-    assert score["after_cut"]["hits"] == 1
-    assert score["end_to_end_independent"]["recall"] is None
-    assert score["spend_usd_per_run"]["first"] is None
-
-    done = shadow_observation("done", "screened", dollars=0.2)
-    score = match_target.score_shadow([partial, done], labels, {}, {})
-    assert score["screening_complete_runs"] == score["screening_incomplete_runs"] == 1
-    assert score["end_to_end_independent"]["hits"] == 1
-    assert score["spend_usd_per_run"]["first"] == 0.23
-    assert score["spend_usd_per_run"]["title_triage"] == 0.03
-    assert score["spend_usd_per_run"]["discovery"] == 0.2
-    assert score["visible_per_run"] == {"index": 1, "discovery": 1}
-    assert score["independently_labeled_visible_per_run"] == {"index": 1, "discovery": 1}
-
-
-def test_shadow_audits_positive_drops_after_the_first_observation():
-    records = [shadow_observation("first", "screened"),
-               shadow_observation("title", "title_dropped"),
-               shadow_observation("check", None, check_drop={"criterion": "employment_types"})]
-    score = match_target.score_shadow(records, {}, {}, {})
-    assert score["after_cut"]["hits"] == 1
-    assert [row["run_id"] for row in score["title_triage_positive_drops"]] == ["title"]
-    assert [row["run_id"] for row in score["check_drops"]] == ["check"]
-    assert not score["gates"]["no_title_triage_positive_drops"]
-    assert score["gates"]["review_check_drops"]
+def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
+    monkeypatch.setattr(index_match, "SHADOW_CUTS", (1, 2, 4))
+    report = {
+        "positive": [1, 3], "dismissed": [4],
+        "eligible_openings": [1, 2, 5], "ranked_openings": [1, 2, 3, 4, 5],
+        "ranked_labels": [1, 3, 4], "embedded_pool": 5, "latency_ms": 12,
+        "check_drops": {"3": {"criterion": "employment_types", "evidence": "Part-time per board"}},
+    }
+    score = match_target.score_audits([("profile", report)], {"profile": {5, 6}})
+    assert score["strong_positives"] == 4
+    assert score["positives_without_ranking"] == 1
+    assert [score["cuts"][str(cut)]["recall"]["hits"] for cut in (1, 2, 4)] == [1, 1, 2]
+    assert all(cut["recall"]["total"] == 3 for cut in score["cuts"].values())
+    assert score["cuts"]["4"]["dismissed_excluded"]["hits"] == 1
+    assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [3]
+    assert not score["sample_gate"]
 
 
 def test_summary_reads_a_saved_report_that_predates_the_small_depths():

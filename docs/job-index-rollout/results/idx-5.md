@@ -1,64 +1,37 @@
 # idx-5 validation
 
-The shadow cascade ranks the whole open pool for each full search. It checks
-saved facts in rank order and sends the first 1,000 eligible openings to title
-triage and the screening funnel. It records results separately from the live
-inbox and uses index provider budgets.
+Shadow uses rank and eligibility checks. The recall gate counts applications,
+active restores, and explicit labels attached to open index postings. Title
+triage, screening yield, and screening cost are measured during idx-6.
 
-## Restored database timing
+## Strong-label backtest
 
-The database had 79,836 open postings. Each cut ran 12 times across five saved
-briefs with two synthetic 512-dimensional brief vectors and synthetic posting
-vectors. PostgreSQL ranked the restored postings and the matcher applied the
-current eligibility rules. The snapshot had no saved description reads, so
-these timings cover an unread backlog. No provider calls were made. The final timing run overlapped with the local
-PostgreSQL suite.
+The local restore held 79,836 open postings. The backtest made zero provider
+calls and evaluated the current eligibility rules against the board evidence
+and any saved reads on that restore.
 
-| Candidate cut | Match p50 | Match p95 | Fill |
-| ---: | ---: | ---: | ---: |
-| 1,000 | 1.16 s | 3.27 s | 1,000 on all runs |
-| 2,000 | 1.41 s | 2.26 s | 2,000 on all runs |
-| 5,000 | 2.08 s | 2.98 s | 5,000 on all runs |
+| Cohort | Strong positives checked | Positive fact drops | Dismissed openings dropped by `check` |
+|---|---:|---:|---:|
+| Workspace decisions across four workspaces | 81 | 0 | 25 of 301 |
+| Owner's private decisions panel | 77 | 0 | 25 of 299 |
 
-All three cuts fit the 10-second match ceiling in this rehearsal. The default
-stays at 1,000 pending measurements with real embeddings, saved location facts,
-and screened outcomes from the same cohort. No candidate-cut recall, title
-triage savings, or end-to-end yield claim follows from the timing test.
+The owner's panel supplied 514 applied or dismissed cases. Its mapped openings
+are a separate comparison and do not add to the workspace sample. The 81 strong
+positives fall short of 200 across five workspaces.
 
-## Worker rehearsal
+The restore had no genuine posting embeddings. The backtest therefore leaves
+recall at 1,000, 2,000, and 5,000 and rank-plus-check dismissal exclusions
+unmeasured. The dismissal counts above cover eligibility checks alone. Missing
+description facts stay unread, which limits what eligibility can conclude.
 
-On a separate restore of the same index, the normal search and assessment
-queues processed 32 index-only live results. In shadow mode the worker
-screened 32 candidates and wrote only the original discovery result to the
-inbox. A different workspace could read none of the first workspace's jobs
-or index evidence. The scorecard command read the stored shadow run. Board
-and provider replies were stubbed for this rehearsal.
+## Restored worker rehearsal
 
-At 1,000 indexed jobs, a slow search-settlement plan scanned the workspace's
-assessments for each job. On the same data, looking up each current assessment
-by its workspace and version reduced that query from 11.36 seconds to
-18 milliseconds in `EXPLAIN ANALYZE`. Across three paired repeat searches
-with 1,000 candidates, median worker time was 5.11 seconds before the change
-and 4.98 seconds after. Neither arm queued new assessments.
+A separate copy with synthetic embeddings exercised the search and worker
+entry points. Shadow checked 5,000 eligible openings, kept discovery's inbox
+result, and wrote no workspace assessments. The live path completed 32
+index-only assessments. A second workspace could read neither the first
+workspace's jobs nor its audit records.
 
-## Impact evidence still due
-
-The restored database contains 81 exact-identity applied opening pairs across
-three workspaces. The required independent cohort is 200 across five.
-
-Run the paid shadow comparison with evaluation keys under the shared $15 cap.
-Record the comparison at 1,000, 2,000, and 5,000 on the same cohort. The recall
-gates require at least 200 independently labeled positives across five
-workspaces. Before changing title triage, confirm that it drops zero positives
-and saves more screening spend than it costs.
-
-### Review follow-up
-
-The restored index held 79,836 open postings. Six full search
-and shadow worker replays checked 5,000 eligible openings apiece while screening
-only the configured cut of 32. Match p95 was 4.76 seconds using synthetic embeddings. Each report
-retained at most 5,000 raw ranks plus deeper discovery-positive positions.
-The live worker completed 32 index-only assessments. Shadow preserved the original
-discovery result and wrote no workspace assessments. A second workspace could
-read none of the first workspace's results. This run used provider fixtures and
-measured the entry points, data isolation, and ranking latency.
+Earlier restored timing runs put p95 below the 10-second ceiling for cuts of
+1,000, 2,000, and 5,000 using synthetic vectors. These runs measure the
+execution path and latency.

@@ -29,14 +29,15 @@ HARD_RULES = {
     "Local payroll": "exclude_local_payroll",
     "Employer headquarters regions": "employer_locations",
     "Mandatory duties the user declines, such as on-call": "avoid_required_duties",
-    "Skills the user marked as missing": "missing_skills",
     "Target responsibilities, skills, and work to avoid": "skills",
     "Languages the user speaks, from the profile": "languages",
 }
 RANKING_RULES = {"Target seniority": "target_levels", "Salary target": "salary_target"}
+# Settings that flag a conflict on the card and never hide the opening.
+FLAG_RULES = {"Skills the user marked as missing": "missing_skills"}
 # Rows that guide search or ground claims and never decide visibility.
 OTHER_ROWS = {"Target titles", "Preferred employers", "Profile facts", "Decisions and skip reasons"}
-SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values()}
+SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values(), *FLAG_RULES.values()}
 UNKNOWN_REASONS = {"unstated", "disagreement", *UNREAD_CAUSES}
 STAGES = ("board", "application", "description", "research", "fit")
 STAGE_SOURCES = dict(zip(STAGES, ("board_field", "application_form", "description", "research")))
@@ -148,18 +149,18 @@ def test_case_ids_are_unique_and_twins_share_a_group():
     for case, item in expectations():
         outcomes[case["group"]].add(item["outcome"])
     assert all(found == {"excluded", "visible"} for group, found in outcomes.items()
-               if group != "rule-ranking-only"), outcomes
+               if group not in ("rule-ranking-only", "rule-missing-skill")), outcomes
 
 
 def test_every_section_2_2_rule_has_an_exclusion_and_a_visible_twin():
     rows = first_column(section("### 2.2 Every saved setting is checked against a posting fact"))
-    assert set(rows) == HARD_RULES.keys() | RANKING_RULES.keys() | OTHER_ROWS
+    assert set(rows) == HARD_RULES.keys() | RANKING_RULES.keys() | FLAG_RULES.keys() | OTHER_ROWS
     by_rule = defaultdict(set)
     for case, item in expectations():
         by_rule[case["rule"]].add(item["outcome"])
     assert {rule: outcomes for rule, outcomes in by_rule.items() if rule in HARD_RULES.values()} == {
         rule: {"excluded", "visible"} for rule in HARD_RULES.values()}
-    assert by_rule["target_levels"] == {"visible"}
+    assert by_rule["target_levels"] == by_rule["missing_skills"] == {"visible"}
 
 
 def test_every_unknown_reason_has_a_case():

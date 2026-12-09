@@ -229,66 +229,69 @@ def _check_posting(board, saved, location, detail, settings):
     return check(merge(board, *(saved[step] for step in (location, detail) if step in saved)), settings)
 
 
-def match(workspace, brief, settings, *, evidence=None, limit=None, discovery=None):
-    """Rank the open index, then fill the cut with the first openings eligibility lets through.
+def _fact_steps():
+    steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
+    return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
-    The caller owns provider billing. Only reads of workspace decisions bind the search workspace.
-    """
+
+def _label_drops(conn, openings, settings, location, detail):
+    drops = {}
+    for page in batched(sorted(openings), MATCH_PAGE):
+        for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
+            result = _check_posting(board, saved, location, detail, settings)
+            if result.outcome == "excluded":
+                drops[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
+    return drops
+
+
+def check_labels(openings, settings):
+    """Audit known postings even when replay data cannot support ranking."""
+    with db(control=True, read_snapshot=True) as conn:
+        return _label_drops(conn, openings, settings, *_fact_steps())
+
+
+def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
+    """Fill the cut from the ranked index. An audit includes jobs with saved decisions."""
     limit = MATCH_CANDIDATES if limit is None else limit
     if limit <= 0:
         return []
-    engine = RANKING_ENGINE
-    if discovery is None:
+    audit = watched is not None
+    excluded = []
+    if not audit:
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
-    check_limit = max(limit, max(SHADOW_CUTS)) if discovery is not None else limit
-    vectors = query_vectors(brief, engine)
-    steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
-    location = steps[description_facts.LOCATION_STEP]
-    detail = steps[description_facts.STEP]
+    vectors = query_vectors(brief, RANKING_ENGINE)
+    location, detail = _fact_steps()
     candidates, versions, rejected = [], {}, {}
     with db(control=True, read_snapshot=True) as conn:
-        if discovery is not None:
-            excluded = sorted(set(index_store.opening_aliases(conn, discovery["decided"]).values()))
-            mapped = index_store.discovery_openings(conn, discovery["found"])
-            evidence.update(decided_openings=excluded, discovery_openings=mapped)
-            positives = {opening for ids in mapped.values() for opening in ids}
         ranked = [opening for opening, _ in rank(conn, brief, vectors, excluded=excluded)]
-        # An embedding backlog must not hide verified openings. Unranked openings follow ranked ones.
+        # An embedding backlog must not hide verified openings.
         embedded = len(ranked)
         ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
-        pending_positives = positives.intersection(ranked) if discovery is not None else set()
+        pending = watched.intersection(ranked) if audit else set()
         checked = 0
         for page in batched(ranked, MATCH_PAGE):
-            for row, board, saved in index_store.match_facts(conn, page, steps.values()):
+            for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
                 checked += 1
                 opening = row["id"]
                 result = _check_posting(board, saved, location, detail, settings)
-                pending_positives.discard(opening)
+                pending.discard(opening)
                 if result.outcome == "continue":
                     candidates.append(opening)
-                    versions[opening] = row["version"]
-                    if len(candidates) == check_limit:
+                    if not audit:
+                        versions[opening] = row["version"]
+                    if len(candidates) == limit:
                         break
-                elif discovery is not None and (checked <= max(RANK_DEPTHS) or opening in positives):
+                elif audit and (opening in watched or checked <= max(RANK_DEPTHS)):
                     rejected[str(opening)] = result.model_dump(mode="json", include={"criterion", "evidence"})
-            if len(candidates) == check_limit:
+            if len(candidates) == limit:
                 break
-        if discovery is not None:
-            # Diagnose discovery positives beyond the screening cut without walking the rest of the index.
-            for page in batched(sorted(pending_positives), MATCH_PAGE):
-                for row, board, saved in index_store.match_facts(conn, page, steps.values()):
-                    result = _check_posting(board, saved, location, detail, settings)
-                    if result.outcome == "excluded":
-                        rejected[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
-            depth = max(RANK_DEPTHS)
-            positive_ranks = {str(opening): position for position, opening in enumerate(ranked, 1)
-                              if position > depth and opening in positives}
-            evidence.update(ranked_openings=ranked[:depth], deeper_positive_ranks=positive_ranks,
-                            eligible_openings=candidates[:max(SHADOW_CUTS)], pool_size=len(ranked), embedded_pool=embedded,
-                            check_drops=rejected, checked_through=checked,
-                            checked_beyond_cut=sorted(pending_positives))
-        selected = candidates[:limit]
-        if evidence is not None:
-            evidence["postings"] = index_store.match_postings(conn, [(opening, versions[opening]) for opening in selected])
-    return selected
+        if audit:
+            # Audit every labeled opening, including those ranked below the last cut.
+            rejected.update(_label_drops(conn, pending, settings, location, detail))
+            evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
+                            ranked_labels=sorted(watched.intersection(ranked)),
+                            pool_size=len(ranked), embedded_pool=embedded, check_drops=rejected)
+        elif evidence is not None:
+            evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
+    return candidates

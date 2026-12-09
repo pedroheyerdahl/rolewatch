@@ -271,12 +271,16 @@ assessment inputs it moved. The table keeps its old size until it is rewritten:
 outside the crawl windows, run `VACUUM FULL assessments` once as the database owner
 (it locks the table for a few minutes) to give the space back.
 
-After the new release is live, re-screen jobs that the old route excluded on location.
-Count them first, then queue them:
+A release that changes screening rules bumps the screening policy. After it is live,
+re-screen the open jobs that automatic screening excluded under an earlier policy on
+location, by the old route or the funnel, or on a skill the user lacks, which the funnel
+only flags. Each gets a new assessment even when its posting and profile are unchanged,
+and its saved exclusion stays in effect until that assessment finishes. Count them first,
+then queue them:
 
 ```sh
-python -m rolewatch.pilot rescreen-location-exclusions
-python -m rolewatch.pilot rescreen-location-exclusions --apply
+python -m rolewatch.pilot rescreen-old-exclusions
+python -m rolewatch.pilot rescreen-old-exclusions --apply
 ```
 
 Each usually costs an application form read and a description read, both shared
@@ -359,24 +363,15 @@ FROM rolewatch_control.provider_usage
 WHERE reserved_dollars > 0;
 ```
 
-Also inspect the budget holds in `rolewatch_control.daily_budgets`. Before
-recovery, settle active provider batches, including index description-fact
-batches. Confirm that the remaining holds are abandoned. Move the provider holds
-to unreported cost and the budget holds to spend in one transaction. This keeps
-the lifetime and rollout budgets conservative and preserves daily call counts.
+After confirming every returned reservation is abandoned, move those amounts
+to unreported cost in one transaction. This keeps the lifetime budget
+conservative and releases the holds. Daily call counts stay recorded.
 
 ```sql
-BEGIN;
 UPDATE rolewatch_control.provider_usage
 SET unreported_dollars = unreported_dollars + reserved_dollars,
     reserved_dollars = 0
 WHERE reserved_dollars > 0;
-
-UPDATE rolewatch_control.daily_budgets
-SET spent_dollars = spent_dollars + reserved_dollars,
-    reserved_dollars = 0
-WHERE reserved_dollars > 0;
-COMMIT;
 ```
 
 ## Backfills
@@ -408,40 +403,30 @@ the spend ledger so it can reserve each attempt.
 
 ### Index matching shadow run
 
-Run migration 31 with `python -m rolewatch.pilot migrate` before deploying the
-API and worker. Set `INDEX_MATCH_MODE=shadow` on the worker to queue comparisons
-for full searches. Rolewatch saves discovery visibility when the search settles,
-then starts the comparison in the background.
-The worker defaults to `off`, which pauses new comparisons and index matching.
-Jobs previously ingested in live mode keep their source links and saved history.
+Run migration 31 with `python -m rolewatch.pilot migrate`. Set
+`INDEX_MATCH_MODE=shadow` on the worker to queue rank and eligibility comparisons
+for full searches. The worker defaults to `off`; use it to pause comparisons.
+Shadow uses the Search Brief query embedding and checks through 5,000 eligible
+openings. Title triage, screening, and inbox publication belong to live mode.
 
-The initial cut is `MATCH_CANDIDATES=1000` and `INDEX_TITLE_TRIAGE=1`. Each
-comparison checks enough openings to measure recall at 1,000, 2,000, and 5,000
-eligible candidates on the same cohort. Only the configured cut goes through
-title triage and screening. Screening resumes at the next UTC day when a
-workspace reaches its daily allowance of 1,000 attempts. Ranking, triage, and
-screening share a $15 total rollout budget and the queue stops automatically
-when it cannot fund the next call. Existing shared Exa limits still apply.
-Use the designated evaluation keys before enabling paid shadow mode.
-
-To export the shadow scorecard from an authorized database, run this from the
-repository root:
+From the repository root, export the shadow scorecard or run the offline backtest:
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match \
-  --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/idx-5-backtest.json"
 ```
 
-The report includes per-cut recall, Wilson intervals, differences from
-discovery, screening yield, latency, and spend. Rankings from partial runs still
-count. Observed screening recall, yield, latency, and spend cover the configured
-cut on runs with a result for every candidate. Use a measured sample before
-treating higher cuts as having observed screening performance. The report
-counts incomplete runs and independent labels without rank evidence, and
-audits drops across all observations. Pass `--labels` with a private JSON array of objects
-containing `workspace` and `opening_id` to add independently labeled positives.
-Review each positive dropped by a fact check against the posting and the
-recorded source. Keep private reports under `data/evals/`.
+Run the backtest against a local restore. Pass `--recorded-queries` with a
+private shared provider-reply directory to replay exact query embeddings. The
+restore must hold the production posting embeddings for the matching model.
+The backtest reports missing embedding evidence and still checks each labeled
+opening. Pass `--decisions` with a private owner `decisions.json` to report that
+panel separately. Both commands accept `--labels` with a private JSON array of
+objects containing `workspace` and `opening_id`.
+
+The report counts strong positives with ranking evidence, recall and dismissed
+exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
+Keep reports and input files under `data/evals/`.
 
 ## Backups and recovery
 

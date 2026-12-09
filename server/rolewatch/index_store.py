@@ -13,7 +13,7 @@ from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_
 from .boards.common import host_of, public_url
 from .boards.facts import board_facts
 from .posting_facts import PostingFacts
-from .queues import COMPANY_NAME_KEY_SQL
+from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, SKIPPED
 from .screening_runs import LEASE_DURATION
 from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, digest, identity_keys
 
@@ -871,18 +871,35 @@ def decided_openings(conn):
     return [row["opening_id"] for row in conn.execute(DECIDED_OPENINGS)]
 
 
-def discovery_openings(conn, found):
-    result = {}
-    for row in conn.execute(f"""
+def posting_openings(conn, postings):
+    """Map a frozen panel to open postings using the same ownership rule as workspace decisions."""
+    return conn.execute(f"""
         WITH workspace_jobs AS (
             SELECT NULL::uuid AS workspace_id,id,identity_keys,posting_key
             FROM jsonb_to_recordset(%s) j(id text,identity_keys text[],posting_key text)
         )
         SELECT job_id,opening_id FROM ({WORKSPACE_OPENINGS}) matches
         JOIN rolewatch_index.openings o ON o.id=matches.opening_id AND o.state='open'
-    """, (Jsonb(found),)):
-        result.setdefault(row["job_id"], []).append(row["opening_id"])
-    return result
+    """, (Jsonb(postings),)).fetchall()
+
+
+def matching_labels(conn):
+    """Use current application and restore decisions inside the bound workspace."""
+    rows = conn.execute(f"""
+        WITH workspace_jobs AS (
+            SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
+                   CASE WHEN {SKIPPED} THEN 'dismissed' ELSE 'positive' END AS label
+            FROM jobs j WHERE {CANONICAL_JOB} AND (({APPLICATIONS}) OR ({SKIPPED}) OR j.restore_override IS NOT NULL)
+        )
+        SELECT j.label,m.opening_id FROM ({WORKSPACE_OPENINGS}) m JOIN workspace_jobs j
+          ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)
+        JOIN rolewatch_index.openings o ON o.id=m.opening_id AND o.state='open'
+    """)
+    labels = {"positive": set(), "dismissed": set()}
+    for row in rows:
+        labels[row["label"]].add(row["opening_id"])
+    labels["dismissed"] -= labels["positive"]
+    return labels
 
 
 def opening_aliases(conn, opening_ids):

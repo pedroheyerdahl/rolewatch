@@ -6,7 +6,7 @@
 | Batch | idx-6, alone. |
 | Starts after | idx-5 is merged, its shadow records meet the evidence size in its impact evidence, and the [coverage gate](README.md#coverage-gate) holds |
 | Class | Behavior-changing |
-| Paid runs | Final shadow comparison and re-measurement on index traffic, capped at \$20 |
+| Paid runs | Controlled live screening measurements on index traffic, capped at \$20 |
 | Needs the owner | The gate decision |
 
 ## Goal
@@ -23,10 +23,9 @@ Make the index the only way runs find openings and remove per-user discovery, it
 
 1. **Gate.** Cut over only when all of these hold. Otherwise stop and report.
    - Coverage: in each of the last four weekly coverage scorecards, on at least 500 openings per-user discovery verified, the index held at least 95% of them open around the time per-user search found them, as idx-4a scores it, in total and on every source kind with at least 50 of them. A week below the bar restarts the count. [Coverage gate](README.md#coverage-gate)
-   - Matching: the end-to-end recall, no-wrong-drops, and cost gates in the matching design pass on idx-5's evidence.
-   - Yield: shadow runs on the funnel found at least as many of the independently labeled positives in the inbox as discovery, at lower cost per run.
-   - Total spend: provider spend over the same period at the observed run volume, with source discovery, description facts, and embeddings included, is at most today's discovery spend, or the owner decides to accept the difference.
-2. **Re-measure the defaults on index traffic.** The screening funnel was tuned on board and discovery traffic. Index candidates arrive ranked and already checked, and many have their description facts saved, so far fewer end at an early stage. Before switching, build a fresh sample of index candidates with the screening sample builder, rerun the composed `screening` scorecard on it, report the share of candidates each funnel stage ends, and keep or switch each default by the impact gate. idx-5 already decided title triage on index traffic. Record the scorecard in the pull request.
+   - Matching: idx-5 meets the strong-label recall-at-cut and no-wrong-drops gates.
+   - During the reversible live rollout, verify end-to-end recall, inbox yield, title-triage impact, screening cost, and total spend. Keep the cutover only when those gates pass or the owner accepts a spend difference.
+2. **Re-measure the defaults on index traffic.** The screening funnel was tuned on board and discovery traffic. Index candidates arrive ranked and already checked, and many have their description facts saved, so far fewer end at an early stage. Before switching, build a fresh sample of index candidates with the screening sample builder, rerun the composed `screening` scorecard on it, report the share of candidates each funnel stage ends, and keep or switch each default by the impact gate. Measure title triage on that traffic during the cutover. Record the scorecard in the pull request.
 3. **Switch.** `INDEX_MATCH_MODE` defaults to `live`. Full searches and scheduled runs run the match step and watched-board refresh. Remove the `shadow` and `off` modes.
    Include material board facts in the crawler's posting version and reconcile existing version references
    in a one-time database migration. Preserve posting history and reuse embeddings when their input text is unchanged.

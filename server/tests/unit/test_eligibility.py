@@ -221,6 +221,10 @@ def test_a_location_with_no_stated_mode_never_states_an_incompatible_arrangement
     ([option(None, worksites=["Austin, TX"])], "continue"),
     # A described remote option decides, and the location beside it is only one of the options.
     ([option(None, hiring_area=["SG"]), option("remote", "description")], "continue"),
+    # It disputes the area another source states for the option, so neither decides alone.
+    ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
+    # A source that states the mode of its other locations keeps a location without one apart.
+    ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "excluded"),
 ])
 def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allowed_mode_is_described(claims, outcome):
     result = decide({"residence": "BR"}, work_options=fact(*claims))

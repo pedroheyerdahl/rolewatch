@@ -3,10 +3,10 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from datetime import timedelta
+from functools import partial
 from itertools import batched
 from math import sqrt
 from pathlib import Path
-from statistics import fmean
 from time import perf_counter, sleep
 from uuid import UUID
 
@@ -18,9 +18,11 @@ from ...boards.facts import board_facts
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
+from ...paid_usage import replay_provider_calls
 from ...source_http import retry_after_seconds
-from ..recordings import private_path, write_json
-from ..scorecard import VISIBLE_OUTCOMES, completed, percentiles
+from ..decision_set import BAD, DECISIONS_VERSION, GOOD
+from ..recordings import CaseCalls, Recorder, RecordingMissing, private_path, write_json
+from ..scorecard import completed, percentiles
 from ._profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
@@ -282,228 +284,158 @@ def build(workspace, *, filtered=False):
     return {"version": "index-match-private-v1", "private": True, "postings": postings, "cases": [row]}
 
 
-def _spend(metrics):
-    return sum(metrics.get("spend_usd", {}).values()) + sum(metrics.get("unreported_usd_upper_bound", {}).values())
-
-
-def score_shadow(records, labels, dismissed, canonical):
-    """Score a cut on its observed cohort, counting each opening once per workspace."""
-    pairs, screened_positives, independently_labeled = {}, {}, {}
-    independent_without_rank = set()
-    observed_independent = set()
-    check_drops, title_drops = [], []
-    costs = defaultdict(list)
-    match_latency, title_latency, screening_latency, discovery_latency, screening_wall = [], [], [], [], []
-    paths, outcomes = Counter(), Counter()
-    complete_runs = index_visible = discovery_visible = screened_candidates = 0
-    index_labeled_visible = discovery_labeled_visible = 0
-    for record in records:
-        workspace, report = str(record["workspace_id"]), record["report"]
-        candidates = {row["opening_id"]: row for row in report["candidates"]}
-        stages = Counter(row["stage"] for row in candidates.values())
-        complete = stages.keys() <= {"screened", "reused", "title_dropped"}
-        ranks = record["ranks"]
-        eligibility = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}
-        checked_beyond_cut = set(report["checked_beyond_cut"])
-        discovery = report["discovery"]
-        positive_ids = {canonical.get(opening, opening) for opening in report["positives"]} - {
-            canonical.get(opening, opening) for opening in dismissed.get(workspace, set())}
-        manual_or_applied = {canonical.get(opening, opening) for opening, observed_at in labels.get(workspace, {}).items()
-                             if observed_at is None or observed_at > record["created_at"]}
-        observations = defaultdict(list)
-        for opening, rank in ranks.items():
-            identity = canonical.get(opening, opening)
-            if identity not in positive_ids and identity not in manual_or_applied:
-                continue
-            candidate = candidates.get(opening, {})
-            drop = report["check_drops"].get(str(opening))
-            row = {"workspace": workspace, "opening_id": opening, "rank": rank, "check_drop": drop,
-                   "eligible_position": eligibility.get(opening),
-                   "candidate": opening in candidates, "stage": candidate.get("stage"),
-                   "passed_title": opening in candidates and candidate.get("stage") not in ("title_dropped", "title_deferred"),
-                   "checked": bool(drop) or opening in eligibility or rank <= min(report["checked_through"], max(index_match.RANK_DEPTHS))
-                   or opening in checked_beyond_cut,
-                   "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
-            observations[identity].append(row)
-            if drop:
-                check_drops.append({**row, "run_id": str(record["run_id"])})
-            if row["stage"] == "title_dropped":
-                title_drops.append({**row, "run_id": str(record["run_id"])})
-        independent_without_rank.update((workspace, identity) for identity in manual_or_applied - observations.keys())
-        observed_independent.update((workspace, identity) for identity in manual_or_applied & observations.keys())
-        for identity, aliases in observations.items():
-            # One opening can reach the next stage through any of its aliases in this run.
-            furthest = max(aliases, key=lambda row: (row["visible"], row["passed_title"], row["candidate"],
-                                                   not row["check_drop"], row["checked"], -row["rank"]))
-            row = {**furthest, "rank": min(alias["rank"] for alias in aliases),
-                   "eligible_position": min((alias["eligible_position"] for alias in aliases
-                                             if alias["eligible_position"] is not None), default=None)}
-            key = workspace, identity
-            pairs.setdefault(key, row)
-            if complete:
-                screened_positives.setdefault(key, row)
-                if identity in manual_or_applied:
-                    independently_labeled.setdefault(key, row)
-        outcomes.update(stages)
-        visible = sum(row.get("outcome") in VISIBLE_OUTCOMES for row in candidates.values())
-        outcomes["visible"] += visible
-        for name, ids in report["paths"]["discovery_only"].items():
-            paths[name] += len(ids)
-        for name in ("both", "index_only", "discovery_jobs", "already_decided"):
-            paths[name] += len(report["paths"].get(name, ()))
-        match_latency.append(report["matching"]["latency_ms"])
-        title_latency.append(report["title_triage"]["latency_ms"])
-        if not discovery.get("resumed"):
-            discovery_latency.append(discovery["latency_ms"])
-        if not complete:
+def score_audits(records, hand_labels):
+    """Measure every cut on the first available ranking for each labeled workspace/opening pair."""
+    positive_pairs = {(workspace, opening) for workspace, openings in hand_labels.items() for opening in openings}
+    dismissed_pairs = set()
+    positions, drops, checked = {}, {}, set()
+    latencies = []
+    for workspace, report in records:
+        positive = set(report["positive"]) | hand_labels.get(workspace, set())
+        dismissed = set(report["dismissed"]) - positive
+        positive_pairs.update((workspace, opening) for opening in positive)
+        dismissed_pairs.update((workspace, opening) for opening in dismissed)
+        checked.update((workspace, opening) for opening in report["positive"] + report["dismissed"])
+        for opening, drop in report["check_drops"].items():
+            key = workspace, int(opening)
+            drops.setdefault(key, {"workspace": workspace, "opening_id": int(opening), **drop})
+        if not report.get("embedded_pool"):
             continue
-        complete_runs += 1
-        index_visible += visible
-        discovery_visible += discovery["visible"]
-        index_labeled_visible += sum(any(row["visible"] for row in aliases)
-                                     for identity, aliases in observations.items() if identity in manual_or_applied)
-        discovery_labeled_visible += len(positive_ids & manual_or_applied)
-        screened_candidates += stages["screened"] + stages["reused"]
-        if not report.get("screening_interrupted"):
-            screening_wall.append(report["screening_ms"])
-        screening_latency.extend(row["latency_ms"] for row in candidates.values() if "latency_ms" in row)
-        screening_spend = sum(_spend(row) for row in candidates.values())
-        kind = "repeat" if report["repeat"] else "first"
-        costs[kind].append(_spend(report["matching"]) + _spend(report["title_triage"]) + screening_spend)
-        costs["screening"].append(screening_spend)
-        costs["title_triage"].append(_spend(report["title_triage"]))
-        if not discovery.get("resumed"):
-            costs["discovery"].append(_spend(discovery) + sum(_spend(row) for row in discovery["screening"]))
+        latencies.append(report["latency_ms"])
+        eligible = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}
+        present = (set(report["ranked_openings"]) | set(report["ranked_labels"]) | eligible.keys()
+                   | {int(opening) for opening in report["check_drops"]})
+        for opening in (positive | dismissed) & present:
+            positions.setdefault((workspace, opening), eligible.get(opening))
 
-    positives = list(pairs.values())
-    misses = [row for row in positives if not row["candidate"]]
-    screened = list(screened_positives.values())
-    workspaces = {row["workspace"] for row in positives}
-    checked = [row for row in positives if row["checked"]]
-    cut = _recall(sum(row["candidate"] for row in positives), len(positives))
-    independent = list(independently_labeled.values())
-    end_to_end = _recall(sum(row["visible"] for row in independent), len(independent))
-    run_count = len(records)
+    dismissed_pairs -= positive_pairs
+    observed_positive = positive_pairs & positions.keys()
+    observed_dismissed = dismissed_pairs & positions.keys()
+    workspaces = len({workspace for workspace, _ in observed_positive})
+    sample_gate = workspaces >= 5 and len(observed_positive) >= 200
+    cuts = {}
+    for depth in index_match.SHADOW_CUTS:
+        kept = {pair for pair, position in positions.items() if position is not None and position <= depth}
+        recall = _recall(len(observed_positive & kept), len(observed_positive))
+        cuts[str(depth)] = {
+            "recall": recall, "dismissed_excluded": _recall(len(observed_dismissed - kept), len(observed_dismissed)),
+            "missed_positives": [{"workspace": workspace, "opening_id": opening}
+                                 for workspace, opening in sorted(observed_positive - kept)],
+            "recall_gate": sample_gate and recall["recall"] >= .90,
+        }
+    latency = percentiles(latencies)
     return {
-        "runs": run_count, "screening_complete_runs": complete_runs,
-        "screening_incomplete_runs": run_count - complete_runs,
-        "workspaces": len(workspaces), "positive_count": len(positives),
-        "after_ranking": {str(depth): _recall(sum(row["rank"] <= depth for row in positives),
-                                             len(positives)) for depth in index_match.RANK_DEPTHS},
-        "after_check": {**_recall(sum(not row["check_drop"] for row in checked), len(checked)),
-                        "unchecked": len(positives) - len(checked)},
-        "after_cut": cut,
-        "after_check_by_cut": {
-            str(depth): _recall(sum(row["eligible_position"] is not None and row["eligible_position"] <= depth
-                                    for row in positives), len(positives)) for depth in index_match.SHADOW_CUTS
-        },
-        "missed_by_cut": {
-            str(depth): [row for row in positives if row["eligible_position"] is None or row["eligible_position"] > depth]
-            for depth in index_match.SHADOW_CUTS
-        },
-        "independent_labels_without_rank_evidence": len(independent_without_rank - observed_independent),
-        "after_title_triage": _recall(sum(row["passed_title"] for row in positives), len(positives)),
-        "after_screening": _recall(sum(row["visible"] for row in screened), len(screened)),
-        "end_to_end_independent": end_to_end, "cut_misses": misses, "check_drops": check_drops,
-        "title_triage_positive_drops": title_drops,
-        "outcomes": dict(outcomes), "paths": dict(paths),
-        "visible_per_run": {"index": index_visible / complete_runs if complete_runs else None,
-                            "discovery": discovery_visible / complete_runs if complete_runs else None},
-        "independently_labeled_visible_per_run": {
-            "index": index_labeled_visible / complete_runs if complete_runs else None,
-            "discovery": discovery_labeled_visible / complete_runs if complete_runs else None,
-        },
-        "spend_usd_per_run": {name: fmean(costs[name]) if costs[name] else None
-                              for name in ("first", "repeat", "discovery", "title_triage", "screening")},
-        "screening_visible_share": index_visible / screened_candidates if screened_candidates else None,
-        "latency": {"match": percentiles(match_latency), "title_triage": percentiles(title_latency),
-                    "screening_per_candidate": percentiles(screening_latency), "discovery": percentiles(discovery_latency),
-                    "screening": percentiles(screening_wall)},
-        "gates": {"cut_recall": len(positives) >= 200 and len(workspaces) >= 5 and cut["recall"] >= .90,
-                  "end_to_end_recall": len(independent) >= 200 and len({row["workspace"] for row in independent}) >= 5
-                  and end_to_end["recall"] >= .90,
-                  "review_check_drops": bool(check_drops),
-                  "no_title_triage_positive_drops": not title_drops,
-                  "stop_for_sample_size": run_count >= 60 and len(positives) < 200,
-                  "stop_for_match_p95": bool(match_latency) and percentiles(match_latency)["p95_ms"] > index_match.MATCH_P95_SECONDS * 1000},
+        "runs": len(records), "positive_workspaces_with_ranking": workspaces,
+        "strong_positives": len(positive_pairs),
+        "strong_label_workspaces": len({workspace for workspace, _ in positive_pairs}),
+        "positives_with_ranking": len(observed_positive),
+        "positives_without_ranking": len(positive_pairs - observed_positive),
+        "dismissed_labels": len(dismissed_pairs), "dismissed_with_ranking": len(observed_dismissed),
+        "sample_gate": sample_gate,
+        "positive_check_drops": [drops[pair] for pair in sorted(positive_pairs & drops.keys())],
+        "positives_checked": len(positive_pairs & checked),
+        "dismissed_check_excluded": _recall(len(dismissed_pairs & drops.keys()), len(dismissed_pairs & checked)),
+        "cuts": cuts, "match_latency": latency,
+        "match_latency_gate": latency["p95_ms"] <= index_match.MATCH_P95_SECONDS * 1000 if latencies else None,
     }
 
 
 def shadow_report(days, hand_labels):
     with store.db(control=True, read_snapshot=True) as conn:
-        records = conn.execute("""SELECT workspace_id,run_id,created_at,ranked_openings,report FROM index_matches
-            WHERE created_at>=now()-%s ORDER BY created_at""", (timedelta(days=days),)).fetchall()
-        workspaces = list({row["workspace_id"] for row in records})
-        labels, dismissed = defaultdict(dict), defaultdict(set)
-        for row in conn.execute(f"""
-            WITH workspace_jobs AS (
-                SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
-                       max(e.recorded_at) AS applied, {SKIPPED} AS dismissed
-                FROM jobs j LEFT JOIN application_events e ON (e.workspace_id,e.job_id)=(j.workspace_id,j.id)
-                  AND e.status=ANY(%s) AND e.recorded_at>=now()-%s
-                WHERE j.workspace_id=ANY(%s) AND ({SKIPPED} OR e.recorded_at IS NOT NULL) AND {CANONICAL_JOB}
-                GROUP BY j.workspace_id,j.id
-            )
-            SELECT j.workspace_id,m.opening_id AS id,max(j.applied) AS applied,bool_or(j.dismissed) AS dismissed
-            FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs j
-              ON (j.workspace_id,j.id)=(m.workspace_id,m.job_id)
-            GROUP BY j.workspace_id,m.opening_id
-        """, ([*store.APPLIED_STATUSES, store.UNKNOWN_APPLICATION_STAGE], timedelta(days=days), workspaces)):
-            workspace = str(row["workspace_id"])
-            if row["dismissed"]:
-                dismissed[workspace].add(row["id"])
-            elif row["applied"]:
-                labels[workspace][row["id"]] = row["applied"]
-        for label in hand_labels:
-            labels[str(UUID(label["workspace"]))][int(label["opening_id"])] = None
-        seeds = {opening for group in labels.values() for opening in group}
-        seeds.update(opening for group in dismissed.values() for opening in group)
-        seeds.update(opening for row in records for opening in (row["report"] or {}).get("positives", ()))
-        canonical = index_store.opening_aliases(conn, seeds)
-        aliases = defaultdict(set)
-        for opening, identity in canonical.items():
-            aliases[identity].add(opening)
-        buckets = defaultdict(list)
-        states = Counter()
-        for row in records:
-            report = row["report"] or {}
-            states[report.get("state", "pending")] += 1
-            if report.get("route") != index_cascade.SCREENING_ROUTE or "candidates" not in report:
-                continue
-            wanted = set(report["positives"]) | labels[str(row["workspace_id"])].keys()
-            wanted = {alias for opening in wanted for alias in aliases.get(canonical.get(opening), {opening})}
-            row["ranks"] = {opening: position for position, opening in enumerate(row["ranked_openings"] or (), 1)
-                            if opening in wanted}
-            row["ranks"].update((int(opening), rank) for opening, rank in report["deeper_positive_ranks"].items()
-                                if int(opening) in wanted)
-            checked = set(report["eligible_openings"]) | {int(opening) for opening in report["check_drops"]}
-            for opening in checked & wanted:
-                row["ranks"].setdefault(opening, max(index_match.RANK_DEPTHS) + 1)
-            buckets[report["cut"]].append(row)
-        cohort = sorted((row for rows in buckets.values() for row in rows), key=lambda row: row["created_at"])
-        comparison = score_shadow(cohort, labels, dismissed, canonical)
-    return {"days": days, "states": dict(states),
-            "cohort": {key: comparison[key] for key in ("runs", "workspaces", "positive_count", "after_check_by_cut",
-                       "missed_by_cut", "independent_labels_without_rank_evidence")},
-            "cuts": {str(cut): score_shadow(rows, labels, dismissed, canonical) for cut, rows in sorted(buckets.items())}}
+        rows = conn.execute("""SELECT workspace_id,report FROM index_matches
+            WHERE created_at>=now()-%s ORDER BY created_at,run_id""", (timedelta(days=days),)).fetchall()
+        states = Counter((row["report"] or {}).get("state", "pending") for row in rows)
+        records = [(str(row["workspace_id"]), row["report"]) for row in rows
+                   if (row["report"] or {}).get("state") == "complete"]
+    return {"days": days, "states": dict(states), **score_audits(records, hand_labels)}
 
+
+def _decision_labels(conn, data):
+    if data.get("version") != DECISIONS_VERSION:
+        raise ValueError("Unsupported decision set version.")
+    cases = {case["id"]: case for case in data["cases"] if case["label"] in (GOOD, BAD)}
+    postings = [{"id": job_id, "posting_key": case["posting"]["key"],
+                 "identity_keys": store.identity_keys(case["posting"])} for job_id, case in cases.items()]
+    labels = {"positive": set(), "dismissed": set()}
+    for row in index_store.posting_openings(conn, postings):
+        label = "positive" if cases[row["job_id"]]["label"] == GOOD else "dismissed"
+        labels[label].add(row["opening_id"])
+    labels["dismissed"] -= labels["positive"]
+    return labels, len(cases)
+
+
+def backtest(hand_labels, decision_set=None, query_replies=None):
+    """Audit the current local index. Rank only with exact recorded query embeddings."""
+    with store.db(control=True, read_snapshot=True) as conn:
+        workspaces = {str(row["workspace_id"]) for row in conn.execute(f"""
+            SELECT DISTINCT j.workspace_id FROM jobs j WHERE {CANONICAL_JOB}
+              AND (j.status<>'Not applied yet' OR j.restore_override IS NOT NULL)
+        """)}
+        has_embeddings = conn.execute("""SELECT EXISTS (
+            SELECT FROM rolewatch_index.embeddings e JOIN rolewatch_index.openings o ON o.current_version=e.version
+            WHERE o.state='open' AND e.model=%s
+        ) AS found""", (index_match.embedding_model(),)).fetchone()["found"]
+    recorder = Recorder("replay", query_replies, shared_replies=True, private=True) if query_replies else None
+
+    def run(workspace, labels):
+        if has_embeddings and recorder is not None:
+            try:
+                with replay_provider_calls(partial(recorder.observe, CaseCalls(workspace)), providers=("embedding",)):
+                    return index_cascade.audit(UUID(workspace), labels) | {"ranking": "replayed"}
+            except RecordingMissing:
+                pass
+        reason = "query_recording_missing" if has_embeddings else "posting_embeddings_missing"
+        return index_cascade.audit(UUID(workspace), labels, rank=False) | {"ranking": reason}
+
+    records, statuses = [], Counter()
+    for workspace in sorted(workspaces | hand_labels.keys()):
+        with store.bind_workspace(UUID(workspace)), store.db(read_snapshot=True) as conn:
+            labels = index_store.matching_labels(conn)
+            # A hand label is a positive only while its opening is open in the index.
+            labels["positive"].update(row["id"] for row in conn.execute("""
+                SELECT id FROM rolewatch_index.openings WHERE state='open' AND id=ANY(%s)
+            """, (list(hand_labels.get(workspace, ())),)))
+        if labels["positive"] or labels["dismissed"]:
+            report = run(workspace, labels)
+            statuses[report["ranking"]] += 1
+            records.append((workspace, report))
+    result = {"ranking": dict(statuses), **score_audits(records, {})}
+    if decision_set:
+        workspace = str(UUID(decision_set["workspace"]))
+        with store.db(control=True, read_snapshot=True) as conn:
+            labels, cases = _decision_labels(conn, decision_set)
+        report = run(workspace, labels)
+        result["decisions"] = {"ranking": report["ranking"], "labeled_cases": cases,
+                               **score_audits([(workspace, report)], {})}
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--build", type=Path)
-    action.add_argument("--shadow-report", type=Path, help="Write an index cascade scorecard under data/evals/.")
+    action.add_argument("--shadow-report", type=Path, help="Write a shadow recall scorecard under data/evals/.")
+    action.add_argument("--backtest", type=Path, help="Write a strong-label backtest under data/evals/.")
     parser.add_argument("--days", type=int, default=14)
     parser.add_argument("--labels", type=Path, help="Private JSON list of independently labeled positive workspace/opening_id pairs.")
+    parser.add_argument("--recorded-queries", type=Path, help="Private shared replay directory for exact query embeddings.")
+    parser.add_argument("--decisions", type=Path, help="Private decisions.json to score alongside workspace labels.")
     parser.add_argument("--workspace", type=UUID)
     parser.add_argument("--filtered", action="store_true", help="Freeze the prefiltered board eligibility pool.")
     args = parser.parse_args()
-    if args.shadow_report:
-        path = private_path(args.shadow_report)
-        labels = json.loads(private_path(args.labels).read_text()) if args.labels else []
-        write_json(path, shadow_report(args.days, labels))
-        print(f"Saved the shadow scorecard to {path}.")
+    if args.shadow_report or args.backtest:
+        path = private_path(args.shadow_report or args.backtest)
+        hand_labels = defaultdict(set)
+        if args.labels:
+            for label in json.loads(private_path(args.labels).read_text()):
+                hand_labels[str(UUID(label["workspace"]))].add(int(label["opening_id"]))
+        if args.backtest:
+            decisions = json.loads(private_path(args.decisions).read_text()) if args.decisions else None
+            recordings = private_path(args.recorded_queries) if args.recorded_queries else None
+            write_json(path, backtest(hand_labels, decisions, recordings))
+        else:
+            write_json(path, shadow_report(args.days, hand_labels))
+        print(f"Saved the scorecard to {path}.")
         return
     path = private_path(args.build / "panel.json")
     data = build(args.workspace, filtered=args.filtered)

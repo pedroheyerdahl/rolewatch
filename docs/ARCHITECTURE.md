@@ -94,7 +94,8 @@ read once, and a settings change re-runs `check` and the fit step without readin
 
 The fit step runs last, for openings that pass every check. It judges what needs the
 candidate's profile: whether the primary work is the target work, declined duties,
-missing skills, required languages, and qualification conflicts. A fit exclusion is
+required languages, and qualification conflicts. A required skill the user lacks is
+flagged on the card and never hides the opening. A fit exclusion is
 confirmed against its quoted passage by a second model call. Every quote is checked
 against its source and every cited profile fact must exist. Each unresolved setting
 is listed on the card with its cause under Things to confirm; uncertain openings stay

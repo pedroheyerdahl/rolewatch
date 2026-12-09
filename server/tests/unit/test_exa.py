@@ -277,22 +277,3 @@ def test_site_search_includes_employer_subdomains_but_rejects_lookalikes(monkeyp
     leads = exa.search("Data Engineer openings", site="tulipsoftware.com", step="discovery_search")
     assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com", "*.tulipsoftware.com"]
     assert [lead["url"] for lead in leads] == [url, "https://careers.tulipsoftware.com/jobs/42"]
-
-
-
-def test_employer_research_propagates_typed_exa_limits_only_for_shadow(monkeypatch):
-    error = paid_usage.PaidUsageLimit("Budget spent", None, reason="budget_index_shadow")
-    posting = {"key": "ashby:acme:123", "url": "https://jobs.ashbyhq.com/acme/123",
-               "title": "Engineer", "company": "Acme"}
-    monkeypatch.setenv("EXA_API_KEY", "fixture")
-
-    def deny(*_):
-        raise error
-
-    monkeypatch.setattr(exa_client, "reserve_call", deny)
-    assert employer.research(posting, need_hiring_area=False, need_employer=True) == (
-        (), "employer_research_unavailable",
-    )
-    with pytest.raises(paid_usage.PaidUsageLimit) as denied:
-        employer.research(posting, need_hiring_area=False, need_employer=True, defer_on_limit=True)
-    assert denied.value is error
