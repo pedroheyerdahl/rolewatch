@@ -20,7 +20,7 @@ from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_E
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
-# Assessments wait on the model, so several run at once; eight stays far under the OpenAI key's 10,000 requests and 4M tokens a minute.
+# Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 8
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
