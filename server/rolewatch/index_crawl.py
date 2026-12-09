@@ -290,7 +290,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
         step = index_store.record_source_read(run, source, (), complete=False, error=_error_detail(exc),
                                               duration_ms=duration_ms, started=pages["started"],
                                               extractor_revision=revision)
-        failure = exc
+        failure, stopped = exc, False  # A failed save is a failure, whatever ended the read.
     if failure is not None and not stopped:
         event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
