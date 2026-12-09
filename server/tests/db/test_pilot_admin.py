@@ -815,6 +815,7 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
         "assessment": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "excluded"},
         "skill": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
                   "preference_conflict": {"kind": "missing_skill"}},
+        "funnel-skill": {"outcome": "excluded", "screening_stage": "fit", "screening_criterion": "missing_skills"},
         "kept": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "eligible"},
         "duty": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
                  "preference_conflict": {"kind": "required_duty"}},
@@ -835,7 +836,7 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
 
     pilot.rescreen_old_exclusions(apply=False)
     assert capsys.readouterr().out.splitlines() == [
-        f"{LOCAL_WORKSPACE_ID}: 3 jobs", "3 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
+        f"{LOCAL_WORKSPACE_ID}: 4 jobs", "4 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
     with store.db() as conn:
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 1
 
@@ -843,4 +844,4 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
     with store.db() as conn:
         queued = conn.execute("""SELECT j.url FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
                                  WHERE r.kind='rescreen' AND a.state='queued' ORDER BY j.url""").fetchall()
-    assert [row["url"] for row in queued] == [postings[key]["url"] for key in ("assessment", "eligibility", "skill")]
+    assert [row["url"] for row in queued] == [postings[key]["url"] for key in ("assessment", "eligibility", "funnel-skill", "skill")]

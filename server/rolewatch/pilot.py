@@ -7,14 +7,15 @@ from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .store import allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
 
-# Open jobs that automatic screening before the funnel (block 7) excluded on location or on a skill the user lacks,
-# which the funnel only flags.
+# Open jobs that automatic screening excluded on a rule that no longer excludes: on location before the funnel
+# (block 7), or on a skill the user lacks, which screening now only flags, whichever route excluded it.
 OLD_EXCLUSIONS = f"""
     FROM jobs j JOIN assessments a ON a.version=j.current_version
     WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND a.state='complete'
       AND ((a.result->>'screening_stage'='eligibility' AND (a.result->>'outcome'='excluded' OR {LOCATION_SCOPE}='excluded'))
-           OR (a.result->>'screening_stage'='assessment' AND ({LOCATION_SCOPE}='excluded'
-               OR a.result->>'outcome'='excluded' AND a.result->'preference_conflict'->>'kind'='missing_skill')))"""
+           OR (a.result->>'screening_stage'='assessment' AND {LOCATION_SCOPE}='excluded')
+           OR (a.result->>'outcome'='excluded' AND (a.result->'preference_conflict'->>'kind'='missing_skill'
+                                                    OR a.result->>'screening_criterion'='missing_skills')))"""
 # A job that passes `check` usually reads its application form and description and runs the fit step. Research and
 # confirmations add calls on a few jobs, so the preview is an estimate, not a bound.
 CALLS_PER_JOB = 3
