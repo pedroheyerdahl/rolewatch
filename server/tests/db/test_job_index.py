@@ -325,7 +325,7 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
     index_crawl.crawl_tick(uuid4(), "workday")
     assert reads == [sites[1]]
     run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
-    assert run["state"] == "complete" and run["summary"]["left_unread"] == 2
+    assert run["state"] == "complete" and (run["summary"]["left_unread"], run["summary"]["failed_sources"]) == (2, 0)
     assert index_rows("SELECT source_id,state FROM rolewatch_index.crawl_steps") == [
         {"source_id": ids[sites[1]], "state": "partial"}]
     assert openings() == {"Engineer 1": "open"}

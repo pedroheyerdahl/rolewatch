@@ -294,7 +294,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     if failure is not None and not stopped:
         event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
-    return {**step, "detail_reads": pages.get("detail_reads", 0),
+    return {**step, "stopped": stopped, "detail_reads": pages.get("detail_reads", 0),
             "extractor_reads": source["kind"] == "extracted", "extractor_drifted": drift,
             "extractor_empty_shells": isinstance(failure, extracted.NeedsRendering)}
 
@@ -537,7 +537,7 @@ def _error_detail(exc):
 
 def _add_step(totals, step):
     totals["sources"] += 1
-    totals["failed_sources"] += step["state"] != "complete"
+    totals["failed_sources"] += step["state"] != "complete" and not step.get("stopped")
     for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources",
                   "write_ms", "detail_reads", "extractor_reads", "extractor_drifted", "extractor_specs_accepted",
                   "extractor_empty_shells"):
