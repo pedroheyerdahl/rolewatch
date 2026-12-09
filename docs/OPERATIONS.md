@@ -444,6 +444,19 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
+### Versioned index board facts
+
+Run migration 35 outside crawl windows with index writers stopped. It rekeys
+posting history and pending location batch items. It keeps description facts by
+their existing text digest and moves saved vectors to keys for the text embedded.
+Board facts on existing versions stay unread until the crawler reads each posting
+in full. Reused details and failed reads keep the last verified state. The location
+backlog runs under the existing daily index facts budget.
+
+Verify the migration on a restored backup before deploying. A release that expects
+an older schema refuses to start on this database. Roll back with a forward fix
+that retains migration 35.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds

@@ -569,9 +569,12 @@ def prepare_assessment(conn, task):
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
         snapshot = task["input"]
         if snapshot.get("policy") == store.POLICY:
+            if "index_board_version" in snapshot["posting"]:
+                snapshot["posting"] = store.with_board_facts(snapshot["posting"], {}, conn=conn)
             return True
         job = conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
-        posting, profile = store.with_board_facts(snapshot["posting"], job, reread=True), snapshot["profile"]
+        posting = store.with_board_facts(snapshot["posting"], job, reread=True, conn=conn)
+        profile = snapshot["profile"]
         version = store.assessment_version(posting, profile, store.POLICY)
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")

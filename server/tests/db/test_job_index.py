@@ -121,9 +121,17 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with store.db(control=True) as conn:
         assert index_match.rank(conn, brief, vectors) == [(opening["id"], 1.0)]
 
-    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
+    boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
     crawl(12)
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions") == [{"n": 2}]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
+    assert index_rows("""SELECT v.board_facts#>>'{employment_types,claims,0,value}' AS employment
+                         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                         ON (v.opening_id,v.version)=(o.id,o.current_version)""") == [{"employment": "part-time"}]
+
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
     crawl(24)
+    crawl(36)
     with store.db(control=True) as conn:
         assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
         assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"] + 1]) == []
@@ -467,7 +475,9 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
             rows.executemany("""INSERT INTO rolewatch_index.opening_sources (opening_id,source_id,present)
                                 VALUES (%s,%s,%s)""", [(opening, source_ids[BOARD], True),
                                                       (opening, source_ids[OTHER_BOARD], False)])
-    store.migrate()
+    with monkeypatch.context() as dedup:
+        dedup.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] <= 21])
+        store.migrate()
     assert index_rows("""SELECT source_id,posting_key,opening_id,version,present FROM rolewatch_index.posting_presence
                          ORDER BY posting_key""") == [
         {"source_id": source_ids[BOARD], "posting_key": "board:1", "opening_id": opening,
@@ -475,6 +485,59 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
         {"source_id": source_ids[OTHER_BOARD], "posting_key": "other:1", "opening_id": opening,
          "version": "other", "present": False},
     ]
+
+
+def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        store.migrate()
+    text = "Build data pipelines."
+    posting = index_posting(1, raw={"location": {"name": "Pune, India"}}, description=text)
+    archived = {**posting, "raw": {}, "description": "Maintain data pipelines."}
+    model, location = index_match.embedding_model(), index_match._fact_steps()[0]
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        source = conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE url=%s", (BOARD,)).fetchone()
+        opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                  VALUES (%s,%s,'Acme','current') RETURNING id""",
+                               (list(index_store._posting_keys(posting)), posting["title"])).fetchone()["id"]
+        with conn.cursor() as rows:
+            rows.executemany("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
+                                VALUES (%s,%s,%s,%s)""",
+                             [(opening, "current", Jsonb(posting), source["id"]),
+                              (opening, "archived", Jsonb(archived), source["id"])])
+        conn.execute("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
+                        VALUES (%s,%s,%s,'current')""", (source["id"], posting["key"], opening))
+        conn.execute("INSERT INTO rolewatch_index.embeddings VALUES ('current',%s,'[1,0]'::halfvec)", (model,))
+        conn.execute("""INSERT INTO rolewatch_index.description_batches
+                        (input_file_id,hold_day,hold_dollars,step_digest,items)
+                        VALUES ('file',current_date,1,%s,%s)""", (location, Jsonb({"input": [opening, "archived", "1"]})))
+        store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
+
+    assert store.migrate() == 1
+    def read(hours, postings, *, complete=True, fetched=None):
+        run = claim(SLOT + timedelta(hours=hours))
+        index_store.record_source_read(run, source, postings, complete=complete, fetched=fetched)
+        with store.db(control=True) as conn:
+            index_store.finish_crawl(conn, run, "complete")
+
+    read(0, [], complete=False)
+    read(12, [posting], fetched=set())
+    with store.db(control=True) as conn:
+        row, board, saved = next(index_store.match_facts(conn, [opening], [location]))
+        version = row["version"]
+        assert version != "current" and location in saved
+        assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
+        assert board.work_options.state == "unread"
+        assert index_match.rank(conn, {}, [[1, 0]]) == [(opening, 1.0)]
+        ref = conn.execute("SELECT items->'input' AS ref FROM rolewatch_index.description_batches").fetchone()["ref"]
+        assert index_store.postings_for_facts(conn, [tuple(ref[:2])]) == {tuple(ref[:2]): archived}
+
+    read(24, [posting], fetched={posting["key"]})
+    with store.db(control=True) as conn:
+        row, board, _ = next(index_store.match_facts(conn, [opening], [location]))
+        assert row["version"] == version and board.work_options.state == "stated"
+        assert conn.execute("SELECT count(*) AS count FROM rolewatch_index.posting_versions").fetchone()["count"] == 2
 
 
 ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
@@ -518,13 +581,13 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     upsert, locked = index_store.upsert_posting, []
 
-    def upsert_while_renewing(conn, source_id, posting):
+    def upsert_while_renewing(conn, source_id, posting, **options):
         with store.db(control=True) as other:
             other.execute("SET LOCAL lock_timeout = '1s'")
             locked.append(other.execute("""SELECT count(*) AS n FROM rolewatch_index.crawl_runs
                                            WHERE id NOT IN (SELECT id FROM rolewatch_index.crawl_runs
                                                             FOR UPDATE SKIP LOCKED)""").fetchone()["n"])
-        return upsert(conn, source_id, posting)
+        return upsert(conn, source_id, posting, **options)
 
     monkeypatch.setattr(index_store, "upsert_posting", upsert_while_renewing)
     monkeypatch.setattr(index_crawl, "INDEX_WRITERS", 1)  # So no other source's commit holds the row at the check.
@@ -1010,7 +1073,7 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
 
 def index_posting(number, **changes):
     return {"key": f"custom:{number}", "url": f"https://careers.acme.example/jobs/{number}", "title": "Data Engineer",
-            "company": "Acme", "location": "Remote", "description": "Build data pipelines.", **changes}
+            "company": "Acme", "location": "Remote", "description": "Build data pipelines.", "raw": {}, **changes}
 
 
 @pytest.fixture
@@ -1894,8 +1957,8 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
     monkeypatch.setattr(worker, "triage_titles", unexpected)
     monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=unexpected))
     with store.db(control=True) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.embeddings (version,model,embedding)
-            SELECT DISTINCT current_version,%s,%s::halfvec FROM rolewatch_index.openings""",
+        conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+            SELECT DISTINCT embedding_key,%s,%s::halfvec FROM rolewatch_index.posting_versions""",
             (index_match.embedding_model(), index_match.vector_text(vector)))
     postings = index_rows("""SELECT o.id,v.posting FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                               ON (v.opening_id,v.version)=(o.id,o.current_version) ORDER BY o.id""")
@@ -1948,6 +2011,8 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         screening_runs.settle_run(conn, board_run, collected=True)
     run("live")
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 3}]
+    assert index_rows("""SELECT count(*) AS n FROM assessments WHERE input->'posting' ? 'index_board_version'
+                         AND NOT input->'posting' ? 'board_facts'""") == [{"n": 2}]
     assert index_rows("SELECT job_id FROM index_job_openings JOIN jobs ON id=job_id WHERE title='Engineer 1'") == [
         {"job_id": job_id},
     ]

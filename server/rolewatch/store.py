@@ -26,8 +26,9 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
+from .index_version import UNREAD_BOARD_FACTS
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
-                         extracted_sources, first_matches_email, index_cascade, index_dedup, index_facts, index_match,
+                         extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
                          source_discovery, stops, work_leases, workday_queue)
@@ -47,7 +48,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
               (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
               (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
-              (34, index_facts.batch_endpoint))
+              (34, index_facts.batch_endpoint), (35, index_board_facts.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -831,7 +832,7 @@ def unwatched_board_recheck_candidates(conn, run_id):
 
 def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
-               if key not in {"countries", "url", "application_url"}}
+               if key not in {"countries", "url", "application_url", "index_board_version"}}
     if "company" in content:
         content["company"] = " ".join(content["company"].casefold().split())
     for key in ("location", "location_evidence"):
@@ -870,11 +871,15 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 
 def assessment_version(posting, profile, policy):
-    return digest([posting, profile, policy, "model", SEARCH_MODEL])
+    material = {key: value for key, value in posting.items() if key != "index_board_version"}
+    return digest([material, profile, policy, "model", SEARCH_MODEL])
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
-    """Queue the assessment. Its input names the profile by digest; the profile is saved once per workspace."""
+    """Queue the assessment with references to the saved profile and any index board facts."""
+    posting = envelope["posting"]
+    if "index_board_version" in posting:
+        envelope = {**envelope, "posting": {key: value for key, value in posting.items() if key != "board_facts"}}
     profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
     return conn.execute(
         f"""WITH profile AS (
@@ -916,9 +921,16 @@ def posting_board_facts(kind, raw, posting):
     return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
 
 
-def with_board_facts(posting, job, reread=False):
-    """A posting saved before versioning read its board facts, with them read from the job's current board payload.
-    With `reread`, saved facts are read again too, as when a new policy changed how board fields read."""
+def with_board_facts(posting, job, reread=False, *, conn=None):
+    """Load an index posting's facts or read the board payload for a workspace posting."""
+    if "index_board_version" in posting:
+        board = posting.get("board_facts")
+        if board is None and (version := posting["index_board_version"]):
+            row = conn.execute("""SELECT board_facts FROM rolewatch_index.posting_versions
+                                  WHERE version=%s AND board_facts IS NOT NULL LIMIT 1""", (version,)).fetchone()
+            board = row["board_facts"] if row else None
+        facts = PostingFacts.model_validate(board) if board is not None else UNREAD_BOARD_FACTS
+        return {**posting, "board_facts": facts.model_dump(mode="json")}
     if "board_facts" in posting and not (reread and job.get("raw")):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
@@ -934,22 +946,22 @@ def normalize_screening_posting(posting):
             (posting.get("location_evidence") or posting.get("location") or evidence)}
 
 
-def screening_posting(posting):
+def screening_posting(posting, *, conn=None):
     # Raw ATS representations include display markup and volatile fetch metadata.
-    material = {key: value for key, value in posting.items() if key != "raw"}
-    kind = board_kind(posting, ats_lead(posting.get("url", "")))
-    material["board_facts"] = posting_board_facts(kind, posting.get("raw") or {}, posting)
-    return material
+    excluded = {"raw"} if "index_board_version" in posting else {"raw", "board_facts"}
+    material = {key: value for key, value in posting.items() if key not in excluded}
+    return with_board_facts(material, posting, conn=conn)
 
 
-def screening_envelope(posting, profile):
-    return {"posting": screening_posting(posting), "profile": screening_profile(profile), "policy": POLICY}
+def screening_envelope(posting, profile, *, conn=None):
+    return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
 def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:
     """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
     an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
     posting = normalize_screening_posting(posting)
+    board = posting.pop("board_facts", None)
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
     kind = board_kind(posting, lead)
@@ -961,7 +973,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     previous_lead = ats_lead(current["url"]) if current and lead else None
-    if (kind == "greenhouse" and lead and previous_lead == lead
+    if ("index_board_version" not in posting and kind == "greenhouse" and lead and previous_lead == lead
             and current["pay_checked"] and "pay_input_ranges" not in raw
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
         posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
@@ -975,7 +987,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                      (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
                       job_id, Jsonb(posting), fingerprint))
         return False
-    envelope = screening_envelope(posting, profile)
+    envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
     material, profile = envelope["posting"], envelope["profile"]
     version = assessment_version(material, profile, POLICY)
     if fingerprint:
@@ -1007,6 +1019,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
         for index, previous in enumerate(saved_assessments):
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
+            if "index_board_version" in old_posting:
+                old_posting = with_board_facts(old_posting, {}, conn=conn)
             previous_policy = previous["input"].get("policy")
             same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
             previous_result = previous["result"] or {}
