@@ -48,6 +48,10 @@ ANYWHERE_PHRASES = ("anywhere", "anywhere in the world", "anywhere on earth", "w
                     "around the world", "all locations", "every location", "all countries", "every country",
                     "any country", "any location")
 HEADQUARTERS_WORDS = r"\b(?:headquarter(?:s|ed)?|HQ|based in|head office|home base|main office|home country)\b"
+# A legal registration is not a home base: a company can be registered, incorporated or billed in a country it is not
+# run from, so a quote that states one never shows the headquarters, even next to a home-base word.
+REGISTRATION_WORDS = (r"\b(?:registered|incorporated|incorporation|legal entity|corporate entity|company number|"
+                      r"registration number|billing address|mailing address|laws of)\b")
 REQUIREMENT_WORDS = {
     "work_authorization": ("authorized", "authorised", "authorization", "authorisation", "work permit", "visa",
                            "eligible to work", "right to work", "legally"),
@@ -648,8 +652,10 @@ def requirement(reading: RequirementReading, quote):
 
 
 def headquarters(reading: HeadquartersReading, quote):
-    """The country when the quote writes it and a word that states a home base."""
-    if not re.search(HEADQUARTERS_WORDS, quote, re.I) or not in_quote(reading.country, quote):
+    """The country when the quote writes it and a word that states a home base, and states no legal registration.
+    Both the description and research readers keep a headquarters only through this check."""
+    if (not re.search(HEADQUARTERS_WORDS, quote, re.I) or re.search(REGISTRATION_WORDS, quote, re.I)
+            or not in_quote(reading.country, quote)):
         return None
     return country(reading.country)
 

@@ -48,11 +48,13 @@ STEPS = {
         "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
         "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
         "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
+        "description_facts.REGISTRATION_WORDS",
         "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
     "research_facts": (
         "employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL", "employer.POSTING_CONTEXT_CHARS",
+        "description_facts.HEADQUARTERS_WORDS", "description_facts.REGISTRATION_WORDS",
     ),
     "discovery_planner": (
         "discovery.PROMPT", "discovery._FEEDBACK_PROMPT", "discovery.DiscoveryStep", "discovery.PLANNER_MODEL",

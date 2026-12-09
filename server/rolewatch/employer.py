@@ -15,7 +15,7 @@ from . import exa_client
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
-from .description_facts import GROUPS, WorkOptionReading, country, in_quote, work_option
+from .description_facts import GROUPS, HeadquartersReading, WorkOptionReading, headquarters, work_option
 from .paid_usage import invoke_openai, provider_observer, structured_model
 from .posting_facts import Claim, Fact, PostingFacts
 from .screening_facts import matching_posting_quote
@@ -107,7 +107,7 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
         return (), None
     questions = []
     if need_employer:
-        questions.append((f"{company} official company headquarters main office address corporate contact", True))
+        questions.append((f"{company} about us company headquarters", True))
     if need_hiring_area:
         questions.append((f"{company} careers {posting['title']} remote hiring locations countries", False))
     issue = None
@@ -138,10 +138,7 @@ class ResearchOption(WorkOptionReading):
     source: int
 
 
-class Headquarters(BaseModel):
-    # The country as the quote writes it.
-    country: str = Field(min_length=2, max_length=60)
-    quote: str = Field(min_length=3, max_length=800)
+class Headquarters(HeadquartersReading):
     source: int
 
 
@@ -156,9 +153,12 @@ Describe the employer and the posting only. Never judge whether any person fits 
 
 headquarters: the hiring company's headquarters or home country, with the country copied exactly from your quote
 and the zero-based index of the page you quote. Use explicit first-party evidence such as a headquarters, home
-base, or a primary company address. Another business can share the employer's name: skip a page whose business
-contradicts the posting's opening text, and keep one that names the brand without contradicting it. An office, customers, a staffing agency, the place the job is posted, the language used,
-and facts you remember about the company are not headquarters. Use null when no page states it.
+base, or a main office. A registered office or address, the place a company is incorporated, a legal or corporate
+entity, and a billing or mailing address are not headquarters: a company can register or bill from a country it is not
+run from. Another business can share the employer's name: skip a page whose business contradicts the posting's
+opening text, and keep one that names the brand without contradicting it. An office, customers, a staffing agency,
+the place the job is posted, the language used, and facts you remember about the company are not headquarters. Use
+null when no page states it.
 
 work_options: only for this exact opening or the employer's stated hiring for it, and with the index of the page
 you quote. {GROUPS["work_options"].rule}
@@ -194,8 +194,7 @@ def research_facts(posting, sources) -> PostingFacts:
         return None
 
     facts = PostingFacts()
-    if (found := reading.headquarters) and (place := grounded(found)) and in_quote(found.country, place[0]) and (
-            code := country(found.country)):
+    if (found := reading.headquarters) and (place := grounded(found)) and (code := headquarters(found, place[0])):
         facts.employer_hq_country = Fact(claims=[Claim(value=code, source="research", ref=place[1], quote=place[0])])
     options = []
     for item in reading.work_options:
