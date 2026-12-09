@@ -1477,12 +1477,14 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
 
 
 def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(boards, monkeypatch):
-    settings = Settings(residence="BR", work_arrangements=["remote"])
+    settings = Settings(residence="BR", work_arrangements=["remote"], employment_types=["full-time"])
     ashby = "https://api.ashbyhq.com/posting-api/job-board/acme"
-    us_remote = {"workplaceType": "Remote", "location": "United States",
+    us_remote = {"workplaceType": "Remote", "location": "United States", "employmentType": "Contract",
                  "address": {"postalAddress": {"addressCountry": "United States"}}}
     tagged = index_posting(2, title="Engineer 2", raw=us_remote)
-    assert check(board_facts("ashby", us_remote, tagged), settings).outcome == "excluded"
+    tagged_facts = board_facts("ashby", us_remote, tagged)
+    assert check(tagged_facts, settings).criterion == "employment_types"
+    assert check(tagged_facts, settings.model_copy(update={"employment_types": []})).criterion == "residence"
     text = "Applicants must live in the United States."
     excluded = index_posting(1, title="Engineer 1", description=text)
     quoted = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
@@ -1642,4 +1644,35 @@ def test_live_match_reuses_a_board_job_and_only_queues_material_screening_change
         assert index_store.merge_openings(conn, second["id"], first["id"], "model", {})
     assert index_rows(f"SELECT title FROM jobs j WHERE {ON_BOARD} ORDER BY title") == [
         {"title": "Engineer 1"}, {"title": "Engineer 2"}, {"title": "Engineer 3"},
+    ]
+
+
+
+def test_shadow_scores_later_labels_only_in_their_frozen_ranking(match_search, monkeypatch):
+    run, profile = match_search
+    profile["criteria"]["employment_types"] = ["full-time"]
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    screening_graph = SimpleNamespace(invoke=lambda *_args, **_kwargs: {"result": {"outcome": "strong"}})
+    run("shadow")
+    index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+
+    matching = index_posting(4, title="Later opening")
+    text = "This role is part-time."
+    nonmatching = index_posting(5, title="Later part-time opening", description=text)
+    quote = Claim(value="part-time", source="description", ref="description", quote=text)
+    step = description_facts.STEP
+    with store.db(control=True) as conn:
+        matching_id = list_posting(conn, BOARD, matching)
+        excluded_id = list_posting(conn, BOARD, nonmatching)
+        store.save_posting_facts(digests([step])[step], description_facts.read_key(nonmatching),
+                                 PostingFacts(employment_types=Fact(claims=[quote])), conn=conn)
+
+    run("shadow")
+    index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+    labels = [{"workspace": str(LOCAL_WORKSPACE_ID), "opening_id": opening} for opening in (matching_id, excluded_id)]
+    score = shadow_report(1, labels)["cuts"]["1000"]
+    assert score["after_ranking"]["300"]["hits"] == 2
+    assert score["end_to_end_independent"]["hits"] == 1
+    assert [(row["opening_id"], row["check_drop"]["criterion"]) for row in score["check_drops"]] == [
+        (excluded_id, "employment_types"),
     ]

@@ -224,13 +224,16 @@ def rank(brief, limit, opening_ids=None):
         return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)
 
 def _check_posting(board, saved, location, detail, settings):
-    if location not in saved:
-        # Board tags are provisional until the description can confirm or contradict them.
-        board = board.model_copy(update={"work_options": Fact(unread_cause="deferred")})
+    # Board claims stay provisional until the description group that can contradict them has run.
+    unread = {field: Fact(unread_cause="deferred")
+              for step, groups in ((location, description_facts.LOCATION_GROUPS), (detail, description_facts.DETAIL_GROUPS))
+              if step not in saved for group in groups for field in description_facts.GROUPS[group].fields}
+    if unread:
+        board = board.model_copy(update=unread)
     return check(merge(board, *(saved[step] for step in (location, detail) if step in saved)), settings)
 
 
-def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None):
+def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None, snapshot=False):
     """Rank the open index, then fill the cut with the first openings eligibility lets through.
 
     The caller owns provider billing. Only reads of workspace decisions bind the search workspace.
@@ -252,12 +255,7 @@ def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None
         # An embedding backlog must not hide verified openings. Unranked openings follow ranked ones.
         embedded = len(ranked)
         ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
-        positive_ids = set(positives)
-        pending_positives = positive_ids.intersection(ranked)
-        if evidence is not None:
-            evidence.update(pool_size=len(ranked), embedded_pool=embedded,
-                            rank_positions={str(opening): rank for rank, opening in enumerate(ranked, 1)
-                                            if opening in pending_positives})
+        pending_positives = set(positives).intersection(ranked)
         checked = 0
         for page in batched(ranked, MATCH_PAGE):
             for row, board, saved in index_store.match_facts(conn, page, steps.values()):
@@ -268,20 +266,22 @@ def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None
                 if result.outcome == "continue":
                     candidates.append(opening)
                     versions[opening] = row["version"]
-                    if evidence is not None:
-                        evidence["rank_positions"][str(opening)] = checked
                     if len(candidates) == limit:
                         break
-                elif opening in positive_ids:
+                elif snapshot:
                     rejected[str(opening)] = result.model_dump(mode="json", include={"criterion", "evidence"})
             if len(candidates) == limit:
                 break
-        if evidence is not None:
+        if snapshot:
             # Diagnose discovery positives beyond the screening cut without walking the rest of the index.
             for page in batched(sorted(pending_positives), MATCH_PAGE):
                 for row, board, saved in index_store.match_facts(conn, page, steps.values()):
                     result = _check_posting(board, saved, location, detail, settings)
                     if result.outcome == "excluded":
                         rejected[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
-            evidence.update(versions=versions, check_drops=rejected)
+            evidence.update(ranked_openings=ranked, pool_size=len(ranked), embedded_pool=embedded,
+                            check_drops=rejected, checked_through=checked,
+                            checked_beyond_cut=sorted(pending_positives))
+        if evidence is not None:
+            evidence["versions"] = versions
     return candidates

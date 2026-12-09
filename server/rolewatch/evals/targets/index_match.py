@@ -292,17 +292,19 @@ def score_shadow(records, labels, dismissed):
     for record in records:
         workspace, report = str(record["workspace_id"]), record["report"]
         candidates = {row["opening_id"]: row for row in report["candidates"]}
-        ranks = report["rank_positions"]
+        ranks = record["ranks"]
+        checked_beyond_cut = set(report["checked_beyond_cut"])
         discovery = report["discovery"]
         positive_ids = set(report["positives"]) - dismissed.get(workspace, set())
         manual_or_applied = {opening for opening, observed_at in labels.get(workspace, {}).items()
-                             if observed_at is None or observed_at > record["created_at"]}
+                             if opening in ranks and (observed_at is None or observed_at > record["created_at"])}
         for opening in positive_ids | manual_or_applied:
             candidate = candidates.get(opening, {})
-            rank = ranks.get(str(opening))
+            rank = ranks.get(opening)
             drop = report["check_drops"].get(str(opening))
             row = {"workspace": workspace, "opening_id": opening, "rank": rank, "check_drop": drop,
                    "candidate": opening in candidates, "stage": candidate.get("stage"),
+                   "checked": rank is not None and (rank <= report["checked_through"] or opening in checked_beyond_cut),
                    "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
             if opening in positive_ids:
                 pairs.setdefault((workspace, opening), row)
@@ -335,6 +337,7 @@ def score_shadow(records, labels, dismissed):
         if not row["candidate"]:
             misses.append(row)
     workspaces = {row["workspace"] for row in positives}
+    checked = [row for row in positives if row["checked"]]
     cut = _recall(sum(row["candidate"] for row in positives), len(positives))
     independent = list(independently_labeled.values())
     end_to_end = _recall(sum(row["visible"] for row in independent), len(independent))
@@ -344,7 +347,8 @@ def score_shadow(records, labels, dismissed):
         "runs": run_count, "workspaces": len(workspaces), "positive_count": len(positives),
         "after_ranking": {str(depth): _recall(sum(row["rank"] is not None and row["rank"] <= depth for row in positives),
                                              len(positives)) for depth in DEPTHS},
-        "after_check": _recall(sum(row["rank"] is not None and not row["check_drop"] for row in positives), len(positives)),
+        "after_check": {**_recall(sum(not row["check_drop"] for row in checked), len(checked)),
+                        "unchecked": len(positives) - len(checked)},
         "after_cut": cut,
         "after_title_triage": _recall(sum(row["candidate"] and row["stage"] not in ("title_dropped", "title_deferred")
                                           for row in positives), len(positives)),
@@ -375,7 +379,7 @@ def score_shadow(records, labels, dismissed):
 
 def shadow_report(days, hand_labels):
     with store.db(control=True, read_snapshot=True) as conn:
-        records = conn.execute("""SELECT workspace_id,created_at,report FROM index_matches
+        records = conn.execute("""SELECT workspace_id,run_id,created_at,report FROM index_matches
             WHERE created_at>=now()-%s ORDER BY created_at""", (timedelta(days=days),)).fetchall()
         workspaces = list({row["workspace_id"] for row in records})
         labels, dismissed = defaultdict(dict), defaultdict(set)
@@ -392,14 +396,22 @@ def shadow_report(days, hand_labels):
                 dismissed[workspace].add(row["id"])
             elif row["applied"]:
                 labels[workspace][row["id"]] = row["applied"]
-    for label in hand_labels:
-        labels[str(UUID(label["workspace"]))][int(label["opening_id"])] = None
-    buckets = defaultdict(list)
-    states = Counter()
-    for row in records:
-        report = row["report"] or {}
-        states[report.get("state", "pending")] += 1
-        if report.get("state") == "complete" and report["route"] == index_cascade.SCREENING_ROUTE:
+        for label in hand_labels:
+            labels[str(UUID(label["workspace"]))][int(label["opening_id"])] = None
+        buckets = defaultdict(list)
+        states = Counter()
+        for row in records:
+            report = row["report"] or {}
+            states[report.get("state", "pending")] += 1
+            if report.get("state") != "complete" or report["route"] != index_cascade.SCREENING_ROUTE:
+                continue
+            wanted = set(report["positives"]) | labels[str(row["workspace_id"])].keys()
+            row["ranks"] = {rank["opening_id"]: rank["position"] for rank in conn.execute("""
+                SELECT r.opening_id,r.position FROM index_matches m
+                CROSS JOIN LATERAL unnest(m.ranked_openings) WITH ORDINALITY AS r(opening_id,position)
+                WHERE (m.workspace_id,m.run_id)=(%s,%s)
+                  AND r.opening_id IN (SELECT unnest(%s::bigint[]))
+            """, (row["workspace_id"], row["run_id"], list(wanted)))} if wanted else {}
             buckets[report["cut"]].append(row)
     return {"days": days, "states": dict(states), "cuts": {
         str(cut): score_shadow(rows, labels, dismissed) for cut, rows in sorted(buckets.items())

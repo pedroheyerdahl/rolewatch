@@ -13,6 +13,7 @@ def migrate(conn, _version):
             screening_day date,
             screening_attempts integer NOT NULL DEFAULT 0,
             report jsonb,
+            ranked_openings bigint[],
             PRIMARY KEY (workspace_id,run_id),
             FOREIGN KEY (workspace_id,run_id) REFERENCES runs(workspace_id,id) ON DELETE CASCADE
         );

@@ -11,13 +11,14 @@ The database had 79,836 open postings. Each cut ran 12 times across five saved
 briefs with two synthetic 512-dimensional brief vectors and synthetic posting
 vectors. PostgreSQL ranked the restored postings and the matcher applied the
 current eligibility rules. The snapshot had no saved description reads, so
-these timings cover an unread backlog. No provider calls were made.
+these timings cover an unread backlog. No provider calls were made. The final timing run overlapped with the local
+PostgreSQL suite.
 
 | Candidate cut | Match p50 | Match p95 | Fill |
 | ---: | ---: | ---: | ---: |
-| 1,000 | 1.03 s | 1.62 s | 1,000 on all runs |
-| 2,000 | 1.29 s | 1.63 s | 2,000 on all runs |
-| 5,000 | 2.07 s | 2.99 s | 5,000 on all runs |
+| 1,000 | 1.16 s | 3.27 s | 1,000 on all runs |
+| 2,000 | 1.41 s | 2.26 s | 2,000 on all runs |
+| 5,000 | 2.08 s | 2.98 s | 5,000 on all runs |
 
 All three cuts fit the 10-second match ceiling in this rehearsal. The default
 stays at 1,000 pending measurements with real embeddings, saved location facts,

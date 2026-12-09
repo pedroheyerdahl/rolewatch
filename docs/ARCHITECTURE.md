@@ -42,8 +42,8 @@ The Search Brief and posting evidence govern screening.
 The worker can compare a completed full search with candidates drawn from the
 shared job index. It ranks open postings against the Search Brief, applies
 eligibility to ranked pages of board and saved description facts, and stops at
-the candidate limit. Work mode and hiring area from board tags stay provisional
-until the current description has been read. A posting with missing facts can
+the candidate limit. Board claims the description can contradict stay provisional until the
+relevant description read completes. A posting with missing facts can
 continue.
 
 A single background worker takes shadow searches after their normal results

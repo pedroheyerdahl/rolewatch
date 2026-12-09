@@ -112,7 +112,7 @@ def _candidates(workspace, profile, settings, limit, *, evidence=None, positives
     brief = stage_brief(store.criteria_from(profile), "index_match")
     evidence = {} if evidence is None else evidence
     with store.bind_workspace(INDEX_WORKSPACE_ID) if shadow else nullcontext():
-        ids = index_match.match(workspace, brief, settings, evidence=evidence, positives=positives, limit=limit)
+        ids = index_match.match(workspace, brief, settings, evidence=evidence, positives=positives, limit=limit, snapshot=shadow)
     versions = evidence.pop("versions")
     with store.db(control=True) as conn:
         return index_store.match_postings(conn, [(opening, versions[opening]) for opening in ids])
@@ -375,5 +375,7 @@ def _run_next_shadow(conn, title_filter, screening_graph):
         report = {"route": SCREENING_ROUTE, "state": "failed", "reason": failure_reason(error)}
     finally:
         graph.screening_call_guard.reset(guard)
+    ranked = report.pop("ranked_openings", None)
     with store.bind_workspace(workspace), store.db() as scoped:
-        scoped.execute("UPDATE index_matches SET report=%s WHERE run_id=%s", (Jsonb(report), run_id))
+        scoped.execute("UPDATE index_matches SET report=%s,ranked_openings=%s WHERE run_id=%s",
+                       (Jsonb(report), ranked, run_id))
