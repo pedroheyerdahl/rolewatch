@@ -53,13 +53,13 @@ export const jobMessages = {
     'A vaga e suas fontes divergem sobre {settings}.',
     'La oferta y sus fuentes no coinciden sobre {settings}.',
   ],
-  'Rolewatch has not checked {settings} yet.': [
-    'O Rolewatch ainda não verificou {settings}.',
-    'Rolewatch aún no ha verificado {settings}.',
+  'Rolewatch did not check {settings}.': [
+    'O Rolewatch não verificou {settings}.',
+    'Rolewatch no verificó {settings}.',
   ],
-  'Rolewatch will check {settings} after the daily limit resets.': [
-    'O Rolewatch vai verificar {settings} quando o limite diário for renovado.',
-    'Rolewatch verificará {settings} cuando se restablezca el límite diario.',
+  'Rolewatch could not check {settings} within the AI spending limit.': [
+    'O Rolewatch não conseguiu verificar {settings} dentro do limite de gastos com IA.',
+    'Rolewatch no pudo verificar {settings} dentro del límite de gasto en IA.',
   ],
   'Rolewatch could not read {settings} from this posting.': [
     'O Rolewatch não conseguiu ler {settings} nesta vaga.',

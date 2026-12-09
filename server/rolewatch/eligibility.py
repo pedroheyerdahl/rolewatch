@@ -144,8 +144,12 @@ def allowed_modes(settings):
 
 def described_options(facts):
     """Option claims, and the requirements that remove the remote option."""
+    # Office days quoted from the passage that offers a hybrid or on-site option, such as "or hybrid from our NYC office,
+    # 3 days a week", belong to that option and leave a remote option beside it.
+    offices = [claim.quote for claim in facts.work_options.claims if claim.value.mode in ("hybrid", "onsite")]
     attendance = [claim for claim in facts.application_requirements.claims
-                  if claim.value.kind == "onsite_attendance"]
+                  if claim.value.kind == "onsite_attendance"
+                  and not any(claim.quote in office or office in claim.quote for office in offices)]
     options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
     return options, attendance
 

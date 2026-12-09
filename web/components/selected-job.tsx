@@ -100,8 +100,8 @@ const unknownCauses = {
   unstated: 'The posting does not say {settings}.',
   stated: 'The posting is unclear about {settings}.',
   disagreement: 'The posting and its sources disagree about {settings}.',
-  not_run: 'Rolewatch has not checked {settings} yet.',
-  deferred: 'Rolewatch will check {settings} after the daily limit resets.',
+  not_run: 'Rolewatch did not check {settings}.',
+  deferred: 'Rolewatch could not check {settings} within the AI spending limit.',
   read_failed: 'Rolewatch could not read {settings} from this posting.',
   no_reader: 'Rolewatch cannot read {settings} from this site.',
 } as const;

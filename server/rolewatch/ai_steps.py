@@ -34,7 +34,7 @@ STEPS = {
         "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS",
         "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE", "description_facts.TIME_ZONE",
         "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS", "description_facts.PREFERRED_WORDS",
-        "description_facts.REQUIRED_WORDS",
+        "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS", "description_facts.REGIONS",
     ),
     "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
     "research_facts": ("employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL"),

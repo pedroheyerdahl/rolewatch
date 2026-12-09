@@ -26,7 +26,7 @@ from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from,
                        stage_brief)
 from .eligibility import PERIODS_PER_YEAR, Check, Settings, allowed_modes, applying_pay, check
-from .paid_usage import PaidUsageLimit, _completion_usage, invoke_openai, structured_model
+from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import matching_posting_quote, posting_language
@@ -198,7 +198,8 @@ def read_stage(state, runtime, name, read):
     try:
         facts, calls, issues = read()
     except PaidUsageLimit as error:
-        if error.work_deferred:
+        # A daily limit defers the assessment, and another assessment's pending hold clears shortly, so both retry.
+        if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not context.final):
             raise
         facts, calls, issues = unread(name, "deferred"), 0, [error.reason]
     except READ_ERRORS as error:
@@ -645,10 +646,11 @@ def card(state, work) -> dict:
                     else [*stages][-1]}
     else:
         decision = {**work, "screening_stage": "fit"}
+    # An exclusion on another setting ends `check` before every location rule has run.
     location = (
         "excluded" if criterion in LOCATION_RULES
-        else "unknown" if not rules.residence or any(unknown.criterion in LOCATION_RULES
-                                                       for unknown in result_of_check.unknowns)
+        else "unknown" if (not rules.residence or result_of_check.outcome == "excluded"
+                           or any(unknown.criterion in LOCATION_RULES for unknown in result_of_check.unknowns))
         else "eligible")
     decision["location_scope"] = location
     if location == "excluded":

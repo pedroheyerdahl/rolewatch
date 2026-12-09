@@ -855,6 +855,14 @@ def posting_board_facts(kind, raw, posting):
     return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
 
 
+def with_board_facts(posting, job):
+    """A posting saved before versioning read its board facts, with them read from the job's current board payload."""
+    if "board_facts" in posting:
+        return posting
+    kind = board_kind(job, ats_lead(job.get("url", "")))
+    return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
+
+
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     raw = posting.get("raw") or {}

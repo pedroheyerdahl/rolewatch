@@ -9,13 +9,12 @@ from uuid import UUID
 from psycopg import sql
 
 from ... import graph
-from ...boards import ats_lead
 from ...boards.application import Form
 from ...config import exa_configured
 from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
-from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, board_kind, db, digest, posting_board_facts,
-                      profile_data, replay_workspace_id)
+from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
+                      profile_data, replay_workspace_id, with_board_facts)
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
 from ..screening_sample import sample_rows, write_sample
 from .application_facts import stored_form
@@ -193,7 +192,7 @@ def build(args):
 BOARD_POSTINGS = "SELECT a.version, j.posting FROM assessments a JOIN jobs j ON j.id=a.job_id WHERE a.version=ANY(%s)"
 
 
-def with_board_facts(workspace, rows):
+def rows_with_board_facts(workspace, rows):
     """Envelopes saved before board facts read them from the job's current board payload."""
     missing = [row["version"] for row in rows if row["input"] and "board_facts" not in row["input"]["posting"]]
     if not missing:
@@ -204,9 +203,7 @@ def with_board_facts(workspace, rows):
         if row["version"] not in missing:
             continue
         if job := jobs.get(row["version"]):
-            posting = row["input"]["posting"]
-            facts = posting_board_facts(board_kind(job, ats_lead(job.get("url", ""))), job.get("raw") or {}, posting)
-            row["input"] = {**row["input"], "posting": {**posting, "board_facts": facts}}
+            row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], job)}
         else:
             row["replayable"] = False
     return rows
@@ -228,7 +225,7 @@ def cases(args):
             raise ValueError("Pass --workspace for paid runs on a frozen sample.")
         if args.workspace is not None and args.workspace != workspace:
             raise ValueError("--workspace does not match the frozen sample.")
-        rows = with_board_facts(workspace, rows)
+        rows = rows_with_board_facts(workspace, rows)
         panel, profile = None, None
     elif args.dataset:
         if args.current_brief or args.workspace is not None:
@@ -240,7 +237,7 @@ def cases(args):
         with bind_workspace(workspace), db() as conn:
             rows = conn.execute(REPLAY_ROWS).fetchall()
             profile = profile_data(conn) if args.current_brief else None
-        rows = with_board_facts(workspace, rows)
+        rows = rows_with_board_facts(workspace, rows)
         if not rows and not args.baseline:
             raise ValueError("No labeled decisions have a comparable screening.")
         panel = None

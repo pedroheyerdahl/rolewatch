@@ -54,7 +54,7 @@ def main():
     allow = commands.add_parser("allow", help="Approve an email in the Rolewatch database")
     allow.add_argument("email")
     rescreen = commands.add_parser("rescreen-location-exclusions",
-                                   help="Count, or with --apply queue, open jobs excluded on location before the funnel")
+                                   help="Count, or with --apply queue, open jobs the old route excluded at its eligibility stage or on location")
     rescreen.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 

@@ -5,6 +5,7 @@ from langchain_core.messages import AIMessage
 
 from rolewatch import application_facts, description_facts, employer, graph
 from rolewatch.boards.application import Form
+from rolewatch.paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE
@@ -75,6 +76,8 @@ def test_a_board_conflict_excludes_with_no_model_call(model, reads):
     assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
         "excluded", "salary_minimum", "board_facts")
     assert (result["model_calls"], reads["description"], model.calls) == (0, 0, [])
+    # `check` stopped before the location rules ran, so where the role hires is unknown.
+    assert result["location_scope"] == "unknown"
 
 
 @pytest.mark.parametrize(("offered", "outcome"), [(None, "excluded"), ("remote", "strong")])
@@ -151,19 +154,24 @@ def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkey
             (unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]}
 
 
-def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, reads):
-    reads["facts"] = OSError("provider unavailable")
+@pytest.mark.parametrize(("error", "issue", "cause"), [
+    (OSError("provider unavailable"), "description_facts_unavailable", "read_failed"),
+    # Another assessment's lifetime hold clears shortly, so it retries like an outage.
+    (PaidUsageLimit("held", None, reason=LIFETIME_RESERVATION_PENDING), LIFETIME_RESERVATION_PENDING, "deferred"),
+])
+def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, reads, error, issue, cause):
+    reads["facts"] = error
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
                       description=f"{DUTY}\nBase salary is USD 96,000 per year.")
-    with pytest.raises(OSError):
+    with pytest.raises(type(error)):
         screen(posting, final=False)
     assert model.calls == []
 
     output = screen(posting, final=True)
     result = output["result"]
-    assert output["screening_issues"] == ["description_facts_unavailable"]
+    assert output["screening_issues"] == [issue]
     assert result["outcome"] == "strong"
-    assert ("salary_minimum", "read_failed") in {
+    assert ("salary_minimum", cause) in {
         (unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]}
 
 

@@ -37,7 +37,7 @@
     "overrides": {},
     "step_digests": {
       "application_requirements": "7b4f245297ddd3ba739121be1be7348182c14e1b14610a626975ede4ef93e567",
-      "description_facts": "549324c5bfb915498e96c83d04113403f052361e523f4118815a260d0772b5c0",
+      "description_facts": "2b2d85d460987dd52503449c42f26c0f887caa0527dddf7686e8a76f6a6dcd5c",
       "preference_confirmation": "6a5280d1cbf74104c587f5142396918dce1be70ba5514b79ca5da42bb65d9694",
       "qualification_confirmation": "770c62949466a3564a6463db3fca0cc3265aa5dacfd00e0c634b4d134a202799",
       "requirement_confirmation": "b930b62ebdbb32531ece1494bf7969fc921ba8350f372394e7f75c6cde9d1b73",
@@ -1903,7 +1903,7 @@
         "uncertainties": [],
         "screening_criterion": "blocked_employers",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [],
@@ -2071,7 +2071,7 @@
         "uncertainties": [],
         "screening_criterion": "excluded_posting_languages",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -2232,7 +2232,7 @@
         "uncertainties": [],
         "screening_criterion": "employment_types",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [],
@@ -2408,7 +2408,7 @@
         "uncertainties": [],
         "screening_criterion": "salary_minimum",
         "screening_stage": "description_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -4656,7 +4656,7 @@
         "uncertainties": [],
         "screening_criterion": "exclude_local_payroll",
         "screening_stage": "description_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -4849,7 +4849,7 @@
         "uncertainties": [],
         "screening_criterion": "employer_locations",
         "screening_stage": "research_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -7842,7 +7842,7 @@
         "uncertainties": [],
         "screening_criterion": "blocked_employers",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [],
@@ -8010,7 +8010,7 @@
         "uncertainties": [],
         "screening_criterion": "excluded_posting_languages",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -8171,7 +8171,7 @@
         "uncertainties": [],
         "screening_criterion": "employment_types",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [],
@@ -8347,7 +8347,7 @@
         "uncertainties": [],
         "screening_criterion": "salary_minimum",
         "screening_stage": "description_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -10596,7 +10596,7 @@
         "uncertainties": [],
         "screening_criterion": "exclude_local_payroll",
         "screening_stage": "description_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -10789,7 +10789,7 @@
         "uncertainties": [],
         "screening_criterion": "employer_locations",
         "screening_stage": "research_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -13771,7 +13771,7 @@
         "uncertainties": [],
         "screening_criterion": "blocked_employers",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [],
@@ -13941,7 +13941,7 @@
         "uncertainties": [],
         "screening_criterion": "excluded_posting_languages",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -14102,7 +14102,7 @@
         "uncertainties": [],
         "screening_criterion": "employment_types",
         "screening_stage": "board_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [],
@@ -16545,7 +16545,7 @@
         "uncertainties": [],
         "screening_criterion": "exclude_local_payroll",
         "screening_stage": "description_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [
@@ -16740,7 +16740,7 @@
         "uncertainties": [],
         "screening_criterion": "employer_locations",
         "screening_stage": "research_facts",
-        "location_scope": "eligible",
+        "location_scope": "unknown",
         "work_location": {
           "arrangement": "remote",
           "places": [

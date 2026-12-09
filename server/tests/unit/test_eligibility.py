@@ -166,6 +166,15 @@ def test_a_hybrid_board_label_excludes_a_remote_only_search():
     assert (result.outcome, result.criterion) == ("excluded", "work_arrangements")
 
 
+def test_office_days_of_a_hybrid_option_leave_the_remote_option_beside_it():
+    offer = "Remote, or hybrid from our NYC office 3 days a week."
+    result = decide(REMOTE_BR,
+                    work_options=fact(option("remote", "description", offer), option("hybrid", "description", offer)),
+                    application_requirements=fact(claim({"kind": "onsite_attendance", "country": None}, "description",
+                                                        "hybrid from our NYC office 3 days a week")))
+    assert result.outcome == "continue"
+
+
 def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search():
     result = decide(REMOTE_BR,
                     work_options=fact(option("onsite", worksites=["Austin"]), option("onsite", worksites=["Denver"])),
