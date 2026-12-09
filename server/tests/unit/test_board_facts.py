@@ -235,6 +235,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("United States | São Paulo, Brazil", [(None, ["US", "BR"], ["São Paulo, Brazil"])]),
     # Three or more countries are a list of them, and a trailing Only restates the place.
     ("Germany, France, Spain", [(None, ["DE", "FR", "ES"], [])]),
+    # Codes are no such list: `LA, CA` is Los Angeles, California.
+    ("Remote - LA, CA, US", [("remote", ["US"], ["LA, CA, US"])]),
     ("Remote - United States Only", [("remote", ["US"], [])]),
     ("Remoto - Mexico", [("remote", ["MX"], [])]),
 ])

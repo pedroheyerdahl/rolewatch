@@ -204,6 +204,8 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
      "continue", []),
     (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
     (["remote"], [option(None, hiring_area=["BR"])], {}, "continue", ["work_arrangements"]),
+    # An area beside the site may be where a remote option hires, as in `Worldwide | London`.
+    (["remote"], [option(None, worksites=["London"], hiring_area="anywhere")], {}, "continue", ["work_arrangements"]),
     (["remote"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "excluded", []),
     (["remote"], [option(None, worksites=["Austin, TX"])],
      {"application_requirements": fact(requirement("onsite_attendance"))}, "excluded", []),

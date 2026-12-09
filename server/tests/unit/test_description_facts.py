@@ -157,6 +157,8 @@ def test_part_of_a_region_reads_as_the_region():
 @pytest.mark.parametrize("claim, expected", [
     # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
     (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
+    # A pay label stays one when the quote leaves out its amount.
+    (option("remote", "Remote (Regardless of Location):", hiring_area=["anywhere"]), None),
     # A benefits list is no pay heading: the employer's working model stated there is this role's mode. A quote that
     # opens with its own heading sits under it, not under the pay heading above.
     (option("hybrid", "We operate on a hybrid work model."), ("hybrid", None)),

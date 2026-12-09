@@ -257,8 +257,9 @@ def located(where, country):
     # it reads as an area only beside a region or with another separator; a region beside a city, as in
     # `LATAM, São Paulo`, is a worksite.
     # A place names at most a region and its country, so three or more countries are a list of them.
+    # Codes are left out of that count: `LA, CA, US` is Los Angeles, not Laos and Canada.
     if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or len(listed) > len(pieces)
-                       or len(listed) > 2):
+                       or len(listed) > 2 and all(map(country_named, listed))):
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
@@ -266,6 +267,12 @@ def located(where, country):
     reached = [country] if country else [named for piece in pieces if (named := country_named(piece))]
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
+
+def site_countries(site):
+    """The countries a worksite label places it in, or none when the label names no known country."""
+    areas, _, reached, _ = located(site, None)
+    return areas or reached
+
 
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""

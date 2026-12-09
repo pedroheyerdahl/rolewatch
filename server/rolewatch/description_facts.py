@@ -398,11 +398,17 @@ def pay_context(quote, description):
     """The quote is a pay label, a few words and then an amount, or sits under a pay heading such as Compensation.
     A sentence that holds an amount beside other statements is not a pay line.
     """
-    amount = re.search(PAY_LINE, quote)
-    if amount and len(quote[:amount.start()].split()) <= LABEL_WORDS:
-        return True
-    # The nearest heading decides. A quote that opens with its own heading, such as "Work Schedule:", sits under it.
-    own = [line for line in quote.splitlines()[:1] if line.strip().endswith(":")]
+    # The quote's first line is read as it stands in the description, so a label quoted without its amount, such as
+    # "Remote (Regardless of Location):" before a salary range, is still a pay label.
+    first = next(iter(quote.strip().splitlines()), "")
+    source = next((line.strip() for line in description.splitlines() if first and first in line), first)
+    for text in (quote, source):
+        amount = re.search(PAY_LINE, text)
+        if amount and len(text[:amount.start()].split()) <= LABEL_WORDS:
+            return True
+    # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
+    # under it.
+    own = [source] if source.endswith(":") else []
     for line in reversed(description[:description.find(quote)].splitlines() + own):
         line = line.strip()
         # A heading is a short line without sentence punctuation.
