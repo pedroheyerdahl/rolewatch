@@ -16,7 +16,7 @@ from rolewatch import description_facts, graph
 from rolewatch.boards.facts import board_facts
 from rolewatch.countries import COUNTRIES
 from rolewatch.eligibility import Settings
-from rolewatch.posting_facts import PostingFacts
+from rolewatch.posting_facts import Fact, PostingFacts
 
 Reading = create_model("Reading", **{name: (group.output, ...) for name, group in description_facts.GROUPS.items()})
 ANY = ["remote", "hybrid", "onsite"]
@@ -108,30 +108,33 @@ def expected(board, description, search, uncertain=True):
     return "continue" if any(fits(mode, area) for mode, area in options if area or mode not in placed) else "excluded"
 
 
-def run(board, raw, text, readings, residence, modes):
+def run(board, raw, text, readings, residence, modes, requirements=(), failed=(), pending=()):
+    """`failed` names description fields whose read failed, and `pending` the stages not run yet."""
     board_read = board_facts(board, raw, {})
     reading = Reading.model_validate({
         "work_options": [{"hiring_area": None, "worksites": [], "attendance": None, "zone_words": None} | item
                          for item in readings],
-        "application_requirements": [], "employment": {"employment_types": [], "local_payroll_only": None},
+        "application_requirements": list(requirements), "employment": {"employment_types": [], "local_payroll_only": None},
         "pay": [], "employer_hq_country": None, "required_languages": [], "role_level": None,
         "duties_and_skills": {"statements": []}, "primary_work": []})
     description_read, dropped = description_facts.ground(reading, text)
-    state = {"stages": {"board_facts": board_read, "application_facts": PostingFacts(),
-                        "description_facts": description_read, "research_facts": PostingFacts()}}
+    description_read = description_read.model_copy(update={field: Fact(unread_cause="read_failed") for field in failed})
+    stages = {"board_facts": board_read, "application_facts": PostingFacts(), "description_facts": description_read,
+              "research_facts": PostingFacts()}
+    state = {"stages": {name: read for name, read in stages.items() if name not in pending}}
     settings = Settings(residence=residence, work_arrangements=modes)
     result = graph.check(graph.facts_of(state), settings, graph.unconfirmed_rules(state))
     envelope = {"posting": {"url": "https://jobs.example/1", "description": text},
                 "profile": {"criteria": settings.model_dump(exclude={"blocked_employers"})}}
     published = graph.card({**state, "input": envelope, "check": result},
                            None if result.outcome == "excluded" else graph.result("good", "Fits."))
-    return result, published, board_read, description_read, dropped
+    return result, published, board_read, description_read, dropped, graph.next_stage(state, result)
 
 
 def screen(board, description, search):
     label, _ = BOARDS[board]
     text, readings, _ = DESCRIPTIONS[description]
-    result, published, board_read, description_read, dropped = run(
+    result, published, board_read, description_read, dropped, _ = run(
         "greenhouse", {"location": {"name": label}} if label else {}, text, readings, *SEARCHES[search])
     assert not dropped
     return result, published, board_read, description_read
@@ -267,8 +270,38 @@ POSTINGS = {
 @pytest.mark.parametrize("name", POSTINGS)
 def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]
-    result, published, board_read, description_read, _ = run(*posting)
+    result, published, board_read, description_read, *_ = run(*posting)
     assert result.outcome == outcome, (result, board_read.work_options, description_read.work_options)
+
+
+# Postings whose card or next read once ignored an option screening removed: board, raw, text, readings, residence,
+# modes, then the outcome, the card's location and the stage screening reads next.
+REMOVED_OPTIONS = {
+    # Required office days remove the board's remote option, so the card shows the hybrid role.
+    "attendance-removes-remote": (
+        ("greenhouse", label("Remote, Brazil"),
+         "This is a hybrid role in São Paulo, Brazil. You must work from the office three days a week.",
+         [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", [],
+         [{"kind": "onsite_attendance", "country": None,
+           "quote": "You must work from the office three days a week."}]),
+        ("continue", ("hybrid", ["Brazil"]), "fit")),
+    # An uncertain option that fits keeps the posting, and a failed details read still leaves the form to read.
+    "uncertain-option-with-failed-details": (
+        ("greenhouse", label("Toronto, Ontario, Canada"), "Fully remote within Brazil (salary $100,000–$120,000).",
+         [remote("Fully remote within Brazil", "Brazil")], "BR", [], (), ("application_requirements",),
+         ("application_facts", "research_facts")),
+        ("continue", (None, ["Canada"]), "application_facts")),
+}
+
+
+@pytest.mark.parametrize("name", REMOVED_OPTIONS)
+def test_the_card_and_the_next_read_follow_the_options_screening_keeps(name):
+    posting, (outcome, place, stage) = REMOVED_OPTIONS[name]
+    result, published, *_, route = run(*posting)
+    assert result.outcome == outcome, result
+    shown = published.get("work_location")
+    assert (shown["arrangement"], shown["places"]) == place, shown
+    assert route == stage
 
 
 def test_splitting_statements_takes_linear_time():

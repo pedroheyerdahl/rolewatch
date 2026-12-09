@@ -45,7 +45,7 @@ class Check(BaseModel):
     evidence: list[Claim] = Field(default_factory=list)
     needs: dict[str, list[str]] = Field(default_factory=dict)
     unknowns: list[Unknown] = Field(default_factory=list)
-    # The work options screening counts: an uncertain option never states where or how the job is worked.
+    # The options that survive screening: no uncertain option, and no remote option that required attendance removes.
     work_options: list[Claim] = Field(default_factory=list)
 
 
@@ -61,19 +61,19 @@ def check(facts: PostingFacts, settings: Settings,
     Rules read only certain work options. An exclusion that uncertain options fitting the search would overturn is an
     unknown, so they keep the posting visible with a flag but never clear or label it."""
     facts, fitting = without_uncertain(facts, settings)
-    options = facts.work_options.claims
+    options, _ = described_options(facts)
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
-        if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
-            unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
-            continue
         if evidence and fitting:
             overturned, widened = rule(with_options(facts, [*facts.work_options.claims, *fitting]), settings)
             if not overturned:
                 # The rule as the uncertain options leave it decides what a later stage still has to read.
                 unknowns.append(inconclusive(rule.__name__, "work_options", facts.work_options, fitting))
                 evidence, unresolved = [], widened
+        if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
+            unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
+            continue
         if evidence:
             return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence, work_options=options)
         if unresolved:
