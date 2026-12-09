@@ -13,8 +13,6 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
 
 from ... import config, discovery, discovery_leads, screening_runs, store, worker
 from ...criteria import criteria_from, search_setup_error
@@ -67,7 +65,7 @@ def disposable_database():
         admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
         try:
             url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
-            with (ConnectionPool(url, kwargs={"row_factory": dict_row}, min_size=1) as pool,
+            with (store.connection_pool(conninfo=url) as pool,
                   store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
                 # Migrations can create the workspace role shared by every database on this server.
                 with _MIGRATION_LOCK:

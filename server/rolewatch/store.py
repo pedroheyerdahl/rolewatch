@@ -189,7 +189,8 @@ def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | No
 
 @contextmanager
 def claim_posting_facts(step_digest: str, read_digest: str):
-    """Hold one fact read for its duration, so concurrent assessments of the same posting wait for it."""
+    """Hold one fact read for its duration, so concurrent assessments of the same posting wait for it. The claim keeps
+    a connection while the read takes others, so a pool that screens needs more than one connection per assessment."""
     with db(control=True) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"{step_digest}:{read_digest}",
                                                                                  FACT_READ_LOCK))
