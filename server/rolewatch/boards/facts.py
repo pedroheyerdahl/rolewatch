@@ -290,7 +290,7 @@ def place_country(pieces):
     # The countries with a city of this name, most populous first.
     cities = CITY_COUNTRIES.get(folded(pieces[0]), [])
     named = [country_named(piece) for piece in pieces]
-    around = {*named, *cities[:1]}
+    around = {*named, *cities}
     countries = [country for piece, country in zip(pieces, named)
                  if country and (subdivision_country(piece) or country) not in around - {country}]
     if countries:
@@ -310,7 +310,9 @@ def place_country(pieces):
             if listed:
                 return [min(listed, key=cities.index)]
             return found if found == spelled[:1] else (cities or found)[:1]
-    return cities[:1]
+    # A state or province named alone is in its country, even where a city shares its name, as `Ontario` does.
+    state = len(pieces) == 1 and len(pieces[0]) > 2 and subdivision_country(pieces[0])
+    return [state] if state else cities[:1]
 
 
 def entries(location, labelled):

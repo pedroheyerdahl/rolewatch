@@ -236,7 +236,10 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Lisbon (Remote friendly)", [(None, None, ["Lisbon (Remote friendly)"])]),
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
     ("Athens, Georgia, USA", [(None, ["US"], ["Athens, Georgia, USA"])]),
+    ("Athens, Georgia", [(None, ["US"], ["Athens, Georgia"])]),
     ("Tbilisi, Georgia", [(None, ["GE"], ["Tbilisi, Georgia"])]),
+    ("Remote - London, Ohio", [("remote", ["US"], ["London, Ohio"])]),
+    ("Remote - Ontario", [("remote", ["CA"], ["Ontario"])]),
     # A code that is both a state and a country, as `PE` is, is the one that has the city.
     ("Lima, PE", [(None, ["PE"], ["Lima, PE"])]),
     # A state that names one country decides before the city table, which lists only the UK's Liverpool.
