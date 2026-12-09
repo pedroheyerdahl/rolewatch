@@ -42,9 +42,11 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
                     VALUES ('{}',%s,'Example','1') RETURNING id
                 """, (posting["title"],)).fetchone()["id"]
                 conn.execute("""
-                    INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,seen_at,embedding_key)
-                    VALUES (%s,'1',%s,%s,%s,%s)
-                """, (opening, Jsonb(posting), source_id, written or at, embedding_key(posting)))
+                    INSERT INTO rolewatch_index.posting_versions
+                        (opening_id,version,posting,source_id,seen_at,embedding_key,read_digest)
+                    VALUES (%s,'1',%s,%s,%s,%s,%s)
+                """, (opening, Jsonb(posting), source_id, written or at, embedding_key(posting),
+                      description_facts.read_key(posting)))
 
         workday = source("workday", "workspace", start - timedelta(days=2))
         boards = source("ashby", "discovery", start)
