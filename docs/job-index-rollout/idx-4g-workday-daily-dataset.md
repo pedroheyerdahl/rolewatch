@@ -55,6 +55,7 @@ On 2026-12-09 we tested the alternatives:
      - A URL-derived alias is used only for a row without a native ID, and only when it maps to exactly one native ID across the file and the index. A shortened alias never joins conflicting native IDs. An existing opening keyed only by an ambiguous legacy alias needs a URL or native-ID corroboration before it is reused.
      - **Fix the shared write path first.** `store.identity_keys` still derives the shortened ATS alias from the posting URL on direct crawls. Apply the same native-ID rule there, so the crawl and the file key a posting the same way and no new collapse can form.
      - **Then repair the openings that already hold several native IDs** (5 on Dec 9, holding 294, 37, 31, 3 and 2 keys). `unmerge_opening` can't do it: the largest have no `opening_merges` provenance, and `repair_split_links` only fixes workspace links after a split. Write a one-time reconstruction instead. It splits each record into one opening per native key, rebuilt from its saved postings and versions, and preserves workspace decisions on the opening each decision referred to. Until that runs, the records are isolated: the importer never matches into them.
+     - **As built (2026-12-09).** The URL key keeps the requisition as the URL writes it, uncut (`Adapter.url_requisition`), instead of dropping URL keys. In production, an uncut URL token equals another posting's native ID 0 times across 31k Workday presences, so it can't join two requisitions, and a row without a native ID still finds its posting by URL. Only crawl targets use the cut ID. Migration 35 splits each opening whose Workday postings share no key into one opening per group of postings that do, keeping keys from recorded merges. In production that splits 4 openings (293, 36, 30 and 2 keys); the other key-holding openings are recorded model merges and stay.
      - **Verify** by replaying both a file import and a direct crawl against the repaired state. Use the adapter's identities. The opening's native ATS key is host, tenant and requisition. The site belongs to the source presence. A job that moves to another site on the same host is the same opening, never a new one or a closure.
    - **Observation order.** Each row carries its own observation time (`fetched_at`), not the import time. A sighting older than the presence's latest authoritative read or closure changes nothing. A closed presence reopens only on a newer sighting. When the order can't be established, only a fresh read of our own reopens it. The Dec 9 file held 162 rows last fetched on Dec 7.
    - **Saving.** A file read only adds and refreshes. Save new postings, new versions and sightings through `index_store`. Unchanged rows only refresh their sighting, written in batches. Store `raw` in the shape `workday_` reads, from Workday-origin fields only.
@@ -116,9 +117,11 @@ On 2026-12-09 we tested the alternatives:
 
 - Decided 2026-12-09: import every site in the file, about 1.05M new openings, 5.7 to 7.7 GB, and about \$95 of one-time location reads ([step 0 results](results/idx-4g.md#step-0-results)). Confirm the volume size before the import. Production already uses 7.55 GB of PostgreSQL. Closed history is kept, so the size has to cover ongoing growth as well as the import ([storage](results/idx-4g.md#storage)). This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
 
+- Decided 2026-12-09: the production PostgreSQL volume grew from 20 to 40 GB (about \$3 a month). Railway restarted PostgreSQL to resize it, despite its docs, so the next resize goes outside crawl windows.
+
 **At deploy**
 
-- The migration, if one is added. The rollback is pausing the file reader. Closure candidates then stay open until our reads check them.
+- Migration 35. The feed starts only when the owner sets `ROLEWATCH_WORKDAY_FEED=on` on the worker. The rollback is setting it to `off`. Closure candidates then stay open until our reads check them.
 
 ## Stop and report if
 
