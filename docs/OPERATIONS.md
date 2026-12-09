@@ -374,6 +374,36 @@ After the first crawl with embedding enabled, check the worker log for
 If rate limits repeatedly stop embedding early, add a bounded retry through
 the spend ledger so it can reserve each attempt.
 
+### Index matching shadow run
+
+Run migration 28 with `python -m rolewatch.pilot migrate` before deploying the
+API and worker. Set `INDEX_MATCH_MODE=shadow` on the worker to queue comparisons
+for full searches. Each search completes normally before its comparison begins.
+The worker defaults to `off`, which also pauses the comparison queue on rollback.
+
+The initial cut is `MATCH_CANDIDATES=1000` and `INDEX_TITLE_TRIAGE=1`. The
+shadow queue permits at most 1,000 screening attempts per workspace per UTC day.
+Its separate index budget permits at most $15 per UTC day across ranking, title
+triage, and screening. For a controlled evaluation, use separate restored copies
+of the same search cohort for each candidate cut. Keep provider calls for the
+entire evaluation within the rollout's $15 cap. Use isolated evaluation keys
+and preserve each copy's repeated-run history.
+
+To export the shadow scorecard from an authorized database, run this from the
+repository root:
+
+```sh
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match \
+  --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
+```
+
+The report includes per-cut recall, Wilson intervals, differences from
+discovery, screening yield, latency, and spend. Pass `--labels` with a
+private JSON array of objects containing `workspace` and `opening_id` to add
+independently labeled positives. Review each positive dropped by a fact check
+against the posting and the recorded source. Keep private reports under
+`data/evals/`.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds

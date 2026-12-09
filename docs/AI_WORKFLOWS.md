@@ -315,7 +315,12 @@ These are product contracts over the screening result, checked through the worke
 under the daily spend cap. It embeds the title and the configured start of the
 description, and stores one half-precision vector per version. Matching embeds
 only the Search Brief's titles and target work, and returns a scored list of
-open index IDs. The ranker accepts the pool that eligibility rules leave.
+open index IDs. The shadow cascade reads that ranking in pages and checks each
+candidate's board and saved facts before applying the cut. Openings without
+embedding coverage follow the ranked pool. The worker reuses the normal title
+filter and funnel, and saves each screened posting version against the
+workspace's screening context. The shadow spend limit covers brief embeddings
+as well as title triage and screening.
 
 **Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same
@@ -340,6 +345,8 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
+The [shadow scorecard](OPERATIONS.md#index-matching-shadow-run) measures the
+later stages using completed funnel records from multiple workspaces.
 
 ### 5.12 Source discovery
 

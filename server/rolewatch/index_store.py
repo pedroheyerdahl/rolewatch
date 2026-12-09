@@ -712,19 +712,87 @@ def needs_description_facts(facts: PostingFacts) -> bool:
     return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
 
 
+# Match description_facts.read_key, including the separator between the JSON strings.
+FACT_READ_DIGEST = """encode(sha256(convert_to(
+    json_build_array(v.posting->>'title', v.posting->>'description')::text,'UTF8')), 'hex')"""
+
+
+def decided_openings(conn):
+    return [row["id"] for row in conn.execute("""
+        SELECT DISTINCT o.id FROM jobs j
+        JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.state='open'
+        WHERE j.status<>'Not applied yet' AND j.duplicate_of IS NULL
+    """)]
+
+
+def discovery_openings(conn, run_id):
+    result = {}
+    for row in conn.execute("""
+        SELECT DISTINCT j.id AS job_id,o.id AS opening_id
+        FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+        JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.state='open'
+        WHERE l.run_id=%s AND l.state IN ('verified','known') AND j.duplicate_of IS NULL
+    """, (run_id,)):
+        result.setdefault(row["job_id"], []).append(row["opening_id"])
+    return result
+
+
+def match_postings(conn, refs):
+    if not refs:
+        return []
+    ids, versions = zip(*refs)
+    return conn.execute("""
+        SELECT o.id,v.version,v.posting,o.identity_keys
+        FROM unnest(%s::bigint[],%s::text[]) WITH ORDINALITY wanted(id,version,position)
+        JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
+        WHERE o.state='open' ORDER BY wanted.position
+    """, (list(ids), list(versions))).fetchall()
+
+
+def unranked_openings(conn, ranked_or_excluded):
+    return [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings
+        WHERE state='open' AND id NOT IN (SELECT unnest(%s::bigint[])) ORDER BY id
+    """, (ranked_or_excluded,))]
+
+
+def match_facts(conn, opening_ids, step_digests):
+    rows = conn.execute(f"""
+        SELECT o.id,v.version,s.kind,v.posting-'description' AS posting,reads.facts
+        FROM unnest(%s::bigint[]) WITH ORDINALITY ranked(id,position)
+        JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        JOIN rolewatch_index.sources s ON s.id=v.source_id
+        LEFT JOIN LATERAL (
+            SELECT jsonb_object_agg(step_digest,facts) AS facts FROM rolewatch_index.saved_facts
+            WHERE read_digest={FACT_READ_DIGEST} AND step_digest=ANY(%s)
+        ) reads ON true
+        ORDER BY ranked.position
+    """, (list(opening_ids), list(step_digests)))
+    for row in rows:
+        posting = row["posting"]
+        board = board_facts(row["kind"], posting.get("raw"), posting)
+        saved = {}
+        for step, facts in (row["facts"] or {}).items():
+            try:
+                saved[step] = PostingFacts.model_validate(facts)
+            except ValidationError:
+                continue
+        yield row, board, saved
+
+
 def index_facts_rows(conn, step_digest, *, with_board=True):
     """Stream the open index's current versions and the matching reads in newest-version order."""
     with conn.cursor("index_facts_rows") as cursor:
-        # Match description_facts.read_key, including the separator between the JSON strings.
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT v.opening_id,v.version,s.kind,CASE WHEN %s THEN v.posting-'description' END AS posting,
                    content.read_digest,f.facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.sources s ON s.id=v.source_id
-            CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(
-                json_build_array(v.posting->>'title', v.posting->>'description')::text,'UTF8')), 'hex') AS read_digest) content
+            CROSS JOIN LATERAL (SELECT {FACT_READ_DIGEST} AS read_digest) content
             LEFT JOIN LATERAL (
                 SELECT facts FROM rolewatch_index.saved_facts
                 WHERE step_digest=%s AND read_digest=content.read_digest LIMIT 1

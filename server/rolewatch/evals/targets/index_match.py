@@ -1,6 +1,8 @@
 """Compare index rankers on a frozen open index and saved Search Briefs."""
 import argparse
-from collections import Counter
+import json
+from collections import Counter, defaultdict
+from datetime import timedelta
 from itertools import batched
 from math import sqrt
 from pathlib import Path
@@ -10,14 +12,14 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import eligibility, index_match, store
+from ... import eligibility, index_cascade, index_match, store
 from ...boards.facts import board_facts
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...source_http import retry_after_seconds
 from ..recordings import private_path, write_json
-from ..scorecard import completed, percentiles
+from ..scorecard import VISIBLE_OUTCOMES, completed, percentiles
 from .profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
@@ -276,12 +278,150 @@ def build(workspace, *, filtered=False):
     return {"version": "index-match-private-v1", "private": True, "postings": postings, "cases": [row]}
 
 
+def _spend(metrics):
+    return sum(metrics.get("spend_usd", {}).values()) + sum(metrics.get("unreported_usd_upper_bound", {}).values())
+
+
+def score_shadow(records, labels, dismissed):
+    """Score a cut on its observed cohort, counting each opening once per workspace."""
+    pairs, independently_labeled, check_drops, misses = {}, {}, [], []
+    costs = defaultdict(list)
+    match_latency, title_latency, screening_latency, discovery_latency, screening_wall = [], [], [], [], []
+    paths, outcomes = Counter(), Counter()
+    discovery_visible = 0
+    for record in records:
+        workspace, report = str(record["workspace_id"]), record["report"]
+        candidates = {row["opening_id"]: row for row in report["candidates"]}
+        ranks = report["rank_positions"]
+        discovery = report["discovery"]
+        positive_ids = set(report["positives"]) - dismissed.get(workspace, set())
+        manual_or_applied = {opening for opening, observed_at in labels.get(workspace, {}).items()
+                             if observed_at is None or observed_at > record["created_at"]}
+        for opening in positive_ids | manual_or_applied:
+            candidate = candidates.get(opening, {})
+            rank = ranks.get(str(opening))
+            drop = report["check_drops"].get(str(opening))
+            row = {"workspace": workspace, "opening_id": opening, "rank": rank, "check_drop": drop,
+                   "candidate": opening in candidates, "stage": candidate.get("stage"),
+                   "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
+            if opening in positive_ids:
+                pairs.setdefault((workspace, opening), row)
+            if opening in manual_or_applied:
+                independently_labeled.setdefault((workspace, opening), row)
+        stages = Counter(row["stage"] for row in candidates.values())
+        outcomes.update(stages)
+        outcomes["visible"] += sum(row.get("outcome") in VISIBLE_OUTCOMES for row in candidates.values())
+        for name, ids in report["paths"]["discovery_only"].items():
+            paths[name] += len(ids)
+        for name in ("both", "index_only", "discovery_jobs"):
+            paths[name] += len(report["paths"][name])
+        discovery_visible += discovery["visible"]
+        match_latency.append(report["matching"]["latency_ms"])
+        title_latency.append(report["title_triage"]["latency_ms"])
+        discovery_latency.append(discovery["latency_ms"])
+        screening_wall.append(report["screening_ms"])
+        screening_latency.extend(row["latency_ms"] for row in candidates.values() if "latency_ms" in row)
+        screening_spend = sum(_spend(row) for row in candidates.values())
+        kind = "repeat" if report["repeat"] else "first"
+        costs[kind].append(_spend(report["matching"]) + _spend(report["title_triage"]) + screening_spend)
+        costs["screening"].append(screening_spend)
+        costs["triage"].append(_spend(report["title_triage"]))
+        costs["discovery"].append(_spend(discovery) + sum(_spend(row) for row in discovery["screening"]))
+
+    positives = list((pairs | independently_labeled).values())
+    for row in positives:
+        if row["check_drop"]:
+            check_drops.append(row)
+        if not row["candidate"]:
+            misses.append(row)
+    workspaces = {row["workspace"] for row in positives}
+    cut = _recall(sum(row["candidate"] for row in positives), len(positives))
+    independent = list(independently_labeled.values())
+    end_to_end = _recall(sum(row["visible"] for row in independent), len(independent))
+    first, repeat = costs["first"], costs["repeat"]
+    run_count = len(records)
+    return {
+        "runs": run_count, "workspaces": len(workspaces), "positive_count": len(positives),
+        "after_ranking": {str(depth): _recall(sum(row["rank"] is not None and row["rank"] <= depth for row in positives),
+                                             len(positives)) for depth in DEPTHS},
+        "after_check": _recall(sum(row["rank"] is not None and not row["check_drop"] for row in positives), len(positives)),
+        "after_cut": cut,
+        "after_title_triage": _recall(sum(row["candidate"] and row["stage"] not in ("title_dropped", "title_deferred")
+                                          for row in positives), len(positives)),
+        "after_screening": _recall(sum(row["visible"] for row in positives), len(positives)),
+        "end_to_end_independent": end_to_end, "cut_misses": misses, "check_drops": check_drops,
+        "title_triage_positive_drops": [row for row in positives if row["stage"] == "title_dropped"],
+        "outcomes": dict(outcomes), "paths": dict(paths),
+        "visible_per_run": {"index": outcomes["visible"] / run_count, "discovery": discovery_visible / run_count},
+        "spend_usd_per_run": {"first": sum(first) / len(first) if first else None,
+                              "repeat": sum(repeat) / len(repeat) if repeat else None,
+                              "discovery": sum(costs["discovery"]) / run_count,
+                              "title_triage": sum(costs["triage"]) / run_count,
+                              "screening": sum(costs["screening"]) / run_count},
+        "screening_visible_share": (outcomes["visible"] / (outcomes["screened"] + outcomes["reused"])
+                                    if outcomes["screened"] + outcomes["reused"] else None),
+        "latency": {"match": percentiles(match_latency), "title_triage": percentiles(title_latency),
+                    "screening_per_candidate": percentiles(screening_latency), "discovery": percentiles(discovery_latency),
+                    "screening": percentiles(screening_wall)},
+        "gates": {"cut_recall": len(positives) >= 200 and len(workspaces) >= 5 and cut["recall"] >= .90,
+                  "end_to_end_recall": len(independent) >= 200 and len({row["workspace"] for row in independent}) >= 5
+                  and end_to_end["recall"] >= .90,
+                  "review_check_drops": bool(check_drops),
+                  "no_title_triage_positive_drops": not any(row["stage"] == "title_dropped" for row in positives),
+                  "stop_for_sample_size": run_count >= 60 and len(positives) < 200,
+                  "stop_for_match_p95": percentiles(match_latency)["p95_ms"] > index_match.MATCH_P95_SECONDS * 1000},
+    }
+
+
+def shadow_report(days, hand_labels):
+    with store.db(control=True, read_snapshot=True) as conn:
+        records = conn.execute("""SELECT workspace_id,created_at,report FROM index_matches
+            WHERE created_at>=now()-%s ORDER BY created_at""", (timedelta(days=days),)).fetchall()
+        workspaces = list({row["workspace_id"] for row in records})
+        labels, dismissed = defaultdict(dict), defaultdict(set)
+        for row in conn.execute(f"""
+            SELECT j.workspace_id,o.id,max(e.recorded_at) AS applied,bool_or({SKIPPED}) AS dismissed
+            FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
+            LEFT JOIN application_events e ON (e.workspace_id,e.job_id)=(j.workspace_id,j.id)
+                AND e.status=ANY(%s) AND e.recorded_at>=now()-%s
+            WHERE j.workspace_id=ANY(%s) AND ({SKIPPED} OR e.recorded_at IS NOT NULL) AND {CANONICAL_JOB}
+            GROUP BY j.workspace_id,o.id
+        """, (list(store.APPLIED_STATUSES), timedelta(days=days), workspaces)):
+            workspace = str(row["workspace_id"])
+            if row["dismissed"]:
+                dismissed[workspace].add(row["id"])
+            elif row["applied"]:
+                labels[workspace][row["id"]] = row["applied"]
+    for label in hand_labels:
+        labels[str(UUID(label["workspace"]))][int(label["opening_id"])] = None
+    buckets = defaultdict(list)
+    states = Counter()
+    for row in records:
+        report = row["report"] or {}
+        states[report.get("state", "pending")] += 1
+        if report.get("state") == "complete" and report["route"] == index_cascade.SCREENING_ROUTE:
+            buckets[report["cut"]].append(row)
+    return {"days": days, "states": dict(states), "cuts": {
+        str(cut): score_shadow(rows, labels, dismissed) for cut, rows in sorted(buckets.items())
+    }}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--build", type=Path)
+    action.add_argument("--shadow-report", type=Path, help="Write an index cascade scorecard under data/evals/.")
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--labels", type=Path, help="Private JSON list of independently labeled positive workspace/opening_id pairs.")
     parser.add_argument("--workspace", type=UUID)
     parser.add_argument("--filtered", action="store_true", help="Freeze the prefiltered board eligibility pool.")
     args = parser.parse_args()
+    if args.shadow_report:
+        path = private_path(args.shadow_report)
+        labels = json.loads(private_path(args.labels).read_text()) if args.labels else []
+        write_json(path, shadow_report(args.days, labels))
+        print(f"Saved the shadow scorecard to {path}.")
+        return
     path = private_path(args.build / "panel.json")
     data = build(args.workspace, filtered=args.filtered)
     write_json(path, data)

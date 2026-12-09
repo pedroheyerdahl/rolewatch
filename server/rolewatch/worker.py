@@ -4,6 +4,7 @@ import os
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -17,7 +18,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery
+from . import graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs, source_discovery
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_facts_daily_usd,
@@ -304,13 +305,21 @@ def process_run(run):
         return
     with stage("collection"):
         source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
-    with stage("preferred_discovery"):
-        search_preferred_companies(run)
-    if run["kind"] == "search":
-        with stage("discovery"):
-            discovery_run(run["id"])
-    else:
-        verify_board_leads(run["id"])
+    mode = index_cascade.match_mode() if run["kind"] == "search" else "off"
+    if mode == "shadow":
+        with index_cascade.record_shadow_metrics() as conn:
+            index_cascade.queue_shadow(conn, run["id"], profile_data(conn))
+    with (index_cascade.measure() if mode == "shadow" else nullcontext()) as discovery:
+        with stage("preferred_discovery"):
+            search_preferred_companies(run)
+        if run["kind"] == "search":
+            with stage("discovery"):
+                discovery_run(run["id"])
+        else:
+            verify_board_leads(run["id"])
+    if mode == "live":
+        with stage("index_match"):
+            index_cascade.live_run(run, board_title_filter)
     with stage("settle_run"):
         run_id = run["id"]
         open_assessments = f"""
@@ -348,10 +357,20 @@ def process_run(run):
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
+        if discovery is not None:
+            with index_cascade.record_shadow_metrics() as conn:
+                index_cascade.record_discovery(conn, run_id, discovery)
 
 
 def process_assessment(task, graph, *, attempt):
-    output = graph.invoke({"input": task["input"]}, context=attempt)
+    track = task["run_id"] is not None and index_cascade.match_mode() == "shadow"
+    try:
+        with (index_cascade.measure() if track else nullcontext()) as metrics:
+            output = graph.invoke({"input": task["input"]}, context=attempt)
+    finally:
+        if metrics is not None:
+            with index_cascade.record_shadow_metrics() as conn:
+                index_cascade.record_discovery_screening(conn, task, metrics)
     with db() as conn:
         screening_runs.record_assessment_result(conn, task, output["result"], issues=output.get("screening_issues", ()))
 
@@ -600,11 +619,11 @@ def deliver_emails(invite_admin):
     deliver_first_matches_email()
 
 
-def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_budget):
+def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_budget, *, shadows=None):
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
-    facts = pending_facts_crawl = None
+    facts = pending_facts_crawl = shadow = None
     last_tick = last_facts_poll = None
     while True:
         for active in (active_runs, active_assessments):
@@ -642,6 +661,10 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
                 if discovery is not None:
                     discovery.result()
                 discovery = runs.submit(copy_context().run, source_discovery.discovery_tick)
+            if shadows is not None and (shadow is None or shadow.done()):
+                if shadow is not None:
+                    shadow.result()
+                shadow = shadows.submit(copy_context().run, index_cascade.shadow_tick, board_title_filter, SCREENING_GRAPH)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
@@ -673,6 +696,9 @@ def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     source_discovery_daily_usd()
+    mode = index_cascade.match_mode()
+    index_cascade.candidate_limit()
+    index_cascade.title_triage_enabled()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()
@@ -684,8 +710,9 @@ def main():
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
               ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
+              (ThreadPoolExecutor(max_workers=1) if mode == "shadow" else nullcontext()) as shadows,
               stop_worker_work_on_exit()):
-            worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
+            worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget, shadows=shadows)
     except Exception as exc:
         event("worker_pass_failed", level="error", reason=failure_reason(exc))
         raise

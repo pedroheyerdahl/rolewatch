@@ -32,6 +32,7 @@ _daily_budget = ContextVar("daily_budget", default=None)
 # The observer receives (provider, step, request, maximum_cost, live_call).
 # live_call returns a JSON-ready reply; replay can return that reply without calling it.
 provider_observer = ContextVar("provider_observer", default=None)
+provider_cost_observer = ContextVar("provider_cost_observer", default=None)
 
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
@@ -111,11 +112,11 @@ _provider_claim_check = ContextVar("provider_claim_check", default=None)
 
 
 @contextmanager
-def daily_budget(name, dollars: Decimal):
+def daily_budget(name, dollars: Decimal, *, isolated=False):
     """Reserve each paid call inside at its worst-case cost against the bound workspace's budget for the UTC day.
 
     A call that would take the day's reserved and spent dollars past the budget raises PaidUsageLimit."""
-    token = _daily_budget.set((name, dollars))
+    token = _daily_budget.set((name, dollars, isolated))
     try:
         yield
     finally:
@@ -152,6 +153,11 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
     day = datetime.now(timezone.utc).date()
     limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
     budget = _daily_budget.get()
+    if budget and budget[2]:
+        # Shadow screening must not spend the shared call allowance used by live searches.
+        limit = None
+        if provider != "openai":
+            provider = f"{budget[0]}:{provider}"
     with (db() if conn is None else nullcontext(conn)) as conn:
         # Order paid reservations and block changes on the same workspace row.
         access = conn.execute("""SELECT auth_subject, blocked_at FROM rolewatch_control.workspaces
@@ -202,7 +208,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
                     day, reason=f"{scope}_{provider}",
                 )
         if budget is not None:
-            name, dollars = budget
+            name, dollars, _ = budget
             used = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars FROM rolewatch_control.daily_budgets
                 WHERE workspace_id=%s AND day=%s AND budget=%s""", (workspace, day, name)).fetchone()
             if (used["dollars"] if used else 0) + maximum_cost > dollars:
@@ -223,7 +229,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
 def remaining_index_budget(conn):
     """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
     day = datetime.now(timezone.utc).date()
-    name, dollars = _daily_budget.get()
+    name, dollars, _ = _daily_budget.get()
     used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
                          WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
     return dollars - (used["used"] if used else 0)
@@ -257,6 +263,8 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
             estimated_dollars=COALESCE(estimated_dollars+%s, estimated_dollars, %s)
             WHERE workspace_id=%s AND day=%s AND provider=%s""",
             (input_tokens, output_tokens, reserved, unreported, cost, cost, workspace, day, provider))
+    if observe_cost := provider_cost_observer.get():
+        observe_cost(provider, cost, unreported)
     if reserved and cost is not None and cost > reserved:
         event("provider_reservation_exceeded", level="warn", provider=provider,
               workspace_id=str(workspace), cost_usd=float(cost))

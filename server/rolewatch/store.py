@@ -26,7 +26,7 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from .migrations import (consolidate, coverage_bench, crawl_subsets, enterprise_sites, first_matches_email,
-                         index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
+                         index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
                          source_discovery, work_leases)
 from .posting_facts import PostingFacts
@@ -42,7 +42,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
-              (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate))
+              (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
+              (28, index_cascade.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
@@ -876,16 +877,33 @@ def with_board_facts(posting, job):
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
 
 
+def normalize_screening_posting(posting):
+    kind = board_kind(posting, ats_lead(posting.get("url", "")))
+    _, workplace, evidence = posting_location(kind, posting.get("raw") or {})
+    return {**posting, "workplace": workplace or posting.get("workplace"),
+            "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
+            "location_evidence": evidence if evidence != "Not disclosed" else
+            (posting.get("location_evidence") or posting.get("location") or evidence)}
+
+
+def screening_posting(posting):
+    # Raw ATS representations include display markup and volatile fetch metadata.
+    material = {key: value for key, value in posting.items() if key != "raw"}
+    kind = board_kind(posting, ats_lead(posting.get("url", "")))
+    material["board_facts"] = posting_board_facts(kind, posting.get("raw") or {}, posting)
+    return material
+
+
+def screening_envelope(posting, profile):
+    return {"posting": screening_posting(posting), "profile": screening_profile(profile), "policy": POLICY}
+
+
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
+    posting = normalize_screening_posting(posting)
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
     kind = board_kind(posting, lead)
-    _, workplace, evidence = posting_location(kind, raw)
-    posting = {**posting, "workplace": workplace or posting.get("workplace"),
-               "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
-               "location_evidence": evidence if evidence != "Not disclosed" else
-               (posting.get("location_evidence") or posting.get("location") or evidence)}
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
                                      posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
@@ -908,13 +926,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                      (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
                       job_id, Jsonb(posting), fingerprint))
         return False
-    # Raw ATS representations include display markup and volatile fetch metadata. Screening reads the facts the
-    # board's fields state, read once here.
-    material = {key: value for key, value in posting.items() if key != "raw"}
-    material["board_facts"] = posting_board_facts(kind, raw, posting)
-    profile = screening_profile(profile)
+    envelope = screening_envelope(posting, profile)
+    material, profile = envelope["posting"], envelope["profile"]
     version = assessment_version(material, profile, POLICY)
-    envelope = {"posting": material, "profile": profile, "policy": POLICY}
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
     if current and current["current_version"] == version:
@@ -999,13 +1013,13 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=()):
+def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(), aliases=()):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
     if suppression == "excluded":
         return None, False, suppression
-    keys = identity_keys(posting)
+    keys = sorted(set(identity_keys(posting)).union(aliases))
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
         # Serialize identity resolution within the bound workspace.

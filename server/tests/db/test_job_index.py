@@ -13,13 +13,16 @@ from openai import OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (description_facts, index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs,
-                       source_http, store)
+from rolewatch import (description_facts, index_cascade, index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs,
+                       source_http, store, worker)
+from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
-from rolewatch.posting_facts import merge
+from rolewatch.evals.targets.index_match import shadow_report
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption, merge
+from rolewatch.queues import ON_BOARD
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -1471,3 +1474,172 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
     assert row["summary"]["description_facts"]["silent_share"] == 1
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+
+def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(boards, monkeypatch):
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    ashby = "https://api.ashbyhq.com/posting-api/job-board/acme"
+    us_remote = {"workplaceType": "Remote", "location": "United States",
+                 "address": {"postalAddress": {"addressCountry": "United States"}}}
+    tagged = index_posting(2, title="Engineer 2", raw=us_remote)
+    assert check(board_facts("ashby", us_remote, tagged), settings).outcome == "excluded"
+    text = "Applicants must live in the United States."
+    excluded = index_posting(1, title="Engineer 1", description=text)
+    quoted = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
+                   ref="description", quote=text)
+    step = description_facts.LOCATION_STEP
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "ashby", ashby, "Acme", "workspace")
+        list_posting(conn, BOARD, excluded)
+        tagged_id = list_posting(conn, ashby, tagged)
+        unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
+        store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
+                                 PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
+    monkeypatch.setattr(index_match, "MATCH_PAGE", 1, raising=False)
+    monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
+
+@pytest.fixture
+def match_search(boards, monkeypatch):
+    store.migrate(provision_local=True)
+    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    crawl()
+    for step in ("prepare_tracked_board_rechecks", "source_run", "search_preferred_companies", "discovery_run"):
+        monkeypatch.setattr(worker, step, lambda *_args, **_kwargs: None)
+
+    def query(*_):
+        call = paid_usage.reserve_call("embedding", Decimal("0.002"))
+        paid_usage.record_usage(call, input_tokens=10, estimated_dollars=Decimal("0.001"))
+        return []
+
+    monkeypatch.setattr(index_match, "query_vectors", query)
+    profile = {"facts": [], "criteria": {"titles": ["Engineer"], "skills": ["Build pipelines"], "residence": "BR"}}
+
+    def run(mode):
+        monkeypatch.setenv("INDEX_MATCH_MODE", mode)
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
+            run_id = store.enqueue_run(conn, "search")
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            worker.process_run({"id": run_id, "kind": "search", "workspace_id": LOCAL_WORKSPACE_ID})
+        return run_id
+
+    return run, profile
+
+
+def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescreens_changed_inputs(match_search, monkeypatch):
+    run, profile = match_search
+    batches, screened = [], []
+
+    def triage(batch, _brief):
+        batches.append(batch)
+        if len(batch) == 1:
+            raise TimeoutError
+        return set(), {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
+
+    def screen(state, *, context):
+        call = paid_usage.reserve_call("openai", Decimal("0.002"))
+        paid_usage.record_usage(call, input_tokens=10, estimated_dollars=Decimal("0.001"))
+        screened.append(state["input"]["posting"]["title"])
+        return {"result": {"outcome": "strong"}}
+
+    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
+    monkeypatch.setattr(worker, "triage_titles", triage)
+    monkeypatch.setattr(index_cascade, "INDEX_SHADOW_DAILY_SCREENINGS", 9)
+    screening_graph = SimpleNamespace(invoke=screen)
+
+    def shadow_search():
+        run_id = run("shadow")
+        index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+        return run_id
+
+    run("off")
+    first = shadow_search()
+    assert sorted(screened) == ["Engineer 1", "Engineer 2", "Engineer 3"]
+    assert batches == [("Engineer 1", "Engineer 2"), ("Engineer 3",)]
+    assert index_rows("SELECT * FROM jobs") == index_rows("SELECT * FROM run_postings") == []
+    assert index_rows("SELECT * FROM assessments") == []
+    report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", first)
+    assert report["report"]["matching"]["spend_usd"] == {"embedding": .001}
+    assert report["report"]["title_triage"]["usage"]["failed_batches"] == 1
+
+    shadow_search()
+    profile["criteria"]["target_levels"] = ["senior"]
+    shadow_search()
+    assert len(screened) == 3
+
+    profile["criteria"]["residence"] = "CA"
+    shadow_search()
+    assert len(screened) == 6
+    profile["facts"] = [{"kind": "skill", "text": "Built data pipelines"}]
+    shadow_search()
+    assert len(screened) == 9
+    profile["criteria"]["residence"] = "MX"
+    shadow_search()
+    assert len(screened) == 9
+
+    opening, = index_rows("SELECT id FROM rolewatch_index.openings WHERE title='Engineer 1'")
+    score = shadow_report(1, [{"workspace": str(LOCAL_WORKSPACE_ID), "opening_id": opening["id"]}])["cuts"]["1000"]
+    assert score["after_cut"]["hits"] == score["end_to_end_independent"]["hits"] == 1
+    assert score["outcomes"]["screened"] == 9
+    assert score["outcomes"]["screening_deferred"] == 3
+
+    assert index_rows("SELECT workspace_id, calls FROM rolewatch_control.provider_usage WHERE provider=%s",
+                      f"{index_cascade.INDEX_SHADOW_BUDGET}:embedding") == [
+        {"workspace_id": INDEX_WORKSPACE_ID, "calls": 6},
+    ]
+    assert index_rows("SELECT DISTINCT workspace_id FROM rolewatch_control.provider_usage") == [{"workspace_id": INDEX_WORKSPACE_ID}]
+    assert index_rows("SELECT budget, spent_dollars FROM rolewatch_control.daily_budgets") == [
+        {"budget": index_cascade.INDEX_SHADOW_BUDGET, "spent_dollars": Decimal("0.015")},
+    ]
+
+
+def test_live_match_reuses_a_board_job_and_only_queues_material_screening_changes(match_search, monkeypatch):
+    run, profile = match_search
+    title_batches = []
+
+    def unavailable(batch, _brief):
+        title_batches.append(batch)
+        raise TimeoutError
+
+    monkeypatch.setattr(worker, "triage_titles", unavailable)
+    posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions
+                              WHERE posting->>'title'='Engineer 1'""")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        board_run = store.enqueue_run(conn, "live")
+        job_id, queued, _ = store.ingest_posting(conn, posting["posting"], profile, board_run)
+        assert queued
+    run("live")
+    assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 3}]
+    assert index_rows("SELECT job_id FROM index_job_openings JOIN jobs ON id=job_id WHERE title='Engineer 1'") == [
+        {"job_id": job_id},
+    ]
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("UPDATE assessments SET state='complete',result=%s", (Jsonb({"outcome": "strong"}),))
+    run("live")
+    profile["criteria"]["target_levels"] = ["senior"]
+    run("live")
+    assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
+    assert title_batches == [("Engineer 2", "Engineer 3")]
+
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        store.record_status(conn, job_id, "Decided not to apply")
+    profile["criteria"]["residence"] = "CA"
+    run("live")
+    assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 5}]
+    profile["facts"] = [{"kind": "skill", "text": "Built data pipelines"}]
+    run("live")
+    assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 7}]
+    assert index_rows("SELECT status FROM jobs WHERE id=%s", job_id) == [{"status": "Decided not to apply"}]
+    assert index_rows("SELECT workspace_id,calls FROM rolewatch_control.provider_usage WHERE provider='embedding'") == [
+        {"workspace_id": LOCAL_WORKSPACE_ID, "calls": 5},
+    ]
+    assert index_rows("SELECT * FROM rolewatch_control.daily_budgets") == []
+    first, second = index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id LIMIT 2")
+    with store.db(control=True) as conn:
+        assert index_store.merge_openings(conn, second["id"], first["id"], "model", {})
+    assert index_rows(f"SELECT title FROM jobs j WHERE {ON_BOARD} ORDER BY title") == [
+        {"title": "Engineer 1"}, {"title": "Engineer 2"}, {"title": "Engineer 3"},
+    ]

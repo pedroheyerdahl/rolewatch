@@ -37,6 +37,20 @@ valid reply, the discovery step records a failure. The worker saves a normal
 stop before finalizing discovery so a resumed run can finish without planning again.
 The Search Brief and posting evidence govern screening.
 
+### Index matching in shadow
+
+The worker can compare a completed full search with candidates drawn from the
+shared job index. It ranks open postings against the Search Brief, applies
+eligibility to ranked pages of board and saved description facts, and stops at
+the candidate limit. Work mode and hiring area from board tags stay provisional
+until the current description has been read. A posting with missing facts can
+continue.
+
+A single background worker takes shadow searches after their normal results
+have settled. It uses the board title filter and screening funnel, records
+screened versions per workspace, and charges paid calls to the index. Shadow
+records stay separate from the inbox, assessment queue, and search history.
+
 ### Source verification
 
 The worker confirms that a lead is an active opening before it enters screening.

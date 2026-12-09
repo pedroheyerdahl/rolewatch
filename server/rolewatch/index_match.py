@@ -1,13 +1,18 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
 import os
 from collections import defaultdict
+from itertools import batched
 from decimal import Decimal, InvalidOperation
 
 from openai import OpenAIError
 from psycopg import sql
 
+from . import description_facts, index_store
+from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
+from .eligibility import check
+from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
 from .telemetry import event, failure_reason
@@ -28,6 +33,9 @@ EMBEDDING_STEP = "index_embedding"
 # The daily_budgets name INDEX_EMBEDDING_DAILY_USD bounds.
 EMBEDDING_BUDGET = "index_embedding"
 QUERY_STEP = "index_match"
+MATCH_PAGE = 250
+MATCH_CANDIDATES = 1000
+MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
     SELECT o.id, o.current_version AS version, v.posting, v.source_id
@@ -41,7 +49,7 @@ RANK_POOL = sql.SQL("""
     SELECT p.id, p.posting->>'title' AS title, p.posting->>'description' AS description, e.embedding
     FROM ({postings}) p
     LEFT JOIN rolewatch_index.embeddings e ON e.version = p.version AND e.model = %(model)s
-    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s))
+    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
 """).format(postings=sql.SQL(OPEN_POSTINGS))
 
 
@@ -211,6 +219,69 @@ def rank(brief, limit, opening_ids=None):
     with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
         vectors = query_vectors(brief, engine)
     params = {"model": embedding_model(), "ids": ids,
-              "chars": EMBEDDING_TEXT_CHARS}
+              "chars": EMBEDDING_TEXT_CHARS, "excluded": []}
     with db(control=True, read_snapshot=True) as conn:
         return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)
+
+def _check_posting(board, saved, location, detail, settings):
+    if location not in saved:
+        # Board tags are provisional until the description can confirm or contradict them.
+        board = board.model_copy(update={"work_options": Fact(unread_cause="deferred")})
+    return check(merge(board, *(saved[step] for step in (location, detail) if step in saved)), settings)
+
+
+def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None):
+    """Rank the open index, then fill the cut with the first openings eligibility lets through.
+
+    The caller owns provider billing. Only reads of workspace decisions bind the search workspace.
+    """
+    limit = MATCH_CANDIDATES if limit is None else limit
+    if limit <= 0:
+        return []
+    engine = RANKING_ENGINE
+    with bind_workspace(workspace), db() as conn:
+        excluded = index_store.decided_openings(conn)
+    vectors = query_vectors(brief, engine)
+    steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
+    location = steps[description_facts.LOCATION_STEP]
+    detail = steps[description_facts.STEP]
+    params = {"model": embedding_model(), "ids": None, "chars": EMBEDDING_TEXT_CHARS, "excluded": excluded}
+    candidates, versions, rejected = [], {}, {}
+    with db(control=True, read_snapshot=True) as conn:
+        ranked = [opening for opening, _ in rank_pool(conn, RANK_POOL, params, brief, engine, None, vectors)]
+        # An embedding backlog must not hide verified openings. Unranked openings follow ranked ones.
+        embedded = len(ranked)
+        ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
+        positive_ids = set(positives)
+        pending_positives = positive_ids.intersection(ranked)
+        if evidence is not None:
+            evidence.update(pool_size=len(ranked), embedded_pool=embedded,
+                            rank_positions={str(opening): rank for rank, opening in enumerate(ranked, 1)
+                                            if opening in pending_positives})
+        checked = 0
+        for page in batched(ranked, MATCH_PAGE):
+            for row, board, saved in index_store.match_facts(conn, page, steps.values()):
+                checked += 1
+                opening = row["id"]
+                result = _check_posting(board, saved, location, detail, settings)
+                pending_positives.discard(opening)
+                if result.outcome == "continue":
+                    candidates.append(opening)
+                    versions[opening] = row["version"]
+                    if evidence is not None:
+                        evidence["rank_positions"][str(opening)] = checked
+                    if len(candidates) == limit:
+                        break
+                elif opening in positive_ids:
+                    rejected[str(opening)] = result.model_dump(mode="json", include={"criterion", "evidence"})
+            if len(candidates) == limit:
+                break
+        if evidence is not None:
+            # Diagnose discovery positives beyond the screening cut without walking the rest of the index.
+            for page in batched(sorted(pending_positives), MATCH_PAGE):
+                for row, board, saved in index_store.match_facts(conn, page, steps.values()):
+                    result = _check_posting(board, saved, location, detail, settings)
+                    if result.outcome == "excluded":
+                        rejected[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
+            evidence.update(versions=versions, check_drops=rejected)
+    return candidates
