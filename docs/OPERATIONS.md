@@ -380,15 +380,17 @@ Run migration 28 with `python -m rolewatch.pilot migrate` before deploying the
 API and worker. Set `INDEX_MATCH_MODE=shadow` on the worker to queue comparisons
 for full searches. Rolewatch saves discovery visibility when the search settles,
 then starts the comparison in the background.
-The worker defaults to `off`, which also pauses the comparison queue on rollback.
+The worker defaults to `off`, which pauses new comparisons and index matching.
+Jobs previously ingested in live mode keep their source links and saved history.
 
-The initial cut is `MATCH_CANDIDATES=1000` and `INDEX_TITLE_TRIAGE=1`. The
-shadow queue permits at most 1,000 screening attempts per workspace per UTC day.
-Its separate index budget permits at most $15 per UTC day across ranking, title
-triage, and screening. For a controlled evaluation, use separate restored copies
-of the same search cohort for each candidate cut. Keep provider calls for the
-entire evaluation within the rollout's $15 cap. Use isolated evaluation keys
-and preserve each copy's repeated-run history.
+The initial cut is `MATCH_CANDIDATES=1000` and `INDEX_TITLE_TRIAGE=1`. Each
+comparison checks enough openings to measure recall at 1,000, 2,000, and 5,000
+eligible candidates on the same cohort. Only the configured cut goes through
+title triage and screening. Screening resumes at the next UTC day when a
+workspace reaches its daily allowance of 1,000 attempts. Ranking, triage, and
+screening share a $15 total rollout budget and the queue stops automatically
+when it cannot fund the next call. Existing shared Exa limits still apply.
+Use the designated evaluation keys before enabling paid shadow mode.
 
 To export the shadow scorecard from an authorized database, run this from the
 repository root:
@@ -400,9 +402,11 @@ uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targe
 
 The report includes per-cut recall, Wilson intervals, differences from
 discovery, screening yield, latency, and spend. Rankings from partial runs still
-count. Screening recall, yield, and cost compare only runs with a result for
-every candidate. The report counts incomplete runs separately and audits drops
-across all observations. Pass `--labels` with a private JSON array of objects
+count. Observed screening recall, yield, latency, and spend cover the configured
+cut on runs with a result for every candidate. Use a measured sample before
+treating higher cuts as having observed screening performance. The report
+counts incomplete runs and independent labels without rank evidence, and
+audits drops across all observations. Pass `--labels` with a private JSON array of objects
 containing `workspace` and `opening_id` to add independently labeled positives.
 Review each positive dropped by a fact check against the posting and the
 recorded source. Keep private reports under `data/evals/`.

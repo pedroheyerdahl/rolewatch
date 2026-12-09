@@ -51,3 +51,14 @@ Record the comparison at 1,000, 2,000, and 5,000 on the same cohort. The recall
 gates require at least 200 independently labeled positives across five
 workspaces. Before changing title triage, confirm that it drops zero positives
 and saves more screening spend than it costs.
+
+### Review follow-up
+
+The restored index held 79,836 open postings. Six full search and shadow worker
+replays checked 5,000 eligible openings apiece while screening only the configured
+cut of 32. Match p95 was 3.22 seconds using synthetic embeddings. Each report
+retained at most 5,000 raw ranks plus deeper discovery-positive positions.
+The live worker completed 32 index-only assessments. Shadow preserved the original
+discovery result and wrote no workspace assessments. A second workspace could
+read none of the first workspace's results. This run used provider fixtures and
+measured the entry points, data isolation, and ranking latency.

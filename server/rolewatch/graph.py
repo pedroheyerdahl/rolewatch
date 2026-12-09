@@ -31,7 +31,7 @@ from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completio
 from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import matching_posting_quote, posting_language
-from .store import digest
+from .store import claim_posting_facts, digest, save_posting_facts, saved_posting_facts
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
@@ -95,6 +95,9 @@ class FactStore(NamedTuple):
     load: Callable[[str, str], PostingFacts | None]
     save: Callable[[str, str, PostingFacts], None]
     claim: Callable[[str, str], AbstractContextManager] = lambda _step, _read: nullcontext()
+
+
+POSTING_FACT_STORE = FactStore(saved_posting_facts, save_posting_facts, claim_posting_facts)
 
 
 @dataclass

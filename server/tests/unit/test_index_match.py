@@ -33,12 +33,13 @@ def shadow_observation(run_id, stage, *, check_drop=None, dollars=0.1):
         {"opening_id": 1, "stage": stage, "outcome": "strong" if stage == "screened" else None},
     ]
     return {"workspace_id": "workspace", "run_id": run_id, "created_at": datetime(2026, 12, 9, tzinfo=UTC), "ranks": {1: 1},
-            "report": {"candidates": candidates, "checked_beyond_cut": [], "checked_through": 1,
+            "report": {"candidates": candidates, "eligible_openings": [] if check_drop else [1],
+                       "checked_beyond_cut": [], "checked_through": 1,
                        "check_drops": {"1": check_drop} if check_drop else {}, "positives": [1],
                        "paths": {"discovery_only": {}, "both": [], "index_only": [], "discovery_jobs": []},
                        "discovery": {"visible": 1, "latency_ms": 1, "screening": [], "spend_usd": {"openai": dollars}},
                        "matching": {"latency_ms": 1, "spend_usd": {"embedding": dollars}},
-                       "title_triage": {"latency_ms": 1}, "screening_ms": 1, "repeat": False}}
+                       "title_triage": {"latency_ms": 1, "spend_usd": {"openai": .03}}, "screening_ms": 1, "repeat": False}}
 
 
 def test_partial_shadow_runs_do_not_count_towards_screening_or_cost():
@@ -53,9 +54,11 @@ def test_partial_shadow_runs_do_not_count_towards_screening_or_cost():
     score = score_shadow([partial, done], labels, {}, {})
     assert score["screening_complete_runs"] == score["screening_incomplete_runs"] == 1
     assert score["end_to_end_independent"]["hits"] == 1
-    assert score["spend_usd_per_run"]["first"] == 0.2
+    assert score["spend_usd_per_run"]["first"] == 0.23
+    assert score["spend_usd_per_run"]["title_triage"] == 0.03
     assert score["spend_usd_per_run"]["discovery"] == 0.2
     assert score["visible_per_run"] == {"index": 1, "discovery": 1}
+    assert score["independently_labeled_visible_per_run"] == {"index": 1, "discovery": 1}
 
 
 def test_shadow_audits_positive_drops_after_the_first_observation():

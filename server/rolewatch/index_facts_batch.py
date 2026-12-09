@@ -157,7 +157,8 @@ def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
         index_store.renew_description_facts(conn, claim_id)
         for key, posting in facts.items():
             store.save_posting_facts(job["step_digest"], key, posting, conn=conn)
-        call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], (BUDGET, job["hold_dollars"])
+        hold = BUDGET, job["hold_day"], job["hold_dollars"]
+        call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], hold
         paid_usage.record_usage(call, estimated_dollars=cost, input_tokens=input_tokens, output_tokens=output_tokens,
                                 conn=conn)
         conn.execute("DELETE FROM rolewatch_index.description_batches WHERE singleton")

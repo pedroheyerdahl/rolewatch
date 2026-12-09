@@ -1596,15 +1596,24 @@ def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescree
         assert len(screened) == expected_calls
 
     report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", last)
+    assert report["report"]["state"] == "pending_screening"
     assert {row["stage"] for row in report["report"]["candidates"]} == {"screening_deferred"}
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE index_matches SET screening_day=screening_day-1, retry_day=retry_day-1")
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+    resumed, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", last)
+    assert resumed["report"]["state"] == "complete"
+    assert resumed["report"]["matching"] == report["report"]["matching"]
+    assert resumed["report"]["eligible_openings"] == report["report"]["eligible_openings"]
+    assert len(screened) == 12
 
     assert index_rows("SELECT workspace_id, calls FROM rolewatch_control.provider_usage WHERE provider=%s",
-                      f"{index_cascade.INDEX_SHADOW_BUDGET}:embedding") == [
+                      "embedding") == [
         {"workspace_id": INDEX_WORKSPACE_ID, "calls": 6},
     ]
     assert index_rows("SELECT DISTINCT workspace_id FROM rolewatch_control.provider_usage") == [{"workspace_id": INDEX_WORKSPACE_ID}]
     assert index_rows("SELECT budget, spent_dollars FROM rolewatch_control.daily_budgets") == [
-        {"budget": index_cascade.INDEX_SHADOW_BUDGET, "spent_dollars": Decimal("0.015")},
+        {"budget": index_cascade.INDEX_SHADOW_BUDGET, "spent_dollars": Decimal("0.018")},
     ]
 
 
@@ -1665,7 +1674,8 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
 def test_shadow_scores_later_labels_only_in_their_frozen_ranking(match_search, monkeypatch):
     run, profile, _ = match_search
     profile["criteria"]["employment_types"] = ["full-time"]
-    monkeypatch.setenv("MATCH_CANDIDATES", "4")
+    monkeypatch.setattr(index_match, "SHADOW_CUTS", (1, 2, 4))
+    monkeypatch.setenv("MATCH_CANDIDATES", "1")
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     run("shadow")
     index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
@@ -1682,13 +1692,18 @@ def test_shadow_scores_later_labels_only_in_their_frozen_ranking(match_search, m
         store.save_posting_facts(digests([step])[step], description_facts.read_key(nonmatching),
                                  PostingFacts(employment_types=Fact(claims=[quote])), conn=conn)
 
+    monkeypatch.setenv("MATCH_CANDIDATES", "4")
     run("shadow")
     index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
     with store.db(control=True) as conn:
         assert index_store.merge_openings(conn, alias_id, matching_id, "model", {})
     labels = [{"workspace": str(LOCAL_WORKSPACE_ID), "opening_id": opening}
               for opening in (matching_id, alias_id, excluded_id)]
-    score = shadow_report(1, labels)["cuts"]["4"]
+    report = shadow_report(1, labels)
+    assert report["cohort"]["after_check_by_cut"]["1"]["hits"] == 0
+    assert report["cohort"]["after_check_by_cut"]["4"]["hits"] == 1
+    assert report["cohort"]["after_check_by_cut"]["4"]["total"] == 2
+    score = report["cuts"]["4"]
     assert score["end_to_end_independent"]["total"] == 2
     assert score["after_ranking"]["300"]["hits"] == 2
     assert score["end_to_end_independent"]["hits"] == 1
@@ -1728,4 +1743,110 @@ def test_shadow_keeps_discovery_visibility_from_when_screening_finishes(match_se
     assert len(row["report"]["positives"]) == 1
     score = shadow_report(1, [])["cuts"]["1000"]
     assert score["visible_per_run"]["discovery"] == 1
-    assert score["after_cut"]["total"] == 0
+    assert score["after_cut"]["total"] == 1
+
+
+
+def test_shadow_checks_the_origin_workspace_at_provider_reservation(match_search, monkeypatch):
+    run, _, _ = match_search
+    query = index_match.query_vectors
+
+    def block_before_query(*args):
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=now() WHERE id=%s", (LOCAL_WORKSPACE_ID,))
+        return query(*args)
+
+    run_id = run("shadow")
+    monkeypatch.setattr(index_match, "query_vectors", block_before_query)
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+    assert index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id) == [{"report": None}]
+    assert index_rows("SELECT * FROM rolewatch_control.provider_usage") == []
+
+
+def test_shadow_stops_at_the_total_cap_across_utc_days(match_search, monkeypatch):
+    run, _, _ = match_search
+    monkeypatch.setattr(index_cascade, "INDEX_SHADOW_TOTAL_USD", Decimal("0.002"))
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    first = run("shadow")
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+
+    assert index_rows("SELECT report->>'state' AS state FROM index_matches WHERE run_id=%s", first) == [
+        {"state": "complete"},
+    ]
+
+    class Tomorrow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(days=1)
+
+    monkeypatch.setattr(paid_usage, "datetime", Tomorrow)
+    rejected = run("shadow")
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+    pending = run("shadow")
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+    assert index_rows("SELECT report->>'state' AS state FROM index_matches WHERE run_id=%s", rejected) == [
+        {"state": "budget_exhausted"},
+    ]
+    assert index_rows("SELECT report FROM index_matches WHERE run_id=%s", pending) == [{"report": None}]
+    assert index_rows("SELECT calls FROM rolewatch_control.provider_usage WHERE provider='embedding'") == [{"calls": 1}]
+
+
+def test_live_index_timeout_leaves_discovery_to_settle(match_search, monkeypatch):
+    run, _, _ = match_search
+
+    def timeout(*_):
+        raise TimeoutError
+
+    monkeypatch.setattr(index_match, "query_vectors", timeout)
+    run_id = run("live")
+    assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
+    assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
+        {"state": "error"},
+    ]
+
+
+
+def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, monkeypatch):
+    run, _, _ = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    older, newer, _ = [row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id")]
+    bridge = index_posting(4, url=ACME_JOB + "1", application_url=ACME_JOB + "2")
+    with store.db(control=True) as conn:
+        assert list_posting(conn, BOARD, bridge) == older
+        assert index_store.opening_aliases(conn, [newer])[newer] == older
+    run("live")
+    with store.db(control=True) as conn:
+        assert index_store.unmerge_opening(conn, newer)
+    run("live")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        links = {row["opening_id"]: row["job_id"] for row in conn.execute(
+            "SELECT opening_id,job_id FROM index_job_openings WHERE opening_id=ANY(%s)", ([older, newer],))}
+        assert links[older] != links[newer]
+        store.record_status(conn, links[older], "Submitted")
+        assert index_store.decided_openings(conn) == [older]
+
+
+
+def test_crawl_versions_board_facts_without_rewriting_unchanged_legacy_postings(index_conn):
+    url = "https://api.ashbyhq.com/posting-api/job-board/acme"
+    index_store.register_source(index_conn, "ashby", url, "Acme", "workspace")
+    source = index_conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE url=%s", (url,)).fetchone()
+    posting = index_posting(1, key="ashby:acme:1", raw={"employmentType": "Contract"})
+    opening = list_posting(index_conn, url, posting)
+    legacy = store.digest({key: value for key, value in posting.items() if key != "raw"})
+    index_conn.execute("UPDATE rolewatch_index.posting_versions SET version=%s WHERE opening_id=%s", (legacy, opening))
+    index_conn.execute("UPDATE rolewatch_index.posting_presence SET version=%s WHERE source_id=%s", (legacy, source["id"]))
+    index_conn.execute("UPDATE rolewatch_index.openings SET current_version=%s WHERE id=%s", (legacy, opening))
+
+    _, _, _, unchanged = index_store._save_postings(index_conn, source, [posting])
+    assert unchanged["new_versions"] == 0
+    assert index_conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
+                              (opening,)).fetchone()["current_version"] == legacy
+    changed = {**posting, "raw": {"employmentType": "FullTime"}}
+    _, touched, _, counts = index_store._save_postings(index_conn, source, [changed])
+    assert counts["new_versions"] == 1
+    index_store._refresh_openings(index_conn, sorted(touched))
+    assert index_conn.execute("""SELECT v.posting->'raw'->>'employmentType' AS employment
+        FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+        ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.id=%s""",
+        (opening,)).fetchone()["employment"] == "FullTime"

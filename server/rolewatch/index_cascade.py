@@ -5,24 +5,37 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from decimal import Decimal
+from functools import partial
 from itertools import batched
 from threading import Lock
 from time import monotonic
 
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 
 from . import graph, index_match, index_store, screening_runs, store
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, provider_cost_observer
+from .paid_usage import (PaidUsageLimit, bind_provider_claim_check, provider_budget, provider_cost_observer,
+                         stop_total_budget, total_budget_stopped)
 from .telemetry import context, event, failure_reason
 
 INDEX_SHADOW_BUDGET = "index_shadow"
-INDEX_SHADOW_DAILY_USD = Decimal("15")
+INDEX_SHADOW_TOTAL_USD = Decimal("15")
+SHADOW_CAP = f"budget_{INDEX_SHADOW_BUDGET}"
 INDEX_SHADOW_DAILY_SCREENINGS = 1000
 INDEX_SHADOW_CONCURRENCY = 4
 SHADOW_WORKER_LOCK = 111942
 SCREENING_ROUTE = "funnel"
+
+
+class ProfileChanged(RuntimeError):
+    pass
+
+
+def _assessment_version(posting, snapshot):
+    material = store.screening_posting(store.normalize_screening_posting(posting))
+    return store.assessment_version(material, snapshot, store.POLICY)
 
 
 def match_mode():
@@ -53,7 +66,6 @@ def measure():
     started = monotonic()
 
     def observe(provider, cost, upper_bound):
-        provider = provider.removeprefix(f"{INDEX_SHADOW_BUDGET}:")
         with lock:
             if cost is not None:
                 spend[provider] += float(cost)
@@ -70,10 +82,10 @@ def measure():
                       latency_ms=round((monotonic() - started) * 1000))
 
 
-def queue_shadow(conn, run_id, profile):
+def queue_shadow(conn, run_id):
     conn.execute("""INSERT INTO index_matches(run_id,discovery) VALUES (%s,%s)
                     ON CONFLICT (workspace_id,run_id) DO NOTHING""",
-                 (run_id, Jsonb({"context": profile_context(profile)})))
+                 (run_id, Jsonb({"context": profile_context(store.profile_data(conn))})))
 
 
 def record_discovery(conn, run_id, metrics):
@@ -87,11 +99,10 @@ def record_discovery_screening(conn, task, metrics):
                  (Jsonb([metrics]), task["run_id"], task["job_id"]))
 
 
-@contextmanager
-def record_shadow_metrics():
+def record_shadow_metrics(write, *args):
     try:
         with store.db() as conn:
-            yield conn
+            write(conn, *args)
     except Exception as error:
         event("index_shadow_metrics_failed", level="warn", reason=failure_reason(error))
 
@@ -107,11 +118,14 @@ def _profile():
     return profile, graph.settings({"profile": {**profile, "blocked_employers": blocked}})
 
 
-def _candidates(workspace, profile, settings, limit, *, evidence=None, positives=(), shadow=False):
+def _candidates(workspace, profile, settings, limit, *, evidence=None, positives=(), decided=None):
     brief = stage_brief(store.criteria_from(profile), "index_match")
     evidence = {} if evidence is None else evidence
+    shadow = decided is not None
     with store.bind_workspace(INDEX_WORKSPACE_ID) if shadow else nullcontext():
-        ids = index_match.match(workspace, brief, settings, evidence=evidence, positives=positives, limit=limit, snapshot=shadow)
+        ids = index_match.match(workspace, brief, settings, evidence=evidence, positives=positives,
+                                limit=max(limit, max(index_match.SHADOW_CUTS)) if shadow else limit,
+                                snapshot=shadow, excluded=decided)[:limit]
     versions = evidence.pop("versions")
     with store.db(control=True) as conn:
         return index_store.match_postings(conn, [(opening, versions[opening]) for opening in ids])
@@ -136,17 +150,16 @@ def _triage(titles, profile, title_filter, *, shadow=False):
         conn.execute("""INSERT INTO index_match_title_triage(cache) VALUES (%s)
                         ON CONFLICT (workspace_id) DO UPDATE SET cache=EXCLUDED.cache""",
                      (Jsonb(source["title_triage"]),))
-    return dropped - deferred, deferred, source.get("title_triage_usage", {})
+    return dropped - deferred, deferred, source.get("title_triage_usage", {}) | {"deferred_reason": source.get("triage_deferred")}
 
 
 def live_run(run, title_filter):
     profile, settings = _profile()
     candidates = _candidates(run["workspace_id"], profile, settings, candidate_limit())
     snapshot = store.screening_profile(profile)
+    triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
     versions = {
-        row["id"]: store.assessment_version(
-            store.screening_posting(store.normalize_screening_posting(row["posting"])), snapshot, store.POLICY,
-        ) for row in candidates
+        row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates
     }
     with store.db() as conn:
         reusable = {row["version"]: row for row in conn.execute("""
@@ -163,12 +176,14 @@ def live_run(run, title_filter):
         with store.db() as conn:
             store.check_run_cancelled(conn, run["id"], lock=True)
             profile = store.profile_data(conn, lock=True)
-            same_context = store.screening_profile(profile) == snapshot
+            if (store.screening_profile(profile) != snapshot
+                    or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
+                raise ProfileChanged
             links, seen, queued = [], 0, 0
             for row in batch:
                 posting = row["posting"]
-                aliases = {key for key in row["identity_keys"] if not key.startswith("feed-lead:")}
-                known = reusable.get(versions[row["id"]]) if same_context else None
+                aliases = set(row["identity_keys"])
+                known = reusable.get(versions[row["id"]])
                 # A previously linked identity can be counted as seen without refreshing the job.
                 if known and row["id"] in known["openings"] and aliases.issubset(known["identity_keys"] or ()):
                     store.record_run_posting(conn, run["id"], known["job_id"], "reused")
@@ -176,7 +191,7 @@ def live_run(run, title_filter):
                     continue
                 if known is None and posting["title"] in dropped | deferred:
                     continue
-                job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases)
+                job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"])
                 if job_id:
                     links.append((job_id, row["id"]))
                     seen += 1
@@ -189,14 +204,13 @@ def live_run(run, title_filter):
                 screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 
 
-def _history(conn, candidates, digest):
-    if not candidates:
+def _history(conn, versions):
+    if not versions:
         return {}
     return {row["opening_id"]: row["outcome"] for row in conn.execute("""
         SELECT s.opening_id,s.outcome FROM index_match_screenings s
-        JOIN unnest(%s::bigint[],%s::text[]) wanted(opening_id,version) USING (opening_id,version)
-        WHERE s.context_digest=%s
-    """, ([row["id"] for row in candidates], [row["version"] for row in candidates], digest))}
+        JOIN unnest(%s::bigint[],%s::text[]) wanted(opening_id,assessment_version) USING (opening_id,assessment_version)
+    """, (list(versions), list(versions.values())))}
 
 
 def _reserve_screenings(conn, run_id, count):
@@ -213,46 +227,56 @@ def _reserve_screenings(conn, run_id, count):
 def _dry_screen(screening_graph, row, profile):
     store.check_worker_stopping()
     profile_input = store.screening_envelope(store.normalize_screening_posting(row["posting"]), profile)
-    # A shadow read can reuse existing facts. It never changes the facts available to live screening.
-    attempt = graph.ScreeningAttempt(
-        final=False,
-        saved_facts=graph.FactStore(store.saved_posting_facts, lambda *_: None, lambda *_: nullcontext()),
-    )
+    attempt = graph.ScreeningAttempt(final=False, saved_facts=graph.POSTING_FACT_STORE)
     with store.bind_workspace(INDEX_WORKSPACE_ID), measure() as metrics:
         try:
             output = screening_graph.invoke({"input": profile_input}, context=attempt)
-        except CancelledError:
+        except (CancelledError, store.WorkspaceBlocked):
             raise
+        except PaidUsageLimit as error:
+            return row, {"stage": "screening_deferred", "reason": error.reason}, metrics
         except Exception as error:
             event("index_shadow_screen_failed", reason=failure_reason(error), level="warn")
-            return row, None, metrics
-    if any(issue.startswith("budget_") for issue in attempt.issues):
-        return row, None, metrics
-    return row, output["result"]["outcome"], metrics
+            return row, {"stage": "screening_failed"}, metrics
+    if cap := next((issue for issue in attempt.issues if issue.startswith(SHADOW_CAP)), None):
+        return row, {"stage": "screening_deferred", "reason": cap}, metrics
+    return row, {"stage": "screened", "outcome": output["result"]["outcome"]}, metrics
 
 
-def _screen_candidates(workspace, run_id, screening_graph, pending, profile, digest):
-    completed = {}
+def _add_metrics(previous, current):
+    return {
+        "latency_ms": previous.get("latency_ms", 0) + current["latency_ms"],
+        **{key: dict(Counter(previous.get(key, {})) + Counter(current.get(key, {})))
+           for key in ("spend_usd", "unreported_usd_upper_bound")},
+    }
+
+
+def _screen_candidates(run_id, screening_graph, pending, profile, outcomes):
     with ThreadPoolExecutor(max_workers=INDEX_SHADOW_CONCURRENCY) as pool:
         for batch in batched(pending, INDEX_SHADOW_CONCURRENCY):
             store.check_worker_stopping()
-            with store.bind_workspace(workspace), store.db() as conn:
+            with store.db() as conn:
                 if store.workspace_blocked(conn):
-                    break
+                    raise store.WorkspaceBlocked
                 allowed = _reserve_screenings(conn, run_id, len(batch))
             if not allowed:
                 break
             tasks = [pool.submit(copy_context().run, _dry_screen, screening_graph, row, profile)
                      for row in batch[:allowed]]
+            saved, deferred = [], False
             for future in tasks:
-                row, outcome, metrics = future.result()
-                completed[row["id"]] = {"outcome": outcome, **metrics}
-            with store.bind_workspace(workspace), store.db() as conn, conn.cursor() as cur:
-                cur.executemany("""INSERT INTO index_match_screenings(opening_id,version,context_digest,outcome)
-                    VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                                [(row["id"], row["version"], digest, completed[row["id"]]["outcome"])
-                                 for row in batch[:allowed] if completed[row["id"]]["outcome"] is not None])
-    return completed
+                row, result, metrics = future.result()
+                outcome = outcomes[row["id"]]
+                outcome.update(result, **_add_metrics(outcome, metrics))
+                deferred |= result["stage"] == "screening_deferred"
+                if result["stage"] == "screened":
+                    saved.append((row["id"], outcome["assessment_version"], result["outcome"]))
+            if saved:
+                with store.db() as conn, conn.cursor() as cur:
+                    cur.executemany("""INSERT INTO index_match_screenings(opening_id,assessment_version,outcome)
+                        VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""", saved)
+            if deferred:
+                break
 
 
 def _paths(found, mapped, candidates, examined):
@@ -274,102 +298,175 @@ def _paths(found, mapped, candidates, examined):
             "index_only": sorted(kept - {opening for ids in mapped.values() for opening in ids})}
 
 
-def shadow_run(workspace, run_id, discovery, title_filter, screening_graph):
-    profile, settings = _profile()
-    digest = profile_context(profile)
-    if discovery["context"] != digest:
-        return {"route": SCREENING_ROUTE, "state": "profile_changed"}
+def _prepare_shadow(workspace, discovery, profile, settings, digest):
     found = discovery.pop("found")
+    decided = set(discovery.pop("decided"))
     with store.db() as conn:
         mapped = index_store.discovery_openings(conn, found)
+    already_decided = [row["id"] for row in found
+                       if mapped.get(row["id"]) and decided.issuperset(mapped[row["id"]])]
+    found = [row for row in found if row["id"] not in already_decided]
+    mapped = {job: [opening for opening in openings if opening not in decided] for job, openings in mapped.items()}
     positives = {opening for row in found if row["visible"] for opening in mapped.get(row["id"], ())}
     limit = candidate_limit()
     evidence = {}
     with measure() as matching:
         candidates = _candidates(workspace, profile, settings, limit, evidence=evidence,
-                                 positives={opening for ids in mapped.values() for opening in ids}, shadow=True)
+                                 positives={opening for row in found for opening in mapped.get(row["id"], ())}, decided=sorted(decided))
+    snapshot = store.screening_profile(profile)
+    versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
-        cached = _history(conn, candidates, digest)
-        repeat = conn.execute("""SELECT EXISTS (SELECT FROM index_match_screenings
-                                 WHERE context_digest=%s) AS repeat""", (digest,)).fetchone()["repeat"]
-    due = [row for row in candidates if row["id"] not in cached]
-    with measure() as triage:
-        dropped, deferred, usage = _triage([row["posting"]["title"] for row in due], profile, title_filter, shadow=True)
-    pending = [row for row in due if row["posting"]["title"] not in dropped | deferred]
-    screening_started = monotonic()
-    completed = _screen_candidates(workspace, run_id, screening_graph, pending, profile, digest)
-    screening_ms = round((monotonic() - screening_started) * 1000)
+        cached = _history(conn, versions)
+        repeat = conn.execute("""SELECT EXISTS (SELECT FROM index_matches
+                                 WHERE discovery->>'context'=%s AND report->>'state'='complete') AS repeat""",
+                              (digest,)).fetchone()["repeat"]
     outcomes = []
     for row in candidates:
         opening = row["id"]
-        info = {"opening_id": opening, "version": row["version"]}
-        if opening in completed:
-            info.update(completed[opening], stage="screened" if completed[opening]["outcome"] else "screening_failed")
-        elif opening in cached:
-            info.update(outcome=cached[opening], stage="reused")
-        elif row["posting"]["title"] in dropped:
-            info["stage"] = "title_dropped"
-        elif row["posting"]["title"] in deferred:
-            info["stage"] = "title_deferred"
+        outcome = {"opening_id": opening, "version": row["version"], "assessment_version": versions[opening]}
+        if opening in cached:
+            outcome.update(outcome=cached[opening], stage="reused")
         else:
-            info["stage"] = "screening_deferred"
-        outcomes.append(info)
+            outcome["stage"] = "title_deferred"
+        outcomes.append(outcome)
     return {
-        "route": SCREENING_ROUTE, "state": "complete", "cut": limit, "repeat": repeat,
+        "route": SCREENING_ROUTE, "cut": limit, "repeat": repeat,
         **evidence, "positives": sorted(positives), "candidates": outcomes,
-        "paths": _paths(found, mapped, [row["id"] for row in candidates],
-                        evidence["check_drops"]),
-        "matching": matching, "screening_ms": screening_ms,
-        "title_triage": {**triage, "usage": usage, "enabled": title_triage_enabled()},
+        "paths": _paths(found, mapped, [row["id"] for row in candidates], evidence["check_drops"])
+                 | {"already_decided": already_decided},
+        "matching": matching,
         "discovery": {**discovery, "visible": sum(row["visible"] for row in found),
                       "assessed": sum(row["assessed"] for row in found)},
-    }
+    }, candidates
+
+
+def shadow_run(workspace, run_id, discovery, title_filter, screening_graph, previous):
+    profile, settings = _profile()
+    digest = profile_context(profile)
+    if discovery["context"] != digest:
+        return (previous or {"route": SCREENING_ROUTE}) | {"state": "profile_changed"}
+    if previous and "candidates" in previous:
+        report = previous
+        refs = [(row["opening_id"], row["version"]) for row in report["candidates"]
+                if row["stage"] in ("title_deferred", "screening_deferred")]
+        with store.db(control=True) as conn:
+            candidates = index_store.match_postings(conn, refs)
+    else:
+        report, candidates = _prepare_shadow(workspace, discovery, profile, settings, digest)
+    outcomes = {row["opening_id"]: row for row in report["candidates"]}
+    available = {row["id"] for row in candidates}
+    for opening, outcome in outcomes.items():
+        if opening not in available and outcome["stage"] in ("title_deferred", "screening_deferred"):
+            outcome["stage"] = "posting_changed"
+
+    due = [row for row in candidates if outcomes[row["id"]]["stage"] == "title_deferred"]
+    with measure() as triage:
+        dropped, deferred, usage = _triage([row["posting"]["title"] for row in due], profile, title_filter, shadow=True)
+    for row in due:
+        title, outcome = row["posting"]["title"], outcomes[row["id"]]
+        if title in dropped:
+            outcome["stage"] = "title_dropped"
+        elif title not in deferred:
+            outcome["stage"] = "screening_deferred"
+    if due or "title_triage" not in report:
+        old_triage = report.get("title_triage", {})
+        old_usage = old_triage.get("usage", {})
+        usage_totals = {key: value + old_usage.get(key, 0) for key, value in usage.items() if isinstance(value, int)}
+        report["title_triage"] = _add_metrics(old_triage, triage) | {
+            "usage": dict(old_usage, **usage_totals), "enabled": title_triage_enabled(),
+        }
+
+    pending = [row for row in candidates if outcomes[row["id"]]["stage"] == "screening_deferred"]
+    screening_started = monotonic()
+    if usage.get("deferred_reason") != SHADOW_CAP:
+        _screen_candidates(run_id, screening_graph, pending, profile, outcomes)
+    report["screening_ms"] = report.get("screening_ms", 0) + round((monotonic() - screening_started) * 1000)
+    if usage.get("deferred_reason") == SHADOW_CAP or any(
+            row["stage"] == "screening_deferred" and row.get("reason") == SHADOW_CAP for row in outcomes.values()):
+        report["state"] = "budget_exhausted"
+    elif any(row["stage"] in ("title_deferred", "screening_deferred") for row in outcomes.values()):
+        report["state"] = "pending_screening"
+    else:
+        report["state"] = "complete"
+    return report
+
+
+def _check_origin_access(workspace, conn):
+    # The paid call is billed to the index workspace. Take the origin workspace's row lock
+    # in the reservation transaction so an admin block and a new reservation serialize.
+    conn.execute("SELECT set_config('rolewatch.workspace_id', %s, true)", (str(workspace),))
+    access = conn.execute("SELECT blocked_at FROM rolewatch_control.workspaces WHERE id=%s FOR SHARE",
+                          (workspace,)).fetchone()
+    conn.execute("SELECT set_config('rolewatch.workspace_id', %s, true)", (str(store.current_workspace_id()),))
+    if access is None or access["blocked_at"] is not None:
+        raise store.WorkspaceBlocked
 
 
 def shadow_tick(title_filter, screening_graph):
     """Process one completed full search without occupying a collection or assessment slot."""
     if match_mode() != "shadow":
         return
-    with store.db(control=True) as conn:
-        conn.autocommit = True
-        try:
-            if conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (SHADOW_WORKER_LOCK,)).fetchone()["locked"]:
-                try:
-                    _run_next_shadow(conn, title_filter, screening_graph)
-                finally:
-                    conn.execute("SELECT pg_advisory_unlock(%s)", (SHADOW_WORKER_LOCK,))
-        finally:
-            conn.autocommit = False
+    try:
+        with store.db(control=True) as conn:
+            conn.autocommit = True
+            try:
+                if conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (SHADOW_WORKER_LOCK,)).fetchone()["locked"]:
+                    try:
+                        _run_next_shadow(conn, title_filter, screening_graph)
+                    finally:
+                        conn.execute("SELECT pg_advisory_unlock(%s)", (SHADOW_WORKER_LOCK,))
+            finally:
+                conn.autocommit = False
+    except DatabaseError as error:
+        event("index_shadow_persistence_failed", level="warn", reason=failure_reason(error))
 
 
 def _run_next_shadow(conn, title_filter, screening_graph):
-    run = conn.execute("""SELECT m.workspace_id,m.run_id,m.discovery,m.discovery_screening FROM index_matches m
+    conn.execute("""UPDATE index_matches m SET report='{"state":"skipped"}'::jsonb FROM runs r
+        WHERE (r.workspace_id,r.id)=(m.workspace_id,m.run_id) AND m.report IS NULL
+          AND (r.state IN ('cancelled','failed')
+               OR (r.state IN ('complete','partial') AND NOT m.discovery ?& ARRAY['latency_ms','found','decided']))""")
+    if total_budget_stopped(conn, INDEX_WORKSPACE_ID, INDEX_SHADOW_BUDGET):
+        return
+    run = conn.execute(f"""SELECT m.workspace_id,m.run_id,m.discovery,m.discovery_screening,m.report FROM index_matches m
         JOIN runs r ON (r.workspace_id,r.id)=(m.workspace_id,m.run_id)
         JOIN rolewatch_control.workspaces w ON w.id=m.workspace_id
-        WHERE m.report IS NULL AND m.discovery ?& ARRAY['latency_ms','found'] AND r.state IN ('complete','partial') AND w.blocked_at IS NULL
+        WHERE (m.report IS NULL OR m.report->>'state'='pending_screening')
+          AND (m.retry_day IS NULL OR m.retry_day<={store.SCREENING_DAY})
+          AND r.state IN ('complete','partial') AND w.blocked_at IS NULL
         ORDER BY m.created_at LIMIT 1""").fetchone()
     if not run:
         return
     workspace, run_id = run["workspace_id"], run["run_id"]
     guard = graph.screening_call_guard.set(None)
     try:
-        with (store.bind_workspace(workspace), bind_provider_claim_check(None),
-              daily_budget(INDEX_SHADOW_BUDGET, INDEX_SHADOW_DAILY_USD, isolated=True),
+        with (store.bind_workspace(workspace), bind_provider_claim_check(partial(_check_origin_access, workspace)),
+              provider_budget(INDEX_SHADOW_BUDGET, INDEX_SHADOW_TOTAL_USD, total=True),
               context(workspace_id=str(workspace), run_id=str(run_id))):
             discovery = run["discovery"] | {"screening": run["discovery_screening"]}
-            report = shadow_run(workspace, run_id, discovery, title_filter, screening_graph)
-    except CancelledError:
+            report = shadow_run(workspace, run_id, discovery, title_filter, screening_graph, run["report"])
+    except (CancelledError, store.WorkspaceBlocked):
         return
     except PaidUsageLimit as error:
-        if error.reason == f"budget_{INDEX_SHADOW_BUDGET}":
-            return
-        report = {"route": SCREENING_ROUTE, "state": "failed", "reason": error.reason}
+        if error.reason == SHADOW_CAP:
+            state = "budget_exhausted"
+        elif error.work_deferred or error.reason == f"{SHADOW_CAP}_pending":
+            state = "pending_screening"
+        else:
+            state = "failed"
+        report = {"route": SCREENING_ROUTE, "state": state, "reason": error.reason}
+    except DatabaseError:
+        raise
     except Exception as error:
         event("index_shadow_failed", level="warn", reason=failure_reason(error))
         report = {"route": SCREENING_ROUTE, "state": "failed", "reason": failure_reason(error)}
     finally:
         graph.screening_call_guard.reset(guard)
     ranked = report.pop("ranked_openings", None)
-    with store.bind_workspace(workspace), store.db() as scoped:
-        scoped.execute("UPDATE index_matches SET report=%s,ranked_openings=%s WHERE run_id=%s",
-                       (Jsonb(report), ranked, run_id))
+    with conn.transaction():
+        if report["state"] == "budget_exhausted":
+            stop_total_budget(conn, INDEX_WORKSPACE_ID, INDEX_SHADOW_BUDGET)
+        conn.execute(f"""UPDATE index_matches SET report=%s,ranked_openings=COALESCE(%s,ranked_openings),
+                         retry_day=CASE WHEN %s THEN {store.SCREENING_DAY} + 1 END
+                         WHERE (workspace_id,run_id)=(%s,%s)""",
+                     (Jsonb(report), ranked, report["state"] == "pending_screening", workspace, run_id))

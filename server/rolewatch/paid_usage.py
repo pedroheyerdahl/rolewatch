@@ -6,7 +6,7 @@ from array import array
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
@@ -27,8 +27,9 @@ from .config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subj
 from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db, workspace_blocked
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
-# Global work can bound its paid calls by a dollar budget per UTC day: (name, dollars), set by daily_budget.
-_daily_budget = ContextVar("daily_budget", default=None)
+# Global work can bound its paid calls for a UTC day or the entire rollout.
+_budget = ContextVar("provider_budget", default=None)
+TOTAL_BUDGET_DAY = date.min
 # The observer receives (provider, step, request, maximum_cost, live_call).
 # live_call returns a JSON-ready reply; replay can return that reply without calling it.
 provider_observer = ContextVar("provider_observer", default=None)
@@ -112,15 +113,17 @@ _provider_claim_check = ContextVar("provider_claim_check", default=None)
 
 
 @contextmanager
-def daily_budget(name, dollars: Decimal, *, isolated=False):
-    """Reserve each paid call inside at its worst-case cost against the bound workspace's budget for the UTC day.
-
-    A call that would take the day's reserved and spent dollars past the budget raises PaidUsageLimit."""
-    token = _daily_budget.set((name, dollars, isolated))
+def provider_budget(name, dollars: Decimal, *, total=False):
+    """Reserve each paid call against the bound workspace's dollar cap."""
+    token = _budget.set((name, dollars, total))
     try:
         yield
     finally:
-        _daily_budget.reset(token)
+        _budget.reset(token)
+
+
+def daily_budget(name, dollars):
+    return provider_budget(name, dollars)
 
 
 @contextmanager
@@ -152,12 +155,8 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
         raise ValueError("A positive provider reservation is required")
     day = datetime.now(timezone.utc).date()
     limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
-    budget = _daily_budget.get()
-    if budget and budget[2]:
-        # Shadow screening must not spend the shared call allowance used by live searches.
-        limit = None
-        if provider != "openai":
-            provider = f"{budget[0]}:{provider}"
+    budget = _budget.get()
+    hold = None
     with (db() if conn is None else nullcontext(conn)) as conn:
         # Order paid reservations and block changes on the same workspace row.
         access = conn.execute("""SELECT auth_subject, blocked_at FROM rolewatch_control.workspaces
@@ -208,28 +207,51 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
                     day, reason=f"{scope}_{provider}",
                 )
         if budget is not None:
-            name, dollars, _ = budget
-            used = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars FROM rolewatch_control.daily_budgets
-                WHERE workspace_id=%s AND day=%s AND budget=%s""", (workspace, day, name)).fetchone()
-            if (used["dollars"] if used else 0) + maximum_cost > dollars:
-                raise PaidUsageLimit(f"The daily {name} budget of ${dollars} is spent. It resumes after midnight UTC.",
-                                     day, reason=f"budget_{name}")
+            name, dollars, total = budget
+            # A total-cap row keeps accumulating across UTC day changes.
+            budget_day = TOTAL_BUDGET_DAY if total else day
+            used = conn.execute("""SELECT reserved_dollars, spent_dollars, stopped FROM rolewatch_control.daily_budgets
+                WHERE workspace_id=%s AND day=%s AND budget=%s""", (workspace, budget_day, name)).fetchone()
+            spent = used["spent_dollars"] if used else 0
+            held = used["reserved_dollars"] if used else 0
+            stopped = used and used["stopped"]
+            if stopped or spent + held + maximum_cost > dollars:
+                pending = total and not stopped and spent + maximum_cost <= dollars
+                reason = f"budget_{name}" + ("_pending" if pending else "")
+                period = "total" if total else "daily"
+                raise PaidUsageLimit(f"The {period} {name} budget of ${dollars} cannot cover this call.",
+                                     None if total else day, reason=reason)
+            hold = name, budget_day, maximum_cost
             conn.execute("""INSERT INTO rolewatch_control.daily_budgets(workspace_id,day,budget,reserved_dollars)
                 VALUES (%s,%s,%s,%s) ON CONFLICT (workspace_id,day,budget)
                 DO UPDATE SET reserved_dollars=daily_budgets.reserved_dollars+excluded.reserved_dollars""",
-                         (workspace, day, name, maximum_cost))
+                         (workspace, budget_day, name, maximum_cost))
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls,reserved_dollars)
             VALUES (%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,day,provider)
             DO UPDATE SET calls=provider_usage.calls+excluded.calls,
                           reserved_dollars=provider_usage.reserved_dollars+excluded.reserved_dollars""",
                      (workspace, day, provider, count, reserved))
-    return workspace, day, provider, reserved, budget and (budget[0], maximum_cost)
+    return workspace, day, provider, reserved, hold
+
+
+def total_budget_stopped(conn, workspace, name):
+    return conn.execute("""SELECT 1 FROM rolewatch_control.daily_budgets
+                          WHERE workspace_id=%s AND day=%s AND budget=%s AND stopped""",
+                        (workspace, TOTAL_BUDGET_DAY, name)).fetchone() is not None
+
+
+def stop_total_budget(conn, workspace, name):
+    conn.execute("""INSERT INTO rolewatch_control.daily_budgets(workspace_id,day,budget,stopped)
+                    VALUES (%s,%s,%s,true) ON CONFLICT (workspace_id,day,budget) DO UPDATE SET stopped=true""",
+                 (workspace, TOTAL_BUDGET_DAY, name))
 
 
 def remaining_index_budget(conn):
     """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
     day = datetime.now(timezone.utc).date()
-    name, dollars, _ = _daily_budget.get()
+    name, dollars, total = _budget.get()
+    if total:
+        day = TOTAL_BUDGET_DAY
     used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
                          WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
     return dollars - (used["used"] if used else 0)
@@ -251,11 +273,11 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
     unreported = reserved if cost is None else Decimal(0)
     with (db() if conn is None else nullcontext(conn)) as conn:
         if budget_hold:
-            name, held = budget_hold
+            name, budget_day, held = budget_hold
             conn.execute("""UPDATE rolewatch_control.daily_budgets
                 SET reserved_dollars=reserved_dollars-%s, spent_dollars=spent_dollars+%s
                 WHERE workspace_id=%s AND day=%s AND budget=%s""",
-                         (held, held if cost is None else cost, workspace, day, name))
+                         (held, held if cost is None else cost, workspace, budget_day, name))
         conn.execute("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,
             reserved_dollars=reserved_dollars-%s,

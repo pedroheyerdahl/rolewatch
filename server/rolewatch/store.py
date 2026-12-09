@@ -483,10 +483,14 @@ def _publisher_domain(publisher, url):
     return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
 
 
-def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources):
+def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, opening_id=None):
     rows = conn.execute(
         """SELECT id, status, url, posting->>'key' AS key, posting #> '{raw,publisher}' AS publisher
-           FROM jobs WHERE duplicate_of IS NULL AND (identity_keys && %s OR id=%s)""", (keys, web_id),
+           FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %s OR j.id=%s)
+             AND (%s::bigint IS NULL OR NOT EXISTS (
+                 SELECT FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+                 WHERE x.job_id=j.id AND o.state='open' AND o.id<>%s
+             ))""", (keys, web_id, opening_id, opening_id),
     ).fetchall() if keys or web_id else []
     if redirect_sources:
         rows.extend(conn.execute(f"""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
@@ -1015,20 +1019,20 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(), aliases=()):
+def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(), aliases=(), opening_id=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
     if suppression == "excluded":
         return None, False, suppression
-    keys = sorted(set(identity_keys(posting)).union(aliases))
+    keys = sorted(set(aliases) if opening_id is not None else set(identity_keys(posting)).union(aliases))
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
         # Serialize identity resolution within the bound workspace.
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_setting('rolewatch.workspace_id'), %s))",
                      (JOB_IDENTITY_LOCK,))
     match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id,
-                                                 redirect_sources=redirect_sources)
+                                                 redirect_sources=redirect_sources, opening_id=opening_id)
     if blocked_web_id and not match:
         # The original URL still owns the row's key after a move.
         return None, False, "unverified"

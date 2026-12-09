@@ -24,7 +24,7 @@ from ..scorecard import VISIBLE_OUTCOMES, completed, percentiles
 from .profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
-DEPTHS = (300, 600, 1000, 2000, 5000)
+DEPTHS = index_match.RANK_DEPTHS
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
@@ -286,17 +286,21 @@ def _spend(metrics):
 def score_shadow(records, labels, dismissed, canonical):
     """Score a cut on its observed cohort, counting each opening once per workspace."""
     pairs, screened_positives, independently_labeled = {}, {}, {}
+    independent_without_rank = set()
+    observed_independent = set()
     check_drops, title_drops = [], []
     costs = defaultdict(list)
     match_latency, title_latency, screening_latency, discovery_latency, screening_wall = [], [], [], [], []
     paths, outcomes = Counter(), Counter()
     complete_runs = index_visible = discovery_visible = screened_candidates = 0
+    index_labeled_visible = discovery_labeled_visible = 0
     for record in records:
         workspace, report = str(record["workspace_id"]), record["report"]
         candidates = {row["opening_id"]: row for row in report["candidates"]}
         stages = Counter(row["stage"] for row in candidates.values())
         complete = stages.keys() <= {"screened", "reused", "title_dropped"}
         ranks = record["ranks"]
+        eligibility = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}
         checked_beyond_cut = set(report["checked_beyond_cut"])
         discovery = report["discovery"]
         positive_ids = {canonical.get(opening, opening) for opening in report["positives"]} - {
@@ -311,20 +315,26 @@ def score_shadow(records, labels, dismissed, canonical):
             candidate = candidates.get(opening, {})
             drop = report["check_drops"].get(str(opening))
             row = {"workspace": workspace, "opening_id": opening, "rank": rank, "check_drop": drop,
+                   "eligible_position": eligibility.get(opening),
                    "candidate": opening in candidates, "stage": candidate.get("stage"),
                    "passed_title": opening in candidates and candidate.get("stage") not in ("title_dropped", "title_deferred"),
-                   "checked": rank <= report["checked_through"] or opening in checked_beyond_cut,
+                   "checked": bool(drop) or opening in eligibility or rank <= min(report["checked_through"], max(DEPTHS))
+                   or opening in checked_beyond_cut,
                    "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
             observations[identity].append(row)
             if drop:
                 check_drops.append({**row, "run_id": str(record["run_id"])})
             if row["stage"] == "title_dropped":
                 title_drops.append({**row, "run_id": str(record["run_id"])})
+        independent_without_rank.update((workspace, identity) for identity in manual_or_applied - observations.keys())
+        observed_independent.update((workspace, identity) for identity in manual_or_applied & observations.keys())
         for identity, aliases in observations.items():
             # One opening can reach the next stage through any of its aliases in this run.
             furthest = max(aliases, key=lambda row: (row["visible"], row["passed_title"], row["candidate"],
                                                    not row["check_drop"], row["checked"], -row["rank"]))
-            row = {**furthest, "rank": min(alias["rank"] for alias in aliases)}
+            row = {**furthest, "rank": min(alias["rank"] for alias in aliases),
+                   "eligible_position": min((alias["eligible_position"] for alias in aliases
+                                             if alias["eligible_position"] is not None), default=None)}
             key = workspace, identity
             pairs.setdefault(key, row)
             if complete:
@@ -336,8 +346,8 @@ def score_shadow(records, labels, dismissed, canonical):
         outcomes["visible"] += visible
         for name, ids in report["paths"]["discovery_only"].items():
             paths[name] += len(ids)
-        for name in ("both", "index_only", "discovery_jobs"):
-            paths[name] += len(report["paths"][name])
+        for name in ("both", "index_only", "discovery_jobs", "already_decided"):
+            paths[name] += len(report["paths"].get(name, ()))
         match_latency.append(report["matching"]["latency_ms"])
         title_latency.append(report["title_triage"]["latency_ms"])
         discovery_latency.append(discovery["latency_ms"])
@@ -346,6 +356,9 @@ def score_shadow(records, labels, dismissed, canonical):
         complete_runs += 1
         index_visible += visible
         discovery_visible += discovery["visible"]
+        index_labeled_visible += sum(any(row["visible"] for row in aliases)
+                                     for identity, aliases in observations.items() if identity in manual_or_applied)
+        discovery_labeled_visible += len(positive_ids & manual_or_applied)
         screened_candidates += stages["screened"] + stages["reused"]
         screening_wall.append(report["screening_ms"])
         screening_latency.extend(row["latency_ms"] for row in candidates.values() if "latency_ms" in row)
@@ -353,7 +366,7 @@ def score_shadow(records, labels, dismissed, canonical):
         kind = "repeat" if report["repeat"] else "first"
         costs[kind].append(_spend(report["matching"]) + _spend(report["title_triage"]) + screening_spend)
         costs["screening"].append(screening_spend)
-        costs["triage"].append(_spend(report["title_triage"]))
+        costs["title_triage"].append(_spend(report["title_triage"]))
         costs["discovery"].append(_spend(discovery) + sum(_spend(row) for row in discovery["screening"]))
 
     positives = list(pairs.values())
@@ -374,6 +387,15 @@ def score_shadow(records, labels, dismissed, canonical):
         "after_check": {**_recall(sum(not row["check_drop"] for row in checked), len(checked)),
                         "unchecked": len(positives) - len(checked)},
         "after_cut": cut,
+        "after_check_by_cut": {
+            str(depth): _recall(sum(row["eligible_position"] is not None and row["eligible_position"] <= depth
+                                    for row in positives), len(positives)) for depth in index_match.SHADOW_CUTS
+        },
+        "missed_by_cut": {
+            str(depth): [row for row in positives if row["eligible_position"] is None or row["eligible_position"] > depth]
+            for depth in index_match.SHADOW_CUTS
+        },
+        "independent_labels_without_rank_evidence": len(independent_without_rank - observed_independent),
         "after_title_triage": _recall(sum(row["passed_title"] for row in positives), len(positives)),
         "after_screening": _recall(sum(row["visible"] for row in screened), len(screened)),
         "end_to_end_independent": end_to_end, "cut_misses": misses, "check_drops": check_drops,
@@ -381,6 +403,10 @@ def score_shadow(records, labels, dismissed, canonical):
         "outcomes": dict(outcomes), "paths": dict(paths),
         "visible_per_run": {"index": index_visible / complete_runs if complete_runs else None,
                             "discovery": discovery_visible / complete_runs if complete_runs else None},
+        "independently_labeled_visible_per_run": {
+            "index": index_labeled_visible / complete_runs if complete_runs else None,
+            "discovery": discovery_labeled_visible / complete_runs if complete_runs else None,
+        },
         "spend_usd_per_run": {name: fmean(costs[name]) if costs[name] else None
                               for name in ("first", "repeat", "discovery", "title_triage", "screening")},
         "screening_visible_share": index_visible / screened_candidates if screened_candidates else None,
@@ -393,13 +419,13 @@ def score_shadow(records, labels, dismissed, canonical):
                   "review_check_drops": bool(check_drops),
                   "no_title_triage_positive_drops": not title_drops,
                   "stop_for_sample_size": run_count >= 60 and len(positives) < 200,
-                  "stop_for_match_p95": percentiles(match_latency)["p95_ms"] > index_match.MATCH_P95_SECONDS * 1000},
+                  "stop_for_match_p95": bool(match_latency) and percentiles(match_latency)["p95_ms"] > index_match.MATCH_P95_SECONDS * 1000},
     }
 
 
 def shadow_report(days, hand_labels):
     with store.db(control=True, read_snapshot=True) as conn:
-        records = conn.execute("""SELECT workspace_id,run_id,created_at,report FROM index_matches
+        records = conn.execute("""SELECT workspace_id,run_id,created_at,ranked_openings,report FROM index_matches
             WHERE created_at>=now()-%s ORDER BY created_at""", (timedelta(days=days),)).fetchall()
         workspaces = list({row["workspace_id"] for row in records})
         labels, dismissed = defaultdict(dict), defaultdict(set)
@@ -430,20 +456,25 @@ def shadow_report(days, hand_labels):
         for row in records:
             report = row["report"] or {}
             states[report.get("state", "pending")] += 1
-            if report.get("state") != "complete" or report["route"] != index_cascade.SCREENING_ROUTE:
+            if report.get("route") != index_cascade.SCREENING_ROUTE or "candidates" not in report:
                 continue
             wanted = set(report["positives"]) | labels[str(row["workspace_id"])].keys()
             wanted = {alias for opening in wanted for alias in aliases.get(canonical.get(opening), {opening})}
-            row["ranks"] = {rank["opening_id"]: rank["position"] for rank in conn.execute("""
-                SELECT r.opening_id,r.position FROM index_matches m
-                CROSS JOIN LATERAL unnest(m.ranked_openings) WITH ORDINALITY AS r(opening_id,position)
-                WHERE (m.workspace_id,m.run_id)=(%s,%s)
-                  AND r.opening_id IN (SELECT unnest(%s::bigint[]))
-            """, (row["workspace_id"], row["run_id"], list(wanted)))} if wanted else {}
+            row["ranks"] = {opening: position for position, opening in enumerate(row["ranked_openings"] or (), 1)
+                            if opening in wanted}
+            row["ranks"].update((int(opening), rank) for opening, rank in report["deeper_positive_ranks"].items()
+                                if int(opening) in wanted)
+            checked = set(report["eligible_openings"]) | {int(opening) for opening in report["check_drops"]}
+            for opening in checked & wanted:
+                row["ranks"].setdefault(opening, max(DEPTHS) + 1)
             buckets[report["cut"]].append(row)
-    return {"days": days, "states": dict(states), "cuts": {
-        str(cut): score_shadow(rows, labels, dismissed, canonical) for cut, rows in sorted(buckets.items())
-    }}
+        cohort = sorted((row for rows in buckets.values() for row in rows), key=lambda row: row["created_at"])
+        comparison = score_shadow(cohort, labels, dismissed, canonical)
+    return {"days": days, "states": dict(states),
+            "cohort": {key: comparison[key] for key in ("runs", "workspaces", "positive_count", "after_check_by_cut",
+                       "missed_by_cut", "independent_labels_without_rank_evidence")},
+            "cuts": {str(cut): score_shadow(rows, labels, dismissed, canonical) for cut, rows in sorted(buckets.items())}}
+
 
 
 def main():

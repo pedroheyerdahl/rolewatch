@@ -26,17 +26,17 @@ from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_fact
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
+from .graph import POSTING_FACT_STORE, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest,
+                    check_run_cancelled, connection_pool, db, digest,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    save_posting_facts, saved_criteria, saved_posting_facts, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    saved_criteria, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -307,8 +307,7 @@ def process_run(run):
         source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
     mode = index_cascade.match_mode() if run["kind"] == "search" else "off"
     if mode == "shadow":
-        with index_cascade.record_shadow_metrics() as conn:
-            index_cascade.queue_shadow(conn, run["id"], profile_data(conn))
+        index_cascade.record_shadow_metrics(index_cascade.queue_shadow, run["id"])
     with (index_cascade.measure() if mode == "shadow" else nullcontext()) as discovery:
         with stage("preferred_discovery"):
             search_preferred_companies(run)
@@ -318,8 +317,14 @@ def process_run(run):
         else:
             verify_board_leads(run["id"])
     if mode == "live":
-        with stage("index_match"):
-            index_cascade.live_run(run, board_title_filter)
+        try:
+            with stage("index_match"):
+                index_cascade.live_run(run, board_title_filter)
+        except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
+            with db() as conn:
+                check_run_cancelled(conn, run["id"], lock=True)
+                screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="error",
+                                             error=failure_reason(error))
     with stage("settle_run"):
         run_id = run["id"]
         # Look up the one current assessment by its key. A flat join can scan the workspace once per job.
@@ -359,12 +364,11 @@ def process_run(run):
                 queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in batch)
                 if queued:
                     screening_runs.record_run_progress(conn, run_id, new_versions=queued)
+        if discovery is not None:
+            index_cascade.record_shadow_metrics(index_cascade.record_discovery, run_id, discovery)
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
-        if discovery is not None:
-            with index_cascade.record_shadow_metrics() as conn:
-                index_cascade.record_discovery(conn, run_id, discovery)
 
 
 def process_assessment(task, graph, *, attempt):
@@ -374,8 +378,7 @@ def process_assessment(task, graph, *, attempt):
             output = graph.invoke({"input": task["input"]}, context=attempt)
     finally:
         if metrics is not None:
-            with index_cascade.record_shadow_metrics() as conn:
-                index_cascade.record_discovery_screening(conn, task, metrics)
+            index_cascade.record_shadow_metrics(index_cascade.record_discovery_screening, task, metrics)
     with db() as conn:
         screening_runs.record_assessment_result(conn, task, output["result"], issues=output.get("screening_issues", ()))
 
@@ -389,8 +392,7 @@ def assess(task, graph):
         partial(screening_runs.reserve_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=FactStore(saved_posting_facts, save_posting_facts,
-                                                                     claim_posting_facts))
+                               saved_facts=POSTING_FACT_STORE)
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
@@ -711,8 +713,9 @@ def main():
     logging.basicConfig(level=logging.WARNING)
     require_database_schema(local=local)
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
+    shadow_connections = 1 + 2 * index_cascade.INDEX_SHADOW_CONCURRENCY if mode == "shadow" else 0
     try:
-        with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
+        with (connection_pool(max_size=WORKER_POOL_SIZE + shadow_connections) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
               ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
               (ThreadPoolExecutor(max_workers=1) if mode == "shadow" else nullcontext()) as shadows,
