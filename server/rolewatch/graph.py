@@ -626,6 +626,9 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["pu
         work, assessment, calls = saved, None, 0
     else:
         work, assessment, calls = assess_fit(envelope, facts)
+    if assessment and work["outcome"] != "excluded":
+        # Flagged before the draft, so a card shown when a confirmation cannot finish keeps the flag.
+        work = flag_missing_skills(work, assessment, posting, profile)
     proposals = exclusion_proposals(work, assessment, posting, profile, facts) if assessment else []
     if runtime.context is not None:
         runtime.context.draft_result = card(state, {**work, "screening_model": FIT_MODEL})
@@ -635,8 +638,6 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["pu
             work = {**proposal.card, "primary_work": work.get("primary_work", "unclear"),
                     "central_duty": work.get("central_duty")}
             break
-    if assessment and work["outcome"] != "excluded":
-        work = flag_missing_skills(work, assessment, posting, profile)
     if assessment and envelope.get("review_fingerprint") and (
             content := review_content(posting["description"], assessment.posting_boilerplate)):
         work.update(review_content=content, compared_posting=envelope["review_fingerprint"])

@@ -36,7 +36,7 @@ from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-funnel-flags"
+POLICY = "2026-12-area-lists"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -915,9 +915,10 @@ def posting_board_facts(kind, raw, posting):
     return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
 
 
-def with_board_facts(posting, job):
-    """A posting saved before versioning read its board facts, with them read from the job's current board payload."""
-    if "board_facts" in posting:
+def with_board_facts(posting, job, reread=False):
+    """A posting saved before versioning read its board facts, with them read from the job's current board payload.
+    With `reread`, saved facts are read again too, as when a new policy changed how board fields read."""
+    if "board_facts" in posting and not (reread and job.get("raw")):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
