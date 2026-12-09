@@ -1,8 +1,10 @@
 # idx-6 cutover
 
 The pull request makes the index the only way runs find openings and removes
-per-user discovery. The build-step-1 gates did not hold on 2026-12-09, so the
-switch is ready but the cutover waits for the owner's gate decision.
+per-user discovery. The build-step-1 gates did not hold on 2026-12-09, so it is
+held: it must not merge until they pass. Until then main keeps per-user
+discovery, the matching shadow, and the coverage checks running to collect the
+evidence.
 
 ## Gates on 2026-12-09
 
@@ -10,7 +12,7 @@ Figures from production read-only SQL, 2026-12-09 around 21:00 UTC.
 
 | Gate | Bar | Figure | State |
 |---|---|---|---|
-| idx-4f deployed | Migration 35 live | Production at migration 34 | Open |
+| idx-4f deployed | Migration 35 live | Production at migration 35 (checked by the owner, 21:24 UTC) | Holds |
 | Coverage | 4 consecutive weeks at 95% of at least 500 user finds, per source kind with 50 or more | 29.4% (796 of 2,707), streak 0 of 4. Greenhouse 46%, Lever 44%, SmartRecruiters 34%, Ashby 30%, Workday 1.8% (12 of 650). 1,212 misses were not open when found; the index was about a day old | Open |
 | Matching: recall at the cut | 90% on 200 strong positives from 5 workspaces | Shadow has made 0 comparisons: 3 full searches ran in the last 24 hours and none settled with shadow on. The restore backtest checked 81 strong positives from 4 workspaces with no ranking evidence | Open |
 | Matching: no wrong drops | Every dropped positive explained by a stated fact | 0 of 81 strong positives dropped on the restore | Holds on a small sample |
@@ -49,6 +51,7 @@ pages again. A read-only approximation on production:
 | Of those, held open in the index by posting key | about 2,030 |
 | Of those, not in the index | about 669 (Workday 522, which idx-4g should cover) |
 | Applications with such sightings | about 131 |
+| Applications no source sights, with an exact open index match | 40 (owner's count) |
 
 `python -m rolewatch.pilot hand-over-postings` reports the exact figures per
 workspace and changes nothing; `--apply` makes the change. No migration is

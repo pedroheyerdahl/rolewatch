@@ -797,6 +797,12 @@ def test_discovery_looks_up_preferred_employers_no_source_names_first(boards, ex
     # The index already reads Acme's board, so only Initech costs a search.
     assert exa_search.queries == ["Initech careers"]
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": initech}]
+    # A paused board is no longer read, so Acme needs a lookup to find its replacement.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE lower(employer)='acme'")
+    exa_search.results = [[]]
+    source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
+    assert exa_search.queries == ["Initech careers", "ACME careers"]
 
 
 def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(boards, exa_search, jsonld_site):
@@ -2195,7 +2201,7 @@ def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_
     assert posting_status(job["id"]) == {"status": "Closed", "open": False}
 
 
-def test_hand_over_links_discovery_jobs_to_their_openings_and_drops_untracked_sightings(match_search, capsys):
+def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_drops_untracked_sightings(match_search, capsys):
     from rolewatch import pilot
     from tests.search_fixtures import POSTING
 
@@ -2211,6 +2217,10 @@ def test_hand_over_links_discovery_jobs_to_their_openings_and_drops_untracked_si
         copied = store.ingest_posting(conn, web, profile, found)[0]
         gone = store.ingest_posting(conn, POSTING, profile, found)[0]
         store.record_presence(conn, "web", [indexed, copied, gone])
+        # An application no source sights any more still gets the index's verdict on its opening.
+        third, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 3'")
+        applied = store.ingest_posting(conn, third["posting"], profile, found)[0]
+        conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (applied,))
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
 
     pilot.hand_over_postings(apply=False)
@@ -2219,7 +2229,8 @@ def test_hand_over_links_discovery_jobs_to_their_openings_and_drops_untracked_si
     assert index_rows("SELECT count(*) AS n FROM index_job_openings") == [{"n": 0}]
     pilot.hand_over_postings(apply=True)
     assert [posting_status(job)["open"] for job in (indexed, copied, gone)] == [True, True, False]
-    assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted([indexed, copied])
+    assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
+        [indexed, copied, applied])
     assert index_rows("SELECT DISTINCT on_board FROM job_sources") == [{"on_board": False}]
 
 

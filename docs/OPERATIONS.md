@@ -455,8 +455,11 @@ The report counts inbox jobs that stay open, jobs that leave the inbox because
 the index has their opening closed, jobs that leave because the index does not
 hold them, and applications that will show as closed, with examples. It
 changes nothing. With the owner's approval, run it again with `--apply`: each
-job the index holds by its posting key is linked to that opening, and the
-untracked sightings stop counting as open. Rolling the release back does not
+application, and each job only those sightings kept open, that the index holds
+(by posting key, or as the one opening sharing its identity keys) is linked to
+that opening, and the untracked sightings stop counting as open. Applications
+are linked even when nothing sights them any more, because matching skips jobs
+the user already decided on. Rolling the release back does not
 undo the hand-over; the previous release then shows those jobs as closed until a
 search finds them again.
 

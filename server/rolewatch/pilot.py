@@ -3,7 +3,7 @@ import argparse
 from decimal import Decimal
 
 from .auth import local_workspace_id
-from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INDEX_TRACKED, JOBS, LOCATION_SCOPE, NOT_BLOCKED,
+from .queues import (APPLICATIONS, AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INDEX_TRACKED, JOBS, LOCATION_SCOPE, NOT_BLOCKED,
                      ON_BOARD, OPEN, TO_REVIEW)
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .index_store import WORKSPACE_OPENINGS
@@ -66,8 +66,8 @@ HANDOVER_EXAMPLES = 3
 def hand_over_postings(apply):
     """Give the index the posting state of jobs only per-user discovery kept, and report what that changes.
 
-    A job the index holds, by its posting key or else as the one opening sharing its identity keys, is linked to that
-    opening, so the crawl decides when it closes. A sighting nothing rereads stops counting as open. Without --apply, the change is rolled back after the report."""
+    An application, or a job only discovery kept open, that the index holds (by its posting key, or else as the one
+    opening sharing its identity keys) is linked to that opening, so the crawl decides when it closes. A sighting nothing rereads stops counting as open. Without --apply, the change is rolled back after the report."""
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute(
             "SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL ORDER BY id")]
@@ -79,8 +79,8 @@ def hand_over_postings(apply):
                 WITH workspace_jobs AS (
                     SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key,
                            ({TO_REVIEW}) AS shown
-                    {JOBS} WHERE {CANONICAL_JOB} AND EXISTS (SELECT FROM job_sources s
-                        WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING})
+                    {JOBS} WHERE {CANONICAL_JOB} AND NOT {INDEX_TRACKED} AND ({APPLICATIONS} OR EXISTS (
+                        SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING}))
                 )
                 SELECT j.id, j.shown, m.opening_id FROM workspace_jobs j
                 LEFT JOIN ({WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""").fetchall()
