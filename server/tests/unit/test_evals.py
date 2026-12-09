@@ -727,3 +727,13 @@ def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends(
     finally:
         paid_usage.provider_observer.reset(token)
     assert stopped.is_set()
+
+
+def test_reports_are_compact_json_with_one_case_per_line(tmp_path):
+    data = {"header": {"target": "t", "note": "é"}, "items": [{"id": "a", "n": [1, 2]}, {"id": "b"}], "empty": []}
+    report, reply = tmp_path / "report.json", tmp_path / "reply.json"
+    recordings.write_json(report, data, rows=True)
+    recordings.write_json(reply, data)
+    assert json.loads(report.read_text(encoding="utf-8")) == json.loads(reply.read_text(encoding="utf-8")) == data
+    assert len(report.read_text(encoding="utf-8").splitlines()) == 8
+    assert "\n" not in reply.read_text(encoding="utf-8") and ", " not in reply.read_text(encoding="utf-8")

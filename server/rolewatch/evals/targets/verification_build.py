@@ -100,7 +100,7 @@ def build_dataset(target, args, build):
                 with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
                     staged = Path(directory)
                     if review := data.pop("review", None):
-                        Recorder.save(staged / "review.json", review, indent=2)
+                        Recorder.save(staged / "review.json", review)
                         summary["review"] = str(args.build / "review.json")
                     Recorder.save(staged / "cases.json", data)
                     staged.rename(destination)
