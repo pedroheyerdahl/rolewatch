@@ -132,8 +132,10 @@ def _read(host, slug, job_id):
                                             max_bytes=_MAX_FORM_BYTES))
         if response.get("errors"):
             return failed
-        posting = (response.get("data") or {}).get("jobPosting")
-        if posting is None:
+        data = response.get("data")
+        if not isinstance(data, dict) or "jobPosting" not in data:
+            return failed
+        if (posting := data["jobPosting"]) is None:
             return Form(state="closed", url=form_url)
         sections = (posting.get("applicationForm") or {}).get("sections")
         if posting.get("id") != job_id or not isinstance(sections, list):
