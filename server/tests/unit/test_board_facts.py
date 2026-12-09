@@ -241,6 +241,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Germany, France, Spain", [(None, ["DE", "FR", "ES"], [])]),
     # Codes are no such list: `LA, CA` is Los Angeles, California.
     ("Remote - LA, CA, US", [("remote", ["US"], ["LA, CA, US"])]),
+    # A place listed beside a worksite does not place it: `CA` here is California.
+    ("Canada | San Francisco, CA", [(None, ["CA"], ["San Francisco, CA"])]),
     ("Remote - United States Only", [("remote", ["US"], [])]),
     ("Remoto - Mexico", [("remote", ["MX"], [])]),
 ])
@@ -517,3 +519,14 @@ def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_state
 ])
 def test_a_board_that_states_where_and_how_through_saved_fields_keeps_both(kind, raw, options):
     assert summary(board_facts(kind, raw, {}))["work_options"] == options
+
+
+@pytest.mark.parametrize("kind, raw, countries", [
+    ("greenhouse", {"location": {"name": "Pune, India"}}, ["IN"]),
+    # The board's country field places the site it comes with.
+    ("forem", {"lieuxtravaillocalite": ["Namur"], "lieuxtravailregionnuts": ["BE"]}, ["BE"]),
+    ("greenhouse", {"location": {"name": "Canada | San Francisco, CA"}}, None),
+])
+def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, countries):
+    [option] = board_facts(kind, raw, {}).work_options.claims
+    assert option.value.worksite_countries == countries

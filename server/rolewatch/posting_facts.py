@@ -44,6 +44,8 @@ class WorkOption(BaseModel):
     mode: WorkArrangement | None = None
     hiring_area: list[Country] | Literal["anywhere"] | None = None
     worksites: list[str] = Field(default_factory=list)
+    # The countries the worksites are in, when every worksite states its own; None when any does not.
+    worksite_countries: list[Country] | None = None
     attendance: str | None = None
     # Hours from UTC, inclusive, when the role requires living inside the range.
     located_utc_range: tuple[float, float] | None = None

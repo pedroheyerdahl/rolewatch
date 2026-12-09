@@ -10,7 +10,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .boards.facts import site_countries
 from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
@@ -166,10 +165,9 @@ def described_options(facts):
 
 
 def site_bound(option):
-    known = option.hiring_area if isinstance(option.hiring_area, list) else []
-    places = [site_countries(site, known) for site in option.worksites]
-    return bool(places) and all(places) and isinstance(option.hiring_area, list) \
-        and set(option.hiring_area) <= {country for countries in places for country in countries}
+    """An option whose hiring area is only the countries its own worksites are in."""
+    return bool(option.worksite_countries) and isinstance(option.hiring_area, list) \
+        and set(option.hiring_area) <= set(option.worksite_countries)
 
 
 def work_arrangements(facts, settings):

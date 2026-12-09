@@ -199,10 +199,13 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
     # A location whose mode no source states may be worked on-site or hybrid. Worksites in known countries and no
     # remote option exclude a remote-only search. A site no country places, a bare country, a stated mode beside
     # it, or an attendance requirement decide as before.
-    (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"])], {}, "excluded", []),
-    # A country code the board placed the site with counts when the hiring area holds it.
-    (["remote"], [option(None, worksites=["Namur, BE"], hiring_area=["BE"])], {}, "excluded", []),
-    (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"]), option("remote", "description")], {},
+    (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"])], {},
+     "excluded", []),
+    # A hiring area wider than the worksites' own countries, as `Canada | San Francisco, CA` states, stays open.
+    (["remote"], [option(None, worksites=["San Francisco, CA"], hiring_area=["CA"])], {}, "continue",
+     ["work_arrangements"]),
+    (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"]),
+                  option("remote", "description")], {},
      "continue", []),
     (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
     (["remote"], [option(None, hiring_area=["BR"])], {}, "continue", ["work_arrangements"]),
