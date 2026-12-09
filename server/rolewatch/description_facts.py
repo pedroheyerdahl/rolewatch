@@ -408,12 +408,13 @@ def opens_with_amount(text):
 
 
 def statements(text):
-    """The spans of the statements in the text: its lines, split again where a sentence ends. A period after an
-    initial, as in `U.S.`, ends no sentence."""
+    """The spans of the statements in the text: its lines, split again where a sentence ends. A sentence ends at a
+    stop before a capital, a digit, or a currency sign, and never at an initial, so `U.S. Remote` and
+    `Remote (U.S. only)` stay whole."""
     start = 0
-    for end in re.finditer(r"\n|[.!?](?=\s)", text):
+    for end in re.finditer(r"\n|[.!?](?=\s+[A-Z0-9$€£]|\s*$)", text):
         words = text[start:end.start()].split()
-        if end[0] == "." and words and re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", words[-1]):
+        if end[0] == "." and words and re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", words[-1].lstrip("([{\"'“‘")):
             continue
         yield start, end.end()
         start = end.end()
@@ -421,26 +422,30 @@ def statements(text):
 
 
 def without_pay(quote, description):
-    """The quote without its pay labels. A pay label is a statement with an amount after at most a few label words,
-    or one whose amount follows it directly in the posting, as after `U.S. Remote:` or on the line below
-    `Remote, Canada:`. Other statements in the quote stay, so `Fully remote in Brazil.` keeps its mode beside
-    `Salary: $100,000 per year.` wherever the quote ends."""
+    """The quote without its pay labels. Each statement the quote touches is judged whole, as the posting writes it,
+    so the result does not depend on where the quote ends. A pay label is a statement with an amount after at most a
+    few label words, as `Remote (U.S. only): $100,000` is, or a label line above a line that opens with an amount, as
+    `Remote, Canada:` is. Other statements stay, so `Fully remote in Brazil.` keeps its mode beside
+    `Salary: $100,000 per year.`"""
     base = description.find(quote)
     text, base = (description, base) if base >= 0 else (quote, 0)
+    first = text.rfind("\n", 0, base) + 1
+    last = text.find("\n", base + len(quote))
+    last = len(text) if last < 0 else last
     kept = []
-    for start, end in statements(quote):
-        statement = quote[start:end].strip()
-        if not statement:
+    for start, end in statements(text[first:last]):
+        start, end = first + start, first + end
+        part = text[max(start, base):min(end, base + len(quote))].strip()
+        if not part:
             continue
+        statement = text[start:end].strip()
         amount = re.search(PAY_LINE, statement)
-        line_end = text.find("\n", base + end)
-        rest = text[base + end:line_end if line_end >= 0 else None]
+        line_end = text.find("\n", end - 1 if text[end - 1:end] == "\n" else end)
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
-        label = statement.endswith(":") and not rest.strip() and opens_with_amount(below)
-        # A finished sentence is no label, even when an amount comes next.
-        follows = opens_with_amount(rest) and not statement.endswith((".", "!", "?"))
-        if not (amount and len(statement[:amount.start()].split()) <= LABEL_WORDS or follows or label):
-            kept.append(statement)
+        label = statement.endswith(":") and not text[end:line_end if line_end >= 0 else None].strip() \
+            and opens_with_amount(below)
+        if not (amount and len(statement[:amount.start()].split()) <= LABEL_WORDS or label):
+            kept.append(part)
     return "\n".join(kept)
 
 
