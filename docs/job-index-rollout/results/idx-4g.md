@@ -117,18 +117,22 @@ Measured on 2026-12-09, read-only, with nothing spent.
 
 ### Dry-run identity matching
 
-The run used `ats_lead`, `posting_key` and `ats_identity_key` against production keys. These are URL-derived requisition IDs, but the live detail adapter saves the native `jobReqId`. A Codex check found 2,900 present board and key pairs that match the file's `requisition_id` but not its URL-derived ID. One example is Walmart's `r-2729682` against `r-2729682-1`. So the counts below are close, but not exact. They are rerun with the importer's resolver before code.
+The run keyed each row the way the live adapter does: `posting_key` on the native `requisition_id` (`jobReqId`), stripped and lower-cased as `collector._normalize` does. 19,424 rows have no native ID and fall back to the URL-derived ID, which is also kept as an alias for every row. A row matches an opening when either key matches. The first run, on URL IDs only, missed matches such as Walmart's `r-2729682` against the URL's `r-2729682-1`. That case now matches through the native ID.
 
 | | Registered sites | Every site in the file |
 |---|---|---|
-| Rows / sites | 660,376 / 2,390 | 1,085,029 / 5,142 |
-| New sources | 0 | 2,752 |
-| New presences | 628,343 | 1,046,788 |
-| New openings (each needs one location read) | 623,842 | 1,041,848 |
-| Matched, open | 28,963 | 29,198 |
+| Postings (one per site and key) | 658,786 | 1,082,908 |
+| New presences | 631,113 | 1,055,235 |
+| New openings (each needs one location read) | 628,953 | 1,052,689 |
+| Matched, open | 29,745 | 30,131 |
 | Matched, closed | 88 | 88 |
-| Storage for new openings | 3.4 to 4.6 GB | 5.6 to 7.6 GB |
-| One-time location reads, at about \$0.00009 each | about \$56 | about \$94 |
+| Storage for new openings, at 5.4 to 7.3 KB | 3.4 to 4.6 GB | 5.7 to 7.7 GB |
+| One-time location reads, at \$0.00009 each | about \$57 | about \$95 |
+
+How the matches were found, for every site in the file:
+- through both keys: 28,751,
+- through the native ID only: 231,
+- through the URL ID only: 1,237.
 
 - **Storage per opening**, measured on 2,000 production Workday openings: about 5.4 KB for a new opening with one version, plus about 1 KB of index and TOAST overhead.
 - **What production holds today:**
@@ -140,7 +144,7 @@ The run used `ats_lead`, `posting_key` and `ats_identity_key` against production
 
 - **Measured throughput.** Production's `workday_pace` logs from 15:45 to 17:45 UTC show 757 successful and 476 challenged requests across 10 IPs. That is about 9,100 successful requests a day, with 39% challenged.
 - **The theoretical ceiling** is 28,800 attempts a day.
-- **Closure checks.** Codex counted 17,275 to 26,685 closure candidates from Dec 8 to Dec 9. On the 143 sites where our own present postings were missing from the file, settling each site the cheaper way (one full listing read, or one detail read per candidate) took 1,538 requests instead of 3,260. That 50% saving holds only for this sample. Across the full file, Codex priced each still-present board at the cheaper of one detail read per dropped requisition, or one listing read per 20 current rows. That gave an estimated 24,098 requests for 26,696 candidates, about a 10% saving before retries. Both are estimated request counts, unlike the measured 9,100 successful requests a day above.
+- **Closure checks.** Codex counted 17,275 to 26,685 closure candidates from Dec 8 to Dec 9. Today, only 251 of our own present postings, on 42 sites in the file, are missing from it under native IDs, against 3,260 under URL IDs. Settling those the cheaper way per site (one full listing read, or one detail read per candidate) takes 132 requests. The per-site saving on that small set does not carry over. Across the full file, Codex priced each still-present board at the cheaper of one detail read per dropped requisition, or one listing read per 20 current rows. That gave an estimated 24,098 requests for 26,696 candidates, about a 10% saving before retries. Both are estimated request counts, unlike the measured 9,100 successful requests a day above.
 - **So checks run on demand,** as idx-4g step 2 describes.
 - **Missing sites.** 3,203 registered sites are absent from the file, and only 95 of them have any presence in our index.
 

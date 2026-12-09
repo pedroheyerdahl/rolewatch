@@ -38,7 +38,7 @@ On 2026-12-09 we tested the alternatives:
 
 ## Build
 
-0. **Evidence before code.** Mostly done on 2026-12-09 ([step 0 results](results/idx-4g.md#step-0-results)). Three items remain before code: the field origins below, a rerun of the dry-run counts with the importer's own resolver (step 1, Identity), and the gap sample from the proxy IPs. Pin each file you use by its hash.
+0. **Evidence before code.** Mostly done on 2026-12-09 ([step 0 results](results/idx-4g.md#step-0-results)). Two items remain before code: the field origins below, and the gap sample from the proxy IPs. The dry-run counts were rerun with native requisition IDs. Pin each file you use by its hash.
    - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself. For each field `workday_` reads (remote type, primary and additional locations, country, time type), record where the file carries it, whether the importer can rebuild it from a Workday-origin field, and what stays unknown. The Dec 9 file has no `jobPostingInfo` object. 46,195 rows carry `raw.remoteType`, and 163,474 carry a top-level `workplace_type`. A derived workplace label stays unknown, never an employer-confirmed fact.
    - **Dry-run import.** Run the full file through normal identity resolution without writing. Count:
      - new source presences, openings and versions,
@@ -106,7 +106,7 @@ On 2026-12-09 we tested the alternatives:
 
 **Before merge**
 
-- Decided 2026-12-09: import every site in the file, about 1.04M new openings, 5.6 to 7.6 GB, and about \$94 of one-time location reads ([step 0 results](results/idx-4g.md#step-0-results)). Confirm the volume size before the import. Production already uses 7.55 GB of PostgreSQL. Closed history is kept, so the size has to cover ongoing growth as well as the import ([storage](results/idx-4g.md#storage)). This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
+- Decided 2026-12-09: import every site in the file, about 1.05M new openings, 5.7 to 7.7 GB, and about \$95 of one-time location reads ([step 0 results](results/idx-4g.md#step-0-results)). Confirm the volume size before the import. Production already uses 7.55 GB of PostgreSQL. Closed history is kept, so the size has to cover ongoing growth as well as the import ([storage](results/idx-4g.md#storage)). This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
 
 **At deploy**
 
