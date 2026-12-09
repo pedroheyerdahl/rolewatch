@@ -33,6 +33,11 @@ _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
+# Country names that are also US states.
+_STATE_NAMES = frozenset({"georgia"})
+# A word that may say the work is remote, left in a place the label parser could not split, as in `100% Remote, Brazil`
+# or `Trabajo remoto - Bogotá`: such a place is in no known country, so it never rules out remote work.
+_REMOTE_STEM = re.compile(r"\b(?:remot|distan|home|tele|wfh|anywhere|distribut|flex|virtual)", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
@@ -129,7 +134,9 @@ def code(country):
 
 def country_named(name):
     """A country given by its name. Boards write `and` where the country list writes `&`, as in Bosnia and
-    Herzegovina."""
+    Herzegovina. A name that is also a US state, such as Georgia, names no country for certain."""
+    if name.strip().casefold() in _STATE_NAMES:
+        return None
     return country_code(name, allow_iso_code=False) or country_code(name.replace(" and ", " & "), allow_iso_code=False)
 
 
@@ -275,7 +282,8 @@ def located(where, country):
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
-    reached = [country] if country else [named for piece in pieces if (named := country_named(piece))]
+    # Only the last piece can name the country, as in `Atlanta, Georgia` it names a state.
+    reached = [country] if country else [named] if len(pieces) > 1 and (named := country_named(pieces[-1])) else []
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 
@@ -301,12 +309,15 @@ def entries(location, labelled):
         if shared and labelled and not groups:
             # A label that names only a mode, such as `Hybrid`, states that mode at no named place.
             found.append(Entry(shared, [], cite))
-    # A board's one country field, as Lever's, cannot say which of several places it is for, so a place that names
-    # another country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
-    several = sum(1 for _, where in parts if where) > 1
+    # A board's one country field, as Lever's, cannot say which place it is for, so a place that names another
+    # country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
     for entry in found:
         for where in entry.where:
-            if several and location.country:
+            if _REMOTE_STEM.search(where):
+                entry.sites.append(where)
+                entry.unplaced = True
+                continue
+            if location.country:
                 own, _, own_reached, _ = located(where, None)
                 if {*own, *own_reached} - {"anywhere", location.country}:
                     entry.sites.append(where)

@@ -63,12 +63,25 @@ EMPLOYMENT_WORDS = {
     "volunteer": ("volunteer", "volunteers"),
 }
 PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor", "employer of record")
-# Headings whose lines are pay. A benefits or perks list can state how the employer works, so it is not one. An amount
-# is a number after a currency symbol, or one the size of a salary beside a currency code, so "EST 9-5" is no pay.
+# The words of a heading whose lines are pay, such as `Salary Range` or `Compensation & Equity`. A heading with any other
+# word, such as `Compensation & Benefits`, can hold how the employer works, so it is not one. An amount is a number
+# after a currency symbol, or one the size of a salary beside an ISO currency code, so "EST 9-5" and "401k PTO" are no
+# pay.
 PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "equity", "remuneration")
+PAY_HEADING_WORDS = PAY_HEADINGS + ("base", "annual", "total", "range", "ranges", "band", "bands", "transparency",
+                                    "information", "details", "and", "&", "the", "our", "expected", "estimated")
 LABEL_WORDS = 6
+CURRENCY_CODES = (
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
+    "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
+    "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
+    "MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
+    "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX "
+    "USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL"
+).split()
 _SALARY = r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
-PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b[A-Z]{{3}}\b\s*{_SALARY}|{_SALARY}\s*\b[A-Z]{{3}}\b"
+_CURRENCY = rf"\b(?:{'|'.join(CURRENCY_CODES)})\b"
+PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|{_CURRENCY}\s*{_SALARY}|{_SALARY}\s*{_CURRENCY}"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
 ZONE_OFFSETS = {
     "pt": -8, "pst": -8, "pacific": -8, "pacific standard time": -8, "pdt": -7, "pacific daylight time": -7,
@@ -405,8 +418,10 @@ def statements(text):
     `Remote (U.S. only)` stay whole."""
     start = 0
     for end in re.finditer(r"\n|[.!?](?=\s+[A-Z0-9$€£]|\s*$)", text):
-        words = text[start:end.start()].split()
-        if end[0] == "." and words and initial(words[-1] + "."):
+        word = end.start()
+        while word > start and not text[word - 1].isspace():
+            word -= 1
+        if end[0] == "." and word < end.start() and initial(text[word:end.start()] + "."):
             continue
         yield start, end.end()
         start = end.end()
@@ -437,14 +452,13 @@ def initial(word):
     return re.fullmatch(r"(?:[A-Za-z]\.)+", word.strip("([{\"'“‘)]}")) is not None
 
 
-def without_pay(quote, description):
+def without_pay(quote, description, base):
     """The quote's text outside pay labels, and its text in statements that mix pay with something else.
 
     Each statement the quote touches is judged whole, as the posting writes it, so the result does not depend on where
     the quote ends. A pay label says where a pay tier applies, not how the role is worked, so it is left out. A
     statement that also names an amount, as `Fully remote within Brazil (salary $100,000–$120,000).` does, may be
     either, so it is set apart rather than read or dropped."""
-    base = description.find(quote)
     text, base = (description, base) if base >= 0 else (quote, 0)
     first = text.rfind("\n", 0, base) + 1
     last = text.find("\n", base + len(quote))
@@ -465,19 +479,20 @@ def without_pay(quote, description):
     return "\n".join(kept), "\n".join(mixed)
 
 
-def under_pay_heading(quote, description):
-    """The quote sits under a pay heading such as Compensation."""
+def under_pay_heading(quote, description, base):
+    """The quote at that place sits under a heading of pay alone, such as Compensation or Salary Range."""
     first = next(iter(quote.strip().splitlines()), "")
     source = first.strip()
     # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
     # under it.
     own = [source] if source.endswith(":") else []
-    for line in reversed(description[:description.find(quote)].splitlines() + own):
+    for line in reversed(description[:max(base, 0)].splitlines() + own):
         line = line.strip()
-        # A heading is a short line without sentence punctuation.
+        # A heading is a short line without sentence punctuation or an amount.
         if line and len(line.split()) <= LABEL_WORDS and line[0] not in "-•*" and line[-1] not in ".!?,;" \
                 and not re.search(PAY_LINE, line):
-            return any(in_quote(word, line) for word in PAY_HEADINGS)
+            words = re.findall(r"[\w&]+", line.casefold())
+            return any(word in PAY_HEADINGS for word in words) and all(word in PAY_HEADING_WORDS for word in words)
     return False
 
 
@@ -500,20 +515,28 @@ def work_option(reading: WorkOptionReading, quote, description):
     sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise. A mode stated
     only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
     it fits, never exclude one."""
-    kept, mixed = without_pay(quote, description)
-    # A heading such as `Compensation & Benefits` may hold more than pay, so a mode under it is uncertain too.
-    if under_pay_heading(quote, description):
-        kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
-    quote = kept
-    if not states(criteria.MODE_WORDS[reading.mode], quote):
-        if not states(criteria.MODE_WORDS[reading.mode], mixed):
+    # The quote can appear more than once, as a pay tier and as a statement, so each place is read and the most
+    # certain reading wins.
+    words = criteria.MODE_WORDS[reading.mode]
+    places = [match.start() for match in re.finditer(re.escape(quote), description)] or [-1]
+    read = []
+    for base in places:
+        kept, mixed = without_pay(quote, description, base)
+        # A mode under a pay heading may be a pay tier label without its colon, so it is uncertain.
+        if under_pay_heading(quote, description, base):
+            kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
+        read.append((kept, mixed))
+    kept = next((kept for kept, _ in read if states(words, kept)), None)
+    if kept is None:
+        mixed = next((mixed for _, mixed in read if states(words, mixed)), None)
+        if mixed is None:
             return None
         return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, mixed), parts=True),
                           uncertain=True)
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote), parts=True),
-                      worksites=[site.strip() for site in reading.worksites if in_quote(site, quote)],
-                      attendance=reading.attendance.strip() if in_quote(reading.attendance, quote) else None,
-                      located_utc_range=zone_range(reading.zone_words, quote))
+    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, kept), parts=True),
+                      worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
+                      attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
+                      located_utc_range=zone_range(reading.zone_words, kept))
 
 
 def requirement(reading: RequirementReading, quote):

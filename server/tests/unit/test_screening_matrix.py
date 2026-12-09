@@ -7,6 +7,7 @@ posting when it could fit the search and is otherwise left out. An option that n
 one of its mode that names one.
 """
 import itertools
+import time
 
 import pytest
 from pydantic import create_model
@@ -135,12 +136,20 @@ def test_a_posting_is_excluded_only_when_no_stated_option_fits_the_search(board,
     assert result.outcome == expected(board, description, search), result
 
 
+# A description that states no way to work.
+BUILD = "Build things."
+
+
 def label(name):
     return {"location": {"name": name}}
 
 
 def lever(name, country):
     return {"categories": {"location": name}, "country": country}
+
+
+def workday(name):
+    return {"jobPostingInfo": {"location": name}}
 
 
 # Postings the readers once misread, each with the outcome the rule gives: board, raw, text, readings, residence,
@@ -163,29 +172,29 @@ POSTINGS = {
     "dash-salary": ("greenhouse", label("Remote - United States"), "Fully remote in Brazil — Salary: $100,000",
                     [remote("Fully remote in Brazil", "Brazil")], "BR", ["remote"], "continue"),
     # Board labels name remote work in more words than `remote`.
-    "home-based-workday": ("workday", {"jobPostingInfo": {"location": "Home-based, United Kingdom"}}, "Build things.",
+    "home-based-workday": ("workday", {"jobPostingInfo": {"location": "Home-based, United Kingdom"}}, BUILD,
                            [], "GB", ["remote"], "continue"),
     "home-based-elsewhere": ("workday", {"jobPostingInfo": {"location": "Home-based, United Kingdom"}},
-                             "Build things.", [], "BR", ["remote"], "excluded"),
-    "home-based-city": ("greenhouse", label("Home Based - Munich, Germany"), "Build things.", [], "DE", ["remote"],
+                             BUILD, [], "BR", ["remote"], "excluded"),
+    "home-based-city": ("greenhouse", label("Home Based - Munich, Germany"), BUILD, [], "DE", ["remote"],
                         "continue"),
-    "work-from-home": ("greenhouse", label("Work From Home, Bangalore, India"), "Build things.", [], "IN", ["remote"],
+    "work-from-home": ("greenhouse", label("Work From Home, Bangalore, India"), BUILD, [], "IN", ["remote"],
                        "continue"),
-    "telecommute": ("greenhouse", label("Telecommute - Denver, CO, United States"), "Build things.", [], "US",
+    "telecommute": ("greenhouse", label("Telecommute - Denver, CO, United States"), BUILD, [], "US",
                     ["remote"], "continue"),
-    "teletrabajo": ("greenhouse", label("Teletrabajo - Madrid, Spain"), "Build things.", [], "ES", ["remote"],
+    "teletrabajo": ("greenhouse", label("Teletrabajo - Madrid, Spain"), BUILD, [], "ES", ["remote"],
                     "continue"),
-    "teletravail": ("greenhouse", label("Télétravail - Paris, France"), "Build things.", [], "FR", ["remote"],
+    "teletravail": ("greenhouse", label("Télétravail - Paris, France"), BUILD, [], "FR", ["remote"],
                     "continue"),
-    "virtual": ("greenhouse", label("Virtual - Chicago, Illinois, United States"), "Build things.", [], "US",
+    "virtual": ("greenhouse", label("Virtual - Chicago, Illinois, United States"), BUILD, [], "US",
                 ["remote"], "continue"),
     # A board's one country field holds for no place when a label lists places in other countries.
-    "lever-toronto": ("lever", lever("San Francisco, CA; Toronto, ON, Canada", "US"), "Build things.", [], "CA",
+    "lever-toronto": ("lever", lever("San Francisco, CA; Toronto, ON, Canada", "US"), BUILD, [], "CA",
                       ["onsite", "hybrid"], "continue"),
-    "lever-london-hybrid": ("lever", lever("Hybrid - New York, NY; Hybrid - London, UK", "US"), "Build things.", [],
+    "lever-london-hybrid": ("lever", lever("Hybrid - New York, NY; Hybrid - London, UK", "US"), BUILD, [],
                             "GB", ["hybrid"], "continue"),
-    "lever-london": ("lever", lever("New York, NY | London, UK", "US"), "Build things.", [], "GB", [], "continue"),
-    "lever-one-place": ("lever", lever("Atlanta, Georgia", "US"), "Build things.", [], "BR", ["remote"], "excluded"),
+    "lever-london": ("lever", lever("New York, NY | London, UK", "US"), BUILD, [], "GB", [], "continue"),
+    "lever-one-place": ("lever", lever("Atlanta, Georgia", "US"), BUILD, [], "BR", ["remote"], "excluded"),
     # A mode under a heading that may hold pay, or below a pay line, is uncertain, never dropped.
     "pay-line-above": ("greenhouse", label("Toronto, Ontario, Canada"),
                        "About the role\nBase salary: $150,000 - $180,000\n"
@@ -205,6 +214,62 @@ POSTINGS = {
     # An uncertain option with a stated area fits a search with no saved residence.
     "no-residence": ("greenhouse", label("Pune, India"), "Fully remote within India (salary INR 3,000,000).",
                      [remote("Fully remote within India", "India")], None, ["remote"], "continue"),
+    # Remote said in other words, a US state named like a country, and Lever's one country field never place a site.
+    "full-remote-paris": ("greenhouse", label("Full Remote - Paris, France"), BUILD, [], "FR", ["remote"], "continue"),
+    "full-remote-spain": ("greenhouse", label("Full Remote, Spain"), BUILD, [], "ES", ["remote"], "continue"),
+    "100pct-remote-brazil": ("greenhouse", label("100% Remote, Brazil"), BUILD, [], "BR", ["remote"], "continue"),
+    "100pct-remoto-ar": ("greenhouse", label("100% Remoto, Argentina"), BUILD, [], "AR", ["remote"], "continue"),
+    "germany-remote-eu": ("greenhouse", label("Germany, Remote (EU)"), BUILD, [], "DE", ["remote"], "continue"),
+    "flexible-remote": ("greenhouse", label("Flexible / Remote, Germany"), BUILD, [], "DE", ["remote"], "continue"),
+    "trabajo-remoto": ("greenhouse", label("Trabajo remoto - Bogotá, Colombia"), BUILD, [], "CO", ["remote"],
+                               "continue"),
+    "trabalho-remoto": ("greenhouse", label("Trabalho remoto, Brasil"), BUILD, [], "BR", ["remote"], "continue"),
+    "a-distance": ("greenhouse", label("À distance - Paris, France"), BUILD, [], "FR", ["remote"], "continue"),
+    "homeworking": ("greenhouse", label("Homeworking, United Kingdom"), BUILD, [], "GB", ["remote"], "continue"),
+    "telework": ("greenhouse", label("Telework, Ottawa, Canada"), BUILD, [], "CA", ["remote"], "continue"),
+    "distributed": ("greenhouse", label("Distributed - Berlin, Germany"), BUILD, [], "DE", ["remote"], "continue"),
+    "personio-homeoffice": ("personio", {"office": "Homeoffice, Germany"}, BUILD, [], "DE", ["remote"], "continue"),
+    "atlanta-georgia-any-mode": ("greenhouse", label("Atlanta, Georgia"), BUILD, [], "US", [], "continue"),
+    "atlanta-georgia-onsite": ("greenhouse", label("Atlanta, Georgia"), BUILD, [], "US", ["onsite", "hybrid"],
+                                       "continue"),
+    "hybrid-atlanta-georgia": ("greenhouse", label("Hybrid - Atlanta, Georgia"), BUILD, [], "US", ["hybrid"],
+                                       "continue"),
+    "workday-atlanta-georgia": ("workday", workday("Atlanta, Georgia"), BUILD, [], "US", ["onsite"], "continue"),
+    "personio-atlanta-georgia": ("personio", {"office": "Atlanta, Georgia"}, BUILD, [], "US", [], "continue"),
+    "lebanon-nh": ("greenhouse", label("Lebanon, NH"), BUILD, [], "US", ["onsite"], "continue"),
+    "remote-georgia": ("greenhouse", label("Remote - Georgia"), BUILD, [], "US", ["remote"], "continue"),
+    "ashby-remote-atlanta-georgia": ("ashby", {"location": "Atlanta, Georgia", "workplaceType": "Remote"}, BUILD, [],
+                                             "US", ["remote"], "continue"),
+    "lever-sao-paulo-us": ("lever", lever("São Paulo, Brazil", "US"), BUILD, [], "BR", ["onsite"], "continue"),
+    "lever-bogota-us": ("lever", lever("Bogotá, Colombia", "US"), BUILD, [], "CO", ["onsite", "hybrid"], "continue"),
+    "lever-remote-brazil-us": ("lever", lever("Remote - Brazil", "US"), BUILD, [], "BR", ["remote"], "continue"),
+    # A quote that also appears as a pay tier is read where it states the mode.
+    "dup-quote-tier-first-line": (
+        "greenhouse", label("New York, NY, United States"),
+        "Remote (US): $150,000 - $180,000\n\nThis role is Remote (US) or hybrid in New York.",
+        [remote("Remote (US)", "US")], "US", ["remote"], "continue"),
+    "dup-quote-under-compensation": (
+        "greenhouse", label("New York, NY, United States"),
+        "Compensation\nRemote (US): $150,000 - $180,000\n\nAbout the role\nLocation: Remote (US)",
+        [remote("Remote (US)", "US")], "US", ["remote"], "continue"),
+    # A time zone or 401k is no amount, and a heading that is not pay alone leaves a mode certain.
+    "401k-reads-as-amount": ("greenhouse", {}, "This is a remote role in the US with 401k PTO and equity.",
+                                     [remote("This is a remote role in the US with 401k PTO and equity.", "US")],
+                                     "BR", ["remote"], "excluded"),
+    "E-hours-EST-reads-as-amount": ("greenhouse", {}, "Fully remote within LATAM, working 0900-1700 EST.",
+                                          [remote("Fully remote within LATAM, working 0900-1700 EST.", "LATAM")],
+                                          "US", ["remote"], "excluded"),
+    "stripped-bullet-is-pay-heading": (
+        "greenhouse", {}, "What we offer\nCompetitive pay\nThis is a fully remote position within Canada.",
+        [remote("This is a fully remote position within Canada.", "Canada")], "US", ["remote"], "excluded"),
+    "rule6-hybrid-under-comp-benefits": (
+        "greenhouse", {},
+        "Build things.\nCompensation & Benefits\n- Competitive salary\n- We operate on a hybrid work model",
+        [hybrid("We operate on a hybrid work model")], "DE", ["remote"], "excluded"),
+    "rule6-hybrid-under-salary-benefits": (
+        "greenhouse", {}, "Build things.\nSalary and benefits\n- 30 days holiday\n"
+                          "- Hybrid working: 2 days a week in our Lisbon office",
+        [hybrid("Hybrid working: 2 days a week in our Lisbon office")], "PT", ["remote"], "excluded"),
 }
 
 
@@ -213,3 +278,9 @@ def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]
     result, board_read, description_read, _ = run(*posting)
     assert result.outcome == outcome, (result, board_read.work_options, description_read.work_options)
+
+
+def test_splitting_statements_takes_linear_time():
+    started = time.perf_counter()
+    list(description_facts.statements("A. " * 20_000))
+    assert time.perf_counter() - started < 0.5
