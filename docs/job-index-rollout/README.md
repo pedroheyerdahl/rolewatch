@@ -25,9 +25,10 @@ Prompts carry an `idx-` prefix so they never collide with other rollouts. A numb
 ```text
 merged: idx-1 to idx-5, AI 6a and 6c
 
-idx-5 shadow evidence ────────────────┐
-idx-4a, idx-4b, idx-4e ─► coverage gate ┴─► idx-6 ─► idx-7
-idx-4d, idx-4f (no dependents) ─────────────────────┘
+idx-5 shadow evidence ──────────────────┐
+idx-4a, idx-4b, idx-4e ─► coverage gate ─┴─► idx-6 ─► idx-7
+
+idx-4d, idx-4f: independent, nothing waits on them
 ```
 
 idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read idx-7 budgets. idx-4f moved out of idx-6, because it is cheaper while the index is small. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
@@ -51,7 +52,7 @@ idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the cover
 | | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | Gate decision |
 | | [idx-4e. Workday coverage](idx-4e-workday-coverage.md) | Workday openings held at the coverage bar through a continuous crawl | Neutral for users | \$0 | Merge |
 | | [idx-4f. Board facts in the posting version](idx-4f-board-facts-in-version.md) | A changed fact-setting board field makes a new version | Neutral for users | Re-reads under the daily budget | Approve the re-read |
-| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank and check index candidates in a free dry run next to discovery, judged on strong positives | Behavior-changing, shadow only | \$0 | Merge |
+| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank and check index candidates in a free dry run next to discovery, judged on strong positives | Behavior-changing, shadow only | Query embeddings only | Merge |
 | **idx-6** | [idx-6. Cutover](idx-6-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
 | **idx-7** | [idx-7. Cadence and spend review](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency, the three budgets, and the deferred matching items; folder deleted | Tooling | \$10 | Decide cadence and budgets |
 
