@@ -239,6 +239,7 @@ def requeue_expired_assessments(conn):
         settle_run(conn, run_id)
     if failed:
         mark_inbox_changed(conn)
+        event("assessment_failed", level="warn", reason="worker_stopped")
     return len(expired) - len(failed)
 
 
@@ -653,6 +654,8 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
     )
     if changed.rowcount:
         _rescreen_answered_question(conn, profile, question)
+        if not retry and not fallback:
+            event("assessment_failed", level="warn", reason=reason)
     if task["run_id"]:
         if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):
             _record_screening_issue(conn, task["run_id"], LIFETIME_BUDGET_ERROR)
