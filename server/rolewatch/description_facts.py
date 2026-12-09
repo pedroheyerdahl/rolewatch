@@ -401,33 +401,32 @@ def country(name):
     return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
 
 
-def pay_line(text, label_words=LABEL_WORDS):
-    """An amount after at most a short label, as `Remote, Canada: CAD 200,000` or `$286,200 - $326,700` is. A label is
-    one phrase: text that ends a sentence before the amount, as `Fully remote in Brazil. Salary: $100,000` does,
-    states something else."""
+def opens_with_amount(text):
+    """The text starts with an amount, after only the colon or dash that ends a label."""
     amount = re.search(PAY_LINE, text)
-    if not amount:
-        return False
-    label = text[:amount.start()]
-    return len(label.split()) <= label_words and not re.search(r"[.!?](\s|$)", label)
+    return bool(amount) and not text[:amount.start()].strip(" \t:-–—")
 
 
 def pay_context(quote, description):
     """The quote is a pay label, a few words and then an amount, or sits under a pay heading such as Compensation.
     A sentence that holds an amount beside other statements is not a pay line.
     """
-    # The quote is read on to the end of the line it starts on, so a label quoted without its amount, such as
-    # "Remote (Regardless of Location):" before a salary range, is still a pay label. Text before the quote on that
-    # line is another statement.
-    first = next(iter(quote.strip().splitlines()), "")
-    start = description.find(quote) if quote in description else description.find(first)
-    end = description.find("\n", start)
-    source = description[start:end if end >= 0 else None].strip() if first and start >= 0 else first
-    # A label whose next line is itself a pay line is a pay tier, as "Remote (Regardless of Location):" is above
-    # "$286,200 - $326,700". A sentence on that line that also names pay is not.
-    following = next((line for line in description[end + 1:].splitlines() if line.strip()), "") if end >= 0 else ""
-    if any(map(pay_line, (quote, source))) or source.endswith(":") and pay_line(following, label_words=0):
+    amount = re.search(PAY_LINE, quote)
+    if amount and len(quote[:amount.start()].split()) <= LABEL_WORDS:
         return True
+    # A label quoted without its amount is still one: the amount follows the quote on its line, as after
+    # "U.S. Remote:", or opens the next line, as below "Remote, Canada:". Other text between the quote and an amount,
+    # as in "Fully remote in Brazil. Salary: $100,000", makes the amount another statement's.
+    first = next(iter(quote.strip().splitlines()), "")
+    start = description.find(first) if first else -1
+    if start >= 0:
+        end = description.find("\n", start)
+        rest = description[start + len(first):end if end >= 0 else None]
+        following = next((line for line in description[end + 1:].splitlines() if line.strip()), "") if end >= 0 else ""
+        tier = not rest.strip(" \t:") and first.rstrip().endswith(":") and opens_with_amount(following)
+        if opens_with_amount(rest) or tier:
+            return True
+    source = first.strip()
     # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
     # under it.
     own = [source] if source.endswith(":") else []
