@@ -33,7 +33,7 @@ All of this was measured on 2026-12-09, before idx-4g was written. Every check w
 On public pages against the API:
 - **Challenges vary within a tenant.** The same tenant passed and failed within minutes. Both routes passed on 10 URLs and both failed on 9.
 - **Two tenants aren't behind Cloudflare.** Those answered 3 of 3 on both routes.
-- **Pages need a job's link first.** The listing API gives links, and so do advertised sitemaps. The owner's check found readable sitemaps at 8 of 9 employers, including Kyndryl, which the file lacks. Seven of those sitemaps listed only 100 links, so sitemaps are often partial.
+- **Pages need a job's link first.** The listing API gives links, and so do advertised sitemaps. A Codex check found readable sitemaps at 8 of 9 employers, including Kyndryl, which the file lacks. Seven of those sitemaps listed only 100 links, so sitemaps are often partial.
 
 ## 4. Stapply's Workday dataset
 
@@ -76,11 +76,11 @@ Boards missing from the file include AB InBev, BP, Havas, Mars, Kyndryl Professi
 
 ### Membership is not recall
 
-- **What 67% measures.** It is file membership. The owner reproduced it (438 of 651) and accepts it as a coverage signal.
+- **What 67% measures.** It is file membership. A Codex review reproduced it (438 of 651) as a coverage signal.
 - **Why it isn't a recall figure.** The 1.8% figure counts a find only if the index held the job open around when the user found it. A Dec 9 file can hold a job that would have arrived too late, and can lack one that has since closed.
 - **The real comparison.** Dated, hash-pinned files against the same found-time window, with feed-only, crawl-only, both and union on one denominator. idx-4g's bench measures that.
 
-### Closures: the owner's two-file check (Dec 8 to Dec 9)
+### Closures: Codex's two-file check (Dec 8 to Dec 9)
 
 - **Drops.** About 29k host, site and requisition sets dropped from sites still in the Dec 9 file.
 - **The sample.** 100 dropped requisitions were checked, one per host, all on sites at or below the 50% closure guard:
@@ -89,7 +89,8 @@ Boards missing from the file include AB InBev, BP, Havas, Mars, Kyndryl Professi
   - 2 couldn't be checked because robots rules excluded them.
 - **The 5 live jobs.** 3 had moved to another site on the same host. The other 2 were missing from the employer's whole file and were still live.
 - **What follows.** A drop is a reason to check a posting, never a closure. Closing on drops would remove live jobs, even though most drops are real closures.
-- **Older misses.** Of 30 misses on covered boards the owner sampled, Workday showed closure signals for 26, and 4 stayed unresolved.
+- **Closure-check load.** Leaving out requisitions found under another site on the same host leaves 26,685 candidates at full scope, or 17,275 on registered boards. At 10 IPs and one request per 30 seconds, the ceiling is 28,800 attempts a day. The full-scope candidates plus one listing request for each of the 3,203 missing boards already come to 29,888.
+- **Older misses.** Of 30 misses on covered boards Codex sampled, Workday showed closure signals for 26, and 4 stayed unresolved.
 
 ### Import size
 
