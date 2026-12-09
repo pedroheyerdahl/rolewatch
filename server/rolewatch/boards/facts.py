@@ -8,6 +8,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from functools import cache
 
 from ..countries import COUNTRIES, country_code
 from .. import criteria
@@ -237,6 +238,7 @@ def label_part(part):
     return modes, "" if re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE else where
 
 
+@cache
 def area(piece):
     """The countries a region or a country names, or None."""
     return criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
