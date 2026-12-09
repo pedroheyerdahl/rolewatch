@@ -567,9 +567,8 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
     assert store.migrate() == store.MIGRATIONS[-1][0] - 34
     assert all(row["read_digest"] == description_facts.read_key(row["posting"])
                for row in index_rows("SELECT posting,read_digest FROM rolewatch_index.posting_versions"))
-    # The Workday file migration records that our reads saw the postings saved before it.
-    assert index_rows("SELECT read_first_seen IS NOT NULL AS ours FROM rolewatch_index.posting_presence") == [
-        {"ours": True}]
+    # The Workday file migration leaves the postings saved before it to our reads.
+    assert index_rows("SELECT feed_owned FROM rolewatch_index.posting_presence") == [{"feed_owned": False}]
     index_store.activate_board_facts_reader()
     assert index_store.refresh_board_facts() == 0
     assert index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE version='old-display'") == []
