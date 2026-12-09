@@ -194,7 +194,7 @@ class Entry:
     mode: str | None
     where: list[str]
     cites: list[tuple[str, str]]
-    # A Remote entry that names no place.
+    # An entry that names no place, such as a bare Remote.
     bare: bool = False
     areas: list[str] = field(default_factory=list)
     sites: list[str] = field(default_factory=list)
@@ -249,7 +249,7 @@ def entries(location, labelled):
     if location.mode:
         # The location's own mode field wins over words in its label.
         wheres = [where for _, where in parts if where]
-        found = [Entry(location.mode.mode, wheres, [(location.mode.ref, location.mode.quote), *cite])]
+        found = [Entry(location.mode.mode, wheres, [(location.mode.ref, location.mode.quote), *cite], bare=not wheres)]
     else:
         # Hybrid and on-site work happens at the label's places. A bare Remote entry names no place.
         shared = next((mode for mode in placeless if mode != "remote"), None)

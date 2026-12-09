@@ -178,6 +178,12 @@ def test_an_empty_payload_states_nothing_and_a_missing_one_leaves_the_board_fact
                                                           **dict.fromkeys(FULL[kind][1], "read_failed")}
 
 
+def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
+    raw = {"locations": [{"name": "Remote", "is_remote": True},
+                         {"name": "Toronto", "country": {"name": "Canada", "id": "CA"}, "is_remote": True}]}
+    assert summary(board_facts("breezy", raw, POSTING))["work_options"] == [("remote", None, ["Toronto, CA"])]
+
+
 def test_a_malformed_field_fails_only_the_facts_that_read_it():
     facts = board_facts("lever", {"workplaceType": "remote", "categories": "Remote"}, POSTING)
     assert summary(facts) == {"employer": ["Acme"], "work_options": "read_failed", "employment_types": "read_failed"}
