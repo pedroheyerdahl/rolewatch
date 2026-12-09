@@ -19,7 +19,7 @@ from tests.search_fixtures import POSTING
 def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "test-key")
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
     monkeypatch.setattr(discovery_run, "CAPTURE_ROOT", tmp_path / "planner")
     monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
