@@ -23,10 +23,19 @@ def pending(conn):
     return conn.execute("SELECT * FROM rolewatch_index.description_batches WHERE singleton").fetchone()
 
 
+def request(key, posting):
+    """One batch line and the most it can cost."""
+    body = description_facts.location_batch_request(posting)
+    line = (json.dumps({"custom_id": key, "method": "POST", "url": ENDPOINT, "body": body},
+                       ensure_ascii=False) + "\n").encode()
+    # Serialized bytes bound text tokens and include the schema. Allow for provider-side chat framing.
+    tokens = len(line) + 1024
+    return line, paid_usage.openai_batch_cost(body["model"], tokens, body["max_completion_tokens"], written=tokens)
+
+
 def minimum_cost():
-    """The least a single read can hold: its output limit, before any input."""
-    return paid_usage.openai_batch_cost(description_facts.LOCATION_MODEL.split(":", 1)[1], 0,
-                                        description_facts.LOCATION_OUTPUT_LIMIT)
+    """The least a single read can hold: the request for an empty posting, prompt and schema included."""
+    return request("", {"title": "", "description": ""})[1]
 
 
 def submit(client, step_digest, backlogs, claim_id):
@@ -45,12 +54,7 @@ def submit(client, step_digest, backlogs, claim_id):
         for key, ref in page:
             if ref not in postings:
                 continue
-            body = description_facts.location_batch_request(postings[ref])
-            line = (json.dumps({"custom_id": key, "method": "POST", "url": ENDPOINT, "body": body},
-                               ensure_ascii=False) + "\n").encode()
-            # Serialized bytes bound text tokens and include the schema. Allow for provider-side chat framing.
-            tokens = len(line) + 1024
-            cost = paid_usage.openai_batch_cost(body["model"], tokens, body["max_completion_tokens"], written=tokens)
+            line, cost = request(key, postings[ref])
             if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
                 continue
             content.extend(line)

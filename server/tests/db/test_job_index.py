@@ -13,7 +13,7 @@ from openai import OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (description_facts, index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs,
+from rolewatch import (description_facts, index_crawl, index_dedup, index_facts_batch, index_match, index_store, paid_usage, screening_runs,
                        source_http, store)
 from rolewatch.boards.facts import board_facts
 from rolewatch.collector import collect
@@ -1420,6 +1420,14 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     crawl()
     # Only a selecting poll scans. The worker selects hourly, so reads never wait for a crawl to finish.
     assert not index_crawl.poll_index_facts(Decimal(1), select=False)
+    # With no budget to read, a new crawl still gets its coverage report, once.
+    assert not index_crawl.poll_index_facts(Decimal(0), select=True)
+    row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
+    assert row["summary"]["description_facts"]["unread"] == 1
+    scan = index_crawl.scan_index_facts
+    monkeypatch.setattr(index_crawl, "scan_index_facts", lambda *_: pytest.fail("Scanned without room for a read"))
+    assert not index_crawl.poll_index_facts(index_facts_batch.minimum_cost() - Decimal("0.000001"), select=True)
+    monkeypatch.setattr(index_crawl, "scan_index_facts", scan)
     assert not location_batch.requests
 
     # The scan holds no lease, however long it runs. Losing the lease while submitting asks the next poll to select.

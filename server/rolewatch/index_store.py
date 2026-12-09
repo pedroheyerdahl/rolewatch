@@ -195,6 +195,13 @@ def record_crawl_facts(conn, report):
                               ORDER BY finished_at DESC LIMIT 1)""", (Jsonb(report),))
 
 
+def crawl_facts_due(conn):
+    """Whether the latest complete full crawl lacks its description coverage report."""
+    latest = conn.execute("""SELECT summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
+                             WHERE state='complete' AND source_ids IS NULL ORDER BY finished_at DESC LIMIT 1""").fetchone()
+    return latest is not None and not latest["reported"]
+
+
 def claim_description_facts(conn, claim_id):
     return conn.execute("""
         INSERT INTO rolewatch_index.description_facts_lease (claim_id,expires_at)

@@ -42,6 +42,7 @@ KNOWN_DETAIL_REFRESH_CRAWLS = 10
 INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
+BUSY = "Another process is processing index description facts."
 # Mean Batch price on the benchmark's 200 random production postings.
 DESCRIPTION_FACTS_COST = Decimal("0.000128")
 
@@ -308,6 +309,8 @@ def run_index_facts(budget, *, announce=None, select=False):
         if job:
             with description_facts_claim() as claim_id:
                 settled = claim_id and index_facts_batch.collect(client, job, claim_id)
+            if announce and claim_id is None:
+                announce(BUSY)
             if not (settled or announce):
                 return  # Still running, or another process is collecting it.
         if not (select or settled or announce):
@@ -315,7 +318,9 @@ def run_index_facts(budget, *, announce=None, select=False):
         with db(control=True) as conn:
             room = budget > 0 and client is not None and paid_usage.remaining_index_budget(conn) >= \
                 index_facts_batch.minimum_cost()
-        if not (room or settled or announce):
+            # Even with no budget to read, each new crawl gets the coverage report.
+            report_due = index_store.crawl_facts_due(conn)
+        if not (room or settled or announce or report_due):
             if budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
             return
@@ -341,7 +346,9 @@ def run_index_facts(budget, *, announce=None, select=False):
         with description_facts_claim() as claim_id:
             with db(control=True) as conn:
                 if claim_id is None or index_facts_batch.pending(conn):
-                    return report  # Another process is submitting.
+                    if announce:
+                        announce(BUSY)
+                    return report
             try:
                 submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
             except paid_usage.PaidUsageLimit:
