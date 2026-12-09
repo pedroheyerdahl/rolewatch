@@ -14,7 +14,7 @@ from ...boards import ats_lead
 from ...config import INDEX_WORKSPACE_ID, provider_call_limit
 from ...countries import COUNTRIES, country_code
 from ...paid_usage import PaidUsageLimit, provider_observer
-from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
+from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path, write_json
 from ..scorecard import completed
 
 HAS_IMPACT_GATE = False
@@ -91,7 +91,7 @@ def lookup(conn, ref):
 def write_miss(ref):
     path = MISSES_ROOT / ref["sample"] / f"{store.digest(ref['url'])[:24]}.json"
     Recorder.save(path, {key: ref[key] for key in ("employer", "url", "title", "location", "country", "family",
-                                                     "sample", "source_kind")}, indent=2)
+                                                     "sample", "source_kind")})
 
 
 def cases(args):
@@ -398,8 +398,8 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
             finally:
                 provider_observer.reset(token)
         # Publish inside the locked directory. The atomic write never leaves a partial cases.json.
-        Recorder.save(destination / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
-                                                  "references": references, **notes}, indent=2)
+        write_json(destination / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
+                                                "references": references, **notes}, rows=True)
     return {"sample": sample, "references": len(references), "provider_calls": len(calls.calls),
             "spent_usd": float(recorder.spent + recorder.unreported), **notes}
 
