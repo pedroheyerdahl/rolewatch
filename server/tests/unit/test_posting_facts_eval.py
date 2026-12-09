@@ -1,6 +1,7 @@
 """Check the incident set against the facts and rules in the AI workflows spec, with no model."""
 import json
 import re
+from argparse import Namespace
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import get_args
@@ -8,6 +9,8 @@ from typing import get_args
 import pytest
 
 from rolewatch.criteria import SearchCriteria
+from rolewatch.eligibility import RULE_FACTS
+from rolewatch.evals.targets import eligibility_check as check
 from rolewatch.posting_facts import UNREAD_CAUSES, ApplicationRequirement, PostingFacts
 from tests.citations import quotes_cited_fields, text_at
 
@@ -38,7 +41,9 @@ FLAG_RULES = {"Skills the user marked as missing": "missing_skills"}
 # Rows that guide search or ground claims and never decide visibility.
 OTHER_ROWS = {"Target titles", "Preferred employers", "Profile facts", "Decisions and skip reasons"}
 SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values(), *FLAG_RULES.values()}
-UNKNOWN_REASONS = {"unstated", "disagreement", *UNREAD_CAUSES}
+# An unknown names the code-checked setting it leaves open and why: the fact is stated without settling it, unstated,
+# disputed between sources, or unread for a cause. A fixture runs every stage, so no fact stays unread as not_run.
+UNKNOWN_REASONS = {"stated", "unstated", "disagreement", *UNREAD_CAUSES} - {"not_run"}
 STAGES = ("board", "application", "description", "research", "fit")
 STAGE_SOURCES = dict(zip(STAGES, ("board_field", "application_form", "description", "research")))
 REQUIREMENT_KINDS = set(get_args(ApplicationRequirement.model_fields["kind"].annotation))
@@ -112,6 +117,13 @@ def test_board_facts_find_every_board_claim_and_no_other():
                                                  for item in fact.get("claims", []))
 
 
+def test_check_decides_every_case_from_its_expected_facts():
+    args = Namespace(dataset=FIXTURE_PATH, workspace=None, current_brief=False)
+    quality = check.summary([{"id": case["id"], "status": "ok", **check.score(case, check.run(case))}
+                             for case in check.cases(args)])
+    assert quality["failures"] == {}
+
+
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 def test_sources_and_decisions_are_well_formed(case):
     posting = case["posting"]
@@ -133,7 +145,7 @@ def test_sources_and_decisions_are_well_formed(case):
             assert claimed & allowed
         else:
             assert item["outcome"] == "visible"
-            assert all(u["setting"] in SETTINGS and u["reason"] in UNKNOWN_REASONS for u in item.get("unknowns", []))
+            assert all(u["setting"] in RULE_FACTS and u["reason"] in UNKNOWN_REASONS for u in item.get("unknowns", []))
 
 
 def test_profiles_are_valid_settings():

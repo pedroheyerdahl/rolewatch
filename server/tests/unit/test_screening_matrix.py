@@ -90,7 +90,12 @@ def expected(board, description, search):
         # A board place with no stated mode may be worked on-site or hybrid, never remote.
         return (mode in allowed if mode else bool({"hybrid", "onsite"} & set(allowed))) and area in (None, residence)
 
-    options = [(mode, area, False) for mode, area in BOARDS[board][1]] + DESCRIPTIONS[description][2]
+    # A board that lists the posting only at places in known countries hires there, also for a sure option no source
+    # places.
+    places = [area for mode, area in BOARDS[board][1] if not mode]
+    options = [(mode, area, False) for mode, area in BOARDS[board][1]] + [
+        (mode, lent, uncertain) for mode, area, uncertain in DESCRIPTIONS[description][2]
+        for lent in (places if area is None and not uncertain and places else [area])]
     # An uncertain option that could not fit the search is left out.
     options = [(mode, area) for mode, area, uncertain in options if not uncertain or fits(mode, area)]
     if not options:

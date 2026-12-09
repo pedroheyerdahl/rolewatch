@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"Remote contractors in Brazil are eligible.","mode":"remote","hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1125,"output_tokens":158,"dollars":9.493e-05,"latency_ms":2092.496272000062,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"Remote contractors in Brazil are eligible.","mode":"remote","hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1125,"output_tokens":114,"dollars":7.293e-05,"latency_ms":1880.7819259999974,"parsing_error":null}

@@ -262,15 +262,28 @@ def locations(facts, settings) -> list[Location]:
                              for source, quote in scoped)]
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     # A location whose source states no mode can dispute the hiring area another source states for an option, as a
-    # board's `Latin America` does beside a description's "USA Contractor / 100% Remote". It never decides that area
-    # alone. A source whose moded option names no place keeps it apart, as a board's bare Remote beside `Germany`
-    # does, while one that places every option lists it as one more place, as in `United States | São Paulo, BR`.
-    moded = {claim.source for claim in options if claim.value.mode and not claim.value.hiring_area}
-    disputing = [claim for claim in unmoded if claim.value.hiring_area and claim.source not in moded]
+    # board's `Latin America` does beside a description's "USA Contractor / 100% Remote".
+    disputing = [claim for claim in unmoded if claim.value.hiring_area]
+    # A board that lists the posting only at places in known countries hires only there, so an option no source
+    # places, such as a description's "Fully remote" beside a board's `Latvia` or a bare Remote beside
+    # `Burlington, MA, US`, takes those countries. A worksite whose country no source states leaves it open, whatever
+    # mode the board gives it and whatever country is listed beside it, and a place the board gives another mode, as
+    # in `Santiago, Chile (Hybrid) | Remote`, stays with that mode.
+    board = [claim for claim in unmoded if claim.source == "board_field"]
+    listed = [claim for claim in options
+              if claim.source == "board_field" and (not claim.value.mode or claim.value.worksites)]
+    board_places = board if all(claim.value.worksite_countries if claim.value.worksites else claim.value.hiring_area
+                                for claim in listed) else []
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
-    for group in [group + disputing if any(claim.value.hiring_area for claim in group) else group
-                  for group in groups.values()] or [unmoded]:
+    for group in groups.values() or [unmoded]:
+        placed = any(claim.value.hiring_area for claim in group)
+        # An option at a worksite no country places, as `Remote - Greater London` is, keeps its own place.
+        # So does one that states the time zones it hires in, as "timezone restrictions (UK, Europe, or ET) but no
+        # location restrictions" does. An uncertain option, read beside pay, may be no option at all, so it takes no
+        # board places either.
+        sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
+        group = unique([*group, *(disputing if placed else [] if sited else board_places)])
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.

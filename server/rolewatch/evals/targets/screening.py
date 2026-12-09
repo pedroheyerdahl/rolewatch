@@ -172,14 +172,16 @@ def fixture_panel(path):
     return {"version": data["version"], "digest": digest(data)}, rows
 
 
-def unknown_mismatches(expected, actual):
-    """Expected unknowns name the setting and its fact state or unread cause. Any unread fact of that setting counts."""
-    found = {}
-    for unknown in actual or ():
-        found.setdefault(unknown["criterion"], set()).add(unknown.get("unread_cause") or unknown["state"])
-    missing = [item for item in expected if item["reason"] not in found.get(item["setting"], ())]
-    extra = sorted(found.keys() - {item["setting"] for item in expected})
-    return {"missing": missing, "unexpected": extra} if missing or extra else None
+def unknown_reason(unknown):
+    """How an expectation names an unknown: a disagreement between sources, else the unread cause or the fact state."""
+    return "disagreement" if unknown.get("disagreement") else unknown.get("unread_cause") or unknown["state"]
+
+
+def missing_unknowns(expected, actual):
+    """The expected unknowns the result does not flag. A case lists the unknowns it is about, so a flag it does not
+    list, such as an unstated pay range, is not a failure."""
+    found = {(unknown["criterion"], unknown_reason(unknown)) for unknown in actual or ()}
+    return [item for item in expected if (item["setting"], item["reason"]) not in found]
 
 
 def fixture_score(item):
@@ -191,8 +193,8 @@ def fixture_score(item):
     expected = item["expected"]
     mismatches = {field: actual.get(field) for field, value in expected.items()
                   if field not in ("evidence", "unknowns") and actual.get(field) != value}
-    if "unknowns" in expected and (problem := unknown_mismatches(expected["unknowns"], actual.get("unknowns"))):
-        mismatches["unknowns"] = problem
+    if missing := missing_unknowns(expected.get("unknowns", ()), actual.get("unknowns")):
+        mismatches["unknowns"] = missing
     if actual["outcome"] == expected["outcome"] and (groups := expected.get("evidence")):
         quotes = [" ".join(evidence["quote"].casefold().split()) for evidence in actual.get("evidence", [])]
         missing = [group for group in groups if not any(
@@ -404,8 +406,7 @@ def preserved_unknowns(row):
     scalar = sum(value == "unknown" and result.get(field) == "unknown" for field, value in expected.items())
     if not (listed := expected.get("unknowns")) or not result:
         return scalar
-    problem = unknown_mismatches(listed, result.get("unknowns"))
-    return scalar + len(listed) - len(problem["missing"] if problem else ())
+    return scalar + len(listed) - len(missing_unknowns(listed, result.get("unknowns")))
 
 
 def main(argv=None):
