@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-3a - ` |
-| Batch | idx-3, prompted with idx-3b to idx-3d. |
+| Batch | idx-3. Runs beside idx-4a, idx-4b, and idx-4c. |
 | Starts after | idx-2 is merged |
 | Class | Neutral for users. Embeddings and a bench, with no caller in runs. |
 | Paid runs | Embedding the index and the ranking comparison, capped at \$5 |
@@ -63,4 +63,4 @@ The `index_match` scorecard on the owner's brief, for every engine, with recall 
 
 ## Stop and report if
 
-- No engine reaches 40% recall at 1,000 with no filter, the draft's dense result. That points at the brief projection or the embedding text, not the engine.
+- No engine comes within the noise of the draft's dense result at 1,000: 40% with no filter, or 53% over the openings `check` does not exclude on board facts alone, measured by passing that subset to `rank`. With about 80 positives each figure carries roughly ten points either way, so a result within that of the draft is reported, not a stop. The cascade checks facts before the cut, so the filtered figure is the one that predicts matching. A real shortfall points at the brief projection or the embedding text, not the engine.

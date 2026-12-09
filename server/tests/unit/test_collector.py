@@ -4,7 +4,7 @@ import pytest
 
 from rolewatch import boards, source_http
 from rolewatch.boards import posting_location, validate_source
-from rolewatch.collector import _normalize, collect
+from rolewatch.collector import _normalize, collect, without_body
 
 
 @pytest.fixture
@@ -87,9 +87,14 @@ def test_each_provider_response_shape_is_read_and_unlisted_ashby_postings_are_sk
     assert [posting["title"] for posting in collect(ashby)] == ["Engineer"]
     assert fetch.calls == [ashby["url"] + "?includeCompensation=true"]
     greenhouse = {"id": "x", "name": "Acme", "kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs"}
-    listing = {"id": 7, "title": "Engineer", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/7"}
+    listing = {"id": 7, "title": "Engineer", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/7",
+               "content": "&lt;p&gt;Build agent systems.&lt;/p&gt;"}
     fetch = mock_fetch({"jobs": [listing]})
-    assert collect(greenhouse)[0]["key"].endswith(":acme:7")
+    posting, = collect(greenhouse)
+    assert posting["key"].endswith(":acme:7")
+    # The description owns the body text, so the saved raw payload keeps only the fields read from it later.
+    assert posting["description"] == "Build agent systems." and posting["raw"]["id"] == 7 and "content" not in posting["raw"]
+    assert without_body({"jobPostingInfo": {"jobReqId": "JR1", "jobDescription": "Build."}}) == {"jobPostingInfo": {"jobReqId": "JR1"}}
     assert fetch.calls == [greenhouse["url"] + "?content=true"]
 
 

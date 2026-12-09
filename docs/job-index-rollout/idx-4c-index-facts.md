@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4c - ` |
-| Batch | idx-4, prompted with idx-4a and idx-4b. |
-| Starts after | idx-3 is merged, and AI workflow rollout 6a and 6c are merged |
+| Batch | idx-4. Runs beside idx-3a, idx-4a, and idx-4b. |
+| Starts after | AI workflow rollout 6a and 6c are merged (both are). Nothing in idx-3 is needed. |
 | Class | Neutral for users. Facts are saved for the index. Nothing in runs reads them until idx-5. |
 | Paid runs | Extraction on a sample, capped at \$5, then the daily budget in production |
 | Needs the owner | Set the daily budget |

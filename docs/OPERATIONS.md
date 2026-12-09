@@ -380,6 +380,45 @@ starting the API and worker, verify an application transaction can switch to
 `rolewatch_workspace` and read and write in a workspace. Account for writes
 made after the backup.
 
+## Production read-only SQL
+
+Agents and operators read production through the `db-readonly` Railway
+service, a [pgweb](https://github.com/sosedoff/pgweb) gateway on HTTPS with
+basic auth. It connects to the API's database as `agent_ro`, a login with
+`pg_read_all_data`, `pg_monitor` and `BYPASSRLS`, so it sees every workspace
+but cannot write. The role also defaults to read-only transactions, a 60-second
+statement timeout and five connections, and pgweb runs with `--readonly` and
+`--lock-session`.
+
+```sh
+ops/prod-sql.sh "SELECT count(*) FROM jobs"
+ops/prod-sql.sh --csv < query.sql
+```
+
+The script reads `ROLEWATCH_PROD_SQL_URL` and `ROLEWATCH_PROD_SQL_PASSWORD`
+from the environment or the repository's `.env`. The password is the
+`PGWEB_AUTH_PASS` variable on the `db-readonly` service. Cloud sessions get
+both from the environment settings, whose network allowlist includes the
+gateway host. Send one statement per call. Keep queries bounded with `LIMIT`
+and filters, since results return in one response.
+
+Roles are not in database dumps, so after a restore onto a new cluster
+recreate the login as the database owner:
+
+```sql
+CREATE ROLE agent_ro LOGIN BYPASSRLS CONNECTION LIMIT 5 PASSWORD '...';
+GRANT pg_read_all_data, pg_monitor TO agent_ro;
+ALTER ROLE agent_ro SET default_transaction_read_only = on;
+ALTER ROLE agent_ro SET statement_timeout = '60s';
+ALTER ROLE agent_ro SET idle_in_transaction_session_timeout = '60s';
+```
+
+To rotate the gateway password, change `PGWEB_AUTH_PASS` and update each copy.
+To rotate the database password, run `ALTER ROLE agent_ro PASSWORD '...'` as the
+database owner and update `PGWEB_DATABASE_URL`. If the API moves to another
+database, point `PGWEB_DATABASE_URL` at it too. To remove access, delete the
+service and run `DROP ROLE agent_ro`.
+
 ## Database maintenance
 
 Watch the production `db-volume` chart in Railway and investigate when usage

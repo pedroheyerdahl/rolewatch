@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `9 - ` |
 | Batch | 9, alone |
-| Starts after | Batch 8 is merged |
+| Starts after | 8a, 8b, and 8c have each merged or closed with a recorded result, and so has 8d unless 8b's result dropped it |
 | Class | Neutral |
 | Paid runs | None |
 
