@@ -559,11 +559,11 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
 ### Workday daily file
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
-daily at about 14:30 UTC) once per new file. It checks the manifest hourly, pins the file by its hash in
+daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
 `rolewatch_index.feed_files`, and saves each row under its Workday site, registering sites the index lacks with origin
-`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. A row whose title and
-description match the saved version only refreshes its sighting. A sighting older than our own last read, or than a
-confirmed closure, changes nothing.
+`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
+reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
+last read changes nothing, and a file never reopens a closed posting.
 
 A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
 (`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would

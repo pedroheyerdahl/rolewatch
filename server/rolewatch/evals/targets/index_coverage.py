@@ -133,19 +133,14 @@ READ_PATHS = ("file", "reads")
 
 
 def _read_paths(conn, refs, results):
-    """Tag each found Workday reference with the read paths that saw its opening by FOUND_WINDOW after the find.
-
-    A Workday posting no dataset file has seen and no read of ours saw after idx-4g counts as first seen by our reads
-    when its opening opened."""
+    """Tag each found Workday reference with the read paths that saw its opening by FOUND_WINDOW after the find."""
     wanted = {opening for ref, result in zip(refs, results) if result["found"] and ref.get("source_kind") == "workday"
               for opening in result["openings"]}
     seen = defaultdict(dict)
     for row in conn.execute("""
-        SELECT p.opening_id, min(p.feed_first_seen) AS file,
-               min(COALESCE(p.read_first_seen, CASE WHEN p.feed_first_seen IS NULL THEN o.first_seen END)) AS reads
+        SELECT p.opening_id, min(p.feed_first_seen) AS file, min(p.read_first_seen) AS reads
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id AND s.kind='workday'
-        JOIN rolewatch_index.openings o ON o.id=p.opening_id
         WHERE p.opening_id=ANY(%s) GROUP BY p.opening_id""", (sorted(wanted),)):
         seen[row["opening_id"]] = row
     for ref, result in zip(refs, results):
@@ -274,8 +269,7 @@ def index_metrics(conn):
     # Workday freshness by read path: when the dataset file and our own reads each first saw the posting.
     for row in conn.execute("""
         SELECT DISTINCT ON (o.id) extract(epoch FROM p.feed_first_seen - o.published_at) / 3600 AS file,
-               extract(epoch FROM COALESCE(p.read_first_seen, CASE WHEN p.feed_first_seen IS NULL THEN o.first_seen END)
-                                  - o.published_at) / 3600 AS reads
+               extract(epoch FROM p.read_first_seen - o.published_at) / 3600 AS reads
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
         JOIN rolewatch_index.sources s ON s.id=p.source_id AND s.kind='workday'

@@ -564,6 +564,9 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
     assert store.migrate() == store.MIGRATIONS[-1][0] - 34
+    # The Workday file migration records that our reads saw the postings saved before it.
+    assert index_rows("SELECT read_first_seen IS NOT NULL AS ours FROM rolewatch_index.posting_presence") == [
+        {"ours": True}]
     index_store.activate_board_facts_reader()
     assert index_store.refresh_board_facts() == 0
     assert index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE version='old-display'") == []
@@ -1428,8 +1431,8 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
             list_posting(conn, WVU_SITES[0], {**posting, "description": "Care for patients in our words."})
         conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s", (snapshot - timedelta(days=1),))
         # Our own read found the porter gone after the snapshot, and saw the cook after it.
-        conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false,closed_at=%s
-                        WHERE posting_key=%s""", (snapshot + timedelta(hours=1), crawled["porter"]["key"]))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE posting_key=%s",
+                     (crawled["porter"]["key"],))
         conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s WHERE posting_key=%s",
                      (snapshot + timedelta(hours=1), crawled["cook"]["key"]))
         index_store._refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
@@ -1461,13 +1464,33 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     assert index_rows("SELECT url,feed_read_at FROM rolewatch_index.sources WHERE kind=%s ORDER BY url", "workday") == [
         {"url": WVU_SITES[1], "feed_read_at": snapshot}, {"url": WVU_SITES[0], "feed_read_at": snapshot}]
 
-    # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.
+    # The next day's file sights the postings our reads saved again, still without writing over their text.
     later = snapshot + timedelta(days=1)
-    summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row("JR26-77", "Pharmacist", later,
-                                                                                       listed=False)]), {})
+    workday_feed.import_file(write_feed(tmp_path / "day2.parquet", [{**row, "fetched_at": later.isoformat()}
+                                                                    for row in rows]), {})
+    # The porter stays closed though the file still lists it: only our reads reopen a posting.
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
+    assert openings()["Porter"] == "closed"
+
+    # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.
+    summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row(
+        "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]), {})
     assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
     assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
-        {"feed_read_at": snapshot}]
+        {"feed_read_at": later}]
+
+
+def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_finds(boards, monkeypatch):
+    from rolewatch import workday_feed
+
+    checks = []
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    monkeypatch.setattr(workday_feed, "latest_file", lambda: checks.append(1) or (_ for _ in ()).throw(OSError("down")))
+    now = datetime(2026, 12, 9, 15, tzinfo=UTC)
+    for minutes in (0, 1, 59, 60):
+        workday_feed.feed_tick(now=now + timedelta(minutes=minutes))
+    assert len(checks) == 2
 
 
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(boards, monkeypatch):

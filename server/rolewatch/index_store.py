@@ -516,7 +516,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                             %(seen)s::timestamptz,CASE WHEN %(seen)s::timestamptz IS NULL THEN now() END)
                     ON CONFLICT (source_id,posting_key) DO UPDATE
                     SET opening_id=EXCLUDED.opening_id,present=true,last_seen=GREATEST(p.last_seen,EXCLUDED.last_seen),
-                        version=EXCLUDED.version,closed_at=NULL,feed_missing_since=NULL,check_due_at=NULL,
+                        version=EXCLUDED.version,feed_missing_since=NULL,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,EXCLUDED.feed_first_seen),
                         read_first_seen=COALESCE(p.read_first_seen,EXCLUDED.read_first_seen)""",
                  {"source": source_id, "key": posting["key"], "opening": opening["id"], "version": version,
@@ -564,7 +564,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     if held:
         _pause(conn, source_id)
-    closed = "present=false,closed_at=COALESCE(closed_at,now()),feed_missing_since=NULL,check_due_at=NULL"
+    closed = "present=false,feed_missing_since=NULL,check_due_at=NULL"
     if listed_keys and not held:
         conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
                          WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
@@ -827,16 +827,15 @@ def save_feed_rows(source, postings, seen_at):
     """Save a daily dataset's rows for one site as sightings of the site's own postings. Returns the counts.
 
     seen_at maps each posting key to when the dataset saw it. A sighting older than what our own reads last saw of a
-    posting changes nothing, and one older than its confirmed closure, or than a closure with no recorded time, never
-    reopens it. A posting our own reads saved only gets the sighting: our detail reads own its content, and the
+    posting changes nothing, and a closed posting stays closed: only our own reads close and reopen postings. A posting our own reads saved only gets the sighting: our detail reads own its content, and the
     dataset's text differs from theirs in formatting, so saving it would version the posting back and forth. The rows
-    save in one transaction, again if it deadlocked."""
+    save in one transaction, again if it deadlocked, and lock the postings they compare against, so a closure our read
+    commits meanwhile wins over an older sighting."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT posting_key,present,last_seen,closed_at,opening_id,
-                   read_first_seen IS NOT NULL OR feed_first_seen IS NULL AS ours
-            FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)""",
-            (source["id"], [posting["key"] for posting in postings]))}
+            SELECT posting_key,present,last_seen,opening_id,read_first_seen IS NOT NULL AS ours
+            FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)
+            ORDER BY posting_key FOR UPDATE""", (source["id"], [posting["key"] for posting in postings]))}
         fresh, unchanged = [], {}
         for posting in postings:
             row = held.get(posting["key"])
@@ -847,8 +846,6 @@ def save_feed_rows(source, postings, seen_at):
                     unchanged[posting["key"]] = row["opening_id"]
                 else:
                     fresh.append(posting)
-            elif not row["present"] and row["closed_at"] is not None and seen_at[posting["key"]] > row["closed_at"]:
-                fresh.append(posting)
         _seen_again(conn, source["id"], unchanged, seen_at)
         present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
         _refresh_openings(conn, sorted(changed))

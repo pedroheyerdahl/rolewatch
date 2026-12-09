@@ -35,6 +35,7 @@ COLUMNS = ("url", "title", "company", "description", "requisition_id", "fetched_
 CHECK_EVERY = timedelta(hours=1)
 STALE_AFTER = timedelta(hours=48)
 FEED_LOCK = 111941
+_checked_at = None  # When this worker last checked the manifest.
 # Postings per save transaction. A new opening holds an advisory lock per key until commit, and PostgreSQL's shared
 # lock table holds about 6,400 by default across connections, so a site's rows save in slices.
 BATCH = 200
@@ -202,14 +203,12 @@ def import_file(path, file, *, dry_run=False):
 
 def feed_tick(*, now=None):
     """Import the dataset's file once a day when it is new, under a lock so one worker imports it."""
+    global _checked_at
     now = now or datetime.now(timezone.utc)
-    if not workday_feed_enabled():
+    if not workday_feed_enabled() or (_checked_at is not None and now - _checked_at < CHECK_EVERY):
         return None
-    with db(control=True) as conn:
-        latest = conn.execute("""SELECT max(started_at) AS at FROM rolewatch_index.feed_files
-                                 WHERE dataset=%s""", (DATASET,)).fetchone()["at"]
-    if latest is not None and now - latest < CHECK_EVERY:
-        return None
+    # Every manifest check counts, so an unchanged file or a failing manifest waits an hour like a new file.
+    _checked_at = now
     try:
         file = latest_file()
     except (OSError, ValueError, KeyError, TypeError) as exc:

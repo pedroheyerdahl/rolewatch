@@ -12,13 +12,10 @@ def migrate(conn, _version):
             ADD CONSTRAINT sources_origin_check
                 CHECK (origin IN ('workspace','harvest','discovery','feed','workday_feed'));
         ALTER TABLE rolewatch_index.posting_presence
-            ADD COLUMN closed_at timestamptz,
             ADD COLUMN feed_missing_since timestamptz,
             ADD COLUMN check_due_at timestamptz,
             ADD COLUMN feed_first_seen timestamptz,
             ADD COLUMN read_first_seen timestamptz;
-        COMMENT ON COLUMN rolewatch_index.posting_presence.closed_at IS
-            'When a read of our own found the posting gone. A dataset sighting older than this never reopens it.';
         COMMENT ON COLUMN rolewatch_index.posting_presence.feed_missing_since IS
             'The snapshot of the first daily dataset file whose rows for this site left the present posting out: a '
             'closure candidate until a read of our own, or a later file, sees it or confirms it gone.';
@@ -28,8 +25,10 @@ def migrate(conn, _version):
         COMMENT ON COLUMN rolewatch_index.posting_presence.feed_first_seen IS
             'When a daily dataset file first saw the posting, so coverage can tell the file''s share from our reads''.';
         COMMENT ON COLUMN rolewatch_index.posting_presence.read_first_seen IS
-            'When a read of our own first saw the posting after idx-4g. Null on a posting no dataset saw means our '
-            'reads saw it first, before these columns existed.';
+            'When a read of our own first saw the posting. Postings saved before these columns took their opening''s '
+            'first sighting, since only our reads saved postings then.';
+        UPDATE rolewatch_index.posting_presence p SET read_first_seen=o.first_seen
+        FROM rolewatch_index.openings o WHERE o.id=p.opening_id;
         ALTER TABLE rolewatch_index.sources ADD COLUMN feed_read_at timestamptz;
         COMMENT ON COLUMN rolewatch_index.sources.feed_read_at IS
             'The snapshot of the latest daily dataset file that read this site. Our own reads go to the sites it '
