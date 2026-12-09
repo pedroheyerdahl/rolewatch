@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `idx-8 - ` |
 | Batch | idx-8, alone. |
-| Starts after | idx-6 is merged and the index has served at least 28 live crawls |
+| Starts after | idx-6 is merged and post-cutover first runs hold at least 200 strong positives (applied, saved, or restored jobs and hand labels) for the paired benchmark |
 | Class | Tooling, plus constant changes the owner approves |
 | Paid runs | Bench runs, capped at \$10 |
 | Needs the owner | Decide the screening budget and which deferred items to start |
@@ -15,13 +15,13 @@ Decide from live index matching how many candidates each first run screens, repo
 
 ## Read first
 
-- idx-5's `index_match` scorecards on live runs, the idx-2b scorecards since cutover, and the index workspace's ledger.
+- idx-5's `index_match` target, the idx-2b scorecards since cutover, and the index workspace's ledger.
 - `MATCH_CANDIDATES` from idx-5.
 - [Matching design](matching-design.md), its deferred items in particular, and idx-7's pull request.
 
 ## Build
 
-1. **Screening budget.** From live `index_match` scorecards, recall and cost per first run at `MATCH_CANDIDATES` of 600, 1,000, and 2,000.
+1. **Screening budget.** Live runs screen at one configured cap and idx-6 removes shadow mode, so live scorecards can't compare caps. Run a paired benchmark instead: the caps 600, 1,000, and 2,000 against the same labeled sample of post-cutover first runs, the same index snapshot, and the same briefs. Report, per cap, recall on strong positives and the screening spend of a first run, including title triage.
 2. **Deferred items.** For each deferred item in the matching design, report whether its condition is met, with the figure. For learned ranking, count labeled applies and dismissals by workspace.
 3. **Recommendation.** The recommended `MATCH_CANDIDATES` with its expected recall and cost, and each deferred item to start. Change the constant in this pull request only as the owner decides.
 4. **Retire the folder.** Delete `docs/job-index-rollout/`. Remove every link to it, including the sentence in the opening paragraph of AI workflows and the links from the AI workflow rollout if that folder still exists. Move any measurement a standing decision cites into [AI workflows](../AI_WORKFLOWS.md) or [the architecture](../ARCHITECTURE.md) as one sentence with its sample size.
@@ -37,7 +37,7 @@ Decide from live index matching how many candidates each first run screens, repo
 
 ## Impact evidence
 
-Recall and cost per first run at each candidate count, the deferred-item conditions, and the recommendation.
+Recall and first-run screening spend at each cap from the paired benchmark, with its sample size, the deferred-item conditions, and the recommendation.
 
 ## Owner actions
 
@@ -52,3 +52,7 @@ Recall and cost per first run at each candidate count, the deferred-item conditi
 **At deploy**
 
 - None beyond the merged constant. The rollback is the previous `MATCH_CANDIDATES`.
+
+## Stop and report if
+
+- The paired benchmark at all three caps would cost more than the paid cap. Report the cost and ask the owner.
