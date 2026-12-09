@@ -521,20 +521,65 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert cli.main(replay_args) == 2
     assert json.loads(candidate.read_text())["comparison"]["changed_cases"][0]["changed_fields"] == ["result"]
 
+    changed["items"][0]["elapsed_ms"] = 1234
+    changed["quality"] = {}
+    changed["header"]["step_digests"] = {}
+    baseline.write_text(json.dumps(changed))
+    assert cli.main(["screening", "--replay", str(directory), "--rewrite-report"]) == 0
+    rewritten = json.loads(baseline.read_text())
+    assert rewritten["items"][0]["result"] == replayed["items"][0]["result"]
+    assert rewritten["items"][0]["elapsed_ms"] == 1234
+    assert rewritten["latency"]["wall_clock"] == changed["latency"]["wall_clock"]
+    assert rewritten["quality"] == replayed["quality"]
+    assert rewritten["header"] == changed["header"] | {"step_digests": replayed["header"]["step_digests"]}
+
+    next((directory / "screening_fit").rglob("*.json")).unlink()
+    before = baseline.read_bytes()
+    assert cli.main(["screening", "--replay", str(directory), "--rewrite-report"]) == 2
+    assert baseline.read_bytes() == before
+
+
+def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch, capsys):
+    fixtures = tmp_path / "fixtures"
+    digest_file = fixtures / "ai_step_digests.json"
+    recordings = (
+        ("screening", "old", {}),
+        ("screening_challenge", "current", {}),
+        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6.1-terra"}),
+    )
+    for name, digest, overrides in recordings:
+        directory = fixtures / "recordings" / name
+        directory.mkdir(parents=True)
+        (directory / "report.json").write_text(json.dumps({"header": {
+            "target": "screening", "dataset": f"tests/fixtures/{name}.json", "repeat": 3,
+            "step_digests": {"screening_fit": digest}, "overrides": overrides,
+        }}))
+    digest_file.write_text(json.dumps({"screening_fit": "current", "unrelated": "new"}))
+    monkeypatch.setattr(cli.ai_steps, "DIGEST_FILE", digest_file)
+    assert cli.main(["--affected"]) == 0
+    out = capsys.readouterr().out
+    assert "screening: screening_fit" in out
+    assert "screening_challenge" not in out
+    assert "screening_custom: saved overrides require a manual check." in out
+    assert out.count("gh workflow run") == 1
+    assert "gh workflow run model-regression.yml --ref main -f check=record -f target=screening" in out
+    assert "-f dataset=tests/fixtures/screening.json -f repeat=3" in out
 
 
 def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeypatch):
     panel = tmp_path / "panel.json"
     directory = tmp_path / "replies"
-    baseline, candidate = (tmp_path / name for name in ("baseline.json", "candidate.json"))
+    baseline, candidate = directory / "report.json", tmp_path / "candidate.json"
     write_panel(panel, {"id": "first"}, {"id": "second"})
+    skip_second = False
 
     def run(case):
         def reply():
             return {"dollars": {"first": 0.01, "second": 0.02}[case["id"]], "latency_ms": 20}
 
-        paid_usage.observe_provider_call("openai", "screening_fit",
-                                         {"model": "fixture", "prompt": "private request marker"}, 0.1, reply)
+        if not (skip_second and case["id"] == "second"):
+            paid_usage.observe_provider_call("openai", "screening_fit",
+                                             {"model": "fixture", "prompt": "private request marker"}, 0.1, reply)
         return {"result": {"outcome": "strong"}}
 
     monkeypatch.setattr(screening, "run", run)
@@ -545,6 +590,13 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
     replay = [*args, "--replay", str(directory), "--baseline", str(baseline), "--out", str(candidate)]
     assert cli.main(replay) == 0
     assert [row["cost_usd"] for row in json.loads(candidate.read_text())["items"]] == [0.01, 0.02] * 2
+
+    skip_second = True
+    before = baseline.read_bytes()
+    assert cli.main([*replay, "--rewrite-report"]) == 2
+    assert baseline.read_bytes() == before
+    assert json.loads(candidate.read_text())["coverage"]["completed"] == 4
+    skip_second = False
 
     tapes = list((directory / "screening_fit").rglob("*.json"))
     assert len(tapes) == 4

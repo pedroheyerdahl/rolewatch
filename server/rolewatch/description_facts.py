@@ -360,9 +360,11 @@ MARKET_NAME = re.compile(
     rf"(?<!\w)(?:{'|'.join(map(re.escape, [*country_data.COUNTRY_CODES_BY_NAME, *criteria.REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
 
 
-# Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
+# Words that qualify a place without naming another one: "US-based hires", "residents of Canada", "some countries in
+# South America". A part of a region reads as the region, which may hold the candidate's country.
 PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|residents?|employees?|workers?|"
-                    r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
+                    r"talent|staff|only|located|living|residing|resident|of|in|for|"
+                    r"some|certain|select|several|most|countries|country|nations)\b")
 
 
 def plain_place(place):

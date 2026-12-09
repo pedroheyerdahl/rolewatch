@@ -18,7 +18,7 @@ from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...source_http import retry_after_seconds
 from ..recordings import private_path, write_json
 from ..scorecard import completed, percentiles
-from .profile_panel import read_panel
+from ._profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
 DEPTHS = (5, 10, 50, 300, 600, 1000, 2000, 5000)
@@ -34,7 +34,7 @@ BOARD_ELIGIBILITY_RULES = (eligibility.work_arrangements, eligibility.residence,
 
 
 def cases(args):
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     if data.get("private"):
         private_path(Path(args.dataset))
     for row in data["cases"]:

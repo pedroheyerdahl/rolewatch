@@ -85,15 +85,20 @@ def page_job_postings(url):
             exc.close()
             return None
         raise
+    return job_postings_from_html(html)
+
+
+def job_postings_from_html(html):
+    """Read structured JobPosting data from an already fetched HTML page."""
     parser = JobBoardHTML()
     parser.feed(html)
     jobs = []
     for script in parser.scripts:
         try:
             data = json.loads(script)
-        except ValueError:
+            jobs += [item for item in _schema_items(data) if _is_job_posting(item)]
+        except (ValueError, RecursionError):
             continue
-        jobs += [item for item in _schema_items(data) if _is_job_posting(item)]
     # SEO plugins can repeat a page's posting inside their @graph. Keep the fuller copy.
     postings = {}
     for job in jobs:

@@ -43,7 +43,7 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Local payroll | `local_payroll_only` | Exclude when the role requires local payroll with no contractor route and the setting is on. | Description |
 | Employer headquarters regions | `employer_hq_country` | Exclude when the country is stated and outside the selected regions. A worksite does not establish headquarters. | Research |
 | Mandatory duties the user declines, such as on-call | `mandatory_duties` | The fit step matches each stated duty against the declined list. A mandatory match excludes an otherwise strong match. | Description |
-| Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill excludes. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
+| Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill is flagged on the card and sets requirements fit to gaps. It never hides the opening. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
 | Target responsibilities, skills, and work to avoid | `primary_work` | The fit step judges whether the work the role owns is the target work. Exclude only when it is clearly different or is avoided work. Mixed roles stay visible. | Description |
 | Languages the user speaks, from the profile | `required_languages` | The fit step matches them against the profile. Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
 | Target seniority | `role_level` | Ranking only. Making it a hard filter is a separate product decision. | Description |
@@ -177,7 +177,7 @@ Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step 
 
 In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. [Block 5b measures them again](ai-workflow-rollout/results/5b.md) on screenings from December 2 onward. The December 8 rerun found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
 
-Title triage stays in front of the funnel on sources where reading a posting costs a request. After each index crawl, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Matching design](job-index-rollout/matching-design.md)
+Title triage stays in front of the funnel on sources where reading a posting costs a request. Every hour, and as soon as a batch completes successfully, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Matching design](job-index-rollout/matching-design.md)
 
 Screening reuses the saved location read or fills it synchronously when it is pending or missing. It reads the other description facts on first screening and saves them separately under the same content key. Application facts have their own reader and key. Every saved read serves all workspaces.
 
@@ -350,6 +350,19 @@ owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
 **Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
 
 **Parameters to tune first.** The daily budget, `QUERIES_PER_PLAN`, and the share of `ats` and `web` searches the plan returns.
+
+### 5.13 Long-tail extractor writer
+
+`extractor_writer` reads one public listing and one detail page from the employer's site. It writes a typed CSS or
+JSON Pointer spec, or declines to write one. The crawler validates the spec against the public pages and verifies each
+opening's headline and description. The interpreter checks whether the page names the employer using the page title,
+site metadata, or literal page content. A direct HTTPS application link is optional. The worker calls the model
+during onboarding and after drift, within a separate daily budget on the index workspace. Ordinary crawls run the
+accepted spec against static HTML or JSON and report observed JavaScript shells.
+
+The evaluation target runs the same interpreter over saved sites. Missing live openings are primary errors. Extracted
+non-openings are secondary errors. The checked-in recording contains scripted replies for offline regression coverage.
+The live panel and private real-site sample measure model quality and spend.
 
 ## 6. Tooling
 

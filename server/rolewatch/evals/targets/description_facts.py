@@ -13,7 +13,7 @@ from ... import description_facts
 from ...posting_facts import merge
 from ..posting_facts_sample import SAMPLE_VERSION
 from ..scorecard import completed
-from .profile_panel import case_input, read_panel, text_key
+from ._profile_panel import case_input, read_panel, text_key
 
 STEP = description_facts.STEP
 STEPS = (description_facts.LOCATION_STEP, STEP)
@@ -35,19 +35,23 @@ def configure(args, recorded):
 
 
 def cases(args):
-    path = Path(args.dataset) if args.dataset else None
-    if path is not None and path.is_dir():
+    path = Path(args.dataset)
+    if path.is_dir():
         yield from sample_cases(args, path)
         return
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     for row in data["cases"]:
         posting = row["posting"]
         expected = {field: [claim["value"] for claim in fact.get("claims", []) if claim["source"] == "description"]
                     for field, fact in row["expected_facts"].items() if field in FIELDS}
         quotes = {field: [claim["quote"] for claim in fact.get("claims", []) if claim["source"] == "description"]
                   for field, fact in row["expected_facts"].items() if field in STATEMENTS}
-        yield case_input(row, panel, STEPS, {"title": posting["title"], "description": posting["description"]},
-                         {"facts": expected, "quotes": quotes})
+        # A panel can limit the read to the steps it labels, such as the location read alone.
+        case = case_input(row, panel, tuple(data.get("steps", STEPS)),
+                          {"title": posting["title"], "description": posting["description"]},
+                          {"facts": expected, "quotes": quotes})
+        # A panel built from production text is private, so the runner keeps its reports and recordings under data/evals/.
+        yield case | {"private": True} if data.get("private") else case
 
 
 def places(text):
@@ -87,9 +91,8 @@ def sample_cases(args, directory):
 
 
 def run(case):
-    location, location_dropped = description_facts.read(case["input"], description_facts.LOCATION_STEP)
-    details, details_dropped = description_facts.read(case["input"], STEP)
-    return merge(location, details), location_dropped + details_dropped
+    reads = [description_facts.read(case["input"], step) for step in case["steps"]]
+    return merge(*(facts for facts, _ in reads)), sum((dropped for _, dropped in reads), Counter())
 
 
 def key(field, value):

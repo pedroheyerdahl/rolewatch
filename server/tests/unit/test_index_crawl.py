@@ -23,11 +23,18 @@ def read_all(sources, check_cancelled=lambda: None):
     return list(index_crawl.read_lanes(sources, None, {s["id"]: {} for s in sources}, check_cancelled))
 
 
-def test_a_stalled_workday_proxy_lane_holds_up_no_other_lane(proxies, monkeypatch):
-    sources = tenants(8) + tenants(6, "greenhouse")
+@pytest.mark.parametrize("kind", ["workday", "extracted"])
+def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch, kind):
+    monkeypatch.setattr(index_crawl, "CRAWL_CONCURRENCY", 2)
+    sources = tenants(8, kind) + tenants(6, "greenhouse")
     stalled = sources[0]
-    lane_of = lambda source: proxies(source) if source["kind"] == "workday" else None
-    lane_locks = {lane: Lock() for lane in (None, 0, 1)}
+
+    def lane_of(source):
+        if source["kind"] == "workday":
+            return proxies(source)
+        return source["kind"]
+
+    lane_locks = {lane_of(source): Lock() for source in sources}
     elsewhere = [source for source in sources if lane_of(source) != lane_of(stalled)]
     released, finished, waited = Event(), [], []
 

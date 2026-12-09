@@ -18,6 +18,10 @@ The Adzuna row is a match rate against aggregator listings, not recall against e
 
 Capture-recapture: no country or family cell had an overlap between two samples, so no total can be estimated yet.
 
+## Refresh, 2026-12-09
+
+The numbers above were read mid-crawl and count a match in any state. The scorecard the worker stored at 10:19 UTC on 2026-12-09, after a full crawl and with idx-4a's rule that the opening must have been open when per-user search found it, scored the same 2,707 `user_finds` at 796 found (29.4%), with 1,212 misses marked `not_open_when_found`. By source kind: Greenhouse 319/689, Ashby 239/798, Lever 94/215, SmartRecruiters 62/185, Teamtailor 21/55, web 41/91, Workday 12/650. The index was about a day old, so finds from earlier in the 30-day window predate it. Read the trend over weeks, not this figure.
+
 ## Recall by country and family
 
 Top countries by references (user finds / licensed / Adzuna). "unknown" is a user find whose location names no country.

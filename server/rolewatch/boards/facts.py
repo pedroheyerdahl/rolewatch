@@ -34,6 +34,8 @@ _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
+_AREA_LIST = re.compile(r",|/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
 # One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
@@ -209,6 +211,15 @@ def trimmed(value):
     return _TRIMMED.match(value)["core"] or ""
 
 
+def label_parts(label):
+    """The parts of a label. A comma separates parts too when each piece names its own mode, as in
+    `LATAM (Remote), US (Remote)`, though not in a place such as `Austin, TX`."""
+    for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
+        pieces = [label_part(piece.strip()) for piece in part.split(",")]
+        yield from pieces if len(pieces) > 1 and all(modes and where for modes, where in pieces) else [
+            label_part(part.strip())]
+
+
 def label_part(part):
     """The modes a label part names before or after its place, such as both in `Remote/Hybrid`, and the place."""
     modes, core = [], trimmed(part)
@@ -230,13 +241,17 @@ def located(where, country):
     """What a place says: its hiring area when it is country-level, else its worksite and the countries that
     worksite is in. A label that is only the board's own country, even as a code, is the country, and a label that
     names another country than the board's is a worksite, such as `Georgia` in the United States. A region, or a list
-    of countries and regions such as `LATAM, US`, is a hiring area of all their countries. The last value tells
+    of countries and regions such as `LATAM, US` or `US/Canada`, is a hiring area of all their countries. The last value tells
     whether the board's country shaped the answer."""
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
-    areas = [criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in pieces]
-    if all(areas) and any(piece.casefold() in criteria.REGIONS for piece in pieces):
+    listed = [piece.strip() for piece in _AREA_LIST.split(where)]
+    areas = [criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in listed]
+    # Every piece must be a region or a country. A comma list of countries can be a place, as `Georgia, US` is, so
+    # it reads as an area only beside a region or with another separator; a region beside a city, as in
+    # `LATAM, São Paulo`, is a worksite.
+    if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or len(listed) > len(pieces)):
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
@@ -247,7 +262,7 @@ def located(where, country):
 
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""
-    parts = [label_part(part.strip()) for part in _ENTRY_SEPARATOR.split(location.label) if part.strip()]
+    parts = list(label_parts(location.label))
     cite = list(location.cites)
     placeless = [mode for modes, where in parts if not where for mode in modes]
     groups = {}
@@ -778,7 +793,7 @@ MAPPINGS = {
     "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
     "jobtech": jobtech_, "forem": forem_,
     # A page verified on an employer site, saved by web_postings.verify_pages with its employer and location.
-    "web": labels,
+    "web": labels, "extracted": labels,
 }
 
 

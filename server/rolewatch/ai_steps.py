@@ -1,6 +1,7 @@
 """Inputs to the AI change gate, named at the module binding the workflow reads."""
 import argparse
 import json
+from functools import lru_cache
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
@@ -49,7 +50,9 @@ STEPS = {
         "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
-    "research_facts": ("employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL"),
+    "research_facts": (
+        "employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL", "employer.POSTING_CONTEXT_CHARS",
+    ),
     "discovery_planner": (
         "discovery.PROMPT", "discovery._FEEDBACK_PROMPT", "discovery.DiscoveryStep", "discovery.PLANNER_MODEL",
         "discovery.PLANNER_LEAD_LIMIT", "discovery.DISCOVERY_MAX_SEARCHES", "discovery.DISCOVERY_MAX_INSPECTIONS",
@@ -103,6 +106,11 @@ STEPS = {
         "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
         "index_dedup.SHINGLE_CHARS",
     ),
+    "extractor_writer": (
+        "extracted.PROMPT", "extracted.WriterInput", "extracted.WrittenExtractor", "extracted.WRITER_MODEL",
+        "extracted.WRITER_OUTPUT_TOKENS", "extracted.LISTING_INPUT_CHARS", "extracted.DETAIL_INPUT_CHARS",
+        "extracted.MAX_LISTING_PAGES", "extracted.MAX_DETAIL_PAGES",
+    ),
     "source_discovery_planner": (
         "source_discovery.PROMPT", "source_discovery.SourcePlan", "source_discovery.PLANNER_MODEL",
         "source_discovery.PLAN_HISTORY", "source_discovery.PLAN_HISTORY_DAYS",
@@ -117,11 +125,16 @@ DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_s
 FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
 
 
+@lru_cache
+def _schema_json(schema):
+    return schema.model_json_schema()
+
+
 def _value(ref):
     module, name = ref.rsplit(".", 1)
     value = getattr(import_module(f".{module}", __package__), name)
     if isinstance(value, type) and issubclass(value, BaseModel):
-        return value.model_json_schema()
+        return _schema_json(value)
     return value
 
 

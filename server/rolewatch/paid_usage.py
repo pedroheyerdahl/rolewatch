@@ -307,13 +307,18 @@ class _StructuredOpenAI:
         return self.runnable.invoke(*args, **kwargs)
 
 
+@lru_cache
+def _serialized_schema(schema):
+    return json.dumps(schema.model_json_schema())
+
+
 @lru_cache(maxsize=16)
 def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, reasoning_effort=None,
                      output_token_limit=None):
     provider, _, model_name = name.partition(":")
     if provider != "openai" or model_name not in OPENAI_TOKEN_RATES:
         raise ValueError(f"No provider reservation pricing for {name}")
-    if len(json.dumps(schema.model_json_schema()).encode()) > OPENAI_SCHEMA_BYTE_LIMIT:
+    if len(_serialized_schema(schema).encode()) > OPENAI_SCHEMA_BYTE_LIMIT:
         raise ValueError("The structured output schema exceeds the provider reservation allowance")
     model = _StructuredOpenAI(name, schema, prompt, timeout, include_raw, reasoning_effort,
                               output_token_limit or OPENAI_OUTPUT_TOKEN_LIMIT)
@@ -456,7 +461,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
             "raised": raised,
         }
 
-    request = {"prompt": prompt, "payload": content, "schema": json.dumps(model.schema.model_json_schema()),
+    request = {"prompt": prompt, "payload": content, "schema": _serialized_schema(model.schema),
                "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw,
                **model.budgeted_options}
     reply = observe_provider_call("openai", step, request, maximum_cost, live_call)

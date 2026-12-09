@@ -7,7 +7,6 @@ facts hold. A fact field with no board claim in the reference expects none from 
 """
 import json
 from collections import Counter
-from pathlib import Path
 
 from ...boards.facts import board_facts
 from ...posting_facts import PostingFacts
@@ -27,7 +26,7 @@ def board_claims(facts):
 
 
 def cases(args):
-    path = args.dataset or Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    path = args.dataset
     data = json.loads(path.read_text(encoding="utf-8"))
     panel = {"version": data["version"], "digest": digest(data["cases"])}
     for row in data["cases"]:

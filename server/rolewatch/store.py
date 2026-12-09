@@ -26,7 +26,8 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites, first_matches_email,
+from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
+                         extracted_sources, first_matches_email,
                          index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
                          source_discovery, stops, work_leases)
@@ -35,7 +36,7 @@ from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-screening-funnel"
+POLICY = "2026-12-funnel-flags"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -44,7 +45,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
-              (28, employer_pages.migrate), (29, stops.migrate))
+              (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
+              (31, stops.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -906,8 +908,9 @@ def with_board_facts(posting, job):
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
-    """Insert one assessment per material version and profile/policy context."""
+def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:
+    """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
+    an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
     kind = board_kind(posting, lead)
@@ -1002,7 +1005,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
-            if same_context and reusable and screening_content(old_posting) == screening_content(material):
+            if reuse and same_context and reusable and screening_content(old_posting) == screening_content(material):
                 conn.execute("""UPDATE jobs SET url=%s,posting=%s,review_fingerprint=%s
                                 WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
                              (posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))

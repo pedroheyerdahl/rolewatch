@@ -123,10 +123,10 @@ def _linked_page(data, ref):
     return None
 
 
-def _headline_names(page, name):
+def headline_names(title, name, text=""):
     literal = re.escape(name)
-    return (re.search(rf"(?<!\w){literal}(?!\w)", page["title"], re.I)
-            or re.search(rf"^#[ \t]+{literal}[ \t]*$", page["text"], re.I | re.M))
+    return (re.search(rf"(?<!\w){literal}(?!\w)", title, re.I)
+            or re.search(rf"^#[ \t]+{literal}[ \t]*$", text, re.I | re.M))
 
 
 def _redirect_target(url, redirects):
@@ -152,14 +152,14 @@ def _publisher(item, data, redirects):
     roots = (f"https://{domain}/", f"https://www.{domain}/")
     quote = item.publisher_quote
     if (not domain or not any(_redirect_target(root, redirects) == home["url"] for root in roots)
-            or not _headline_names(home, item.employer)
+            or not headline_names(home["title"], item.employer, home["text"])
             or (quote not in home["text"] and quote not in home["title"])
             or not re.search(rf"(?<!\w){re.escape(item.employer)}(?!\w)", quote, re.I)):
         return None
     start_page = data[start]
     if start != homepage and (
         registrable_domain(start_page["url"]) != domain
-        or not _headline_names(start_page, item.employer)
+        or not headline_names(start_page["title"], item.employer, start_page["text"])
     ):
         return None
     links = []
@@ -251,7 +251,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
             page = data[item.page]
             url, text, title, links = (page[k] for k in ("url", "text", "title", "links"))
             proposed_openings.add(url)
-            if not (url not in reported_closures and _headline_names(page, item.title)
+            if not (url not in reported_closures and headline_names(title, item.title, text)
                     and (item.employer in text or item.employer in title) and item.duty in text
                     and (publisher := _publisher(item, data, result.redirects))):
                 continue

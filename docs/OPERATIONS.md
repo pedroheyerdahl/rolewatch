@@ -12,6 +12,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
+| Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
@@ -83,7 +84,7 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to keep paid description reads off while the index continues updating. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker submits location batches after the crawl and its source coverage scorecard finish, then collects results on later passes. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects a batch on its one-minute poll and submits the next one as soon as a batch completes successfully; a failed or expired batch waits for the next hourly check. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
 
 ### Pilot access and usage
 
@@ -215,6 +216,26 @@ The full screening report shows decision fields and verified public posting
 quotes. Replay leaves application queues untouched.
 [Replay implementation](../server/rolewatch/jev.py)
 
+### Long-tail index sources
+
+Run `python -m rolewatch.pilot migrate` before starting the new API and worker. Keep
+`EXTRACTOR_WRITER_DAILY_USD=0` until the private-site evaluation clears its acceptance gate and all workers from
+before the extractor release have stopped. A positive budget lets the next scheduled crawl queue eligible discovery
+misses. Existing specs continue to read static HTML and JSON with the budget off.
+
+Crawl summaries include `extractor_reads`, `extractor_drifted`, `extractor_specs_accepted` and
+`extractor_empty_shells`. The last field counts sites whose static read found an empty page with a script.
+Those sources pause and keep their last saved openings. To get the cumulative number of distinct sites,
+count distinct `source_id` in `rolewatch_index.crawl_steps` where `error LIKE 'NeedsRendering:%'`.
+
+A drifted read preserves indexed openings. A later read checks any missing opening at its last known detail URL.
+The worker can try a replacement spec within the budget. Robots exclusions and a sampled JobPosting page pause the
+source immediately. Five consecutive failed reads pause it as well. Skipped generation and exhausted budget do
+not consume those attempts.
+
+To roll back, set `EXTRACTOR_WRITER_DAILY_USD=0`, pause sources with kind `extracted`, and drain active crawls
+before starting a worker version that predates extractors.
+
 ## Schema upgrades and backfills
 
 For ordinary upgrades, Railway runs `python -m rolewatch.pilot migrate` as the
@@ -250,12 +271,16 @@ assessment inputs it moved. The table keeps its old size until it is rewritten:
 outside the crawl windows, run `VACUUM FULL assessments` once as the database owner
 (it locks the table for a few minutes) to give the space back.
 
-After the new release is live, re-screen jobs that the old route excluded on location.
-Count them first, then queue them:
+A release that changes screening rules bumps the screening policy. After it is live,
+re-screen the open jobs that automatic screening excluded under an earlier policy on
+location, by the old route or the funnel, or on a skill the user lacks, which the funnel
+only flags. Each gets a new assessment even when its posting and profile are unchanged,
+and its saved exclusion stays in effect until that assessment finishes. Count them first,
+then queue them:
 
 ```sh
-python -m rolewatch.pilot rescreen-location-exclusions
-python -m rolewatch.pilot rescreen-location-exclusions --apply
+python -m rolewatch.pilot rescreen-old-exclusions
+python -m rolewatch.pilot rescreen-old-exclusions --apply
 ```
 
 Each usually costs an application form read and a description read, both shared

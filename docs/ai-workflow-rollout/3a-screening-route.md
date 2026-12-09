@@ -1,5 +1,7 @@
 # 3a. Screening route
 
+> The decisions set supersedes this block's original screening gate.
+
 | | |
 |---|---|
 | Pull request title | Starts with `3a - ` |

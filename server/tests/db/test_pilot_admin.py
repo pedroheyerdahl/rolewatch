@@ -862,36 +862,66 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     ]
 
 
-def test_location_backfill_queues_only_automatic_location_exclusions(workspace_database, capsys, monkeypatch, profile):
+def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill_exclusions(
+        workspace_database, capsys, monkeypatch, profile):
+    """Exclusions saved under an earlier policy are screened again, and stay in effect until the new result."""
     from rolewatch import pilot
+    from rolewatch.queues import JOBS, SCREENED_OUT
 
     results = {
         "eligibility": {"outcome": "excluded", "screening_stage": "eligibility"},
         "assessment": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "excluded"},
+        "skill": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
+                  "preference_conflict": {"kind": "missing_skill"}},
+        "funnel-skill": {"outcome": "excluded", "screening_stage": "fit", "screening_criterion": "missing_skills"},
+        "funnel-location": {"outcome": "excluded", "screening_stage": "description_facts",
+                            "screening_criterion": "residence", "location_scope": "excluded"},
+        "funnel-pay": {"outcome": "excluded", "screening_stage": "board_facts", "screening_criterion": "salary_minimum",
+                       "location_scope": "unknown"},
         "kept": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "eligible"},
+        "duty": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
+                 "preference_conflict": {"kind": "required_duty"}},
         "declined": {"outcome": "excluded", "screening_stage": "eligibility", "reviewed_by_user": True},
+        "current": {"outcome": "excluded", "screening_stage": "board_facts", "screening_criterion": "residence",
+                    "location_scope": "excluded"},
     }
     postings = {key: {**POSTING, "key": f"fixture:backfill-{key}", "url": f"https://example.test/{key}"}
                 for key in results}
-    with store.db() as conn, monkeypatch.context() as old:
-        # Saved before the funnel's policy.
-        old.setattr(store, "POLICY", "previous-policy")
-        run_id = store.enqueue_run(conn, "search")
-        for key, posting in postings.items():
-            assert store.version_posting(conn, posting, profile, run_id)
-            conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
-                         (Jsonb(results[key]), store.posting_id(posting)))
+
+    def save(conn, run_id, posting, result):
+        assert store.version_posting(conn, posting, profile, run_id)
+        conn.execute("""UPDATE assessments SET state='complete',result=%s
+                        WHERE version=(SELECT current_version FROM jobs WHERE id=%s)""",
+                     (Jsonb(result), store.posting_id(posting)))
+
+    with store.db() as conn:
+        with monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            run_id = store.enqueue_run(conn, "search")
+            for key, posting in postings.items():
+                if key in ("skill", "funnel-location"):
+                    # Shown once, then screened out when the posting changed.
+                    save(conn, run_id, {**posting, "description": "An earlier description."}, results["kept"])
+                if key != "current":
+                    save(conn, run_id, posting, results[key])
+        save(conn, run_id, postings["current"], results["current"])
         store.record_presence(conn, "fixture", [store.posting_id(posting) for posting in postings.values()])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
 
-    pilot.rescreen_location_exclusions(apply=False)
+    pilot.rescreen_old_exclusions(apply=False)
     assert capsys.readouterr().out.splitlines() == [
-        f"{LOCAL_WORKSPACE_ID}: 2 jobs", "2 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
+        f"{LOCAL_WORKSPACE_ID}: 5 jobs", "5 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
     with store.db() as conn:
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 1
 
-    pilot.rescreen_location_exclusions(apply=True)
+    pilot.rescreen_old_exclusions(apply=True)
+    assert capsys.readouterr().out.splitlines()[0] == f"{LOCAL_WORKSPACE_ID}: 5 jobs queued"
+    expected = ("assessment", "eligibility", "funnel-location", "funnel-skill", "skill")
     with store.db() as conn:
         queued = conn.execute("""SELECT j.url FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
                                  WHERE r.kind='rescreen' AND a.state='queued' ORDER BY j.url""").fetchall()
-    assert [row["url"] for row in queued] == [postings["assessment"]["url"], postings["eligibility"]["url"]]
+        hidden = conn.execute(f"SELECT j.url {JOBS} WHERE {SCREENED_OUT} ORDER BY j.url").fetchall()
+    assert [row["url"] for row in queued] == [postings[key]["url"] for key in expected]
+    # The saved exclusions stay in effect while the new assessments wait.
+    assert {postings[key]["url"] for key in (*expected, "funnel-pay", "duty", "current")} == {
+        row["url"] for row in hidden}

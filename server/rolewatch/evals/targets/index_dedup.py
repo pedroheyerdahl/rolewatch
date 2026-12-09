@@ -10,7 +10,7 @@ from ... import index_dedup, index_store, store
 from ...queues import COMPANY_NAME_KEY_SQL
 from ..recordings import PRIVATE_EVALS, private_path, write_json
 from ..scorecard import completed
-from .profile_panel import read_panel
+from ._profile_panel import read_panel
 
 STEP = "index_dedup"
 DEFAULT_DATASET = "tests/fixtures/index_dedup_eval.json"
@@ -20,7 +20,7 @@ POSTING_FIELDS = ("title", "company", "location", "description", "workplace")
 
 
 def cases(args):
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     for row in data["cases"]:
         if row.get("expected") not in LABELS:
             raise ValueError(f"Case {row['id']} needs an expected label: same or different.")
