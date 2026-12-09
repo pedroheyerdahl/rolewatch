@@ -532,3 +532,9 @@ def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_ste
     assert sample["id"] == "a1" and "BR" in sample["expected"]["sample"]["remote_hiring_area"]
     assert scored["missed"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
     assert scored["wrong"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
+
+
+@pytest.mark.parametrize("line", ["Fully remote. " + "1" * 60_000, "Fully remote. 123" + ",456" * 15_000])
+def test_a_long_number_on_a_quoted_line_is_read_once(line):
+    # Before the amount pattern anchored on the number's start, each of these took minutes.
+    assert not description_facts.pay_line(line)
