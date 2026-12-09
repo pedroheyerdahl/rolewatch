@@ -479,8 +479,9 @@ def _matching_openings(conn, source_id, posting, keys, feed):
     return matches
 
 
-def upsert_posting(conn, source_id, posting):
-    """Store a posting as a version of the opening its identity keys resolve to.
+def upsert_posting(conn, source_id, posting, seen_at=None):
+    """Store a posting as a version of the opening its identity keys resolve to. seen_at is when it was seen, now
+    when not given. A sighting settles a closure candidate.
 
     A feed ad and the employer posting it links to share one opening, whichever is read first. The ad stands for the
     opening until the employer's board lists it. If both already have openings, the ad's merges with the board's, so
@@ -510,10 +511,12 @@ def upsert_posting(conn, source_id, posting):
             INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at)
             VALUES (%s,%s,%s,%s,%s) RETURNING id,identity_keys
         """, (keys, posting["title"], posting["company"], version, published)).fetchone()
-    conn.execute("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
-                    VALUES (%s,%s,%s,%s) ON CONFLICT (source_id,posting_key) DO UPDATE
-                    SET opening_id=EXCLUDED.opening_id,present=true,last_seen=now(),version=EXCLUDED.version""",
-                 (source_id, posting["key"], opening["id"], version))
+    conn.execute("""INSERT INTO rolewatch_index.posting_presence AS p
+                        (source_id,posting_key,opening_id,version,last_seen)
+                    VALUES (%s,%s,%s,%s,COALESCE(%s,now())) ON CONFLICT (source_id,posting_key) DO UPDATE
+                    SET opening_id=EXCLUDED.opening_id,present=true,last_seen=GREATEST(p.last_seen,EXCLUDED.last_seen),
+                        version=EXCLUDED.version,closed_at=NULL,feed_missing_since=NULL,check_due_at=NULL""",
+                 (source_id, posting["key"], opening["id"], version, seen_at))
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
                                   VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                                (opening["id"], version, Jsonb(posting), source_id)).rowcount > 0
@@ -549,12 +552,13 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     if held:
         _pause(conn, source_id)
+    closed = "present=false,closed_at=COALESCE(closed_at,now()),feed_missing_since=NULL,check_due_at=NULL"
     if listed_keys and not held:
-        conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
-                        WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
+        conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
+                         WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
     else:
-        conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false
-                        WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
+        conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
+                         WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
         absent = set()
     return _refresh_openings(conn, sorted(absent | gone)), held
 
@@ -641,7 +645,7 @@ def _listed_keys(conn, source_id):
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
 
 
-def _save_postings(conn, source, postings, fetched=()):
+def _save_postings(conn, source, postings, fetched=(), seen_at=None):
     """Save a read's postings. Returns the openings they belong to now, the ones to refresh, their leads, and the
     counts for the step. fetched holds the keys of the postings whose details the read fetched rather than reused.
 
@@ -656,10 +660,11 @@ def _save_postings(conn, source, postings, fetched=()):
         JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
         WHERE p.source_id=%s AND p.present AND p.posting_key=ANY(%s)""", (source["id"], list(versions)))
         if row["version"] == versions[row["posting_key"]]}
-    conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now()
-                    WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], list(seen_again)))
-    conn.execute("UPDATE rolewatch_index.openings SET last_seen=now() WHERE id=ANY(%s)",
-                 (sorted(set(seen_again.values())),))
+    conn.execute("""UPDATE rolewatch_index.posting_presence
+                    SET last_seen=GREATEST(last_seen,COALESCE(%s,now())),feed_missing_since=NULL,check_due_at=NULL
+                    WHERE source_id=%s AND posting_key=ANY(%s)""", (seen_at, source["id"], list(seen_again)))
+    conn.execute("UPDATE rolewatch_index.openings SET last_seen=GREATEST(last_seen,COALESCE(%s,now())) WHERE id=ANY(%s)",
+                 (seen_at, sorted(set(seen_again.values()))))
     saved = set()
     for posting in postings:
         # Every ad registers its board, also an unchanged one whose link a newer adapter now reads.
@@ -669,7 +674,7 @@ def _save_postings(conn, source, postings, fetched=()):
             counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
         if posting["key"] in seen_again:
             continue
-        opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
+        opening_id, opened, versioned = upsert_posting(conn, source["id"], posting, seen_at)
         saved.add(opening_id)
         counts["new_openings"] += opened
         counts["new_versions"] += versioned

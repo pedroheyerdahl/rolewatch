@@ -30,7 +30,7 @@ from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pa
                          extracted_sources, first_matches_email, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
-                         source_discovery, stops, work_leases, workday_identity, workday_queue)
+                         source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -47,7 +47,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
               (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
               (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
-              (34, index_facts.batch_endpoint), (35, workday_identity.migrate))
+              (34, index_facts.batch_endpoint), (35, workday_feed.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
