@@ -164,8 +164,9 @@ Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
 since metering began. Worker usage events include input tokens, output tokens,
 and estimated OpenAI cost by run when rate and usage metadata are available.
-Only the evaluation judge for search suggestions calls Jev, and it uses the provider
-ledger. Evaluation panels use separate evaluation keys and their own spending caps.
+Only the evaluation judge for search suggestions calls Jev. Evaluation panels use
+separate evaluation keys and their own spending caps, and the evaluation report lists
+their spend. A call made outside a workspace is not in the provider ledger.
 
 ### How screening spends calls
 
