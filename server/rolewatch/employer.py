@@ -59,7 +59,7 @@ def linked_employer(text, board_url):
     return False
 
 
-def decided_country(found, opening):
+def decided_country(found):
     """The country the search's headquarters decision picked with enough probability, or None."""
     answer = ((found.get("decisions") or {}).get("answers") or {}).get("headquarters")
     if not isinstance(answer, dict) or answer.get("type") != "choice":
@@ -82,7 +82,7 @@ def _research(query, official_domain, board_url, company, opening, _day):
             "decisionPrompt": f"The employer is {company}. Its job posting begins: {opening}",
             "questions": {"headquarters": HEADQUARTERS_QUESTION}}} if opening else {}),
     }, step="eligibility_research")
-    decided = decided_country(found, opening) if opening else None
+    decided = decided_country(found) if opening else None
 
     sources = []
     brand = employer_brand(company)
