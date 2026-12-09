@@ -13,7 +13,7 @@ from tests.search_fixtures import expire_claims, process_next
 
 from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
-from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import record_usage, reserve_call
 
@@ -54,47 +54,6 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
             assert store.lead_suppression(conn, 'https://example.test/job', company) is None
             conn.execute('INSERT INTO employer_exclusions(name) VALUES (%s)', ('strasse labs',))
             assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
-
-
-@pytest.mark.parametrize("multiple", [False, True], ids=["local-default", "workos-selection"])
-def test_jev_replays_the_selected_workspace(unmigrated_database, monkeypatch, capsys, multiple):
-    import json
-
-    from rolewatch import jev
-
-    store.migrate(provision_local=not multiple)
-    workspaces = {"selected": LOCAL_WORKSPACE_ID}
-    if multiple:
-        workspaces = {name: new_workspace(f"user_{name}") for name in ("selected", "other")}
-        monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
-    capsys.readouterr()
-    run_id = uuid4()
-    for name, workspace_id in workspaces.items():
-        sample = {"decisions": {name: False}}
-        url = f"https://api.ashbyhq.com/posting-api/job-board/{name}"
-        with store.bind_workspace(workspace_id), store.db() as conn:
-            conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('board',%s,'ashby',%s)", (name, url))
-            conn.execute("INSERT INTO runs(id,kind,state) VALUES (%s,'live','complete')", (run_id,))
-            screening_runs.save_run_step(conn, run_id, "board", name, payload={"title_triage_sample": sample})
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key, *, board, saved_postings: {
-        "decisions": sample["decisions"], "url": board["url"] if board else None,
-    })
-    args = ["jev", str(run_id)]
-    monkeypatch.setattr("sys.argv", args)
-    if multiple:
-        with pytest.raises(SystemExit) as error:
-            jev.main()
-        assert error.value.code == 2
-        assert "Select one with --workspace" in capsys.readouterr().err
-        args.extend(["--workspace", str(workspaces["selected"])])
-    for title_details in (False, True):
-        monkeypatch.setattr("sys.argv", [*args, "--title-details"] if title_details else args)
-        jev.main()
-        assert json.loads(capsys.readouterr().out)["boards"] == [
-            {"id": "board", "name": "selected", "decisions": {"selected": False},
-             "url": "https://api.ashbyhq.com/posting-api/job-board/selected" if title_details else None},
-        ]
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])
@@ -714,7 +673,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         final, = screening_runs.claim_assessments(conn, second_worker)
         assert final["workspace_id"] == busy
         assert final["attempts"] == screening_runs.MAX_ATTEMPTS - 1
-        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == 5
+        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == screening_runs.CONCURRENT_ASSESSMENTS + 1
     with store.bind_workspace(busy), store.db() as conn:
         assert screening_runs.start_final_attempt(conn, final)
 

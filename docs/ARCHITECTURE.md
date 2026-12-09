@@ -67,8 +67,7 @@ previously verified ATS board origin.
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
 considers these fields alongside the posting description. Every source produces
-the same posting fields. Screening is meant to apply them without regard to the
-source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
+the same posting fields. Screening applies them without regard to the source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
 posting facts record, and screening reads it first.
 [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
@@ -181,7 +180,7 @@ failed and settles the run. Writes verify the claim under a row lock so a
 replacement worker can resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
-per workspace, and screen up to four assessments concurrently. The collection
+per workspace, and screen up to eight assessments concurrently. The collection
 limit applies to active runs. The queue holds scheduled work when all slots
 are busy. Screening
 can start after its run leaves collection, including while a newer run is

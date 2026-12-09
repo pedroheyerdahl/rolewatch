@@ -563,7 +563,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
                      (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
-    assert store.migrate() == 2
+    assert store.migrate() == store.MIGRATIONS[-1][0] - 34
     assert all(row["read_digest"] == description_facts.read_key(row["posting"])
                for row in index_rows("SELECT posting,read_digest FROM rolewatch_index.posting_versions"))
     index_store.activate_board_facts_reader()

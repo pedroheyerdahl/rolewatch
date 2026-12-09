@@ -1,5 +1,6 @@
 import pytest
 
+from rolewatch.criteria import REGIONS
 from rolewatch.eligibility import Settings, check
 from rolewatch.posting_facts import Fact, PostingFacts, merge
 
@@ -261,6 +262,18 @@ def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allo
     result = decide({"residence": "BR"}, work_options=fact(*claims))
     assert result.outcome == outcome
     assert result.criterion == ("residence" if outcome == "excluded" else None)
+
+
+@pytest.mark.parametrize("area, utc_range, outcome", [(["BR"], [1, 2], "continue"), (["IN"], [-4, -2], "continue"),
+                                                      (REGIONS["latam"], [1, 2], "continue"),
+                                                      (["US", "BR"], [-8, -7], "excluded")])
+def test_a_time_zone_range_narrows_an_area_it_overlaps_and_disputes_one_it_misses(area, utc_range, outcome):
+    """`Brazil` beside "within the CET zone", or `India` beside UTC-4 to UTC-2, disagree, so the posting stays with a
+    flag. Pacific hours narrow the Americas, so they still rule Brazil out."""
+    claims = fact(option("remote", hiring_area=area), option("remote", "description", located_utc_range=utc_range))
+    result = decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims)
+    assert (result.outcome, [unknown.disagreement for unknown in result.unknowns]) == (
+        outcome, [True] if outcome == "continue" else [])
 
 
 def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever_its_mode():
