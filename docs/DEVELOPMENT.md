@@ -77,7 +77,11 @@ and the incident set (`tests/fixtures/posting_facts_eval.json`). `eligibility_ch
 scores `check` alone on the incident set's expected facts, with no provider call.
 
 Use the evaluation `OPENAI_API_KEY` for live screening. The panel never
-queries the workspace or Exa. The attempt cap defaults to 120 and can be set
+queries the workspace. Evals never use the production `EXA_API_KEY`: a live,
+record or cache run uses `ROLEWATCH_EVAL_EXA_API_KEY`, a separate Exa key
+whose own spending cap stops a runaway run, and fails Exa searches without it.
+A run searches an identical Exa request once, as production does for a
+company's headquarters. The attempt cap defaults to 120 and can be set
 with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
 `--repeat N` reruns every case. Replay defaults to the route saved with the

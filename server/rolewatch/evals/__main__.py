@@ -13,6 +13,7 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 from time import perf_counter
+from unittest.mock import patch
 from uuid import UUID
 
 from .. import ai_steps, config
@@ -178,6 +179,9 @@ def run(args, target, baseline, evidence):
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
+        if args.mode != "replay":
+            # Evals never spend the production Exa key. Without an eval key, Exa is not configured for the run.
+            stack.enter_context(patch.dict(os.environ, {"EXA_API_KEY": os.getenv("ROLEWATCH_EVAL_EXA_API_KEY", "")}))
         if args.mode == "replay":
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))

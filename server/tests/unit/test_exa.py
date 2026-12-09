@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 
 import pytest
@@ -163,6 +164,33 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
         monkeypatch.setattr(employer, "RESEARCH_RESULT_LIMIT", 1)
         assert find_sources() == ([headquarters, remote], None)
     assert limits == [8, 8, 8, 1, 1]
+
+
+def test_a_saved_headquarters_search_serves_every_posting_of_the_company(monkeypatch):
+    url = "https://jobs.ashbyhq.com/research-fixture/{}"
+    posting = {"key": "ashby:api.ashbyhq.com:research-fixture:{}", "company": "Research Fixture", "title": "Engineer"}
+    saved, claims, searches = {}, [], []
+
+    @contextmanager
+    def claim(key):
+        claims.append(key)
+        yield
+
+    pages = employer.PageStore(saved.get, saved.__setitem__, claim)
+
+    def search(endpoint, payload, *, step):
+        searches.append(payload["query"])
+        return {"results": [{"url": "https://researchfixture.com/contact", "text": "Evidence"}]}
+
+    monkeypatch.setenv("EXA_API_KEY", "test-exa")
+    monkeypatch.setattr(employer.exa_client, "post", search)
+    for job in ("1", "2", "3"):
+        found = employer.research({**posting, "key": posting["key"].format(job), "url": url.format(job),
+                                   "title": f"Engineer {job}"}, need_employer=True, need_hiring_area=True, pages=pages)
+        assert [source["url"] for source in found[0]] == ["https://researchfixture.com/contact"]
+    # One headquarters search for the company, and a hiring-area search for each posting's title.
+    assert [("headquarters" in query) for query in searches] == [True, False, False, False]
+    assert len(saved) == len(set(claims)) == 1
 
 
 @pytest.mark.parametrize("publisher", [True, False])

@@ -122,6 +122,7 @@ class Recorder:
         self.attempts = 0
         self.lock = Lock()
         self.pending = {}
+        self.searches = {}
 
     @contextmanager
     def capture(self, providers, *, overrides=None, allow_recording_seed=False):
@@ -156,9 +157,9 @@ class Recorder:
 
     def observe(self, case, provider, step, request, maximum, live_call):
         path = None
+        # Object field order matters for prompts and Jev choices.
+        key = sha256(json.dumps([provider, request], ensure_ascii=False, allow_nan=False).encode()).hexdigest()
         if self.directory is not None:
-            # Object field order matters for prompts and Jev choices.
-            key = sha256(json.dumps([provider, request], ensure_ascii=False, allow_nan=False).encode()).hexdigest()
             path = self.directory / step / f"{key}.json"
             if not self.shared_replies:
                 case_key = sha256(case.case_id.encode()).hexdigest()
@@ -176,7 +177,8 @@ class Recorder:
             elif self.mode == "cache":
                 reply = self.cache_reply(path, dispatch)
             else:
-                reply = dispatch()
+                # Production saves company searches, so a run pays for one search per request, not one per case.
+                reply = self.once(key, dispatch) if provider == "exa" else dispatch()
                 if path is not None:
                     self.save(path, reply)
         except CaseStopped as exc:
@@ -185,6 +187,23 @@ class Recorder:
         case.calls.append({**measurement, **{field: reply.get(field) for field in
                                             ("dollars", "latency_ms", "input_tokens", "output_tokens")}})
         return reply
+
+    def once(self, key, dispatch):
+        """The reply of the first identical request in this run. Later identical requests cost nothing."""
+        with self.lock:
+            waiting = self.searches.get(key)
+            if waiting is None:
+                owner = self.searches[key] = Future()
+        if waiting is not None:
+            return {**waiting.result(), "dollars": 0, "latency_ms": 0}
+        try:
+            owner.set_result(reply := dispatch())
+            return reply
+        except Exception as exc:
+            owner.set_exception(exc)
+            with self.lock:
+                del self.searches[key]
+            raise
 
     def cache_reply(self, path, dispatch):
         owner = None
