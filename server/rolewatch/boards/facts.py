@@ -39,6 +39,10 @@ _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
+_PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+# The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
+_TITLE_PART = re.compile(r"\s+[-–—|]\s+|[()]")
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
 _AREA_LIST = re.compile(r"/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
@@ -268,7 +272,7 @@ def located(where, country):
         where = head.rstrip(" -–—,;:/|")
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
-    pieces = [piece.strip() for piece in where.split(",")]
+    pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
     # A comma piece that names one place as a whole, such as `Trinidad and Tobago`, is not split further. A joining
     # word after a comma, as in `US, Canada, & Latin America`, leaves an empty part.
     split = [[piece] if area(piece) else _AREA_LIST.split(piece) for piece in pieces]
@@ -354,6 +358,7 @@ def entries(location, labelled):
     # A place is in a known country only when it reads cleanly: no mode word left inside it and no mode field that no
     # term reads. A board's one country field, as Lever's, cannot say which place it is for, so a place that names
     # another country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
+    # A region that holds that country, as `Latam` with `AR`, agrees with it and keeps its area.
     unread = location.mode is not None and location.mode.mode is None
     for entry in found:
         for where in entry.where:
@@ -363,7 +368,7 @@ def entries(location, labelled):
                 continue
             if location.country:
                 own, _, own_reached, _ = located(where, None)
-                if {*own, *own_reached} - {"anywhere", location.country}:
+                if {*own, *own_reached} - {"anywhere", location.country} and location.country not in own:
                     entry.sites.append(where)
                     entry.disputed = True
                     continue
@@ -917,4 +922,24 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {"unread_cause": "read_failed"}
         except Unattributed:
             facts[name] = {}
+    if titled := title_options(plain(posting.get("title"))):
+        options = facts.setdefault("work_options", {})
+        options["claims"] = [*options.get("claims", []), *titled]
     return PostingFacts.model_validate(facts)
+
+
+def title_options(title):
+    """The work options a title states in a part of its own that names a mode and only countries or regions, as
+    `Remote, Latin America` does in `Data Engineer - Remote, Latin America`. A board that lists such a posting once
+    per city states only one of its places, so the title is a source of its own beside the board's location."""
+    found = []
+    for part in _TITLE_PART.split(title or ""):
+        modes, where = label_part(part.strip())
+        if not (modes and where):
+            continue
+        areas, site, _, _ = located(where, None)
+        if areas and not site:
+            area_ = "anywhere" if "anywhere" in areas else list(dict.fromkeys(areas))
+            found += [claim({"mode": mode_, "hiring_area": area_, "worksites": [], "worksite_countries": None},
+                            [("title", title)]) for mode_ in modes]
+    return found

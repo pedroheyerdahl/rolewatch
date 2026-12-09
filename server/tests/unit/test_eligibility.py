@@ -263,6 +263,17 @@ def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allo
     assert result.criterion == ("residence" if outcome == "excluded" else None)
 
 
+@pytest.mark.parametrize("area, outcome", [(["BR"], "continue"), (["US"], "excluded"), ("anywhere", "excluded")])
+def test_a_time_zone_range_rules_out_an_area_only_when_no_area_names_the_residence(area, outcome):
+    """`Brazil` beside "within the CET zone" disagree, so the posting stays with a flag. An area that leaves the
+    residence out, or `anywhere` narrowed by a range, still rules it out."""
+    claims = fact(option("remote", hiring_area=area), option("remote", "description", located_utc_range=[1, 2]))
+    result = decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims)
+    assert result.outcome == outcome
+    assert [unknown.disagreement for unknown in result.unknowns if unknown.criterion == "residence"] == (
+        [True] if outcome == "continue" else [])
+
+
 def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever_its_mode():
     claims = fact(option(None, hiring_area=["SG"]), option("hybrid", worksites=["Moon Base"]), option("remote"))
     assert decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"

@@ -196,11 +196,29 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
     ("ashby", {"workplaceType": "Remote", "location": "US, Canada, & Latin America"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "United States, Canada, & Brazil"}, "US"),
+    # Lever's one country field, inside the region its label names, agrees with it.
+    ("lever", {"workplaceType": "remote", "country": "AR", "categories": {"location": "Latam"}}, "AR"),
 ])
 def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw, named):
     """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""
     [option] = board_facts(kind, raw, POSTING).work_options.claims
     assert {"BR", named} <= set(option.value.hiring_area)
+
+
+@pytest.mark.parametrize("title, options", [
+    # A board that lists a posting once per city states one of its places; the title states the rest.
+    ("Data Engineer (Azure) - Remote, Latin America", [("remote", ["CL"], ["Valparaíso, Chile"]), ("remote", "LATAM", [])]),
+    # A title part needs a mode and only countries or regions: `AI/ML` and a city are no hiring area.
+    ("Senior Software Engineer (Backend) - AI/ML", [("remote", ["CL"], ["Valparaíso, Chile"])]),
+    ("Engineer | Hybrid - London", [("remote", ["CL"], ["Valparaíso, Chile"])]),
+    ("Remote Sensing Engineer - Brazil", [("remote", ["CL"], ["Valparaíso, Chile"])]),
+])
+def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(title, options):
+    raw = {"workplaceType": "remote", "country": "CL", "categories": {"location": "Valparaíso, Chile"}}
+    claims = board_facts("lever", raw, {"title": title}).work_options.claims
+    assert [(item.value.mode, "LATAM" if item.ref == "title" else item.value.hiring_area, item.value.worksites)
+            for item in claims] == options
+    assert all(set(item.value.hiring_area) >= {"BR", "CL", "MX"} for item in claims if item.ref == "title")
 
 
 def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
@@ -261,6 +279,9 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("LATAM, São Paulo", [(None, None, ["LATAM, São Paulo"])]),
     # An option listed only at places in known countries hires there, whatever its mode.
     ("Pune, India", [(None, ["IN"], ["Pune, India"])]),
+    # A spaced dash separates a place's pieces as a comma does, in either order.
+    ("India - Bengaluru; India - Pune", [(None, ["IN"], ["India - Bengaluru", "India - Pune"])]),
+    ("Office - Israel - Tel Aviv", [(None, ["IL"], ["Office - Israel - Tel Aviv"])]),
     ("United States | São Paulo, Brazil", [(None, ["US", "BR"], ["São Paulo, Brazil"])]),
     # Three or more countries are a list of them, and a trailing Only restates the place.
     ("Germany, France, Spain", [(None, ["DE", "FR", "ES"], [])]),
