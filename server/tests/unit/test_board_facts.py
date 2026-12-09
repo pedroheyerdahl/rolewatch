@@ -194,6 +194,7 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     ("ashby", {"workplaceType": "Remote", "location": "US/Brazil"}, "US"),
     # A country whose name has `and` in it stays one country.
     ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
+    ("ashby", {"workplaceType": "Remote", "location": "US, Canada, & Latin America"}, "US"),
 ])
 def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw, named):
     """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""

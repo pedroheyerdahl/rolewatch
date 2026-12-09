@@ -8,7 +8,6 @@ import json
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from functools import cache
 
 from ..countries import COUNTRIES, country_code
 from .. import criteria
@@ -238,7 +237,6 @@ def label_part(part):
     return modes, "" if re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE else where
 
 
-@cache
 def area(piece):
     """The countries a region or a country names, or None."""
     return criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
@@ -253,9 +251,10 @@ def located(where, country):
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
-    # A comma piece that names one place as a whole, such as `Trinidad and Tobago`, is not split further.
+    # A comma piece that names one place as a whole, such as `Trinidad and Tobago`, is not split further. A joining
+    # word after a comma, as in `US, Canada, & Latin America`, leaves an empty part.
     listed = [part.strip() for piece in pieces
-              for part in ([piece] if area(piece) else _AREA_LIST.split(piece))]
+              for part in ([piece] if area(piece) else _AREA_LIST.split(piece)) if part.strip()]
     areas = [area(piece) for piece in listed]
     # Every piece must be a region or a country. A comma list of countries can be a place, as `Georgia, US` is, so
     # it reads as an area only beside a region or with another separator; a region beside a city, as in
