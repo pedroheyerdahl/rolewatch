@@ -71,7 +71,10 @@ WITH roster AS (
            row_number() OVER (PARTITION BY kind ORDER BY md5(id::text || ':idx-7-2026-12-09')) AS draw
     FROM rolewatch_index.sources WHERE state='active'
 )
-SELECT id,kind,name,url,population FROM roster WHERE draw<=8 ORDER BY draw,kind
+SELECT id,kind,name,url,population,
+       CASE WHEN substring(url FROM '^https://([^/?#:]+)')='www.odwb.be'
+            THEN 'Pilot HTTP 429' END AS blocked_reason
+FROM roster WHERE draw<=8 ORDER BY draw,kind
 SQL
 server/.venv/bin/python -m rolewatch.evals.index_cadence sample data/idx-7/roster.csv data/idx-7/hourly.jsonl
 server/.venv/bin/python -m rolewatch.evals.index_cadence report data/idx-7/hourly.jsonl
@@ -79,12 +82,27 @@ server/.venv/bin/python -m rolewatch.evals.index_cadence report data/idx-7/hourl
 
 The sampler reads separately from production with the existing adapters.
 It serializes requests per host, leaves a second between requests and stops
-requests to a host after a 429, managed challenge or 503. Keep a pilot stop in
-the roster's optional `blocked_reason` field if restarting. Restart into a
-new file and concatenate the observations from the same roster before
-reporting. The first day
-warms detail lookups and estimates each source's hourly chance of a job
-opening or closing. The report separately shows the hourly share of reads with
+requests to a host after a 429, managed challenge or 503. The roster query
+persists the pilot's Forem stop on `www.odwb.be`. Before a restart, edit the
+existing `roster.csv` in place to preserve the draw. Copy `HTTP 429`,
+`Managed challenge` and `HTTP 503` stops from earlier observations to the
+matching rows' `blocked_reason`. Block any other rows that can reach the same
+host, including sources that did not finish a read before the restart.
+
+Resume into `data/idx-7/restarted.jsonl`. Set `--hours` to the original end
+hour minus the restart's first observation hour (the next UTC hour). Both
+endpoints are sampled. If only the final observation remains, use `--hours 1`
+and trim the extra hour before reporting. Check that the report spans the
+original 72 hours so the replay covers the two held-out days.
+
+```sh
+jq -c --arg end '2026-12-12T19:00:00+00:00' 'select(.hour <= $end)' \
+  data/idx-7/hourly.jsonl data/idx-7/restarted.jsonl > data/idx-7/combined.jsonl
+server/.venv/bin/python -m rolewatch.evals.index_cadence report data/idx-7/combined.jsonl
+```
+
+The first day warms detail lookups and estimates each source's hourly chance of
+a job opening or closing. The report separately shows the hourly share of reads with
 a membership or title and description change. It flags reads that deferred
 detail pages and counts missing source-hours. A gap skips any slot at that
 hour and censors openings whose fate crossed it. The remaining days replay 1, 2, 4 and 6 daily
@@ -119,6 +137,10 @@ Dates are UTC and the end is exclusive. Use the crawl sample to check that the
 two days have both runs per scope and to disclose partial coverage. The demand
 query attributes retained posting versions to completed scheduled crawls,
 including Workday, using the run timestamps and the sources the run read.
+It excludes a source's scheduled window when a manual crawl of that source
+overlaps it. Use `manual_overlap_sources` in the crawl sample to report how
+many source windows each slot and scope lost to that overlap. Partial-feed
+writes remain eligible in windows without a manual overlap.
 It hashes the exact title and description using the index's
 cache expression and counts each new uncached input once across sources and
 days. Attribute the work to its scheduled slot's UTC day, including writes

@@ -12,6 +12,8 @@ from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
 from .eligibility import check
+from .index_version import (EMBEDDING_INPUT_BYTES as EMBEDDING_INPUT_BYTES, EMBEDDING_TEXT_CHARS,
+                            POSTING_TEXT as POSTING_TEXT, embedding_input, posting_text as opening_text)
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
@@ -19,12 +21,9 @@ from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 512
-EMBEDDING_TEXT_CHARS = 2000
 EMBEDDING_BATCH = 128
 # UTF-8 byte limits bound tokens for a single input and a provider request.
-EMBEDDING_INPUT_BYTES = 8000
 EMBEDDING_REQUEST_BYTES = 280_000
-POSTING_TEXT = "{title}\n{description}"
 BRIEF_TEXT = "{title}\n{skills}"
 RANKING_ENGINE = "dense_per_title"
 ENGINES = ("dense", "dense_per_title", "fused")
@@ -40,7 +39,7 @@ SHADOW_CUTS = RANK_DEPTHS[2:]
 MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
-    SELECT o.id, o.current_version AS version, v.posting, v.source_id
+    SELECT o.id, v.posting, v.embedding_key
     FROM rolewatch_index.openings o
     JOIN rolewatch_index.posting_versions v
         ON (v.opening_id, v.version) = (o.id, o.current_version)
@@ -50,17 +49,13 @@ OPEN_POSTINGS = """
 RANK_POOL = sql.SQL("""
     SELECT p.id, p.posting->>'title' AS title, p.posting->>'description' AS description, e.embedding
     FROM ({postings}) p
-    LEFT JOIN rolewatch_index.embeddings e ON e.version = p.version AND e.model = %(model)s
+    LEFT JOIN rolewatch_index.embeddings e ON e.text_digest = p.embedding_key AND e.model = %(model)s
     WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
 """).format(postings=sql.SQL(OPEN_POSTINGS))
 
 
 def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{EMBEDDING_TEXT_CHARS}"
-
-
-def opening_text(posting, chars):
-    return POSTING_TEXT.format(title=posting["title"], description=(posting.get("description") or "")[:chars])
 
 
 def query_vectors(brief, engine):
@@ -74,12 +69,13 @@ def query_vectors(brief, engine):
 def _embedding_batches(texts):
     batch, size = [], 0
     for text in texts:
-        encoded = text.encode()[:EMBEDDING_INPUT_BYTES]
-        if size + len(encoded) > EMBEDDING_REQUEST_BYTES:
+        text = embedding_input(text)
+        length = len(text.encode())
+        if size + length > EMBEDDING_REQUEST_BYTES:
             yield batch
             batch, size = [], 0
-        batch.append(encoded.decode(errors="ignore"))
-        size += len(encoded)
+        batch.append(text)
+        size += length
     if batch:
         yield batch
 
@@ -99,17 +95,13 @@ def vector_text(vector):
 
 def _versions_to_embed(conn, after, model):
     return conn.execute("""
-        WITH pending AS MATERIALIZED (
-            SELECT o.id, o.current_version AS version
-            FROM rolewatch_index.openings o
-            WHERE o.state = 'open' AND o.id > %(after)s AND NOT EXISTS (
-                SELECT FROM rolewatch_index.embeddings e WHERE e.version = o.current_version AND e.model = %(model)s
-            )
-            ORDER BY o.id LIMIT %(limit)s
+        SELECT o.id,v.embedding_key,v.posting
+        FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        WHERE o.state='open' AND o.id > %(after)s AND NOT EXISTS (
+            SELECT FROM rolewatch_index.embeddings e WHERE e.text_digest=v.embedding_key AND e.model=%(model)s
         )
-        SELECT p.id, p.version, v.posting
-        FROM pending p JOIN rolewatch_index.posting_versions v ON (v.opening_id, v.version) = (p.id, p.version)
-        ORDER BY p.id
+        ORDER BY o.id LIMIT %(limit)s
     """, {
         "after": after, "model": model, "limit": EMBEDDING_BATCH,
     }).fetchall()
@@ -136,8 +128,8 @@ def embed_openings(check_cancelled):
                 page = _versions_to_embed(conn, after, model)
             if not page:
                 return total
-            rows = {row["version"]: row["posting"] for row in page}
-            versions = list(rows)
+            rows = {row["embedding_key"]: row["posting"] for row in page}
+            keys = list(rows)
             texts = [opening_text(posting, EMBEDDING_TEXT_CHARS) for posting in rows.values()]
             offset = 0
             for batch in _embedding_batches(texts):
@@ -155,12 +147,11 @@ def embed_openings(check_cancelled):
                 end = offset + len(batch)
                 with db(control=True) as conn, conn.cursor() as cur:
                     cur.executemany("""
-                        INSERT INTO rolewatch_index.embeddings (version, model, embedding)
+                        INSERT INTO rolewatch_index.embeddings (text_digest, model, embedding)
                         VALUES (%s, %s, %s::halfvec)
-                        ON CONFLICT (version) DO UPDATE SET model = excluded.model, embedding = excluded.embedding
-                        WHERE rolewatch_index.embeddings.model <> excluded.model
-                    """, [(version, model, vector_text(vector))
-                          for version, vector in zip(versions[offset:end], vectors, strict=True)])
+                        ON CONFLICT DO NOTHING
+                    """, [(key, model, vector_text(vector))
+                          for key, vector in zip(keys[offset:end], vectors, strict=True)])
                 total += len(batch)
                 offset = end
             after = page[-1]["id"]

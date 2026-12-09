@@ -236,13 +236,13 @@ def rows_with_board_facts(workspace, rows):
         return rows
     with bind_workspace(workspace), db() as conn:
         jobs = {row["version"]: row["posting"] for row in conn.execute(BOARD_POSTINGS, (missing,))}
-    for row in rows:
-        if row["version"] not in missing:
-            continue
-        if job := jobs.get(row["version"]):
-            row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], job)}
-        else:
-            row["replayable"] = False
+        for row in rows:
+            if row["version"] not in missing:
+                continue
+            if job := jobs.get(row["version"]):
+                row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], job, conn=conn)}
+            else:
+                row["replayable"] = False
     return rows
 
 
