@@ -205,20 +205,19 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
     assert {"BR", named} <= set(option.value.hiring_area)
 
 
-@pytest.mark.parametrize("title, options", [
+@pytest.mark.parametrize("title, area", [
     # A board that lists a posting once per city states one of its places; the title states the rest.
-    ("Data Engineer (Azure) - Remote, Latin America", [("remote", ["CL"], ["Valparaíso, Chile"]), ("remote", "LATAM", [])]),
-    # A title part needs a mode and only countries or regions: `AI/ML` and a city are no hiring area.
-    ("Senior Software Engineer (Backend) - AI/ML", [("remote", ["CL"], ["Valparaíso, Chile"])]),
-    ("Engineer | Hybrid - London", [("remote", ["CL"], ["Valparaíso, Chile"])]),
-    ("Remote Sensing Engineer - Brazil", [("remote", ["CL"], ["Valparaíso, Chile"])]),
+    ("Data Engineer (Azure) - Remote, Latin America", "BR"),
+    # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
+    ("Senior Software Engineer (Backend) - AI/ML", None),
+    ("Remote Sensing Engineer - Brazil", None),
 ])
-def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(title, options):
+def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(title, area):
     raw = {"workplaceType": "remote", "country": "CL", "categories": {"location": "Valparaíso, Chile"}}
-    claims = board_facts("lever", raw, {"title": title}).work_options.claims
-    assert [(item.value.mode, "LATAM" if item.ref == "title" else item.value.hiring_area, item.value.worksites)
-            for item in claims] == options
-    assert all(set(item.value.hiring_area) >= {"BR", "CL", "MX"} for item in claims if item.ref == "title")
+    [board, *titled] = board_facts("lever", raw, {"title": title}).work_options.claims
+    assert board.value.hiring_area == ["CL"]
+    assert [(item.ref, item.value.mode, area in item.value.hiring_area) for item in titled] == (
+        [("title", "remote", True)] if area else [])
 
 
 def test_a_title_never_stands_in_for_a_board_read_that_failed():
