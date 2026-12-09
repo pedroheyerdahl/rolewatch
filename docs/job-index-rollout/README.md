@@ -26,12 +26,11 @@ Prompts carry an `idx-` prefix so they never collide with other rollouts. A numb
 merged: idx-1 to idx-5, AI 6a and 6c
 
 idx-5 shadow evidence, idx-4f ──────────┐
-idx-4a, idx-4b, idx-4e ─► coverage gate ─┴─► idx-6 ─► idx-7
-
-idx-4d: independent, nothing waits on it
+idx-4a, idx-4b, idx-4e ─► coverage gate ─┴─► idx-6 ─┐
+idx-4d ─────────────────────────────────────────────┴─► idx-7
 ```
 
-idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read idx-7 budgets. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
+idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read, and idx-7 sets the budgets from its result. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
 
 ## Order
 
@@ -68,7 +67,7 @@ The two rollouts run independently. Neither waits for the other's batches. This 
 |---|---|---|
 | idx-4c | AI 6a and 6c for development, idx-4a before merge | It calls `board_facts` and 6c's extraction and saved-facts functions. Paid reads use idx-4a's daily budget ledger. |
 
-idx-5 does not wait for block 7. Its shadow screens candidates through whatever screening route `main` has, and tags each record with that route. The idx-6 gates that depend on screening count only records made on the funnel.
+idx-5's shadow only ranks and checks, for free, so it does not depend on the screening route. Inbox yield, title triage, and screening cost on index candidates are measured during idx-6's reversible live rollout.
 
 One link runs the other way and needs no waiting. A source kind added to `ADAPTERS` adds its own `board_facts` mapping, because 6a's test fails on a kind without one. 6c owns the saved-facts table, so block 7 and idx-4c each read and write it without waiting for the other.
 

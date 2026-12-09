@@ -29,7 +29,7 @@ On December 9 the production location read cost about \$0.00013 a job on Batch, 
    - A prompt laid out so the fixed instructions form a cacheable prefix of at least the provider's cache minimum, with the posting last.
    - A smaller model tier from the same provider, at the effort levels it offers.
    - An output cap set from the measured reply lengths.
-3. **Reservation.** Admit more reads per day without letting real spend pass the daily budget. Worst-case holds stay the guarantee near the end of the budget: a batch is admitted only while its worst case fits the room left. Shrink that worst case (the output cap) and release each batch's unused hold as soon as it settles, so more batches fit in a day.
+3. **Reservation.** Real spend never passes the daily budget, so each read's hold stays a proven upper bound on its cost: its counted input tokens at the highest input rate that can apply, plus the enforced output cap at the output rate. Today's hold counts every serialized byte as a token, which makes it about 9 times the real cost. A batch is admitted only when the sum of its holds fits the room left, and its unused hold is released when it settles.
 4. **Adopt** the cheapest arm that, against the baseline across three repeats, loses no labeled fact and adds no unsupported work mode or hiring area, through the [impact gate](../AI_WORKFLOWS.md#76-impact-gate). A changed location step digest makes every opening due again, so report the count and cost of that re-read before deploy.
 
 ## Leave alone
