@@ -12,14 +12,14 @@ def folded(value):
 COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 COUNTRY_CODES_BY_NAME = {name.casefold(): code for code, name in COUNTRIES["names"].items()} | {"brasil": "BR"}
 COUNTRY_CODES_BY_FOLDED_NAME = {folded(name): code for name, code in COUNTRY_CODES_BY_NAME.items()}
-# US states and Canadian provinces by name, any case, and by code, in capitals as boards write them, so the `de` of
+# US states and Canadian provinces by name, in any case and with or without accents, and by code, in capitals as boards write them, so the `de` of
 # `Rio de Janeiro` is no Delaware. Boards write them after a city without the country.
 SUBDIVISION_COUNTRIES = {key: country for country, subdivisions in COUNTRIES["subdivisions"].items()
-                         for code, name in subdivisions.items() for key in (code, name.casefold())}
+                         for code, name in subdivisions.items() for key in (code, folded(name))}
 
 
 def subdivision_country(name):
-    return SUBDIVISION_COUNTRIES.get(name) or SUBDIVISION_COUNTRIES.get(name.casefold())
+    return SUBDIVISION_COUNTRIES.get(name) or SUBDIVISION_COUNTRIES.get(folded(name))
 
 
 # For each name of a city of 15,000 people or more, the countries that have one, most populous first, among the

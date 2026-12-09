@@ -275,8 +275,9 @@ def located(where, country):
     if named and (not country or named == country):
         return [named], None, [], bool(country)
     # A place that still holds a mode word, as `Bogota (Remote Friendly)` does, may say how as well as where, so only
-    # a board's country places it.
-    reached = [country] if country else [] if _MODE_ANY.search(where) else place_country(pieces)
+    # a country named in full or a board's country places it.
+    reached = [country] if country else list(dict.fromkeys(
+        found for piece in pieces if (found := country_named(piece)))) if _MODE_ANY.search(where) else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 

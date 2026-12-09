@@ -234,12 +234,14 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
     # A place that still holds a mode word the label does not read takes no country from its city.
     ("Lisbon (Remote friendly)", [(None, None, ["Lisbon (Remote friendly)"])]),
+    ("São Paulo (Remote friendly), Brazil", [(None, ["BR"], ["São Paulo (Remote friendly), Brazil"])]),
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
     ("Athens, Georgia, USA", [(None, ["US"], ["Athens, Georgia, USA"])]),
     ("Athens, Georgia", [(None, ["US"], ["Athens, Georgia"])]),
     ("Tbilisi, Georgia", [(None, ["GE"], ["Tbilisi, Georgia"])]),
     ("Remote - London, Ohio", [("remote", ["US"], ["London, Ohio"])]),
     ("Remote - Ontario", [("remote", ["CA"], ["Ontario"])]),
+    ("Richmond, Québec", [(None, ["CA"], ["Richmond, Québec"])]),
     # A city in a country screening does not know places nothing.
     ("Pristina", [(None, None, ["Pristina"])]),
     # A code that is both a state and a country, as `PE` is, is the one that has the city.
