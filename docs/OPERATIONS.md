@@ -286,15 +286,15 @@ outside the crawl windows, run `VACUUM FULL assessments` once as the database ow
 (it locks the table for a few minutes) to give the space back.
 
 A release that changes screening rules bumps the screening policy. After it is live,
-re-screen the open jobs that automatic screening excluded under an earlier policy on
-location, by the old route or the funnel, on what employer research read (such as its
+re-screen the open jobs that automatic screening showed in the inbox under an earlier
+policy, or excluded on location, by the old route or the funnel, on what employer research read (such as its
 headquarters), or on a skill the user lacks, which the funnel only flags. Each gets a new assessment even when its posting and profile are unchanged,
-and its saved exclusion stays in effect until that assessment finishes. Count them first,
+and its saved result stays in effect until that assessment finishes. Count them first,
 then queue them:
 
 ```sh
-python -m rolewatch.pilot rescreen-old-exclusions
-python -m rolewatch.pilot rescreen-old-exclusions --apply
+python -m rolewatch.pilot rescreen-old-policy
+python -m rolewatch.pilot rescreen-old-policy --apply
 ```
 
 Each usually costs an application form read and a description read, both shared
