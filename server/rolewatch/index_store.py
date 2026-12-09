@@ -494,12 +494,13 @@ def _save_postings(conn, source, postings):
                  (sorted(set(seen_again.values())),))
     saved = set()
     for posting in postings:
-        if posting["key"] in seen_again:
-            continue
+        # Every ad registers its board, also an unchanged one whose link a newer adapter now reads.
         lead = ats_lead(posting.get("application_url") or "") if feed else None
         if lead and not is_jobgether_repost_board(lead[0]["url"]):
             board, _ = lead
             counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
+        if posting["key"] in seen_again:
+            continue
         opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
         saved.add(opening_id)
         counts["new_openings"] += opened
