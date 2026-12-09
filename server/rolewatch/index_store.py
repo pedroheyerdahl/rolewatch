@@ -187,10 +187,16 @@ def finish_crawl(conn, run, state, summary=None):
                     WHERE id=%s""", (state, None if summary is None else Jsonb(summary), run["id"]))
 
 
+def latest_crawl(conn):
+    """The latest complete full crawl, which carries the index's description coverage report, or None."""
+    return conn.execute("""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
+                           WHERE state='complete' AND source_ids IS NULL ORDER BY finished_at DESC LIMIT 1""").fetchone()
+
+
 def record_crawl_facts(conn, run_id, report):
     conn.execute("""UPDATE rolewatch_index.crawl_runs
                     SET summary=summary || jsonb_build_object('description_facts',%s::jsonb)
-                    WHERE id=%s AND state='complete'""", (Jsonb(report), run_id))
+                    WHERE id=%s""", (Jsonb(report), run_id))
 
 
 def claim_description_facts(conn, claim_id):
@@ -712,13 +718,14 @@ def needs_description_facts(facts: PostingFacts) -> bool:
     return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
 
 
-def index_facts_rows(conn, step_digest, *, with_board=True):
-    """Stream the open index's current versions and the matching reads in newest-version order."""
+def index_facts_rows(conn, step_digest):
+    """Stream the open index's current versions and the matching reads in newest-version order, with board facts for
+    the versions not read yet (None otherwise). Only those need them, and loading every posting would slow each scan."""
     with conn.cursor("index_facts_rows") as cursor:
         # Match description_facts.read_key, including the separator between the JSON strings.
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
         cursor.execute("""
-            SELECT v.opening_id,v.version,s.kind,CASE WHEN %s THEN v.posting-'description' END AS posting,
+            SELECT v.opening_id,v.version,s.kind,CASE WHEN f.facts IS NULL THEN v.posting-'description' END AS posting,
                    content.read_digest,f.facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
@@ -731,15 +738,30 @@ def index_facts_rows(conn, step_digest, *, with_board=True):
             ) f ON true
             WHERE o.state='open'
             ORDER BY v.seen_at DESC,v.opening_id DESC
-        """, (with_board, step_digest))
+        """, (step_digest,))
         for row in cursor:
-            posting = row["posting"]
-            board = board_facts(row["kind"], posting.get("raw"), posting) if with_board else None
             try:
                 description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
             except ValidationError:
                 description = None
+            # A saved read an older PostingFacts schema rejects counts as unread but comes without its posting.
+            posting = row["posting"]
+            board = board_facts(row["kind"], posting.get("raw"), posting) if posting is not None else None
             yield row, board, description
+
+
+def saved_reads(conn, step_digest, read_digests):
+    """The given read digests with saved facts the current schema accepts."""
+    rows = conn.execute("""SELECT read_digest,facts FROM rolewatch_index.saved_facts
+                           WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, read_digests))
+    saved = set()
+    for row in rows:
+        try:
+            PostingFacts.model_validate(row["facts"])
+        except ValidationError:
+            continue
+        saved.add(row["read_digest"])
+    return saved
 
 
 def postings_for_facts(conn, refs, *, active=False):
