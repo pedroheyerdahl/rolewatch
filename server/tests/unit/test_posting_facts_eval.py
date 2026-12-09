@@ -1,6 +1,7 @@
 """Check the incident set against the facts and rules in the AI workflows spec, with no model."""
 import json
 import re
+from argparse import Namespace
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import get_args
@@ -9,6 +10,7 @@ import pytest
 
 from rolewatch.criteria import SearchCriteria
 from rolewatch.eligibility import RULE_FACTS
+from rolewatch.evals.targets import eligibility_check as check
 from rolewatch.posting_facts import UNREAD_CAUSES, ApplicationRequirement, PostingFacts
 from tests.citations import quotes_cited_fields, text_at
 
@@ -116,13 +118,9 @@ def test_board_facts_find_every_board_claim_and_no_other():
 
 
 def test_check_decides_every_case_from_its_expected_facts():
-    from argparse import Namespace
-
-    from rolewatch.evals.targets import eligibility_check as target
-
     args = Namespace(dataset=FIXTURE_PATH, workspace=None, current_brief=False)
-    quality = target.summary([{"id": case["id"], "status": "ok", **target.score(case, target.run(case))}
-                              for case in target.cases(args)])
+    quality = check.summary([{"id": case["id"], "status": "ok", **check.score(case, check.run(case))}
+                             for case in check.cases(args)])
     assert quality["failures"] == {}
 
 

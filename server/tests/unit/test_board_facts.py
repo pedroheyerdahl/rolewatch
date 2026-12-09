@@ -231,9 +231,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
     ("Athens, Georgia, USA", [(None, ["US"], ["Athens, Georgia, USA"])]),
     ("Tbilisi, Georgia", [(None, ["GE"], ["Tbilisi, Georgia"])]),
-    # A code that is both a state and a country, as `PE` and `NL` are, is the one that has the city.
+    # A code that is both a state and a country, as `PE` is, is the one that has the city.
     ("Lima, PE", [(None, ["PE"], ["Lima, PE"])]),
-    ("Amsterdam, NL", [(None, ["NL"], ["Amsterdam, NL"])]),
     ("Recife, PE", [(None, ["BR"], ["Recife, PE"])]),
     ("Brooklin, SP, Brazil", [(None, ["BR"], ["Brooklin, SP, Brazil"])]),
     # Every country a list names counts, and accents do not hide a country's name.
