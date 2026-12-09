@@ -353,7 +353,8 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
 
 
 def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, token, hosted_worker_email, monkeypatch):
-    monkeypatch.setattr(stops, "_seen", set())
+    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_next_send", 0.0)):
+        monkeypatch.setattr(stops, state, value)
     monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "15")
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     store.allow_workspace_email("alice@example.test")

@@ -553,9 +553,9 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     return _refresh_openings(conn, sorted(absent | gone)), held
 
 
-def _pause(conn, source_id):
+def _pause(conn, source_id, reason="mass_closure_held"):
     conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
-    event("index_source_paused", level="warn", reason="mass_closure_held")
+    event("index_source_paused", level="warn", reason=reason)
 
 
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
@@ -747,7 +747,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                     WHERE source_id=%s
                 """, (Jsonb(extractor_spec) if extractor_spec else None, source["id"]))
             elif extractor_terminal:
-                _pause(conn, source["id"])
+                _pause(conn, source["id"], "extractor_unsupported")
         if source.get("aggregator"):
             save_leads(conn, source["id"], postings, gone)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.

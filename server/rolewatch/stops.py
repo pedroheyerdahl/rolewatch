@@ -1,7 +1,7 @@
 """Automatic stops: record every one in the stops table and email the admin about it.
 
 A stop is a listed operational event, a provider billing failure, or an expectation the watchdog finds unmet. Stops of
-Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo lists every stop of the day before."""
+Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo lists every stop since the last one."""
 import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, time
@@ -152,7 +152,7 @@ def watch():
 
 
 def deliver_alerts(admin_subject, *, now=None):
-    """Email the admin new urgent stops, and once a day after 08:00 São Paulo, the stops of the day before."""
+    """Email the admin new urgent stops, and once a day after 08:00 São Paulo, every stop since the last summary."""
     global _next_watch, _next_send
     if monotonic() < _next_send:
         return
