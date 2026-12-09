@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from rolewatch import config, description_facts, graph, paid_usage, store
-from rolewatch.evals import __main__ as cli, recordings, scorecard
+from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import discovery_run, screening
 from rolewatch.evals.targets.screening import replay_summary
@@ -80,6 +80,42 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["unavailable_skip"] == 1
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
+    items = [{"label": "skip", "reason": "local-employer", "current": "excluded"}]
+    lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
+    assert "| local-employer | 1 of 1 |" in lines
+    assert any(line.startswith("**Good kept ") for line in lines)
+
+
+def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    posting = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",
+               "description": "Build things.", "raw": {}}
+    bare = {**posting, "description": ""}
+    jobs = [{"id": "applied", "status": "Submitted", "posting": posting},
+            {"id": "declined", "status": "Decided not to apply", "posting": posting},
+            {"id": "gone", "status": "Submitted", "posting": bare},
+            {"id": "imported", "status": "Submitted", "posting": bare},
+            {"id": "undone", "status": "Decided not to apply", "posting": posting}]
+    answers = {decision_set.JOBS: jobs, decision_set.REASONS: [{"id": "declined", "reason": "local-employer"}],
+               decision_set.INDEXED: [{"id": "imported", "posting": posting}],
+               decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
+    monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
+    workspace = UUID(int=1)
+
+    # An import with no text is recovered from the job index. One found nowhere is counted.
+    assert decision_set.refresh(tmp_path, workspace)["missing_text"] == 1
+    # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
+    answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
+    answers[decision_set.JOBS][0]["status"] = "Decided not to apply"
+    data = decision_set.refresh(tmp_path, workspace)
+    assert [(case["id"], case["label"], case["posting"]) for case in data["cases"]] == [
+        ("applied", "skip", posting), ("declined", "skip", posting)]
+
+    posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
+    assert "board_facts" in posting and "raw" not in posting
+    with pytest.raises(SystemExit):
+        cli.main(["screening", "--dataset", str(tmp_path)])
+    assert "Pass --max-usd for paid runs on a private set." in capsys.readouterr().err
 
 
 def test_comparison_counts_only_pairs_with_two_results():
