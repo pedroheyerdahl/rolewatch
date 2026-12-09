@@ -1,4 +1,4 @@
-import { useT, useTranslateText } from './locale-provider';
+import { useLocale, useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,7 +21,7 @@ import {
   type ApplicationStatus,
   type ClosedApplicationStatus,
 } from '../lib/job-status';
-import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail } from '../lib/types';
+import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail, type Unknown } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
 import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
@@ -84,6 +84,46 @@ function JobFit({ job }: { job: JobDetail }) {
   );
 }
 
+const unknownSettings: Record<string, keyof typeof jobMessages> = {
+  blocked_employers: 'the employer',
+  excluded_posting_languages: 'the posting language',
+  employment_types: 'the employment type',
+  salary_minimum: 'the pay',
+  work_arrangements: 'the work arrangement',
+  residence: 'where the role hires',
+  authorized: 'the work authorization it needs',
+  exclude_local_payroll: 'whether it hires through local payroll',
+  employer_locations: 'where the employer is based',
+};
+
+const unknownCauses = {
+  unstated: 'The posting does not say {settings}.',
+  stated: 'The posting is unclear about {settings}.',
+  disagreement: 'The posting and its sources disagree about {settings}.',
+  not_run: 'Rolewatch did not check {settings}.',
+  deferred: 'Rolewatch could not check {settings} within the AI spending limit.',
+  read_failed: 'Rolewatch could not read {settings} from this posting.',
+  no_reader: 'Rolewatch cannot read {settings} from this site.',
+} as const;
+
+/** One sentence for each reason screening could not decide a setting, naming the settings it affects. */
+function useUnknownSentences(unknowns: Unknown[]) {
+  const t = useT(jobMessages);
+  const locale = useLocale();
+  const settings = new Map<keyof typeof unknownCauses, Set<string>>();
+  for (const unknown of unknowns) {
+    const cause = unknown.disagreement ? 'disagreement' : (unknown.unread_cause ?? unknown.state);
+    if (cause === 'unread' || !(unknown.criterion in unknownSettings)) continue;
+    const names = settings.get(cause) ?? new Set<string>();
+    names.add(t(unknownSettings[unknown.criterion]));
+    settings.set(cause, names);
+  }
+  const list = new Intl.ListFormat(locale, { type: 'conjunction' });
+  return [...settings].map(([cause, names]) =>
+    t(unknownCauses[cause], { settings: list.format([...names]) }),
+  );
+}
+
 function ScreeningDecision({
   title,
   reason,
@@ -98,6 +138,12 @@ function ScreeningDecision({
   const text = useTranslateText(jobMessages);
   const stages: Record<string, string> = {
     geography: 'Location eligibility',
+    board_facts: 'Job board details',
+    application_facts: 'Application form',
+    description_facts: 'Job description',
+    research_facts: 'Employer research',
+    fit: 'Fit assessment',
+    // Saved with decisions screened before the funnel.
     eligibility: 'Eligibility rules',
     assessment: 'Fit assessment',
     verification: 'Independent verification',
@@ -326,6 +372,8 @@ function JobPanel({
   }
   const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
+  const unknownSentences = useUnknownSentences(job.unknowns);
+  const thingsToConfirm = [...job.uncertainties, ...unknownSentences];
   const askIfApplied =
     canConfirmApplication && Boolean(job.posting_clicked_at) && !job.application_prompt_dismissed;
   useEffect(() => {
@@ -726,10 +774,10 @@ function JobPanel({
           )}
         </div>
       )}
-      {unacted && job.uncertainties.length > 0 && (
+      {unacted && thingsToConfirm.length > 0 && (
         <details className="posting">
           <summary>{t('Things to confirm')}</summary>
-          {job.uncertainties.map((item, index) => (
+          {thingsToConfirm.map((item, index) => (
             <p key={index}>{item}</p>
           ))}
         </details>

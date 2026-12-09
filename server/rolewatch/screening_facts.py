@@ -1,10 +1,22 @@
-"""Deterministic checks of the posting's pay and language."""
+"""Deterministic checks of quotes, pay, and language in a posting."""
 import re
 from decimal import Decimal
 from functools import lru_cache
 
 from langdetect import DetectorFactory, LangDetectException
 from langdetect.detector_factory import PROFILES_DIRECTORY
+
+def matching_posting_quote(quote: str | None, text: str) -> str | None:
+    """The quote as the text writes it, ignoring case and whitespace, or None when the text lacks it."""
+    quote = (quote or "").strip()
+    if not quote:
+        return None
+    if quote in text:
+        return quote
+    pattern = r"\s+".join(re.escape(word) for word in quote.split())
+    match = re.search(pattern, text, re.IGNORECASE)
+    return match[0] if match else None
+
 
 _PAY_AMOUNT = re.compile(
     r"(?<![\w.,])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?"

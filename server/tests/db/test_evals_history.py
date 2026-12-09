@@ -39,8 +39,9 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     from io import StringIO
 
     from psycopg.types.json import Jsonb
-    from rolewatch import graph, store
+    from rolewatch import description_facts, graph, store
     from rolewatch.evals import __main__ as cli
+    from rolewatch.posting_facts import PostingFacts
     from rolewatch.evals.targets import screening
     from rolewatch.collector import _normalize
     from tests.search_fixtures import POSTING
@@ -64,15 +65,16 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     seen = []
     workspace = store.current_workspace_id()
 
-    def assess(state):
-        seen.append((store.current_workspace_id(), state["input"]["posting"]["description"]))
+    def assess_fit(envelope, _facts):
+        seen.append((store.current_workspace_id(), envelope["posting"]["description"]))
         if len(seen) > 1:
             raise TimeoutError("private provider detail")
         print("synthetic telemetry")
-        return {"draft": graph.AssessmentDraft(graph.result("needs_review", "Relevant experience is unclear."))}
+        return graph.result("needs_review", "Relevant experience is unclear."), None, 0
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
-    monkeypatch.setattr(graph, "assess", assess)
+    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
+    monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     monkeypatch.setattr("sys.argv", ["evals", "screening"])
     Context().run(cli.main)
@@ -112,6 +114,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     import pytest
     from psycopg.types.json import Jsonb
     from rolewatch import screening_runs, store
+    from rolewatch.queues import PROFILE_DIGEST
     from rolewatch.evals import recordings
     from rolewatch.evals.targets import screening
 
@@ -136,9 +139,17 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
         if not retired:
             result["model_calls"] = 0
         result = None if failed or queued else Jsonb(result)
-        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                     (version, job, run, state, None if retired else Jsonb(envelope), result, int(not queued)))
+        profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
+        conn.execute(f"""INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s)
+                         ON CONFLICT DO NOTHING""", {"profile": Jsonb(envelope["profile"])})
+        conn.execute(f"""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
+                         VALUES (%(version)s,%(job)s,%(run)s,%(state)s,
+                                 CASE WHEN %(retired)s THEN NULL
+                                      ELSE %(input)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}) END,
+                                 %(result)s,%(attempts)s)""",
+                     {"version": version, "job": job, "run": run, "state": state, "retired": retired,
+                      "input": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
+                      "profile": Jsonb(envelope["profile"]), "result": result, "attempts": int(not queued)})
         return envelope
 
     shared_description = "Shared job description"

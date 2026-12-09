@@ -4,6 +4,7 @@ import random
 from collections import Counter
 from datetime import timedelta, timezone
 
+from ..queues import SCREENING_INPUT
 from ..store import identity_keys
 from .recordings import Recorder, private_path
 
@@ -11,7 +12,7 @@ SAMPLE_VERSION = "screening-sample-v1"
 
 # A same-version requeue can replace assessments.run_id. Keep earlier queue
 # receipts from runs that could have screened, and rank history before the window.
-HISTORY = """
+HISTORY = f"""
 WITH first_queued AS (
     SELECT rp.job_id, min(r.created_at) AS created_at
     FROM run_postings rp JOIN runs r ON r.id=rp.run_id
@@ -25,9 +26,9 @@ WITH first_queued AS (
            CASE WHEN a.state='error' THEN 'failed' ELSE a.result->>'outcome' END AS outcome,
            CASE WHEN a.state<>'error' THEN (a.result->>'model_calls')::int>0 END AS used_model,
            COALESCE(a.review IS NOT NULL OR a.result->>'reviewed_by_user'='true',false) AS reviewed,
-           (jsonb_typeof(a.input->'posting')='object' AND jsonb_typeof(a.input->'profile')='object'
-            AND NULLIF(btrim(a.input#>>'{posting,description}'),'') IS NOT NULL) IS TRUE AS replayable,
-           COALESCE(NULLIF(a.input#>>'{posting,company}',''),j.company) AS employer,
+           (jsonb_typeof(a.input->'posting')='object' AND jsonb_typeof({SCREENING_INPUT}->'profile')='object'
+            AND NULLIF(btrim(a.input#>>'{{posting,description}}'),'') IS NOT NULL) IS TRUE AS replayable,
+           COALESCE(NULLIF(a.input#>>'{{posting,company}}',''),j.company) AS employer,
            j.identity_keys, j.url, j.title, j.company, j.posting->>'key' AS posting_key,
            j.posting->>'application_url' AS application_url,
            j.review_fingerprint, a.input->>'review_fingerprint' AS saved_fingerprint
@@ -44,9 +45,9 @@ FROM history
 ORDER BY id
 """
 
-SAVED_CASES = r"""
-SELECT a.version AS id, a.input, a.result,
-       md5(btrim(regexp_replace(lower(a.input#>>'{posting,description}'),'\s+',' ','g'))) AS description_digest,
+SAVED_CASES = rf"""
+SELECT a.version AS id, {SCREENING_INPUT} AS input, a.result,
+       md5(btrim(regexp_replace(lower(a.input#>>'{{posting,description}}'),'\s+',' ','g'))) AS description_digest,
        (SELECT to_jsonb(d) - 'workspace_id' - 'job_id' FROM decision_feedback d
         WHERE d.job_id=a.job_id AND d.created_at <= %(end)s ORDER BY d.created_at DESC,d.id DESC LIMIT 1
        ) AS user_decision,

@@ -9,7 +9,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, Field
 
-from ..config import replay_providers
 from ..paid_usage import check_unpaid_provider_access, observe_provider_call, provider_observer, provider_reply
 from ..source_http import build_request, fetch, fetch_json, read_response
 from ..telemetry import event
@@ -211,40 +210,3 @@ def read_form(url) -> Form:
         event("application_form_unread", level="warn" if form.state == "read_failed" else "info",
               host=urlsplit(url).hostname, cause=form.state)
     return form
-
-
-# Screening reads the required questions as text until block 7 replaces it with read_form.
-
-
-def _form_questions(questions):
-    entries = {}
-    for question in questions:
-        if not question.required:
-            continue
-        if len(question.label) > 500:
-            return None
-        choices = question.options
-        entries[f"{question.label}\nRequired. Options: {' | '.join(choices)}" if choices
-                else f"{question.label}\nRequired."] = None
-    excerpt = "\n\n".join(entries)
-    return excerpt if len(excerpt) <= 4500 else None
-
-
-def _application_text(form):
-    text = _form_questions(form.questions) if form.state == "read" else None
-    if text is None:
-        return {"url": form.url, "text": "The required hiring questions could not be read completely.",
-                "kind": "incomplete_application_form"}
-    if text:
-        return {"url": form.url, "text": text, "kind": "application_form"}
-
-
-def application_target(url):
-    recorded = replay_providers.get()
-    if recorded is not None and "ats_form" not in recorded:
-        return None
-    return _target(url)
-
-
-def application_source(target):
-    return _observed_read(target, "eligibility_research", "complete_required_form", _application_text)

@@ -1,128 +1,13 @@
 {
-  "version": "preferred-selection-synthetic-v1",
-  "cases": [
-    {
-      "id": "aster-robotics",
-      "group": "aster-robotics",
-      "split": "regression",
-      "input": {
-        "company": "Aster Robotics",
-        "search_brief": {"titles": ["Robotics Software Engineer"], "skills": ["Build robot control and perception software"], "avoid": ["Field sales"]},
-        "results": [
-          {"id": 1, "url": "https://aster-robotics.example.com/jobs/ar-109", "title": "Robotics Software Engineer | Aster Robotics", "highlight": "Open requisition AR-109. Build control software for warehouse robots."},
-          {"id": 2, "url": "https://aster-robotics-services.example.org/jobs/12", "title": "Robotics Software Engineer | Aster Robotics", "highlight": "Aster Robotics Services is an independent consultancy. This role is employed by the consultancy."},
-          {"id": 3, "url": "https://aster-robotics.example.com/jobs/ar-087", "title": "Perception Engineer | Aster Robotics", "highlight": "AR-087 is closed. Applications are no longer accepted for this requisition."},
-          {"id": 4, "url": "https://aster-robotics.example.com/jobs/ar-121", "title": "Autonomy Developer | Aster Robotics", "highlight": "Open requisition AR-121. Develop perception and planning for warehouse robots."}
-        ]
-      },
-      "expected": {"1": "verified", "2": "not an opening", "3": "not an opening", "4": "verified"}
-    },
-    {
-      "id": "harbor-ledger",
-      "group": "harbor-ledger",
-      "split": "regression",
-      "input": {
-        "company": "Harbor Ledger",
-        "search_brief": {"titles": ["Data Engineer"], "skills": ["Build payment data pipelines and reconcile transactions"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://harbor-ledger.example.com/jobs/hl-214", "title": "Payment Data Engineer | Harbor Ledger", "highlight": "Requisition HL-214 is open. Own data pipelines for reconciliation and settlement."},
-          {"id": 2, "url": "https://jobs-board.example.org/harbor-ledger/hl-204", "title": "Data Engineer | Harbor Ledger | HL-204", "highlight": "The linked requisition is BL-204, a Billing Clerk job at Harbor Logistics. HL-204 is unavailable."},
-          {"id": 3, "url": "https://harbor-ledger.example.com/jobs/hl-219", "title": "Settlement Systems Developer | Harbor Ledger", "highlight": "Requisition HL-219 is open. Build batch and streaming settlement pipelines."},
-          {"id": 4, "url": "https://harbor-ledger.example.com/talent", "title": "Harbor Ledger talent network", "highlight": "A general interest form for future opportunities. No requisition is advertised."}
-        ]
-      },
-      "expected": {"1": "verified", "2": "not an opening", "3": "verified", "4": "not an opening"}
-    },
-    {
-      "id": "solstice-maps",
-      "group": "solstice-maps",
-      "split": "regression",
-      "input": {
-        "company": "Solstice Maps",
-        "search_brief": {"titles": ["Geospatial Engineer"], "skills": ["Process imagery and build geospatial APIs"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://solstice-maps.example.com/careers/sm-88", "title": "Geospatial Engineer | Solstice Maps", "highlight": "SM-88 has been filled. This page remains available for reference."},
-          {"id": 2, "url": "https://solstice-maps.example.com/careers/sm-96", "title": "Imagery Platform Developer | Solstice Maps", "highlight": "Open requisition SM-96. Design imagery ingestion and geospatial tile APIs."},
-          {"id": 3, "url": "https://updates.example.org/solstice-mapping-team", "title": "How Solstice Maps built its geospatial team", "highlight": "An interview with the mapping team about last year’s hiring and recent projects."}
-        ]
-      },
-      "expected": {"1": "not an opening", "2": "verified", "3": "not an opening"}
-    },
-    {
-      "id": "copper-health",
-      "group": "copper-health",
-      "split": "regression",
-      "input": {
-        "company": "Copper Health",
-        "search_brief": {"titles": ["Platform Engineer"], "skills": ["Operate infrastructure for health data exchange"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://copper-health.example.com/jobs/ch-21", "title": "Infrastructure Engineer, Health Exchange | Copper Health", "highlight": "Open requisition CH-21. Operate deployment and monitoring for the health data exchange."},
-          {"id": 2, "url": "https://talent-market.example.org/jobs/992", "title": "Platform Engineer for a Copper Health client", "highlight": "Hire and payroll are through an unnamed agency client. Copper Health is mentioned as a software vendor."},
-          {"id": 3, "url": "https://copper-health.example.com/jobs/ch-24", "title": "Developer Experience Engineer | Copper Health", "highlight": "Open requisition CH-24. Build deployment tooling for the health data exchange. Location and pay are unspecified."},
-          {"id": 4, "url": "https://copper-health.example.com/careers/faq", "title": "Copper Health careers FAQ", "highlight": "Answers common application questions. This page describes the interview process."}
-        ]
-      },
-      "expected": {"1": "verified", "2": "not an opening", "3": "verified", "4": "not an opening"}
-    },
-    {
-      "id": "pine-relay",
-      "group": "pine-relay",
-      "split": "regression",
-      "input": {
-        "company": "Pine Relay",
-        "search_brief": {"titles": ["Backend Engineer"], "skills": ["Build message delivery and retry services"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://pine-relay.example.com/jobs/pr-31", "title": "Backend Engineer, Messaging | Pine Relay", "highlight": "Open requisition PR-31. Own queues, backpressure and message delivery. Hiring locations are unspecified."},
-          {"id": 2, "url": "https://mirror.example.org/pine-relay/pr-17", "title": "Backend Engineer | Pine Relay", "highlight": "Archived copy of PR-17. The employer withdrew this requisition."},
-          {"id": 3, "url": "https://pine-relay.example.com/jobs/pr-39", "title": "Delivery Systems Engineer | Pine Relay", "highlight": "Open requisition PR-39. Make retry, dead-letter and delivery workflows reliable."}
-        ]
-      },
-      "expected": {"1": "verified", "2": "not an opening", "3": "verified"}
-    },
-    {
-      "id": "fieldstone-labs",
-      "group": "fieldstone-labs",
-      "split": "regression",
-      "input": {
-        "company": "Fieldstone Labs",
-        "search_brief": {"titles": ["Machine Learning Engineer"], "skills": ["Train and serve document extraction models"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://fieldstone-labs.example.org/jobs/fl-26", "title": "Research Engineer, Document AI | Fieldstone Labs", "highlight": "Open requisition FL-26. Train document extraction models and own their serving pipeline."},
-          {"id": 2, "url": "https://fieldstone-laboratory.example.com/jobs/fl-26", "title": "Machine Learning Engineer | Fieldstone Laboratory", "highlight": "Open requisition FL-26 for a separate employer that develops laboratory instrumentation."},
-          {"id": 3, "url": "https://fieldstone-labs.example.org/news/document-ai", "title": "New document extraction model | Fieldstone Labs", "highlight": "Engineering announcement about a model release. No application or opening is advertised."}
-        ]
-      },
-      "expected": {"1": "verified", "2": "not an opening", "3": "not an opening"}
-    },
-    {
-      "id": "northwind-audio",
-      "group": "northwind-audio",
-      "split": "regression",
-      "input": {
-        "company": "Northwind Audio",
-        "search_brief": {"titles": ["Audio Software Engineer"], "skills": ["Write real-time audio DSP and streaming code"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://northwind-audio.example.com/jobs/na-42", "title": "Real-Time DSP Engineer | Northwind Audio", "highlight": "Open requisition NA-42. Implement low-latency DSP and audio streaming services."},
-          {"id": 2, "url": "https://northwind-audio.example.com/jobs/na-36", "title": "Audio Software Engineer | Northwind Audio", "highlight": "Applications for NA-36 are closed. The team filled this position."},
-          {"id": 3, "url": "https://careers-board.example.org/northwind-audio", "title": "Northwind Audio company directory", "highlight": "Company overview and stock links. No job postings are shown."}
-        ]
-      },
-      "expected": {"1": "verified", "2": "not an opening", "3": "not an opening"}
-    },
-    {
-      "id": "meridian-grid",
-      "group": "meridian-grid",
-      "split": "regression",
-      "input": {
-        "company": "Meridian Grid",
-        "search_brief": {"titles": ["Power Systems Software Engineer"], "skills": ["Build grid forecasting and dispatch systems"], "avoid": []},
-        "results": [
-          {"id": 1, "url": "https://meridian-grid.example.org/jobs/mg-15", "title": "Grid Forecasting Engineer | Meridian Grid", "highlight": "Requisition MG-15 was canceled. The application form is disabled."},
-          {"id": 2, "url": "https://dispatch.example.com/meridian-grid/careers", "title": "Dispatch Engineer | Meridian Freight", "highlight": "Open requisition MF-18 for Meridian Freight. This is logistics dispatch for a different employer."},
-          {"id": 3, "url": "https://meridian-grid.example.org/team", "title": "Engineering team | Meridian Grid", "highlight": "Staff biographies and product descriptions. No individual opening is listed."}
-        ]
-      },
-      "expected": {"1": "not an opening", "2": "not an opening", "3": "not an opening"}
-    }
-  ]
+"version":"preferred-selection-synthetic-v1",
+"cases":[
+{"id":"aster-robotics","group":"aster-robotics","split":"regression","input":{"company":"Aster Robotics","search_brief":{"titles":["Robotics Software Engineer"],"skills":["Build robot control and perception software"],"avoid":["Field sales"]},"results":[{"id":1,"url":"https://aster-robotics.example.com/jobs/ar-109","title":"Robotics Software Engineer | Aster Robotics","highlight":"Open requisition AR-109. Build control software for warehouse robots."},{"id":2,"url":"https://aster-robotics-services.example.org/jobs/12","title":"Robotics Software Engineer | Aster Robotics","highlight":"Aster Robotics Services is an independent consultancy. This role is employed by the consultancy."},{"id":3,"url":"https://aster-robotics.example.com/jobs/ar-087","title":"Perception Engineer | Aster Robotics","highlight":"AR-087 is closed. Applications are no longer accepted for this requisition."},{"id":4,"url":"https://aster-robotics.example.com/jobs/ar-121","title":"Autonomy Developer | Aster Robotics","highlight":"Open requisition AR-121. Develop perception and planning for warehouse robots."}]},"expected":{"1":"verified","2":"not an opening","3":"not an opening","4":"verified"}},
+{"id":"harbor-ledger","group":"harbor-ledger","split":"regression","input":{"company":"Harbor Ledger","search_brief":{"titles":["Data Engineer"],"skills":["Build payment data pipelines and reconcile transactions"],"avoid":[]},"results":[{"id":1,"url":"https://harbor-ledger.example.com/jobs/hl-214","title":"Payment Data Engineer | Harbor Ledger","highlight":"Requisition HL-214 is open. Own data pipelines for reconciliation and settlement."},{"id":2,"url":"https://jobs-board.example.org/harbor-ledger/hl-204","title":"Data Engineer | Harbor Ledger | HL-204","highlight":"The linked requisition is BL-204, a Billing Clerk job at Harbor Logistics. HL-204 is unavailable."},{"id":3,"url":"https://harbor-ledger.example.com/jobs/hl-219","title":"Settlement Systems Developer | Harbor Ledger","highlight":"Requisition HL-219 is open. Build batch and streaming settlement pipelines."},{"id":4,"url":"https://harbor-ledger.example.com/talent","title":"Harbor Ledger talent network","highlight":"A general interest form for future opportunities. No requisition is advertised."}]},"expected":{"1":"verified","2":"not an opening","3":"verified","4":"not an opening"}},
+{"id":"solstice-maps","group":"solstice-maps","split":"regression","input":{"company":"Solstice Maps","search_brief":{"titles":["Geospatial Engineer"],"skills":["Process imagery and build geospatial APIs"],"avoid":[]},"results":[{"id":1,"url":"https://solstice-maps.example.com/careers/sm-88","title":"Geospatial Engineer | Solstice Maps","highlight":"SM-88 has been filled. This page remains available for reference."},{"id":2,"url":"https://solstice-maps.example.com/careers/sm-96","title":"Imagery Platform Developer | Solstice Maps","highlight":"Open requisition SM-96. Design imagery ingestion and geospatial tile APIs."},{"id":3,"url":"https://updates.example.org/solstice-mapping-team","title":"How Solstice Maps built its geospatial team","highlight":"An interview with the mapping team about last year’s hiring and recent projects."}]},"expected":{"1":"not an opening","2":"verified","3":"not an opening"}},
+{"id":"copper-health","group":"copper-health","split":"regression","input":{"company":"Copper Health","search_brief":{"titles":["Platform Engineer"],"skills":["Operate infrastructure for health data exchange"],"avoid":[]},"results":[{"id":1,"url":"https://copper-health.example.com/jobs/ch-21","title":"Infrastructure Engineer, Health Exchange | Copper Health","highlight":"Open requisition CH-21. Operate deployment and monitoring for the health data exchange."},{"id":2,"url":"https://talent-market.example.org/jobs/992","title":"Platform Engineer for a Copper Health client","highlight":"Hire and payroll are through an unnamed agency client. Copper Health is mentioned as a software vendor."},{"id":3,"url":"https://copper-health.example.com/jobs/ch-24","title":"Developer Experience Engineer | Copper Health","highlight":"Open requisition CH-24. Build deployment tooling for the health data exchange. Location and pay are unspecified."},{"id":4,"url":"https://copper-health.example.com/careers/faq","title":"Copper Health careers FAQ","highlight":"Answers common application questions. This page describes the interview process."}]},"expected":{"1":"verified","2":"not an opening","3":"verified","4":"not an opening"}},
+{"id":"pine-relay","group":"pine-relay","split":"regression","input":{"company":"Pine Relay","search_brief":{"titles":["Backend Engineer"],"skills":["Build message delivery and retry services"],"avoid":[]},"results":[{"id":1,"url":"https://pine-relay.example.com/jobs/pr-31","title":"Backend Engineer, Messaging | Pine Relay","highlight":"Open requisition PR-31. Own queues, backpressure and message delivery. Hiring locations are unspecified."},{"id":2,"url":"https://mirror.example.org/pine-relay/pr-17","title":"Backend Engineer | Pine Relay","highlight":"Archived copy of PR-17. The employer withdrew this requisition."},{"id":3,"url":"https://pine-relay.example.com/jobs/pr-39","title":"Delivery Systems Engineer | Pine Relay","highlight":"Open requisition PR-39. Make retry, dead-letter and delivery workflows reliable."}]},"expected":{"1":"verified","2":"not an opening","3":"verified"}},
+{"id":"fieldstone-labs","group":"fieldstone-labs","split":"regression","input":{"company":"Fieldstone Labs","search_brief":{"titles":["Machine Learning Engineer"],"skills":["Train and serve document extraction models"],"avoid":[]},"results":[{"id":1,"url":"https://fieldstone-labs.example.org/jobs/fl-26","title":"Research Engineer, Document AI | Fieldstone Labs","highlight":"Open requisition FL-26. Train document extraction models and own their serving pipeline."},{"id":2,"url":"https://fieldstone-laboratory.example.com/jobs/fl-26","title":"Machine Learning Engineer | Fieldstone Laboratory","highlight":"Open requisition FL-26 for a separate employer that develops laboratory instrumentation."},{"id":3,"url":"https://fieldstone-labs.example.org/news/document-ai","title":"New document extraction model | Fieldstone Labs","highlight":"Engineering announcement about a model release. No application or opening is advertised."}]},"expected":{"1":"verified","2":"not an opening","3":"not an opening"}},
+{"id":"northwind-audio","group":"northwind-audio","split":"regression","input":{"company":"Northwind Audio","search_brief":{"titles":["Audio Software Engineer"],"skills":["Write real-time audio DSP and streaming code"],"avoid":[]},"results":[{"id":1,"url":"https://northwind-audio.example.com/jobs/na-42","title":"Real-Time DSP Engineer | Northwind Audio","highlight":"Open requisition NA-42. Implement low-latency DSP and audio streaming services."},{"id":2,"url":"https://northwind-audio.example.com/jobs/na-36","title":"Audio Software Engineer | Northwind Audio","highlight":"Applications for NA-36 are closed. The team filled this position."},{"id":3,"url":"https://careers-board.example.org/northwind-audio","title":"Northwind Audio company directory","highlight":"Company overview and stock links. No job postings are shown."}]},"expected":{"1":"verified","2":"not an opening","3":"not an opening"}},
+{"id":"meridian-grid","group":"meridian-grid","split":"regression","input":{"company":"Meridian Grid","search_brief":{"titles":["Power Systems Software Engineer"],"skills":["Build grid forecasting and dispatch systems"],"avoid":[]},"results":[{"id":1,"url":"https://meridian-grid.example.org/jobs/mg-15","title":"Grid Forecasting Engineer | Meridian Grid","highlight":"Requisition MG-15 was canceled. The application form is disabled."},{"id":2,"url":"https://dispatch.example.com/meridian-grid/careers","title":"Dispatch Engineer | Meridian Freight","highlight":"Open requisition MF-18 for Meridian Freight. This is logistics dispatch for a different employer."},{"id":3,"url":"https://meridian-grid.example.org/team","title":"Engineering team | Meridian Grid","highlight":"Staff biographies and product descriptions. No individual opening is listed."}]},"expected":{"1":"not an opening","2":"not an opening","3":"not an opening"}}
+]
 }

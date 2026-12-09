@@ -8,9 +8,7 @@ CANONICAL_JOB = "j.duplicate_of IS NULL"
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
 LEFT JOIN assessments a ON a.version = CASE
-    WHEN current_assessment.state = 'cancelled' THEN COALESCE(j.previous_assessment_version,
-        CASE WHEN current_assessment.result->>'screening_completion_pending'='true' THEN j.current_version END)
-    WHEN current_assessment.result->>'screening_completion_pending'='true' THEN j.current_version
+    WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
     WHEN current_assessment.state IN ('queued', 'running', 'review', 'error', 'superseded')
         THEN COALESCE(j.previous_assessment_version, j.current_version)
     ELSE j.current_version
@@ -25,7 +23,12 @@ OPEN = f"{AWAITING_DECISION} AND {ON_BOARD}"
 INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
 AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
-LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting_location_scope)"
+LOCATION_SCOPE = "a.result->>'location_scope'"
+# An assessment saves its profile once per workspace, by digest, instead of a copy in every input.
+PROFILE_DIGEST = "encode(sha256(convert_to(({})::text,'UTF8')),'hex')"
+# The input the screening graph reads: the saved envelope with its profile.
+SCREENING_INPUT = """(a.input - 'profile_digest' || jsonb_build_object('profile', (
+    SELECT p.profile FROM screening_profiles p WHERE p.workspace_id=a.workspace_id AND p.digest=a.input->>'profile_digest')))"""
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NOT_BLOCKED = f"""NOT EXISTS (
     SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}
@@ -38,11 +41,9 @@ UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
 REVIEW_PENDING = "current_assessment.state='review'"
-PRELIMINARY_SCREENING = """(a.state IN ('queued','running','error','superseded','cancelled')
-    AND a.result->>'screening_completion_pending'='true')"""
-ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT} OR {PRELIMINARY_SCREENING})"
+ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
-    OR ((a.state='complete' OR {PRELIMINARY_SCREENING}) AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
+    OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
 TO_REVIEW = f"{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)"
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'

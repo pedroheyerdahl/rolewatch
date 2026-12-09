@@ -15,16 +15,18 @@ def version_for(job_id):
 
 @pytest.fixture
 def screened_jobs(conn):
-    def add(job_id, *, scope="eligible", result=None, state="complete", review=None, on_board=True):
-        posting = {"location": "US only", "location_evidence": "Must live in the US", "location_scope": scope,
-                   "raw": {}}
+    def add(job_id, *, result=None, state="complete", review=None, on_board=True):
+        posting = {"location": "US only", "location_evidence": "Must live in the US", "raw": {}}
         conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,'Restore regression role','Test','https://example.test',%s,%s)",
                      (job_id, version_for(job_id), Jsonb(posting)))
         conn.execute("INSERT INTO assessments(version,job_id,state,input,result,review) VALUES (%s,%s,%s,'{}',%s,%s)",
                      (version_for(job_id), job_id, state, Jsonb(result) if result else None, Jsonb(review) if review else None))
         conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,'test',%s)", (job_id, on_board))
 
-    add("geo", scope="excluded", state="queued")
+    evidence = {"quote": "Must live in the US", "fact_ids": [], "source_url": "https://example.test"}
+    add("geo", result={"outcome": "excluded", "reason": "The posting rules out work from your country of residence.",
+                       "evidence": [evidence], "remote_evidence": evidence, "location_scope": "excluded",
+                       "screening_criterion": "residence", "screening_stage": "board_facts"})
     add("declined", result={"outcome": "excluded", "reviewed_by_user": True}, review={"decision": "decline"})
     add("offboard", result={"outcome": "excluded"}, on_board=False)
     add("uncertain", result={"outcome": "needs_review", "reason": "Check the requirements.", "evidence": []})
@@ -40,7 +42,6 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
     assert geo["reason"] and geo["evidence"][0]["quote"] == "Must live in the US"
     uncertain = api_client.get("/api/jobs/uncertain").json()
     assert uncertain["evidence"] == []
-    assert uncertain["location_scope"] == "eligible"
     assert api_client.post("/api/jobs/declined/restore", json={"version": version_for("declined")}).status_code == 409
     assert api_client.post("/api/jobs/offboard/restore", json={"version": version_for("offboard")}).status_code == 409
     assert api_client.post("/api/jobs/uncertain/restore", json={"version": version_for("uncertain")}).status_code == 409

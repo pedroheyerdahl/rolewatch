@@ -1,6 +1,7 @@
 import json
 from array import array
 from base64 import b64encode
+from decimal import Decimal
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -256,11 +257,13 @@ def test_five_failed_reads_pause_a_source(boards):
 def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     boards.rows[OTHER_BOARD] = [listing(2, absolute_url="https://job-boards.greenhouse.io/globex/jobs/2")]
-    saved = index_store.record_source_read
+    saved, writes = index_store.record_source_read, []
 
     def stop_after_first(*args, **kwargs):
-        saved(*args, **kwargs)
-        raise SystemExit("worker stopped")
+        writes.append(args)
+        if len(writes) > 1:  # Sources save in parallel, so the worker stops at whichever saves second.
+            raise SystemExit("worker stopped")
+        return saved(*args, **kwargs)
 
     monkeypatch.setattr(index_store, "record_source_read", stop_after_first)
     with pytest.raises(SystemExit):
@@ -278,12 +281,22 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
-def test_crawl_takes_each_host_in_turn_so_one_host_cannot_fill_every_slot(boards):
-    lever = "https://api.lever.co/v0/postings/initech"
+def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1)]
+    acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
+    monkeypatch.setattr(index_store, "PLATFORM_HOST_SOURCES", 2)  # Acme and Globex share Greenhouse's host.
+    run, totals = index_crawl.crawl_subset(source_ids=[acme["id"]])
+    assert boards.reads == [BOARD] and totals["new_openings"] == 1
+    report, = index_rows("SELECT state,write_ms FROM rolewatch_index.crawl_steps WHERE run_id=%s", run["id"])
+    assert report["state"] == "complete" and report["write_ms"] is not None
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "lever", lever, "Initech", "workspace")
-        order = [source["url"] for source in index_store.crawl_sources(conn, 0)]
-    assert order == [BOARD, lever, OTHER_BOARD]
+        assert index_store.index_summary(conn)["new_on_last_crawl"] == 0
+        # A subset of one paces its reads as the full crawl does.
+        assert [source["platform"] for source in index_store.crawl_sources(conn, {"id": 0, "source_ids": None})] == [
+            True, True]
+    boards.reads.clear()
+    crawl()
+    assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
 
 
 def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
@@ -443,6 +456,7 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
         return upsert(conn, source_id, posting)
 
     monkeypatch.setattr(index_store, "upsert_posting", upsert_while_renewing)
+    monkeypatch.setattr(index_crawl, "INDEX_WRITERS", 1)  # So no other source's commit holds the row at the check.
     crawl()
     assert locked == [0]
     assert openings() == {"Engineer 1": "open"}
@@ -473,9 +487,15 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
         "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
     # It is read once more at the end of the harvest.
     assert boards.reads == [board("flaky")] * 2
-    # A later crawl that sees a rejected board again reads it again.
+    # A later crawl reads a rejected board again only once its rejection is older than the backoff.
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-03")
+    assert boards.reads == [board("flaky")] * 2
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.harvest_rejections SET rejected_at=now()-%s",
+                     (index_store.BOARD_REJECTION_DAYS,))
+    boards.reads.clear()
+    index_harvest.harvest("CC-MAIN-2027-04")
     assert sorted(boards.reads) == [board("broken"), board("flaky"), board("flaky"), board("gone")]
 
 
@@ -499,6 +519,112 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     assert probed == captured[:1] and boards.reads == []  # One URL per host.
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
+
+
+@pytest.fixture
+def exa_search(boards, monkeypatch):
+    """Answer each Exa search from a queue of result URLs, billed at its worst case, and plan the given queries."""
+    from rolewatch import exa_client, source_discovery
+
+    state = SimpleNamespace(results=[], queries=[], plans=[])
+
+    def answer(request, endpoint, error_type, *, step):
+        payload = json.loads(request.data)
+        state.queries.append(payload["query"])
+        urls = state.results.pop(0) if state.results else []
+        if isinstance(urls, Exception):
+            raise urls
+        return json.dumps({"results": [{"url": url} for url in urls],
+                           "costDollars": {"total": 0.007 + 0.001 * (payload["numResults"] - 10)}}).encode()
+
+    monkeypatch.setenv("EXA_API_KEY", "test")
+    monkeypatch.setattr(exa_client, "_read_body", answer)
+    monkeypatch.setattr(source_discovery, "plan_queries", lambda: state.plans.pop(0) if state.plans else [])
+    return state
+
+
+def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search):
+    from rolewatch import source_discovery
+
+    board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
+    boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None)}
+    exa_search.plans = [[{"query": "Pflegefachkraft Stellenangebot", "scope": "ats"},
+                         {"query": "vaga analista financeiro", "scope": "ats"}]]
+    exa_search.results = [[f"{ACME_JOB}1", "https://job-boards.greenhouse.io/newco/jobs/1"],
+                          ["https://job-boards.greenhouse.io/gone/jobs/2", "https://job-boards.greenhouse.io/newco/jobs/4"]]
+    report = source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert report["greenhouse"] == {"candidates": 3, "known": 1, "validated": 1, "new": 1, "not_found": 1}
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": board("newco")}]
+    assert index_rows("SELECT query,candidates,new_sources FROM rolewatch_index.discovery_searches ORDER BY id") == [
+        {"query": "Pflegefachkraft Stellenangebot", "candidates": 2, "new_sources": 1},
+        # A source two searches name is credited only to the first.
+        {"query": "vaga analista financeiro", "candidates": 2, "new_sources": 0}]
+    # A finished day does not run again.
+    assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
+
+
+def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(boards, exa_search):
+    from rolewatch import exa_client, source_discovery
+
+    exa_search.plans = [[{"query": "first", "scope": "ats"}, {"query": "second", "scope": "ats"}],
+                        [{"query": "second", "scope": "ats"}]]
+    exa_search.results = [[], exa_client.ExaError("Exa returned HTTP 429.", stop=True)]
+    with pytest.raises(exa_client.ExaError):
+        source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "failed"}]
+    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert exa_search.queries == ["first", "second", "second"]
+    assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "complete"}]
+
+
+def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boards, exa_search):
+    from rolewatch import source_discovery
+
+    exa_search.plans = [[{"query": f"query {number}", "scope": "ats"} for number in range(5)]] * 3
+    # Each search reserves $0.097. Two fit in $0.25. Spend settles at the billed cost, so the third does not fit.
+    source_discovery.run_day("discovery-2026-12-08", Decimal("0.25"))
+    assert exa_search.queries == ["query 0", "query 1"]
+    assert index_rows("SELECT reserved_dollars,spent_dollars FROM rolewatch_control.daily_budgets") == [
+        {"reserved_dollars": 0, "spent_dollars": Decimal("0.194")}]
+    # A day that resumes with the same budget searches no more.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.harvests SET state='failed'")
+    source_discovery.run_day("discovery-2026-12-08", Decimal("0.25"))
+    assert exa_search.queries == ["query 0", "query 1"]
+
+
+def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(boards, exa_search, jsonld_site):
+    from rolewatch import source_discovery
+
+    jsonld_site.pages["https://initech.example/robots.txt"] = 404
+    with store.db(control=True) as conn:
+        index_store.save_coverage_scorecard(conn, "user_finds", {"misses": [
+            # Initech's own site publishes no job sitemap, so only a search can find its careers page.
+            {"employer": "Initech", "url": "https://initech.example/jobs/1"},
+            # An ad on an aggregator's site names the aggregator, whose job sitemap holds only leads, so it still costs
+            # a search.
+            {"employer": "Elzinga Irnsum", "url": f"{AGGREGATOR}/vacature/hovenier/"},
+            # Van der Zee's own site does, so reading it finds the source without a search.
+            {"employer": "Van der Zee Logistiek", "url": f"{CAREERS}/vacatures/planner/"},
+            # The index reads Acme's board, so its miss is a crawl failure and costs no search.
+            {"employer": "Acme", "url": f"{ACME_JOB}9"},
+            # A miss on a board the index lacks names that board, so it costs no search either.
+            {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})
+    boards.rows["https://boards-api.greenhouse.io/v1/boards/newco/jobs"] = [listing(3)]
+    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
+    searched = ["Initech careers", "Elzinga Irnsum careers"]
+    assert exa_search.queries == searched
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery' ORDER BY url") == [
+        {"url": "https://boards-api.greenhouse.io/v1/boards/newco/jobs"},
+        {"url": f"{AGGREGATOR}/job_listing-sitemap.xml"}, {"url": f"{CAREERS}/vacature-sitemap.xml"}]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.discovery_employers SET retry_at=now()")
+    source_discovery.run_day("discovery-2026-12-10", Decimal("5"))
+    assert exa_search.queries == searched * 2
+    assert index_rows("""SELECT attempts, retry_at > now() + interval '3 days' AS doubled
+                         FROM rolewatch_index.discovery_employers WHERE employer='Initech'""") == [
+        {"attempts": 2, "doubled": True}]
 
 
 @pytest.fixture
@@ -988,6 +1114,30 @@ def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
         assert list(index_store.known_postings(conn, {"id": sources[OTHER_BOARD]})) == ["custom:3"]
 
 
+def test_an_unchanged_copy_seen_again_shows_and_an_older_read_never_overwrites_a_newer_one(boards):
+    sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    board, other = {"id": sources[BOARD]}, {"id": sources[OTHER_BOARD]}
+    crawls = iter(range(0, 120, 12))
+
+    def read(source, postings, **options):
+        run = claim(SLOT + timedelta(hours=next(crawls)))
+        step = index_store.record_source_read(run, source, postings, complete=True, **options)
+        with store.db(control=True) as conn:
+            index_store.finish_crawl(conn, run, "complete")
+        return step
+    read(board, [index_posting(1, title="Board title")])
+    # The other board lists the same job, so its copy shows until the first board sees its own again.
+    read(other, [index_posting(1, title="Other title")])
+    assert openings() == {"Other title": "open"}
+    read(board, [index_posting(1, title="Board title")])
+    assert openings() == {"Board title": "open"}
+    # A read that started before the source's latest saved read changes nothing.
+    started = datetime.now(UTC)
+    read(board, [index_posting(1, title="Board title")], started=started)
+    assert read(board, [index_posting(1, title="Stale title")], started=started - timedelta(minutes=5))["seen"] == 0
+    assert openings() == {"Board title": "open"}
+
+
 def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_later_merges(index_conn):
     older = list_posting(index_conn, BOARD, index_posting(1))
     survivor = list_posting(index_conn, OTHER_BOARD, index_posting(3))
@@ -1082,3 +1232,35 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, mon
     # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
     assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
                                                               "rejected_earlier": 1}
+
+
+def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sources_saves(jsonld_site, monkeypatch):
+    import os
+
+    from rolewatch import source_discovery
+    from rolewatch.evals.targets import source_discovery as evaluation
+
+    def discovered(label, _budget):
+        with store.db(control=True) as conn:
+            index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
+                                        "discovery")
+            index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
+                                        "discovery", aggregator=True)
+        return {"jsonld": {"new": 2}}  # The planner had no searches to run.
+
+    monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.setattr(source_discovery, "run_day", discovered)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # The crawl would otherwise dedup and embed for real.
+    settled = []
+    monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: settled.append(check) or {})
+    snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
+        {"sample": "user_finds", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
+         "title": "Planner", "location": "", "found_at": "2026-11-20T00:00:00+00:00"},
+        {"sample": "user_finds", "url": "https://elzinga.example/jobs/1", "employer": "Elzinga Irnsum",
+         "title": "Hovenier", "location": ""}]}
+    output = evaluation.run({"input": {"budget_usd": "1", "snapshot": snapshot}})
+    # An aggregator's ads are leads, not openings, and cover no reference. A find from weeks ago still counts.
+    assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
+        "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
+        "misses_covered": {"user_finds": {"references": 2, "covered": 1}}}
+    assert len(settled) == 1  # The eval ends its subset crawl with the dedup a full crawl ends with.

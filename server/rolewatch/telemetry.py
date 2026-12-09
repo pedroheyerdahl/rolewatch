@@ -12,7 +12,6 @@ ERROR_DETAIL_LIMIT = 250
 # Stable reason codes shared by telemetry and Search runs.
 OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
-JEV_QUOTA_ERROR = 'jev_billing'
 LIFETIME_BUDGET_ERROR = 'account_lifetime'
 
 _context = ContextVar('telemetry_context', default={})
@@ -22,7 +21,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'me
            'queued_runs', 'queued_assessments', 'last_successful_search_at',
            'assessment_inputs_retired', 'sources', 'failed_sources', 'new_openings', 'new_versions', 'closed',
            'held_for_review', 'detail_reads', 'feed_leads', 'new_sources', 'dedup_checked', 'dedup_merged',
-           'dedup_model_calls', 'embedded', 'host', 'lane',
+           'dedup_model_calls', 'embedded', 'host', 'lane', 'write_ms',
            'source_length_count', 'source_not_found_count', 'rewrite_length_count', 'skill_length_count',
            'skill_not_found_count', 'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
            'cache_read_tokens', 'cache_write_tokens'}
@@ -82,8 +81,6 @@ def classify_failure(exc):
         hostname = urlsplit(exc.url).hostname
         if hostname == 'api.exa.ai':
             return EXA_QUOTA_ERROR
-        if hostname == 'ai-gateway.vercel.sh':
-            return JEV_QUOTA_ERROR
     if status == 429:
         return 'rate_limited'
     if status in (401, 403):
@@ -109,7 +106,6 @@ def source_failure_category(reason):
     return {
         OPENAI_QUOTA_ERROR: OPENAI_QUOTA_ERROR,
         EXA_QUOTA_ERROR: EXA_QUOTA_ERROR,
-        JEV_QUOTA_ERROR: JEV_QUOTA_ERROR,
         LIFETIME_BUDGET_ERROR: LIFETIME_BUDGET_ERROR,
         'rate_limited': 'rate_limited',
         'authentication_failed': 'blocked',

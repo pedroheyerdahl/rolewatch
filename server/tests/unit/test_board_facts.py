@@ -5,6 +5,7 @@ import pytest
 
 from rolewatch.boards import ADAPTERS
 from rolewatch.boards.facts import MAPPINGS, board_facts
+from rolewatch.criteria import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
@@ -88,7 +89,7 @@ FULL = {
         "employment_types": ["full-time"],
     }),
     "breezy": ({"locations": [{"name": "Bogotá", "country": {"name": "Colombia", "id": "CO"}, "is_remote": True}]},
-               {"work_options": [("remote", None, ["Bogotá, CO"])]}),
+               {"work_options": [("remote", ["CO"], ["Bogotá, CO"])]}),
     "codelitt": ({"place_labels": ["Remote (Brazil)"]}, {"work_options": [("remote", ["BR"], [])]}),
     # An employer field wins over a generic remote flag.
     "smartrecruiters": ({
@@ -132,10 +133,12 @@ FULL = {
         "pay": [(Decimal(30000), Decimal(35000), "GBP", "annual", None)],
     }),
     "bamboohr": ({
-        "isRemote": True, "locationType": "2", "employmentStatusLabel": "Full-Time",
+        "isRemote": True, "locationType": "0", "employmentStatusLabel": "Full-Time",
         "atsLocation": {"city": "Boston", "state": "Massachusetts", "country": "United States"},
     }, {
-        "work_options": [("hybrid", None, ["Boston, Massachusetts, United States"])],
+        # The older remote flag disagrees with the location type, and both are the board's own fields.
+        "work_options": [("onsite", None, ["Boston, Massachusetts, United States"]),
+                         ("remote", ["US"], ["Boston, Massachusetts, United States"])],
         "employment_types": ["full-time"],
     }),
     "rippling": ({
@@ -176,6 +179,28 @@ def test_an_empty_payload_states_nothing_and_a_missing_one_leaves_the_board_fact
                                                           **dict.fromkeys(FULL[kind][1], "read_failed")}
 
 
+def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
+    raw = {"locations": [{"name": "Remote", "is_remote": True},
+                         {"name": "Toronto", "country": {"name": "Canada", "id": "CA"}, "is_remote": True}]}
+    assert summary(board_facts("breezy", raw, POSTING))["work_options"] == [("remote", None, ["Toronto, CA"])]
+
+
+@pytest.mark.parametrize("kind, raw", [
+    ("lever", {"workplaceType": "remote", "categories": {"location": "LATAM, US", "allLocations": ["LATAM", "US"]}}),
+    ("ashby", {"workplaceType": "Remote", "location": "Americas", "secondaryLocations": [{"location": "United States"}]}),
+])
+def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw):
+    """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""
+    [option] = board_facts(kind, raw, POSTING).work_options.claims
+    assert {"BR", "US"} <= set(option.value.hiring_area)
+
+
+def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
+    facts = board_facts("rippling", {"locations": [], "workLocations": ["Austin, Texas"]}, POSTING)
+    assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
+                                                                                         "workLocations[0]")]
+
+
 def test_a_malformed_field_fails_only_the_facts_that_read_it():
     facts = board_facts("lever", {"workplaceType": "remote", "categories": "Remote"}, POSTING)
     assert summary(facts) == {"employer": ["Acme"], "work_options": "read_failed", "employment_types": "read_failed"}
@@ -192,7 +217,7 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Hybrid", [("hybrid", None, [])]),
     ("US Remote", [("remote", ["US"], [])]),
     ("Remote - Worldwide", [("remote", "anywhere", [])]),
-    ("Remote - LATAM", [("remote", None, ["LATAM"])]),
+    ("Remote - LATAM", [("remote", REGIONS["latam"], [])]),
     ("Austin, TX; Denver, CO", [(None, None, ["Austin, TX", "Denver, CO"])]),
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
@@ -452,8 +477,11 @@ def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_t
     # A label that is the board's own country code is the country.
     ({"workplaceType": "remote", "country": "DE", "categories": {"location": "DE"}}, [("remote", ["DE"], [])]),
     # A label that names another country than the board's is a worksite, such as Georgia in the United States.
+    # A remote option listed only there hires in the worksite's country.
     ({"workplaceType": "remote", "country": "US", "categories": {"location": "Georgia"}},
-     [("remote", None, ["Georgia, US"])]),
+     [("remote", ["US"], ["Georgia, US"])]),
+    # A remote option at a place in no known country states no hiring area.
+    ({"workplaceType": "remote", "categories": {"location": "Atlantis"}}, [("remote", None, ["Atlantis"])]),
 ])
 def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_states_them(raw, options):
     assert summary(board_facts("lever", raw, {}))["work_options"] == options

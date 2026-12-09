@@ -1,1 +1,1 @@
-{"route": null, "providers": ["openai"], "overrides": {}, "shared_replies": false}
+{"providers":["openai"],"overrides":{},"shared_replies":false}

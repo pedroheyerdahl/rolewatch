@@ -18,7 +18,7 @@ import pytest
 
 from rolewatch import collector, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
-                              canonical_ats_url, jobtech, jsonld, posting_employment, posting_key, structured_source_facts,
+                              canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
@@ -356,15 +356,9 @@ def test_saved_ats_feed_maps_location_workplace_pay_and_employment(
         monkeypatch, url, location, workplace, salary, annual_maximum, employment):
     case = next(case for case in ATS_FEEDS if case["board"] == ats_lead(url)[0]["url"])
     posting = next(posting for posting in saved_feed(monkeypatch, case) if posting["url"] == url)
-    facts = posting["source_facts"]
     assert (posting["location"], posting["workplace"], posting["salary"]) == (location, workplace, salary)
     assert (posting["salary_cap"] or {}).get("annual_maximum") == annual_maximum
     assert (posting_employment(posting["raw"]) or {}).get("types") == employment
-    assert len(facts["worksites"]) == len(location.split(" | "))
-    assert [fact["value"] for fact in facts.get("workplace", [])] == ([workplace] if workplace else [])
-    assert bool(facts.get("pay")) == (salary != "Not disclosed")
-    # None of these feeds names a hiring area apart from the worksite, so remote worksites stay worksites.
-    assert "applicant_locations" not in facts
 
 
 def test_personio_malformed_feed_is_a_board_read_failure(monkeypatch):
@@ -397,17 +391,6 @@ def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monk
         **case["responses"][detail], "url": "https://ats.rippling.com/other/jobs/" + detail.rsplit("/", 1)[1]}
     with pytest.raises((HTTPError, ValueError)):
         saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
-
-
-def test_bamboohr_remote_flag_outranks_location_type():
-    facts = structured_source_facts("bamboohr", {"isRemote": True, "locationType": "0",
-                                                 "atsLocation": {"country": "Canada"}})
-    assert facts["workplace"] == [{"source": "isRemote", "value": "remote"}]
-
-
-def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
-    facts = structured_source_facts("rippling", {"locations": [], "workLocations": ["United States"]})
-    assert facts["worksites"] == [{"source": "workLocations[0]", "value": {"label": "United States"}}]
 
 
 def test_incomplete_listing_is_an_error():
@@ -443,7 +426,6 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
 def test_workday_country_and_remote_options_reach_screening(
     monkeypatch, place, country, extra, remote_type, workplace, display_location,
 ):
-    from rolewatch.graph import facts_gate
 
     url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
     board, _ = source(url)
@@ -455,20 +437,6 @@ def test_workday_country_and_remote_options_reach_screening(
     assert opening["workplace"] == workplace
     assert opening["location"] == opening["location_evidence"] == display_location
     assert opening["raw"]["jobPostingInfo"]["jobRequisitionLocation"]["country"]["alpha2Code"] == country
-    primary_worksite = {"label": place}
-    if country:
-        primary_worksite["country"] = country
-    assert opening["source_facts"]["worksites"][0] == {
-        "source": "jobPostingInfo.location, jobRequisitionLocation.country", "value": primary_worksite,
-    }
-    assert opening["source_facts"]["employment"] == [{"source": "timeType", "value": "Full time"}]
-    if extra:
-        assert opening["source_facts"]["worksites"][1]["value"]["label"] == extra[0]
-        assert opening["source_facts"]["workplace"] == [
-            {"value": "hybrid", "source": "jobPostingInfo.remoteType", "scope": "primary_worksite"},
-        ]
-    decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
-    assert decision is None
 
 
 @pytest.mark.parametrize(("board_host", "public_host"), [
@@ -702,7 +670,7 @@ FORM_QUESTIONS = {
 
 
 @pytest.mark.parametrize("host", FORM_QUESTIONS)
-def test_complete_visible_required_questions_enter_research(monkeypatch, host):
+def test_read_form_keeps_every_visible_question_with_its_options(monkeypatch, host):
     path = "jobs/123" if host == "job-boards.greenhouse.io" else FORM_JOB_ID
     slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
     posting = f"https://{host}/{slug}/{path}"
@@ -754,19 +722,6 @@ def test_complete_visible_required_questions_enter_research(monkeypatch, host):
 
         monkeypatch.setattr(application, "fetch", fetch)
 
-    source = application.application_source(application.application_target(posting))
-    assert source["kind"] == "application_form"
-    assert AUTHORIZATION_QUESTION in source["text"]
-    assert "citizen" not in source["text"] and "your name" not in source["text"]
-    if host != "jobs.ashbyhq.com":
-        assert "Require sponsorship" in source["text"]
-    if host == "job-boards.greenhouse.io":
-        assert "Remote contractor from Brazil" in source["text"]
-        assert "United States | Brazil" in source["text"]
-        assert "We hire worldwide" in source["text"]
-    if host == "jobs.ashbyhq.com":
-        assert source["url"] == f"{posting}/application"
-    # read_form keeps the optional questions that screening skips.
     assert [(question.id, question.label, question.required, question.options)
             for question in application.read_form(posting).questions] == FORM_QUESTIONS[host]
 
@@ -786,27 +741,6 @@ def test_read_form_logs_why_it_read_no_form(monkeypatch, capsys, url, cause, lev
     logged = json.loads(capsys.readouterr().out)
     assert (logged["message"], logged["level"], logged["host"], logged["cause"]) == (
         "application_form_unread", level, urlsplit(url).hostname, cause)
-
-
-@pytest.mark.parametrize("read_failed", [False, True])
-def test_unreadable_or_oversized_forms_are_incomplete(monkeypatch, read_failed):
-    job_id = 125 if read_failed else 124
-    url = f"https://job-boards.greenhouse.io/example/jobs/{job_id}"
-    choices = ["U.S. employee", "Remote contractor from Brazil", *[f"Remote option {n}" for n in range(300)]]
-    def read(*_args, **_kwargs):
-        if read_failed:
-            raise TimeoutError("The form endpoint timed out")
-        return {"id": job_id, "questions": [
-            {"label": AUTHORIZATION_QUESTION, "required": True, "fields": []},
-            {"label": "Which engagement option are you applying for?", "required": True,
-             "fields": [{"values": [{"label": choice} for choice in choices]}]},
-        ]}
-
-    monkeypatch.setattr(application, "fetch_json", read)
-    result = application.application_source(application.application_target(url))
-    assert result["kind"] == "incomplete_application_form"
-    assert AUTHORIZATION_QUESTION not in result["text"]
-
 
 
 def test_a_required_question_without_text_is_a_cached_failed_read(monkeypatch):
@@ -848,7 +782,7 @@ def test_ashby_partial_graphql_response_is_incomplete(monkeypatch):
         "data": {"jobPosting": {"id": FORM_JOB_ID, "applicationForm": {"sections": []}}},
         "errors": [{"message": "Partial application response"}],
     }).encode())
-    assert application.application_source(application.application_target(url))["kind"] == "incomplete_application_form"
+    assert application.read_form(url).state == "read_failed"
 
 
 ENTERPRISE = json.loads((Path(__file__).parents[1] / "fixtures/enterprise_sites.json").read_text())
@@ -1102,8 +1036,6 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     assert linked["application_url"] == "https://forenadecare.teamtailor.com/jobs/8848190-personlig-assistent"
     assert linked["company"] == "Hela Sveriges Assistans AB" and linked["title"] == "Personlig assistent till man i Jakobsberg"
     assert linked["location"] == "JÄRFÄLLA, Stockholms län, Sverige"
-    assert linked["source_facts"]["worksites"] == [{"source": "workplace_address", "value": {
-        "label": "JÄRFÄLLA, Stockholms län, Sverige", "country": "Sverige", "region": "Stockholms län", "city": "JÄRFÄLLA"}}]
     assert linked["description"] and "description" not in linked["raw"]
     assert linked["raw"]["first_published"].endswith("+01:00")
     # Both employer links survive normalization, including the link outside a supported ATS.
@@ -1180,8 +1112,6 @@ def test_forem_export_maps_current_offers_to_le_forem_pages(monkeypatch):
     assert "Languages:\nFrançais, Anglais, Néerlandais, Roumain" in direct["description"]
     # The feed repeats a town in another case, and names the partner board the offer came from.
     assert partner["location"] == "BLEGNY" and partner["raw"]["source"] == "Jobat"
-    assert partner["source_facts"]["worksites"] == [{"source": "lieuxtravaillocalite[0]",
-                                                     "value": {"label": "BLEGNY", "country": "BE"}}]
 
 
 @pytest.mark.parametrize("url", [_JOBSTREAM, _FOREM])
@@ -1212,7 +1142,6 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     assert chauffeur["key"] == posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/chauffeur-ce/")
     assert chauffeur["company"] == "Van der Zee Logistiek"
     assert chauffeur["salary_cap"] == {"currency": "EUR", "annual_maximum": 43200}
-    assert chauffeur["source_facts"]["worksites"][0]["value"] == {"country": "NL", "region": "OV", "city": "Zwolle"}
     # The page missing datePosted and hiringOrganization, the expired page, and the filled page that now redirects
     # are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)

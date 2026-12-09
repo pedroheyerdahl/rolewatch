@@ -15,12 +15,9 @@ const sourceFailureLabels = {
   unavailable: 'No longer available',
   temporarily_unavailable: 'Temporarily unavailable',
   model_refusal: 'The model could not assess an opening',
-  screening_confirmation_unavailable: 'A mandatory screening check was unavailable',
-  pay_confirmation_deferred: 'Pay confirmation was deferred',
-  pay_confirmation_unavailable: 'Pay confirmation was unavailable',
-  eligibility_followup_deferred: 'Eligibility follow-up was deferred',
-  eligibility_followup_unavailable: 'Eligibility follow-up was unavailable',
-  early_exclusion_unavailable: 'The initial screening check was unavailable',
+  application_facts_unavailable: 'The application form could not be read',
+  description_facts_unavailable: 'The job description could not be read',
+  research_facts_unavailable: 'Employer pages could not be read',
   employer_research_unavailable: 'Employer research was unavailable',
   failed: 'Failed',
 } as const;
@@ -28,15 +25,12 @@ const sourceFailureLabels = {
 const billingLabels = {
   exa_billing: 'Exa billing needs attention',
   openai_billing: 'OpenAI billing needs attention',
-  jev_billing: 'Jev billing needs attention',
 } as const;
 
 const budgetLabels = {
   account_screening: 'Daily screening limit reached',
   account_openai: 'Your OpenAI allowance is used up',
   shared_openai: 'Shared OpenAI limit reached',
-  account_jev: 'Your Jev allowance is used up',
-  shared_jev: 'Shared Jev limit reached',
   run_rechecks: 'Daily recheck limit reached for this run',
   unknown: 'Daily limit reached',
 } as const satisfies Record<ScreeningBudgetReason, string>;
@@ -111,23 +105,20 @@ export function RunProgress({
   const timestamp = run.finished_at ?? run.created_at;
   const failures = new Map<RunsMessage, number>();
   const notices = new Set<RunsMessage>();
-  const screeningBilling = run.error === 'jev_billing' ? 'jev_billing' : 'openai_billing';
   // A cancelled run's reason comes from the server.
   const cancelReason =
     run.phase === 'cancelled' && run.error ? translate(locale, runsMessages, run.error) : undefined;
-  if (run.screening_billing_blocked) notices.add(billingLabels[screeningBilling]);
+  if (run.screening_billing_blocked) notices.add(billingLabels.openai_billing);
   let hasSourceBilling = false;
   let hasAssessmentBilling = false;
-  let hasJevBilling = false;
   let hasBoardLimit = false;
   for (const { category, stage } of run.source_failures) {
     if (category === 'account_lifetime') {
       notices.add('Lifetime provider budget reached');
       continue;
     }
-    if (category === 'exa_billing' || category === 'openai_billing' || category === 'jev_billing') {
-      if (category === 'jev_billing') hasJevBilling = true;
-      else if (stage === 'screening') hasAssessmentBilling = true;
+    if (category === 'exa_billing' || category === 'openai_billing') {
+      if (stage === 'screening') hasAssessmentBilling = true;
       else hasSourceBilling = true;
       notices.add(billingLabels[category]);
       continue;
@@ -221,11 +212,6 @@ export function RunProgress({
                 )}
               </p>
             )}
-            {hasJevBilling && !run.screening_billing_blocked && (
-              <p className="search-outcomes">
-                {t('Screening continued through Luna while Jev was unavailable.')}
-              </p>
-            )}
             {hasBoardLimit && (
               <p className="search-outcomes">
                 {t(
@@ -236,10 +222,7 @@ export function RunProgress({
             {run.screening_billing_blocked && (
               <p className="search-outcomes">
                 {t(
-                  'Pending jobs are saved. Select Resume screening once {provider} billing is restored.',
-                  {
-                    provider: screeningBilling === 'jev_billing' ? 'Jev' : 'OpenAI',
-                  },
+                  'Pending jobs are saved. Select Resume screening once OpenAI billing is restored.',
                 )}
               </p>
             )}
