@@ -1,14 +1,15 @@
 import json
 from contextlib import nullcontext
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from collections import deque
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from html import escape
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -109,6 +110,36 @@ def test_rests_grow_while_429s_continue_and_successes_quicken_the_pace(workday_h
         index_read.run(workday.fetch_json, _WORKDAY_DETAIL)
     gaps = [later - earlier for (_, _, earlier), (_, _, later) in zip(calls[3:], calls[4:])]
     assert gaps[0] == 16 and gaps == sorted(gaps, reverse=True) and gaps[-1] < 8
+
+
+def test_429s_already_in_flight_slow_the_lane_once(workday_http, monkeypatch):
+    responses, calls, _ = workday_http
+    both_sent = Barrier(2, timeout=5)
+    open_request = source_http.PROXY_OPENERS[0].open
+    # Both requests are sent before either 429 comes back.
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", (SimpleNamespace(open=lambda request, *, timeout: (
+        both_sent.wait(), open_request(request, timeout=timeout))[1]),))
+    responses.extend([{}, {}])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reads = [pool.submit(workday.fetch_json, url) for url in (_WORKDAY_LIST, _WORKDAY_DETAIL)]
+    assert all(isinstance(read.exception(), workday.WorkdayRateLimited) for read in reads) and len(calls) == 2
+    lane = workday._lanes[0]
+    assert (lane.rest, lane.interval) == (60, 4)
+
+
+def test_a_stopped_index_read_keeps_the_details_it_fetched(workday_http):
+    responses, calls, _ = workday_http
+    responses.extend([json.dumps({"total": 2, "jobPostings": [
+        {"externalPath": f"/job/Engineer_JR{number}", "title": "Engineer"} for number in (1, 2)]}).encode(),
+        b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'])
+    board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
+    index_run = copy_context()
+    index_run.run(workday.stop_when, lambda: len(calls) >= 2)  # The run ends once the first detail is read.
+
+    (_, _, postings, failure), = index_run.run(lambda: list(collector.collect_boards(
+        [(board, {})], collector.collect, check_cancelled=lambda: None, workday_wait=None)))
+    assert len(calls) == 2 and len(postings) == 1
+    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, workday.WorkdayStopped)
 
 
 def test_a_resting_lane_sends_nothing_for_a_workspace_read(workday_http):

@@ -824,8 +824,9 @@ def index_summary(conn):
                (SELECT count(*) FROM rolewatch_index.sources WHERE state='paused') AS paused_sources,
                (SELECT count(*) FROM rolewatch_index.openings WHERE state='open') AS open_openings,
                (SELECT COALESCE(sum(s.new_openings),0) FROM rolewatch_index.crawl_steps s
-                WHERE s.run_id=(SELECT id FROM rolewatch_index.crawl_runs WHERE state='complete' AND source_ids IS NULL
-                                AND scope='boards' ORDER BY slot DESC LIMIT 1))::int AS new_on_last_crawl
+                WHERE s.run_id IN (SELECT DISTINCT ON (scope) id FROM rolewatch_index.crawl_runs
+                                   WHERE state='complete' AND source_ids IS NULL ORDER BY scope, slot DESC))::int
+               AS new_on_last_crawl
     """).fetchone()
 
 

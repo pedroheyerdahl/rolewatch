@@ -7,6 +7,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import datetime, timezone
 from decimal import Decimal
+from itertools import takewhile
 from queue import Full, Queue
 from threading import BoundedSemaphore, Condition, Event, Thread
 from time import monotonic
@@ -19,7 +20,7 @@ from openai import OpenAI
 
 from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
                paid_usage, source_http, store)
-from .boards import ADAPTERS, DETAIL_BOARDS
+from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .evals.targets import index_coverage
@@ -102,11 +103,6 @@ class HostSlots:
                 if not state["in_flight"] and state["limit"] == cap and state["ready_at"] <= monotonic():
                     del self._hosts[host]
                 self._changed.notify_all()
-
-
-class HandedOver(CancelledError):
-    """The next slot came while a Workday run was reading. The run ends with what it saved, and the next slot's run
-    reads first the sites it left."""
 
 
 # The harvest's slots. Each crawl makes its own, with its platform hosts' caps.
@@ -209,8 +205,10 @@ def lanes(sources):
     return groups
 
 
-def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
-    """Read every board source in its lane, yielding results as they finish."""
+def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None):
+    """Read every board source in its lane, yielding results as they finish.
+
+    Once stop_when() is true, lanes start no new reads, and Workday reads in flight end as partial reads."""
     groups = lanes(sources)
     # Bounded, so lanes never read far ahead of the writers, and a deploy rereads only a few finished reads.
     results, stopped = Queue(maxsize=2 * len(groups)), Event()
@@ -229,7 +227,10 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
                     raise CancelledError
 
     def produce(sources, concurrency):
-        checks = [(source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources]
+        checks = ((source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources)
+        if stop_when:
+            workday.stop_when(stop_when)
+            checks = takewhile(lambda _: not stop_when(), checks)
         try:
             # Workday reads wait out a resting lane rather than leave a board for a later pass.
             for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency,
@@ -456,10 +457,11 @@ def run_crawl(run):
     rolling = full and run["scope"] == "workday"
     checked = [0.0]
 
+    def handed_over():
+        return index_store.due_slot(datetime.now(timezone.utc)) > run["slot"]
+
     def check_cancelled():
         store.check_worker_stopping()
-        if rolling and index_store.due_slot(datetime.now(timezone.utc)) > run["slot"]:
-            raise HandedOver
         if monotonic() - checked[0] >= CLAIM_CHECK_SECONDS:
             with db(control=True) as conn:
                 index_store.check_crawl_claim(conn, run)
@@ -486,20 +488,17 @@ def run_crawl(run):
         with (paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)),
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
             writing = set()
-            try:
-                for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes,
-                                                                         check_cancelled):
-                    if isinstance(failure, HandedOver):
-                        continue  # A read cut short by the handover is the next run's to read.
-                    if len(writing) >= INDEX_WRITERS:
-                        # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
-                        done, writing = wait(writing, return_when=FIRST_COMPLETED)
-                        for future in done:
-                            _add_step(totals, future.result())
-                    writing.add(writers.submit(copy_context().run, save_read, run, source, duration_ms, postings,
-                                               failure, outcomes.pop(source["id"])))
-            except HandedOver:
-                pass  # The reads saved so far stand. The writers finish them below.
+            for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled,
+                                                                     stop_when=handed_over if rolling else None):
+                if isinstance(failure, workday.WorkdayStopped):
+                    continue  # Stopped before it fetched anything, so the next run reads it first.
+                if len(writing) >= INDEX_WRITERS:
+                    # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
+                    done, writing = wait(writing, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        _add_step(totals, future.result())
+                writing.add(writers.submit(copy_context().run, save_read, run, source, duration_ms, postings, failure,
+                                           outcomes.pop(source["id"])))
             if rolling:
                 totals["left_unread"] = len(outcomes)
             for future in writing:
