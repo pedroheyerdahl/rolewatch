@@ -236,6 +236,8 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     ([option(None, hiring_area=["SG"]), option("remote")], "excluded"),
     ([option(None, hiring_area=["BR"]), option("remote")], "continue"),
     ([option(None, hiring_area=["SG"]), option(None, worksites=["Austin, TX"]), option("remote")], "continue"),
+    # A place the board gives another mode stays with that mode.
+    ([option("hybrid", hiring_area=["CL"], worksites=["Santiago, Chile"]), option("remote")], "continue"),
     # It disputes the area another source states for the option, so neither decides alone.
     ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
     ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "continue"),

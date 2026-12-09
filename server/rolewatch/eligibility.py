@@ -249,10 +249,10 @@ def locations(facts, settings) -> list[Location]:
     disputing = [claim for claim in unmoded if claim.value.hiring_area]
     # A board that lists the posting only at places in known countries hires only there, so an option no source
     # places, such as a description's "Fully remote" beside a board's `Latvia` or a bare Remote beside
-    # `Burlington, MA, US`, takes those countries. A worksite whose country no source states leaves it open.
-    board = [claim for claim in facts.work_options.claims if claim.source == "board_field"]
-    listed = [claim for claim in board if claim.value.hiring_area]
-    board_places = listed if all(claim.value.hiring_area or not claim.value.worksites for claim in board) else []
+    # `Burlington, MA, US`, takes those countries. A worksite whose country no source states leaves it open, and a
+    # place the board gives another mode, as in `Santiago, Chile (Hybrid) | Remote`, stays with that mode.
+    board = [claim for claim in unmoded if claim.source == "board_field"]
+    board_places = board if all(claim.value.hiring_area for claim in board) else []
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
     for group in groups.values() or [unmoded]:

@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
-from ..countries import CITY_COUNTRIES, COUNTRIES, SUBDIVISION_COUNTRIES, country_code, folded
+from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, folded, subdivision_country
 from .. import criteria
 from ..criteria import WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
@@ -292,19 +292,24 @@ def place_country(pieces):
     named = [country_named(piece) for piece in pieces]
     around = {*named, *cities[:1]}
     countries = [country for piece, country in zip(pieces, named)
-                 if country and SUBDIVISION_COUNTRIES.get(piece.casefold(), country) not in around - {country}]
+                 if country and (subdivision_country(piece) or country) not in around - {country}]
     if countries:
         return list(dict.fromkeys(countries))
     for piece in reversed(pieces[1:]):
         # A piece can hold a state and a country, so its words are read too, the last first.
         for name in [piece, *reversed(piece.split())]:
-            found = [country for country in (country_named(name), SUBDIVISION_COUNTRIES.get(name.casefold()),
-                                              name if name in COUNTRIES["names"] else None) if country]
-            if found:
-                # A code can be a country or a state, as `PE` is: the country that has the city decides, then the
-                # city's own country, as for `Recife, PE`.
-                listed = [country for country in found if country in cities]
-                return [min(listed, key=cities.index) if listed else (cities or found)[0]]
+            # A full name or a US or Canadian state names its country. A bare country code can also be another
+            # country's state, as `MG` in `Belo Horizonte, MG` is.
+            spelled = [country for country in (country_named(name), subdivision_country(name)) if country]
+            found = list(dict.fromkeys([*spelled, *([name] if name in COUNTRIES["names"] else [])]))
+            if not found:
+                continue
+            # The country that has a city of this name decides, else a qualifier that can name only one country, as
+            # `NY` in `Liverpool, NY` does, else the city's own country, as for `Recife, PE`.
+            listed = [country for country in found if country in cities]
+            if listed:
+                return [min(listed, key=cities.index)]
+            return found if found == spelled[:1] else (cities or found)[:1]
     return cities[:1]
 
 
