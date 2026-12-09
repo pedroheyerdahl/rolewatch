@@ -96,7 +96,8 @@ On 2026-12-09 we tested the alternatives:
   - a dropped job that is still live,
   - a job that moved to another site on the same host,
   - a crawl sighting newer than the file's snapshot,
-  - an older file sighting after a newer confirmed closure, which must not reopen it.
+  - an older file sighting after a newer confirmed closure, which must not reopen it,
+  - an unchecked candidate that passes a cut, which is queued first and stays visible.
 - `workday_feed` runs on the fixture in the unit suite, and on real files with its report attached.
 - Two consecutive `user_finds` scorecards after deploy show Workday feed-only, crawl-only, both and union recall from `index_coverage`.
 
