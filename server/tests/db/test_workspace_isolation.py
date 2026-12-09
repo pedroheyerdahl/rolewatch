@@ -172,6 +172,8 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.info.backend_pid == backend[0]
             assert conn.execute("SELECT current_user = session_user AS login").fetchone()['login']
             assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
+            assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
+                'idle_in_transaction_session_timeout': '10min'}
             assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
             assert conn.execute("SELECT current_setting('rolewatch.workspace_id', true) AS scope").fetchone()['scope'] == ''
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
@@ -549,7 +551,8 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
         assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
 
 
-def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(disposable_database, token, monkeypatch):
+def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(
+        disposable_database, token, hosted_worker_email, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from threading import Event
     from types import SimpleNamespace
@@ -606,7 +609,8 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         assert {screening_runs.claim_run(conn, uuid4())["id"] for _ in workspaces} == expected
 
 
-def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database, token, monkeypatch, capsys):
+def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database, token, hosted_worker_email, monkeypatch,
+                                                             capsys):
     import json
     from datetime import datetime, timedelta, timezone
     from threading import Event, Lock

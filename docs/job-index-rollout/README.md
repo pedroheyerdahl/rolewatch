@@ -23,14 +23,14 @@ The cut follows the boundary in [pipeline and boundaries](../AI_WORKFLOWS.md#3-p
 Prompts carry an `idx-` prefix so they never collide with other rollouts. A number groups related work and gives the rough order. A letter is one prompt and one pull request. A prompt starts as soon as every prompt named in its **Starts after** row has merged, not when its whole number has. Only real dependencies are named: code or data the prompt needs.
 
 ```text
-merged: idx-1, idx-2 (a to d), idx-3b, idx-3c, idx-3d, AI 6a and 6c
+merged: idx-1 to idx-5, AI 6a and 6c
 
-idx-3a ──────────┐
-idx-4c ──────────┴─► idx-5 ───────────┐
-idx-4a, idx-4b ─► coverage gate ──────┴─► idx-6 ─► idx-7
+idx-5 shadow evidence, idx-4f ──────────┐
+idx-4a, idx-4b, idx-4e ─► coverage gate ─┴─► idx-6 ─┐
+idx-4d ─────────────────────────────────────────────┴─► idx-7
 ```
 
-idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-4a's shared daily budget. idx-5 needs idx-3a's ranking and idx-4c's facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
+idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read, and idx-7 sets the budgets from its result. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
 
 ## Order
 
@@ -47,8 +47,11 @@ idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$1.50 a day | Aggregator keys |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
-| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where mode or hiring area is undetermined, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
-| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank, check, cut, and screen index candidates in a dry run next to discovery, measured per stage | Behavior-changing, shadow only | \$15 | Merge |
+| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Location facts read once per posting version for every open opening, saved for every workspace | Neutral for users | \$15 a day | Set the daily budget |
+| | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | Gate decision |
+| | [idx-4e. Workday coverage](idx-4e-workday-coverage.md) | Workday openings held at the coverage bar through a continuous crawl | Neutral for users | \$0 | Merge |
+| | [idx-4f. Board facts in the posting version](idx-4f-board-facts-in-version.md) | A changed fact-setting board field makes a new version | Neutral for users | Re-reads under the daily budget | Approve the re-read |
+| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank and check index candidates in a free dry run next to discovery, judged on strong positives | Behavior-changing, shadow only | Query embeddings only | Merge |
 | **idx-6** | [idx-6. Cutover](idx-6-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
 | **idx-7** | [idx-7. Cadence and spend review](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency, the three budgets, and the deferred matching items; folder deleted | Tooling | \$10 | Decide cadence and budgets |
 
@@ -56,7 +59,7 @@ idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-
 
 This section schedules the job index against the AI workflow rollout, which is still running. The AI workflow rollout's block 9 deletes its own folder, so nothing else here depends on it.
 
-Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table, by the index for versions whose board facts leave a mode or hiring area undetermined and by screening for the rest. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
+Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table. The index reads the location group (work options) for every open opening. Screening reads the other groups once per version on first use, and reads location itself only when the index has not. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
 
 The two rollouts run independently. Neither waits for the other's batches. This is the only link between them:
 
@@ -64,7 +67,7 @@ The two rollouts run independently. Neither waits for the other's batches. This 
 |---|---|---|
 | idx-4c | AI 6a and 6c for development, idx-4a before merge | It calls `board_facts` and 6c's extraction and saved-facts functions. Paid reads use idx-4a's daily budget ledger. |
 
-idx-5 does not wait for block 7. Its shadow screens candidates through whatever screening route `main` has, and tags each record with that route. The idx-6 gates that depend on screening count only records made on the funnel.
+idx-5's shadow only ranks and checks, for free, so it does not depend on the screening route. Inbox yield, title triage, and screening cost on index candidates are measured during idx-6's reversible live rollout.
 
 One link runs the other way and needs no waiting. A source kind added to `ADAPTERS` adds its own `board_facts` mapping, because 6a's test fails on a kind without one. 6c owns the saved-facts table, so block 7 and idx-4c each read and write it without waiting for the other.
 
@@ -132,6 +135,6 @@ Per-user search finds openings at companies nobody listed in advance, because it
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |
 | Screening budget per first run | idx-5 | `MATCH_CANDIDATES`. Recommended: 1,000, up to about 89% recall once facts are known, at most \$1.08 for a first run. 600 would cost at most \$0.65 at about 69%. |
-| Daily budget for description facts on the index | idx-4c | `INDEX_FACTS_DAILY_USD`. Proposed start: \$5 a day, to be replaced by idx-7's numbers. |
+| Daily budget for description facts on the index | idx-4c | `INDEX_FACTS_DAILY_USD`. Set to \$15 a day on 2026-12-09, to be replaced by idx-7's numbers after idx-4d. |
 | Licensed sample vendor | idx-2b | Decided 2026-12-08: TheirStack, 7,600 jobs bought for the first scorecard. |
 | Audit panel in local languages | idx-2b follow-up | Decided 2026-12-08: no paid SerpApi plan. The audit runs on Adzuna for every country and family once its keys and daily limit are set, plus SerpApi's free monthly searches with local-language family names. It tracks the wider market and feeds idx-4a; the cutover gate does not depend on it. |

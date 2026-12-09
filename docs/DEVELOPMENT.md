@@ -94,11 +94,12 @@ uv run --locked --python 3.12 --directory server python -m rolewatch.evals descr
 ```
 
 Use the evaluation `OPENAI_API_KEY` for live screening. The panel never
-queries the workspace. Evals and the dataset builders never use the production
-`EXA_API_KEY`: they use `ROLEWATCH_EVAL_EXA_API_KEY`, a separate Exa key (the
-Docker worker receives it too), and have Exa off without it. Exa enforces a
-spending cap on a key only when one is assigned to that key in the dashboard,
-and the current eval key has none, so `--max-usd` is the cap that stops a run.
+queries the workspace. Evals and the dataset builders read `EXA_API_KEY` like
+any other code, so keep the separate "rolewatch-evals" Exa key there in your
+local `.env` and cloud environment, and keep the production key only on
+Railway. Exa enforces a spending cap on a key only when one is assigned to that
+key in the dashboard, and the eval key has none, so `--max-usd` is the cap that
+stops a run.
 A run searches the same employer headquarters request once, as production does
 for a company. Other Exa steps, such as source discovery, pay for every search.
 The attempt cap defaults to 120 and can be set with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.

@@ -25,8 +25,7 @@ CONCURRENT_ASSESSMENTS = 4
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
-ACTIONABLE_ASSESSMENT = f"""{CANONICAL_JOB} AND j.current_version=a.version AND j.status='Not applied yet'
-    AND EXISTS (SELECT FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board)"""
+ACTIONABLE_ASSESSMENT = f"{CANONICAL_JOB} AND j.current_version=a.version AND {OPEN}"
 
 
 class RunControlError(Exception):
@@ -240,6 +239,7 @@ def requeue_expired_assessments(conn):
         settle_run(conn, run_id)
     if failed:
         mark_inbox_changed(conn)
+        event("assessment_failed", level="warn", reason="worker_stopped")
     return len(expired) - len(failed)
 
 
@@ -571,7 +571,7 @@ def prepare_assessment(conn, task):
         if snapshot.get("policy") == store.POLICY:
             return True
         job = conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
-        posting, profile = store.with_board_facts(snapshot["posting"], job), snapshot["profile"]
+        posting, profile = store.with_board_facts(snapshot["posting"], job, reread=True), snapshot["profile"]
         version = store.assessment_version(posting, profile, store.POLICY)
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")
@@ -654,6 +654,8 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
     )
     if changed.rowcount:
         _rescreen_answered_question(conn, profile, question)
+        if not retry and not fallback:
+            event("assessment_failed", level="warn", reason=reason)
     if task["run_id"]:
         if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):
             _record_screening_issue(conn, task["run_id"], LIFETIME_BUDGET_ERROR)
