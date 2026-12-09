@@ -649,7 +649,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert not process_next(pool)  # Even the rechecks outside the claimed batch were deferred.
         assert len(screened) == 2
         run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
-        assert run["screening_budget_deferred"] == 4 and run["screening_budget_reasons"] == ["run_rechecks"]
+        assert run["screening_budget_deferred"] == screening_runs.CONCURRENT_ASSESSMENTS and run["screening_budget_reasons"] == ["run_rechecks"]
         summary = client.get("/api/runs/latest?include_onboarding=true").json()
         assert not summary["search_running"]
         assert summary["search_in_progress"]
