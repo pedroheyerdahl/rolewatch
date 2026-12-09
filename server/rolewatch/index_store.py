@@ -14,6 +14,7 @@ from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
+from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
 PLATFORM_HOST_SOURCES = 20
@@ -458,6 +459,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 def _pause(conn, source_id):
     conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+    event("index_source_paused", level="warn", reason="mass_closure_held")
 
 
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
@@ -570,9 +572,12 @@ def _save_postings(conn, source, postings):
 
 def _record_step(conn, run, source, step, error, duration_ms, write_ms):
     if step["state"] != "complete":
-        conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
+        paused = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
                             state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                            updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
+                            updated_at=now() WHERE id=%s RETURNING consecutive_failures=%s AS paused""",
+                              (SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)).fetchone()["paused"]
+        if paused:
+            event("index_source_paused", level="warn", reason="repeated_failures", kind=source["kind"])
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps

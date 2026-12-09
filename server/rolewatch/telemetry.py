@@ -47,6 +47,10 @@ def event(message, *, level='info', **fields):
     _logger.log(_LEVELS[level], message, extra={key: value for key, value in fields.items() if key in _FIELDS})
 
 
+def context_fields():
+    return _context.get()
+
+
 @contextmanager
 def context(**fields):
     token = _context.set({**_context.get(), **fields})

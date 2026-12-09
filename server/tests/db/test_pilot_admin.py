@@ -4,7 +4,7 @@ import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import Decimal
 from io import BytesIO
 from threading import Event
@@ -18,9 +18,10 @@ from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import screening_runs, api, discovery, exa, exa_client, source_http, store, worker
+from rolewatch import screening_runs, api, discovery, exa, exa_client, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, daily_budget, invoke_openai, record_usage, reserve_call
+from rolewatch.telemetry import context, event
 from tests.search_fixtures import POSTING
 
 
@@ -349,6 +350,55 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
     assert message["to"] == ["alice@example.test"]
     assert message["subject"] == "Tus primeras vacantes en Rolewatch están listas"
     assert "https://rolewatch.example/inbox" in message["text"] and 'lang="es"' in message["html"]
+
+
+def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@rolewatch.example")
+    monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example/auth/callback")
+    monkeypatch.setattr(stops, "_seen", set())
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    alice = store.workspace_id_for_subject("user_alice")
+    sent = []
+
+    def send(request, **kwargs):
+        sent.append(json.loads(request.data))
+        return BytesIO(b'{"id":"stop_alert_test"}')
+
+    monkeypatch.setattr(source_http.OPENER, "open", send)
+    with stops.recording():
+        # A billing refusal stops everyone, wherever it shows up. An account's own limit waits for the summary.
+        with context(workspace_id=str(alice)):
+            event("stage_completed", level="error", reason="exa_billing")
+            with store.bind_workspace(alice):
+                PaidUsageLimit("This workspace reached its daily exa call limit.", None, reason="account_exa")
+        event("stage_completed", level="error", reason="exa_billing")
+        event("provider_failed", level="warn", provider="workday", reason="rate_limited")
+        event("stage_completed", level="error", reason="parsing_failed")
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject,email,first_matches_email_due_at)
+                        VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours')""")
+        conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
+                        VALUES (now(),'complete',now(),'{}')""")
+
+    before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
+    stops.deliver_alerts("user_alice", now=before_digest)
+    stops.deliver_alerts("user_alice", now=before_digest)
+    [urgent] = sent
+    assert urgent["to"] == ["alice@example.test"]
+    assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
+    assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
+    assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
+
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_control.stops SET first_at=first_at-interval '1 day'")
+    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
+    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
+    [_, summary] = sent
+    assert summary["subject"] == "Rolewatch stops summary: 4 since the last one"
+    assert "(account_exa, account alice@example.test)" in summary["text"]
+    assert "(workday rate_limited)" in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):

@@ -1,0 +1,190 @@
+"""Automatic stops: record every one in the stops table and email the admin about it.
+
+A stop is a listed operational event, a provider billing failure, or an expectation the watchdog finds unmet. Stops of
+Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo lists every stop of the day before."""
+import logging
+from contextlib import contextmanager
+from datetime import UTC, datetime, time
+from threading import Lock
+from time import monotonic
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from . import index_facts_batch, source_discovery
+from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd
+from .invitation_email import send_stop_alert_email
+from .store import PENDING_INVITE_REQUEST, database_url, db
+from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
+
+ZONE = ZoneInfo("America/Sao_Paulo")
+DIGEST_HOUR = time(8)
+WATCHDOG_SECONDS = 600
+
+# What each stop event means. The ones in URGENT stop Rolewatch-wide work and are emailed right away.
+STOPS = {
+    "provider_billing": "A provider refused paid calls for billing",
+    "paid_limit_reached": "A budget or daily call limit was reached",
+    "provider_failed": "A provider refused requests",
+    "source_discovery_paused": "Source discovery paused",
+    "source_discovery_failed": "Source discovery failed",
+    "index_crawl_failed": "The index crawl failed",
+    "index_harvest_failed": "Source harvesting failed",
+    "index_facts_failed": "Index description reads failed",
+    "index_embedding_failed": "Index embedding failed",
+    "index_dedup_failed": "Index deduplication failed",
+    "index_coverage_failed": "The coverage scorecard failed",
+    "index_source_paused": "An index source was paused",
+    "worker_pass_failed": "The worker stopped on an error",
+    "worker_recovered": "Work was requeued after its worker lost it",
+    "run_failed": "A search run failed",
+    "assessment_failed": "A job gave up screening after its last attempt",
+    "invitation_email_failed": "An invitation email failed",
+    "invite_request_email_failed": "An invite request alert failed",
+    "first_matches_email_failed": "A first-matches email failed",
+    "watchdog": "Expected work did not happen",
+}
+URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
+          "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
+          "index_coverage_failed", "worker_pass_failed", "watchdog"}
+BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
+
+_seen = set()
+_seen_lock = Lock()
+_next_watch = 0.0
+_log = logging.getLogger(__name__)
+
+
+def _stop(record):
+    """The stop an event reports as (kind, reason, workspace id), or None."""
+    fields = record.__dict__
+    reason = " ".join(str(part) for part in (fields.get("provider"), fields.get("reason")) if part)
+    if fields.get("reason") in BILLING:
+        return "provider_billing", fields["reason"], None
+    kind = record.getMessage()
+    if kind not in STOPS:
+        return None
+    workspace = fields.get("workspace_id") or context_fields().get("workspace_id")
+    if workspace == str(INDEX_WORKSPACE_ID) or (kind == "paid_limit_reached" and reason.startswith("shared_")):
+        workspace = None
+    return kind, reason, workspace
+
+
+def _urgent(kind, reason, workspace):
+    if workspace is not None or reason.endswith("rate_limited"):
+        return False
+    return kind in URGENT or (kind == "paid_limit_reached" and reason.startswith("shared_"))
+
+
+def record(kind, reason="", workspace_id=None):
+    """Save a stop once per UTC day. Repeats in this process skip the database."""
+    day = datetime.now(UTC).date()
+    key = (day, kind, reason, workspace_id and str(workspace_id))
+    with _seen_lock:
+        if key in _seen:
+            return
+        if any(seen[0] != day for seen in _seen):
+            _seen.clear()
+        _seen.add(key)
+    try:
+        # A connection of its own: the caller's transaction may roll back, and a full pool must not block the event.
+        with psycopg.connect(database_url(), autocommit=True, connect_timeout=5) as conn:
+            conn.execute("""INSERT INTO rolewatch_control.stops (day,kind,reason,workspace_id,urgent)
+                            VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                         (*key, _urgent(kind, reason, key[3])))
+    except psycopg.Error:
+        with _seen_lock:
+            _seen.discard(key)
+        _log.warning("Could not record the stop %s %s", kind, reason)
+
+
+class StopHandler(logging.Handler):
+    """Record the stops among the events the process logs."""
+
+    def emit(self, log_record):
+        if (stop := _stop(log_record)) is not None:
+            record(*stop)
+
+
+@contextmanager
+def recording():
+    """Record the stops this process logs while inside."""
+    logger, handler = logging.getLogger("rolewatch.events"), StopHandler()
+    logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+
+
+def watch():
+    """Record a watchdog stop for each piece of expected work that did not happen."""
+    now = datetime.now(UTC)
+    checks = {
+        "first_matches_email_overdue": ("""EXISTS (SELECT FROM rolewatch_control.workspaces
+            WHERE first_matches_email_due_at<now()-interval '1 hour' AND first_matches_emailed_at IS NULL
+              AND blocked_at IS NULL AND email IS NOT NULL)""", ()),
+        "invite_request_alert_overdue": (f"""EXISTS (SELECT FROM rolewatch_control.invite_requests r
+            WHERE r.notification_due_at<now()-interval '1 hour' AND {PENDING_INVITE_REQUEST})""", ()),
+        "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
+            WHERE source_ids IS NULL AND state='complete' AND finished_at>now()-interval '26 hours')""", ()),
+    }
+    if index_facts_daily_usd() > 0:
+        # Reads follow each full crawl, so a finished crawl with no read for a day means reads stopped.
+        checks["index_reads_idle"] = ("""NOT EXISTS (SELECT FROM rolewatch_control.daily_budgets
+                WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
+                  AND spent_dollars+reserved_dollars>0)
+            AND NOT EXISTS (SELECT FROM rolewatch_index.description_batches)
+            AND EXISTS (SELECT FROM rolewatch_index.crawl_runs WHERE source_ids IS NULL AND state='complete'
+                        AND finished_at<now()-interval '2 hours')""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
+    if source_discovery_daily_usd() and now.hour >= 6:
+        checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
+                                           (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))
+    with db(control=True) as conn:
+        unmet = [name for name, (query, params) in checks.items() 
+                 if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
+    for name in unmet:
+        record("watchdog", name)
+
+
+def deliver_alerts(admin_subject, *, now=None):
+    """Email the admin new urgent stops, and once a day after 08:00 São Paulo, the stops of the day before."""
+    global _next_watch
+    if monotonic() >= _next_watch:
+        _next_watch = monotonic() + WATCHDOG_SECONDS
+        watch()
+    now = now or datetime.now(UTC)
+    digest_after = datetime.combine(now.astimezone(ZONE).date(), DIGEST_HOUR, ZONE)
+    with db(control=True) as conn:
+        admin = conn.execute("""SELECT email FROM rolewatch_control.workspaces
+            WHERE auth_subject=%s AND blocked_at IS NULL AND email IS NOT NULL""", (admin_subject,)).fetchone()
+        if admin is None:
+            return
+
+        def due(condition, *params):
+            return conn.execute(f"""SELECT s.id,s.kind,s.reason,s.first_at,w.email FROM rolewatch_control.stops s
+                LEFT JOIN rolewatch_control.workspaces w ON w.id=s.workspace_id
+                WHERE {condition} ORDER BY s.first_at,s.id""", params).fetchall()
+
+        urgent = due("s.alerted_at IS NULL AND s.urgent")
+        daily = due("s.digested_at IS NULL AND s.first_at<%s", digest_after) if now >= digest_after else []
+    for column, stops, subject in (
+            ("alerted_at", urgent, f"Rolewatch stopped: {_title(urgent[0])}" if urgent else ""),
+            ("digested_at", daily, f"Rolewatch stops summary: {len(daily)} since the last one")):
+        if not stops:
+            continue
+        ids = [stop["id"] for stop in stops]
+        text = "\n".join(_line(stop) for stop in stops)
+        if send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
+            with db(control=True) as conn:
+                conn.execute(f"UPDATE rolewatch_control.stops SET {column}=now() WHERE id=ANY(%s)", (ids,))
+
+
+def _title(stop):
+    return STOPS.get(stop["kind"], stop["kind"])
+
+
+def _line(stop):
+    when = stop["first_at"].astimezone(ZONE).strftime("%d %b %H:%M")
+    detail = ", ".join(part for part in (stop["reason"], stop["email"] and f"account {stop['email']}") if part)
+    return f"- {when} São Paulo time: {_title(stop)}" + (f" ({detail})" if detail else "")

@@ -29,7 +29,7 @@ from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_err
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites, first_matches_email,
                          index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
-                         source_discovery, work_leases)
+                         source_discovery, stops, work_leases)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -44,7 +44,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
-              (28, employer_pages.migrate))
+              (28, employer_pages.migrate), (29, stops.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

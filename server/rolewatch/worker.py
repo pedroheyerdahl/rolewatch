@@ -17,7 +17,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import employer, graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery
+from . import employer, graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery, stops
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_facts_daily_usd,
@@ -26,7 +26,7 @@ from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
-from .invitation_email import send_first_matches_email, send_invite_request_email
+from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
@@ -536,7 +536,8 @@ def run_claimed(run):
         except WorkspaceBlocked:
             with db() as conn:
                 screening_runs.requeue_claimed_run(conn, run)
-        except Exception:
+        except Exception as exc:
+            event("run_failed", level="warn", reason=failure_reason(exc))
             try:
                 with db() as conn:
                     screening_runs.mark_run_failed(conn, run["id"])
@@ -606,6 +607,10 @@ def deliver_first_matches_email():
 def deliver_emails(invite_admin):
     if invite_admin:
         deliver_invite_request_email(invite_admin)
+        try:
+            stops.deliver_alerts(invite_admin)
+        except DatabaseError:
+            event("stop_alert_email_failed", level="warn", reason="database_error")
     deliver_first_matches_email()
 
 
@@ -688,12 +693,15 @@ def main():
     facts_budget = index_facts_daily_usd()
     logging.basicConfig(level=logging.WARNING)
     require_database_schema(local=local, wait_seconds=0 if local else SCHEMA_WAIT_SECONDS)
+    if not local and not (email_configured() and admin_subject()):
+        raise SystemExit("Set RESEND_API_KEY, ROLEWATCH_INVITE_FROM_EMAIL, ROLEWATCH_AUTH_CALLBACK_URL and "
+                         "ROLEWATCH_ADMIN_SUBJECT on the hosted worker, which emails the admin about stops.")
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
               ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
-              stop_worker_work_on_exit()):
+              stop_worker_work_on_exit(), stops.recording()):
             worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
     except Exception as exc:
         event("worker_pass_failed", level="error", reason=failure_reason(exc))

@@ -15,6 +15,10 @@
 
 `openai_input_usage` events and `stage_completed` events for `model_call` and `exa_request` carry `step`. Filter by `@step:<name>` to isolate a workflow step.
 
+## Automatic stops
+
+Every automatic stop is saved once per UTC day in `rolewatch_control.stops` and emailed to the admin (`ROLEWATCH_ADMIN_SUBJECT`). A stop is a budget or daily call limit reached, a provider billing refusal, a crash or give-up event listed in `stops.STOPS`, or a watchdog check that finds expected work missing: an overdue email, no full crawl in 26 hours, no index reads for a day after a crawl, or no source discovery by 06:00 UTC. A stop of Rolewatch-wide work, such as a billing refusal, a failed index job, or a shared daily limit, is emailed within a minute. A summary of every stop, including each account's own limits and rate limits, follows at 08:00 São Paulo. To make a new automatic stop visible, log it as an event and add its name to `stops.STOPS`.
+
 `/api/health` checks database connectivity. Use worker heartbeats for progress and Run details for outcomes. Heartbeat entries are recorded per workspace about every 30 seconds. The last successful search is a full search in the `complete` state. Board refreshes and partial searches do not advance it. Keep URLs, payloads, filenames, résumé text, prompts, and exception messages out of telemetry.
 
 OpenAI requests use a cache key derived from the system prompt, so an edited prompt gets a fresh key. Compare `cache_read_tokens / input_tokens` over similar workloads on each side of a deploy. OpenAI handles cache routing automatically for the GPT-6 models. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching#prompt-cache-keys)

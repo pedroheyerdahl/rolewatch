@@ -77,14 +77,14 @@ def wait_for_database(predicate, *logs):
     pytest.fail("\n".join(log.read_text()[-4000:] for log in logs))
 
 
-def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_database, monkeypatch, tmp_path):
+def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_database, hosted_worker_email, monkeypatch,
+                                                                     tmp_path):
     from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_queue_0")
-    monkeypatch.setenv("RESEND_API_KEY", "fixture")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     workspaces = [new_workspace(f"user_queue_{index}") for index in range(10)]
     store.record_invite_request("visitor@example.test")
@@ -120,6 +120,7 @@ def send(_admin, email):
 
 worker.collect = collect
 worker.send_invite_request_email = send
+worker.stops.send_stop_alert_email = lambda *_: True
 description_facts.extract = lambda _posting, _step: PostingFacts()
 with store.db(control=True) as conn:
     conn.execute('INSERT INTO worker_ready VALUES (%s)', (os.getpid(),))
@@ -199,7 +200,8 @@ worker.main()
         ]
 
 
-def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, profile):
+def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, hosted_worker_email,
+                                                             profile):
     from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
