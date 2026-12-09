@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import sys
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import perf_counter
+from unittest.mock import patch
 
 
 PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
@@ -71,6 +73,16 @@ def recording_metadata(directory):
 
 
 @contextmanager
+def eval_exa_key():
+    """Evals never spend the production Exa key. Without ROLEWATCH_EVAL_EXA_API_KEY, Exa is off for the block."""
+    key = os.getenv("ROLEWATCH_EVAL_EXA_API_KEY", "")
+    if not key:
+        print("ROLEWATCH_EVAL_EXA_API_KEY is not set, so Exa is off for this run.", file=sys.stderr)
+    with patch.dict(os.environ, {"EXA_API_KEY": key}):
+        yield
+
+
+@contextmanager
 def locked_directory(directory):
     directory = directory.resolve()
     with ExitStack() as locks:
@@ -122,6 +134,7 @@ class Recorder:
         self.attempts = 0
         self.lock = Lock()
         self.pending = {}
+        self.searches = {}
 
     @contextmanager
     def capture(self, providers, *, overrides=None, allow_recording_seed=False):
@@ -156,9 +169,9 @@ class Recorder:
 
     def observe(self, case, provider, step, request, maximum, live_call):
         path = None
+        # Object field order matters for prompts and Jev choices.
+        key = sha256(json.dumps([provider, request], ensure_ascii=False, allow_nan=False).encode()).hexdigest()
         if self.directory is not None:
-            # Object field order matters for prompts and Jev choices.
-            key = sha256(json.dumps([provider, request], ensure_ascii=False, allow_nan=False).encode()).hexdigest()
             path = self.directory / step / f"{key}.json"
             if not self.shared_replies:
                 case_key = sha256(case.case_id.encode()).hexdigest()
@@ -176,7 +189,9 @@ class Recorder:
             elif self.mode == "cache":
                 reply = self.cache_reply(path, dispatch)
             else:
-                reply = dispatch()
+                # Production saves the headquarters search per company, so a run pays for it once, not once per case.
+                # A budget arm must pay for its own searches, so only this step is shared across cases.
+                reply = self.once(key, dispatch) if (provider, step) == ("exa", "eligibility_research") else dispatch()
                 if path is not None:
                     self.save(path, reply)
         except CaseStopped as exc:
@@ -185,6 +200,23 @@ class Recorder:
         case.calls.append({**measurement, **{field: reply.get(field) for field in
                                             ("dollars", "latency_ms", "input_tokens", "output_tokens")}})
         return reply
+
+    def once(self, key, dispatch):
+        """The reply of the first identical request in this run. Later identical requests cost nothing."""
+        with self.lock:
+            waiting = self.searches.get(key)
+            if waiting is None:
+                owner = self.searches[key] = Future()
+        if waiting is not None:
+            return {**waiting.result(), "dollars": 0, "latency_ms": 0}
+        try:
+            owner.set_result(reply := dispatch())
+            return reply
+        except Exception as exc:
+            owner.set_exception(exc)
+            with self.lock:
+                del self.searches[key]
+            raise
 
     def cache_reply(self, path, dispatch):
         owner = None
