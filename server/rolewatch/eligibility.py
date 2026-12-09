@@ -250,12 +250,13 @@ def locations(facts, settings) -> list[Location]:
     # A board that lists the posting only at places in known countries hires only there, so an option no source
     # places, such as a description's "Fully remote" beside a board's `Latvia` or a bare Remote beside
     # `Burlington, MA, US`, takes those countries. A worksite whose country no source states leaves it open, whatever
-    # mode the board gives it, and a place the board gives another mode, as in `Santiago, Chile (Hybrid) | Remote`,
+    # mode the board gives it and whatever country is listed beside it, and a place the board gives another mode, as in `Santiago, Chile (Hybrid) | Remote`,
     # stays with that mode.
     board = [claim for claim in unmoded if claim.source == "board_field"]
     listed = [claim for claim in options
               if claim.source == "board_field" and (not claim.value.mode or claim.value.worksites)]
-    board_places = board if all(claim.value.hiring_area or claim.value.worksite_countries for claim in listed) else []
+    board_places = board if all(claim.value.worksite_countries if claim.value.worksites else claim.value.hiring_area
+                                for claim in listed) else []
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
     for group in groups.values() or [unmoded]:
