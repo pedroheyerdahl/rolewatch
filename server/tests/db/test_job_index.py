@@ -1615,8 +1615,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     titles = {row["id"]: row["title"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     with store.db(control=True) as conn:
         for row, board, saved in index_store.index_facts_rows(
-            conn, index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP],
-            index_match.location_keys_revision(),
+            conn, *index_match.fact_steps(), index_match.location_keys_revision(),
         ):
             assert board is None  # Read versions skip loading their postings.
             assert check(merge(boards[titles[row["opening_id"]]], saved), settings).outcome == "continue"

@@ -17,8 +17,8 @@ from uuid import uuid4
 
 from openai import OpenAI
 
-from . import (ai_steps, description_facts, eligibility, extracted, index_dedup, index_facts_batch, index_match, index_store,
-               index_version, paid_usage, source_http, store)
+from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
+               paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
@@ -331,8 +331,8 @@ def scan_index_facts(conn, step_digest):
     counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
     undetermined, board_tagged = {}, {}
     revision, (_, detail) = index_match.location_keys_revision(), index_match.fact_steps()
-    keys = []
-    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest, revision)):
+    keys_due = []
+    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest, detail, revision)):
         if number % 500 == 0:
             store.check_worker_stopping()
         count = counts[row["kind"]]
@@ -343,12 +343,10 @@ def scan_index_facts(conn, step_digest):
             # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
             target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
             target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-        elif row["keys_due"] and len(keys) < KEYS_PER_SCAN:
-            facts = index_match.index_facts(board or index_version.UNREAD_BOARD_FACTS, {step_digest: description},
-                                            step_digest, detail)
-            keys.append((row["opening_id"], row["version"], board is not None, eligibility.location_keys(facts)))
+        elif row["keys_due"] and len(keys_due) < KEYS_PER_SCAN:
+            keys_due.append(row["opening_id"])
     return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
-                                   if key not in undetermined}), keys
+                                   if key not in undetermined}), index_match.location_key_rows(conn, keys_due)
 
 
 def description_coverage(counts):

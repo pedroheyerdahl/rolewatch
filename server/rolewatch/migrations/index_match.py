@@ -22,6 +22,7 @@ def location_keys(conn, _version):
             version text NOT NULL,
             revision text NOT NULL,
             board_read boolean NOT NULL,
+            detail_read boolean NOT NULL,
             -- NULL when every search keeps the version.
             keys text[],
             PRIMARY KEY (opening_id, version)

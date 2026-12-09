@@ -14,7 +14,7 @@ from . import description_facts, index_store
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .eligibility import check, search_keys
+from .eligibility import check, location_keys, search_keys
 from .index_version import (BOARD_FACTS_REVISION, EMBEDDING_INPUT_BYTES as EMBEDDING_INPUT_BYTES, EMBEDDING_TEXT_CHARS,
                             POSTING_TEXT as POSTING_TEXT, embedding_input, posting_text as opening_text)
 from .posting_facts import Fact, merge
@@ -258,6 +258,16 @@ def index_facts(board, saved, location, detail):
     if unread:
         board = board.model_copy(update=unread)
     return merge(board, *(saved[step] for step in (location, detail) if step in saved))
+
+
+def location_key_rows(conn, opening_ids):
+    """(opening ID, version, board read, detail read, keys) for the openings' current versions, from the same facts
+    the check on ranked pages reads."""
+    location, detail = fact_steps()
+    return [(row["id"], row["version"], row["board_facts"] is not None, detail in saved,
+             location_keys(index_facts(board, saved, location, detail)))
+            for page in batched(opening_ids, MATCH_PAGE)
+            for row, board, saved in index_store.match_facts(conn, page, (location, detail))]
 
 
 def _check_posting(board, saved, location, detail, settings):

@@ -1126,16 +1126,14 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def index_facts_rows(conn, step_digest, keys_revision):
-    """Stream current versions and matching reads, loading board facts only for the description backlog and for read
-    versions whose location keys are missing or stale."""
+def index_facts_rows(conn, step_digest, detail_digest, keys_revision):
+    """Stream current versions and matching reads, loading board facts only for the description backlog. Flag the
+    read versions whose location keys are missing or no longer match their board, rules, or detail read."""
     with conn.cursor("index_facts_rows") as cursor:
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
         cursor.execute(f"""
-            SELECT v.opening_id,v.version,s.kind,content.read_digest,f.facts,
-                   k.opening_id IS NULL AS keys_due,
-                   CASE WHEN f.facts IS NULL OR k.opening_id IS NULL THEN {index_version.CURRENT_BOARD_FACTS} END
-                       AS board_facts
+            SELECT v.opening_id,v.version,s.kind,CASE WHEN f.facts IS NULL THEN {index_version.CURRENT_BOARD_FACTS} END AS board_facts,
+                   content.read_digest,f.facts,k.opening_id IS NULL AS keys_due
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.sources s ON s.id=v.source_id
@@ -1144,12 +1142,19 @@ def index_facts_rows(conn, step_digest, keys_revision):
                 SELECT facts FROM rolewatch_index.saved_facts
                 WHERE step_digest=%(step)s AND read_digest=content.read_digest LIMIT 1
             ) f ON true
+            LEFT JOIN LATERAL (
+                SELECT true AS found FROM rolewatch_index.saved_facts
+                WHERE f.facts IS NOT NULL AND step_digest=%(detail)s
+                  AND read_digest IN (content.read_digest,{SCREENED_FACT_READ_DIGEST}) LIMIT 1
+            ) detail ON true
             LEFT JOIN rolewatch_index.location_keys k
                 ON (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
                AND k.board_read=(v.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
+               AND k.detail_read=(detail.found IS NOT NULL)
             WHERE o.state='open'
             ORDER BY v.seen_at DESC,v.opening_id DESC
-        """, {"step": step_digest, "keys_revision": keys_revision, "board_revision": index_version.BOARD_FACTS_REVISION})
+        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
+              "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             try:
                 description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
@@ -1160,15 +1165,15 @@ def index_facts_rows(conn, step_digest, keys_revision):
 
 
 def save_location_keys(conn, rows, revision):
-    """Save (opening ID, version, board read, keys) rows under the keys revision, in key order so concurrent facts
-    scans lock rows in the same order."""
+    """Save (opening ID, version, board read, detail read, keys) rows under the keys revision, in key order so
+    concurrent facts scans lock rows in the same order."""
     with conn.cursor() as cursor:
         cursor.executemany("""
-            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,keys)
-            VALUES (%s,%s,%s,%s,%s)
-            ON CONFLICT (opening_id,version) DO UPDATE
-                SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,keys=EXCLUDED.keys
-        """, [(opening_id, version, revision, board_read, keys) for opening_id, version, board_read, keys in sorted(rows, key=lambda row: row[:2])])
+            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,detail_read,keys)
+            VALUES (%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,
+                detail_read=EXCLUDED.detail_read,keys=EXCLUDED.keys
+        """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in sorted(rows, key=lambda row: row[:2])])
 
 
 def prune_location_keys(conn):
