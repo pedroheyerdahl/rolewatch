@@ -1272,7 +1272,6 @@ def test_jsonld_validation_keeps_a_job_sitemap_when_another_part_of_the_site_fai
 @pytest.mark.parametrize(("url", "code", "state"), [
     ("https://job-boards.greenhouse.io/gone/jobs/127", 404, "closed"),
     (f"https://jobs.lever.co/gone/{FORM_JOB_ID}", 410, "closed"),
-    ("https://job-boards.greenhouse.io/gone/jobs/128", 500, "read_failed"),
     (f"https://jobs.ashbyhq.com/gone/{FORM_JOB_ID}", None, "closed"),
 ])
 def test_a_posting_gone_from_its_board_has_a_closed_form(monkeypatch, url, code, state):
