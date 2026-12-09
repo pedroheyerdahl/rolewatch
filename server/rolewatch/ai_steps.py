@@ -22,7 +22,8 @@ STEPS = {
                      "worker.TITLE_TRIAGE_BATCH"),
     "screening_fit": (
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL",
-        "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE",
+        "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE", "graph.FIT_CONTEXT", "graph.FIT_STATEMENTS",
+        "graph.FIT_FACTS_PROMPT",
     ),
     "preference_confirmation": (
         "graph.PREFERENCE_CONFLICT_PROMPT", "graph.ConflictConfirmation", "graph.CONFIRMATION_MODEL",

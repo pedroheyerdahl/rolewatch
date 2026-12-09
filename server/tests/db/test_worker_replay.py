@@ -481,7 +481,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
 
 @contextmanager
 def screening_replay(monkeypatch, postings, *, headers=None):
-    def assess_fit(_envelope, _facts):
+    def assess_fit(_envelope, _facts, _context):
         card = graph.result("strong", "The role matches the search brief.")
         return {**card, "primary_work": "unclear"}, None, 0
 
@@ -556,9 +556,9 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         invoke = Mock(side_effect=[provider_limit, {"raw": None}, {"raw": None}])
         evaluate = graph.assess_fit
 
-        def screen(envelope, facts):
+        def screen(envelope, facts, context):
             graph.invoke_screening(graph.FitAssessment, "", {}, step="screening_fit")
-            return evaluate(envelope, facts)
+            return evaluate(envelope, facts, context)
 
         monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)
         monkeypatch.setattr(graph, "invoke_openai", invoke)
@@ -612,10 +612,10 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         evaluate = graph.assess_fit
         screened = []
 
-        def screen(envelope, facts):
+        def screen(envelope, facts, context):
             graph.reserve_screening_call()
             screened.append(envelope["posting"]["key"])
-            return evaluate(envelope, facts)
+            return evaluate(envelope, facts, context)
 
         monkeypatch.setattr(graph, "assess_fit", screen)
         # A recheck reads both groups of its changed description, then runs the fit step.
@@ -730,7 +730,7 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):
-    def defer(_envelope, _facts):
+    def defer(_envelope, _facts, _context):
         screening_runs.reserve_screening_call()
 
     posting = next(job for job in screening_postings() if job["key"] == "agent")
@@ -836,7 +836,7 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
     other_experience = "Maintaining  production APIs"
     other_question = {**question, "experience": other_experience, "fact_id": graph.experience_fact_id(other_experience)}
 
-    def assess_fit(envelope, facts):
+    def assess_fit(envelope, facts, _context):
         if any(fact["text"] == "Experience with maintaining production APIs." for fact in facts):
             card = graph.result("strong", "The profile confirms the required experience.")
             return {**card, "primary_work": "target", "requirements_fit": "met"}, None, 0
