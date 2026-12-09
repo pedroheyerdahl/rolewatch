@@ -11,7 +11,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
-| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the Exa and OpenAI daily call limits above what the budget buys: about 10 calls per dollar. |
+| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
@@ -83,6 +83,8 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to keep paid description reads off while the index continues updating. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker submits location batches after the crawl and its source coverage scorecard finish, then collects results on later passes. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+
 ### Pilot access and usage
 
 Verified accounts can sign up by default. To require an invitation, set
@@ -121,6 +123,9 @@ workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
 worker. The cap includes existing workspaces and also requires the limits for
 each enabled provider.
+
+OpenAI calls in the job index workspace use the index's own budgets and crawl
+bounds. The shared OpenAI daily limit covers customer workspaces.
 
 The standard screening allowance is 2,500 model calls per workspace per UTC
 day. A job can use more than one call. To give the admin workspace a higher

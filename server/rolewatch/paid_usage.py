@@ -3,7 +3,7 @@ import base64
 import json
 import re
 from array import array
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
@@ -38,6 +38,8 @@ ACCOUNT_SCREENING = "account_screening"
 RUN_RECHECKS = "run_rechecks"
 LIFETIME_PROVIDER_BUDGET = Decimal("4.00")
 LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
+# Index OpenAI work has its own budgets or crawl bounds. Keep metering it in the provider ledger.
+SHARED_PROVIDER_CALLS = "(provider <> 'openai' OR workspace_id <> %(index_workspace)s)"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
 
@@ -139,24 +141,24 @@ def check_unpaid_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
+def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=1, conn=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
     if workspace is None:
         return None
-    if not maximum_cost.is_finite() or maximum_cost <= 0:
+    if count < 1 or not maximum_cost.is_finite() or maximum_cost <= 0:
         raise ValueError("A positive provider reservation is required")
     day = datetime.now(timezone.utc).date()
-    limit = provider_call_limit(provider)
+    limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
     budget = _daily_budget.get()
-    with db() as conn:
+    with (db() if conn is None else nullcontext(conn)) as conn:
         # Order paid reservations and block changes on the same workspace row.
         access = conn.execute("""SELECT auth_subject, blocked_at FROM rolewatch_control.workspaces
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        # The lifetime budget is per user. Global work is bounded by the daily provider limits.
+        # The lifetime budget is per user.
         lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
         # A budgeted call holds its worst case in the provider ledger too, so a failed call without usage is still counted.
         reserved = maximum_cost if lifetime_limited or budget else Decimal(0)
@@ -182,15 +184,17 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
                     None, reason=LIFETIME_RESERVATION_PENDING,
                 )
         if limit is not None:
-            usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
-                    COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
-                    (SELECT count(*) FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s) AS workspaces
-                FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
-                (workspace, INDEX_WORKSPACE_ID, provider, day)).fetchone()
+            usage = conn.execute(f"""SELECT COALESCE(sum(calls),0) AS total,
+                    COALESCE(sum(calls) FILTER (WHERE workspace_id=%(workspace)s),0) AS workspace_calls,
+                    (SELECT count(*) FROM rolewatch_control.workspaces
+                     WHERE blocked_at IS NULL AND id<>%(index_workspace)s) AS workspaces
+                FROM rolewatch_control.provider_usage
+                WHERE provider=%(provider)s AND day=%(day)s AND {SHARED_PROVIDER_CALLS}""",
+                {"workspace": workspace, "index_workspace": INDEX_WORKSPACE_ID, "provider": provider, "day": day}).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
-            shared_limit_reached = usage["total"] >= limit
+            shared_limit_reached = usage["total"] + count > limit
             # Global work belongs to no seat, so only the shared limit bounds it.
-            seat_limit_reached = workspace != INDEX_WORKSPACE_ID and usage["workspace_calls"] >= max(1, limit // seats)
+            seat_limit_reached = workspace != INDEX_WORKSPACE_ID and usage["workspace_calls"] + count > max(1, limit // seats)
             if shared_limit_reached or seat_limit_reached:
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(
@@ -209,21 +213,37 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
                 DO UPDATE SET reserved_dollars=daily_budgets.reserved_dollars+excluded.reserved_dollars""",
                          (workspace, day, name, maximum_cost))
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls,reserved_dollars)
-            VALUES (%s,%s,%s,1,%s) ON CONFLICT (workspace_id,day,provider)
-            DO UPDATE SET calls=provider_usage.calls+1,
+            VALUES (%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,day,provider)
+            DO UPDATE SET calls=provider_usage.calls+excluded.calls,
                           reserved_dollars=provider_usage.reserved_dollars+excluded.reserved_dollars""",
-                     (workspace, day, provider, reserved))
+                     (workspace, day, provider, count, reserved))
     return workspace, day, provider, reserved, budget and (budget[0], maximum_cost)
 
 
-def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
+def remaining_index_budget(conn):
+    """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
+    day = datetime.now(timezone.utc).date()
+    name, dollars = _daily_budget.get()
+    used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
+                         WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
+    return dollars - (used["used"] if used else 0)
+
+
+def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0):
+    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens,
+             "input_token_details": {"cache_read": cached, "cache_creation": written}}
+    cost = _openai_cost(model, usage)
+    return cost / 2 if cost is not None else None
+
+
+def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
     workspace, day, provider, reserved, budget_hold = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
     if not (reserved or input_tokens or output_tokens or budget_hold) and cost is None:
         return
     # A completed attempt without usage can still be billed at up to its reservation.
     unreported = reserved if cost is None else Decimal(0)
-    with db() as conn:
+    with (db() if conn is None else nullcontext(conn)) as conn:
         if budget_hold:
             name, held = budget_hold
             conn.execute("""UPDATE rolewatch_control.daily_budgets
@@ -265,6 +285,8 @@ class _StructuredOpenAI:
     @cached_property
     def runnable(self):
         options = {} if self.reasoning_effort is None else {"reasoning_effort": self.reasoning_effort}
+        if self.output_token_limit != OPENAI_OUTPUT_TOKEN_LIMIT:
+            options["max_completion_tokens"] = self.output_token_limit
         key = "rolewatch-" + sha256(self.prompt.encode()).hexdigest()[:24]
         # The worker owns retries so each provider attempt goes through the call ledger.
         model = init_chat_model(self.name, timeout=self.timeout, max_retries=0, **options)
@@ -282,13 +304,15 @@ class _StructuredOpenAI:
 
 
 @lru_cache(maxsize=16)
-def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, reasoning_effort=None):
+def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, reasoning_effort=None,
+                     output_token_limit=None):
     provider, _, model_name = name.partition(":")
     if provider != "openai" or model_name not in OPENAI_TOKEN_RATES:
         raise ValueError(f"No provider reservation pricing for {name}")
     if len(json.dumps(schema.model_json_schema()).encode()) > OPENAI_SCHEMA_BYTE_LIMIT:
         raise ValueError("The structured output schema exceeds the provider reservation allowance")
-    model = _StructuredOpenAI(name, schema, prompt, timeout, include_raw, reasoning_effort, OPENAI_OUTPUT_TOKEN_LIMIT)
+    model = _StructuredOpenAI(name, schema, prompt, timeout, include_raw, reasoning_effort,
+                              output_token_limit or OPENAI_OUTPUT_TOKEN_LIMIT)
     if provider_observer.get() is None:
         # Preserve normal model initialization. An offline replay does not need an SDK client or key.
         _ = model.runnable

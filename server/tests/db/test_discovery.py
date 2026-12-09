@@ -11,8 +11,9 @@ import pytest
 
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
-from rolewatch import screening_runs
+from rolewatch import description_facts, screening_runs
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
+from rolewatch.posting_facts import PostingFacts
 from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile_data, record_presence, version_posting
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
@@ -978,6 +979,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     assert web["raw"]["publisher"]["homepage"] == home
     assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
     assessment = graph.build_graph()
     while tasks := claim_test_assessments(conn):
         for task in tasks:

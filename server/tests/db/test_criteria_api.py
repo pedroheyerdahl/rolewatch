@@ -335,8 +335,8 @@ def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkey
     employment, = PostingFacts.model_validate(queued['input']['posting']['board_facts']).employment_types.claims
     assert employment.quote == 'PART_TIME'
 
-    # Each later settings change re-screens from the saved facts, so the description is read only once.
-    reads = Mock(side_effect=lambda _posting: PostingFacts())
+    # Each later settings change re-screens from the saved facts, so each description group is read only once.
+    reads = Mock(side_effect=lambda _posting, _step: PostingFacts())
     monkeypatch.setattr(description_facts, "extract", reads)
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("plausible", "The work matches the brief."), None, 0))
     monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
@@ -347,14 +347,14 @@ def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkey
         return conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"]
 
     # The description can offer another employment type, so the board's exclusion waits for it.
-    assert (screen()["screening_criterion"], reads.call_count) == ('employment_types', 1)
+    assert (screen()["screening_criterion"], reads.call_count) == ('employment_types', 2)
     for employment_types in (['part-time'], ['part-time', 'full-time']):
         assert api_client.put('/api/criteria', json={
             **profile['criteria'], 'residence': 'PT', 'employment_types': employment_types, 'skills': ['Build systems'],
         }).status_code == 200
         assert process_next(None)
         assert screen()['outcome'] == 'plausible'
-    assert reads.call_count == 1
+    assert reads.call_count == 2
 
 
 def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(workspace_database, monkeypatch):

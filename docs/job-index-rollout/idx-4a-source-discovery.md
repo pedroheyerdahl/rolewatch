@@ -60,7 +60,7 @@ The `source_discovery` scorecard at three daily budgets (the owner's figure, hal
 
 **At deploy**
 
-- Set `SOURCE_DISCOVERY_DAILY_USD` and the aggregator keys on the worker, and check that the Exa and OpenAI daily call limits cover the budget. The rollback is setting the budget to 0.
+- Set `SOURCE_DISCOVERY_DAILY_USD` and the aggregator keys on the worker, and check that the shared Exa daily call limit covers the budget. The rollback is setting the budget to 0.
 
 ## Stop and report if
 

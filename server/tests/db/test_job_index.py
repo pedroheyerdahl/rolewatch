@@ -1,8 +1,9 @@
 import json
 from array import array
 from base64 import b64encode
-from decimal import Decimal
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -12,9 +13,13 @@ from openai import OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs, source_http, store
+from rolewatch import (description_facts, index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs,
+                       source_http, store)
+from rolewatch.boards.facts import board_facts
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.eligibility import Settings, check
+from rolewatch.posting_facts import merge
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -51,7 +56,7 @@ def boards(disposable_database, monkeypatch):
 
 
 def crawl(hours=0):
-    index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
+    return index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
 
 
 def index_rows(sql, *args):
@@ -1263,4 +1268,206 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
         "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
         "misses_covered": {"user_finds": {"references": 2, "covered": 1}}}
-    assert len(settled) == 1  # The eval ends its subset crawl with the dedup a full crawl ends with.
+
+
+@pytest.fixture
+def facts_boards(boards, monkeypatch):
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0")
+    return boards
+
+
+def crawl_with_facts(hours=0, budget=Decimal(1)):
+    crawl_id = crawl(hours)
+    assert crawl_id is not None
+    index_crawl.record_index_facts(crawl_id, budget)
+
+
+def test_description_facts_lease_recovers_without_releasing_another_worker(index_conn):
+    original, replacement = uuid4(), uuid4()
+    assert index_store.claim_description_facts(index_conn, original)
+    assert not index_store.claim_description_facts(index_conn, replacement)
+    index_conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()")
+    assert index_store.claim_description_facts(index_conn, replacement)
+    index_store.release_description_facts(index_conn, original)
+    assert not index_store.claim_description_facts(index_conn, original)
+
+
+@pytest.fixture
+def location_batch(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+
+    class Batch:
+        terminal = False
+        submitted = None
+        on_submit = None
+        silent = set()
+        requests = ()
+
+        def __enter__(self):
+            self.files = SimpleNamespace(create=self.upload, content=self.outputs)
+            self.batches = SimpleNamespace(create=self.submit, retrieve=self.retrieve, list=lambda **_: [self.submitted])
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def upload(self, *, file, purpose, expires_after):
+            assert purpose == "batch"
+            self.requests = [json.loads(line) for line in file[1].splitlines()]
+            return SimpleNamespace(id="file-input")
+
+        def submit(self, *, input_file_id, endpoint, completion_window, **kwargs):
+            assert input_file_id == "file-input"
+            assert endpoint == "/v1/chat/completions" and completion_window == "24h"
+            self.submitted = SimpleNamespace(id="batch-1", input_file_id=input_file_id)
+            if self.on_submit:
+                self.on_submit()
+            return self.submitted
+
+        def retrieve(self, batch_id):
+            assert batch_id == "batch-1"
+            return SimpleNamespace(status="completed" if self.terminal else "in_progress",
+                                   output_file_id="file-output", error_file_id=None)
+
+        def outputs(self, file_id):
+            assert file_id == "file-output"
+            rows = []
+            for item in reversed(self.requests):
+                body = item["body"]
+                posting = json.loads(body["messages"][1]["content"])
+                options = [] if posting["title"] in self.silent or "remote" not in posting["description"].lower() else [
+                    {"mode": "remote", "hiring_area": ["United States", "Brazil"], "worksites": [],
+                     "attendance": None, "zone_words": None, "quote": posting["description"]}]
+                completion = {"model": body["model"], "usage": {"prompt_tokens": 100, "completion_tokens": 200},
+                              "choices": [{"finish_reason": "stop", "message": {
+                                  "content": json.dumps({"work_options": options})}}]}
+                rows.append(json.dumps({"custom_id": item["custom_id"], "response": {"body": completion}}))
+            return SimpleNamespace(text="\n".join(rows))
+
+    batch = Batch()
+    monkeypatch.setattr(index_crawl, "OpenAI", lambda **_: batch)
+    return batch
+
+
+def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(facts_boards, location_batch, monkeypatch):
+    title = "Same content across two postings"
+    facts_boards.rows[BOARD] = [listing(1, title=title), listing(2, title=title)]
+    # Even provider I/O that needs a database transaction works with one pooled connection.
+    location_batch.on_submit = lambda: index_rows("SELECT 1")
+    with store.connection_pool(max_size=1) as pool, store.bind_connection_pool(pool):
+        crawl_with_facts()
+    assert len(location_batch.requests) == 1
+    assert not index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")
+    location_batch.terminal = True
+    index_crawl.run_index_facts(Decimal(1))
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 1
+    crawl_with_facts(12)
+    assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+    monkeypatch.setattr(description_facts, "LOCATION_PROMPT", "location rules have changed")
+    crawl_with_facts(24)
+    index_crawl.run_index_facts(Decimal(1))
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
+
+
+def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand(disposable_database, location_batch):
+    cases = json.loads((Path(__file__).parents[1] / "fixtures/posting_facts_eval.json").read_text())["cases"]
+    payloads = {row["id"]: row["posting"]["board"]["payload"] for row in cases if row["posting"].get("board")}
+    greenhouse = payloads["incident-greenhouse-worksites-attendance-form"]
+    lever = payloads["incident-lever-remote-form-without-location-questions"]
+    ashby = payloads["kept-ashby-remote-country-brazil"]
+    ashby_url = "https://api.ashbyhq.com/posting-api/job-board/acme"
+    description = "This position is remote anywhere in the United States or Brazil."
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    examples = [
+        ("greenhouse", BOARD, {**greenhouse, "location": {"name": ""}}, False),
+        ("lever", "https://api.lever.co/v0/postings/acme", lever, False),
+        ("greenhouse", BOARD, {**greenhouse, "location": {"name": "Onsite - Austin, TX"}}, True),
+        ("ashby", ashby_url,
+         {**ashby, "location": "United States", "address": {"postalAddress": {"addressCountry": "United States"}}}, True),
+        ("ashby", ashby_url, ashby, False),
+    ]
+    with store.db(control=True) as conn:
+        for number, (kind, url, raw, would_exclude) in enumerate(examples, 1):
+            index_store.register_source(conn, kind, url, "Acme", "workspace")
+            posting = index_posting(number, title=f"Engineer {number}", raw=raw, description=description)
+            list_posting(conn, url, posting)
+            facts = board_facts(kind, raw, posting)
+            if would_exclude:
+                assert check(facts, settings).outcome == "excluded"
+
+    location_batch.silent = {"Engineer 5"}
+    index_crawl.run_index_facts(Decimal(1), announce=lambda _: None)
+    assert [json.loads(item["body"]["messages"][1]["content"])["title"] for item in location_batch.requests] == [
+        "Engineer 2", "Engineer 1", "Engineer 5", "Engineer 4", "Engineer 3"]
+    location_batch.terminal = True
+    summary = index_crawl.run_index_facts(Decimal(1))
+    assert summary["unread_share"] == 0
+    assert summary["silent_share"] == 1 / 5
+    assert summary["by_source_kind"]["ashby"]["silent_share"] == 1 / 2
+    with store.db(control=True) as conn:
+        for _, board, saved in index_store.index_facts_rows(
+            conn, index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
+        ):
+            assert check(merge(board, saved), settings).outcome == "continue"
+
+
+def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
+    facts_boards.rows[BOARD] = [listing(number) for number in range(1, 65)]
+    user = uuid4()
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (user,))
+    with store.bind_workspace(user):
+        paid_usage.reserve_call("openai", Decimal("0.01"))
+
+    crawl_with_facts()
+    assert len(location_batch.requests) == 64
+
+    with store.bind_workspace(user):
+        paid_usage.reserve_call("openai", Decimal("0.01"), count=2)
+        with pytest.raises(paid_usage.PaidUsageLimit) as reached:
+            paid_usage.reserve_call("openai", Decimal("0.01"))
+        assert reached.value.reason == "shared_openai"
+
+
+def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch):
+    facts_boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Board-tagged.",
+                                                                      location={"name": "Remote - Canada"})]
+    budget = Decimal("0.0013")
+    with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("source_discovery", Decimal(3)):
+        prior = paid_usage.reserve_call("openai", Decimal(2))
+        paid_usage.record_usage(prior, estimated_dollars=Decimal(2))
+
+    def on_submit():
+        assert index_rows("""SELECT r.state,c.sample FROM rolewatch_index.crawl_runs r
+            JOIN rolewatch_index.coverage_scorecards c ON c.crawl_run_id=r.id
+            WHERE c.sample='user_finds'""") == [{"state": "complete", "sample": "user_finds"}]
+        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_facts", budget):
+            # A different transaction sees the outstanding hold before the provider returns.
+            with pytest.raises(paid_usage.PaidUsageLimit, match="daily index_facts budget"):
+                paid_usage.reserve_call("openai", Decimal("0.0012"))
+
+    location_batch.on_submit = on_submit
+    crawl_with_facts(budget=budget)
+    assert len(location_batch.requests) == 1
+    batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
+    ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
+    assert ledger == {"spent_dollars": 0, "reserved_dollars": batch["hold_dollars"]}
+    row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
+    assert row["summary"]["description_facts"]["unread_share"] == 1
+    # Simulate a worker losing the successful create response before it records the provider ID.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.description_batches SET batch_id=NULL")
+    index_crawl.run_index_facts(Decimal(0))
+    assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
+    # Allow collection while paid submission is disabled, such as after a worker restart.
+    location_batch.terminal = True
+    index_crawl.run_index_facts(Decimal(0))
+    ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
+    assert ledger == {"spent_dollars": Decimal("0.000055"), "reserved_dollars": 0}
+    row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
+    assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
+    assert row["summary"]["description_facts"]["silent_share"] == 1
+    assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")

@@ -31,7 +31,7 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .index_store import index_summary, register_workspace_board
 from .invitation_email import send_invitation_email
-from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, PaidUsageLimit
+from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING,
@@ -1101,10 +1101,10 @@ def admin_workspaces(request: Request):
             WHERE w.id<>%s
             ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
         """, (request.state.auth_subject, INDEX_WORKSPACE_ID)).fetchall()
-        usage_today = {row["provider"]: row["calls"] for row in conn.execute("""
+        usage_today = {row["provider"]: row["calls"] for row in conn.execute(f"""
             SELECT provider,sum(calls)::bigint AS calls FROM rolewatch_control.provider_usage
-            WHERE day=(now() AT TIME ZONE 'UTC')::date GROUP BY provider
-        """)}
+            WHERE day=(now() AT TIME ZONE 'UTC')::date AND {SHARED_PROVIDER_CALLS} GROUP BY provider
+        """, {"index_workspace": INDEX_WORKSPACE_ID})}
         pending_invitations = conn.execute("""
             SELECT i.email, i.approved_at, i.email_sent_at, r.source
             FROM rolewatch_control.invitations i

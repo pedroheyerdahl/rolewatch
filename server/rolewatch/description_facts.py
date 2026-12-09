@@ -3,15 +3,20 @@
 The step receives the posting alone and never returns a verdict. Code checks every quote, normalizes countries
 and currencies, and verifies pay terms. `check` in `eligibility.py` applies the settings to the result.
 """
+import json
 import re
 from collections import Counter
+from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, Field, create_model
 
+from . import countries as country_data
+from . import criteria
 from .config import OPENAI_MODEL
-from .countries import COUNTRIES, COUNTRY_CODES_BY_NAME, country_code
-from .criteria import REGIONS, EmploymentType, WorkArrangement
+from .countries import COUNTRIES, country_code
+from .criteria import EmploymentType, WorkArrangement
 from .paid_usage import invoke_openai, structured_model
 from .posting_facts import ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement, WorkOption
 from .screening_facts import currency_code, matching_posting_quote, quoted_amount, quoted_pay_terms
@@ -19,10 +24,11 @@ from .store import digest
 from .telemetry import event
 
 MODEL = OPENAI_MODEL
-ENGINE = "luna"
-# single sends every group in one request. per_group sends one request per group.
-EXTRACTION_GROUPING = "single"
 STEP = "description_facts"
+LOCATION_STEP = "description_location"
+LOCATION_MODEL = "openai:gpt-6-luna"
+LOCATION_EFFORT = "medium"
+LOCATION_OUTPUT_LIMIT = 2048
 Quote = Annotated[str, Field(min_length=1, max_length=800)]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
@@ -70,8 +76,22 @@ PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "benefits", "perks"
 LABEL_WORDS = 6
 _SALARY = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
 PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b[A-Z]{{3}}\b\s*{_SALARY}|{_SALARY}\s*\b[A-Z]{{3}}\b"
-# A time-zone range is stated by words that name a zone or an offset, and not by any word of the quote.
-TIME_ZONE = r"\b(?:UTC|GMT|time ?zones?|[A-Z]{2,4}T|[A-Z][a-z]+ [Tt]ime)\b|[+-]\d"
+# Offsets describe the endpoints as named. Generic North American zone names use standard time.
+ZONE_OFFSETS = {
+    "pt": -8, "pst": -8, "pacific": -8, "pacific standard time": -8, "pdt": -7, "pacific daylight time": -7,
+    "mt": -7, "mst": -7, "mountain": -7, "mountain standard time": -7, "mdt": -6, "mountain daylight time": -6,
+    "ct": -6, "cst": -6, "central": -6, "central standard time": -6, "cdt": -5, "central daylight time": -5,
+    "et": -5, "est": -5, "eastern": -5, "eastern standard time": -5, "edt": -4, "eastern daylight time": -4,
+    "ast": -4, "atlantic": -4, "atlantic standard time": -4, "adt": -3, "atlantic daylight time": -3,
+    "utc": 0, "gmt": 0, "wet": 0, "bst": 1, "west": 1,
+    "cet": 1, "central european": 1, "cest": 2, "central european summer time": 2,
+    "eet": 2, "eastern european": 2, "eest": 3, "eastern european summer time": 3,
+    "india standard time": 5.5, "brt": -3, "jst": 9, "kst": 9, "aest": 10, "aedt": 11,
+    "nzst": 12, "nzdt": 13,
+}
+# Prefer full names over prefixes such as "Central" in "Central European".
+ZONE_NAMES = "|".join(sorted(ZONE_OFFSETS.keys() - {"utc", "gmt"}, key=lambda name: (-len(name), name)))
+ZONE_TOKEN = rf"\b(?:(?:utc|gmt)(?:[+-]\d{{1,2}}(?::[0-5]\d)?(?![\w:])|(?![+-]))|{ZONE_NAMES})\b"
 # A declined sponsorship says no in its quote. "We may sponsor visas" does not.
 DECLINED = r"\b(?:not|no|never|cannot|unable|unavailable|without)\b|n['’]t\b"
 
@@ -94,7 +114,6 @@ class WorkOptionReading(BaseModel):
     hiring_area: Places
     worksites: list[str] = Field(max_length=20)
     attendance: str | None = Field(max_length=200)
-    utc_range: list[float] | None = Field(min_length=2, max_length=2)
     # The words in the quote that state the time-zone range, or null.
     zone_words: str | None = Field(max_length=60)
     quote: Quote
@@ -172,17 +191,25 @@ class Group(NamedTuple):
 
 GROUPS = {
     "work_options": Group("""Each way this role can be worked, one entry per mode it offers: remote, hybrid, or
-onsite. A mode is offered when the posting states it for this role. Company-wide policies, perks, and other
-teams do not offer a mode. A posting that names worksites and never offers remote work has no remote option.
+onsite. Require a statement that applies to this role, such as a role location field or an explicit description
+of how the person in this role will work. Skip company-wide policies, perks, and other teams, even when written
+in the same posting. "We offer hybrid work options" and "Roles can be remote, hybrid, or office" offer no mode
+for this role. A role introduction can name an office and praise the employer's flexible or hybrid model in the
+same sentence. That states a worksite and a company policy. Report hybrid only when the quote assigns this hire
+a hybrid arrangement, such as a schedule or permission to work away from that office. Occasional remote-work
+benefits and temporary on-site onboarding offer no separate mode. A posting that names worksites and never
+offers remote work has no remote option.
 The quote must state the mode in words such as remote, hybrid, or on-site, and must never be a pay line, a pay
 tier, a benefit, or the title. Give hiring_area, the countries or world regions it can be worked from, each
 copied exactly from your quote, or the one phrase such as "worldwide" or "anywhere in the world" that your quote
 uses when it says so, or null when your quote names none. An office,
-a worksite, travel, a pay market, or a working-hours overlap is not a hiring area. Give worksites, the cities
+a worksite, travel, a pay market, or a working-hours overlap is not a hiring area. A country that only names
+the office location belongs in worksites. Give worksites, the cities
 or offices the option is tied to, copied from the quote. Give attendance, the attendance terms copied from the
-quote, such as office days or a required overlap of working hours, or null. Give utc_range, the westernmost and
-easternmost UTC offsets in hours, only when the person must live within a time-zone range, with zone_words, the
-words of your quote that state it. A working-hours overlap is not a range.""", list[WorkOptionReading], ("work_options",)),
+quote, such as office days or a required overlap of working hours, or null. When the role requires living in a
+named time zone or range, copy the zone words exactly as written into zone_words, including both endpoints for
+a range. For example, copy "EST–PST" from "US Time Zones (EST–PST)". Never convert zone names to numbers.
+Leave zone_words null for working-hours overlap or an office time zone.""", list[WorkOptionReading], ("work_options",)),
     "application_requirements": Group("""Each requirement this posting places on applicants, with its kind:
 work_authorization for existing permission to work in a country, or a question about it or about visa
 sponsorship; citizenship; sponsorship_declined when the employer states it will not sponsor a visa; residency
@@ -238,53 +265,62 @@ its main work. Supporting tasks, the employer's business, and team context are n
 is one whole sentence or list line, quoted once. Never split a sentence into two quotes.""",
                           list[StatementReading], ("primary_work",)),
 }
-# The digest covers the rule text and the output schema of every group.
-RULES = {name: group.rule for name, group in GROUPS.items()}
-Reading = create_model("DescriptionFacts", **{name: (group.output, ...) for name, group in GROUPS.items()})
-GROUP_READINGS = {name: create_model(f"DescriptionFacts_{name}", **{name: (group.output, ...)})
-                  for name, group in GROUPS.items()}
+LOCATION_GROUPS = ("work_options",)
+DETAIL_GROUPS = tuple(name for name in GROUPS if name not in LOCATION_GROUPS)
+LocationReading = create_model("DescriptionLocation", work_options=(GROUPS["work_options"].output, ...))
+DetailReading = create_model("DescriptionDetails", **{name: (GROUPS[name].output, ...) for name in DETAIL_GROUPS})
 
 
 def prompt(groups):
     return "\n\n".join([INSTRUCTIONS, *(f"{name}: {GROUPS[name].rule}" for name in groups)])
 
 
-def request(schema, groups, payload):
-    instructions = prompt(groups)
-    model = structured_model(MODEL, schema, instructions, timeout=60)
-    reading = invoke_openai(model, instructions, payload, step=STEP)
+LOCATION_PROMPT = prompt(LOCATION_GROUPS)
+DETAIL_PROMPT = prompt(DETAIL_GROUPS)
+
+
+def payload(posting):
+    return {"title": posting["title"], "description": posting["description"]}
+
+
+def location_batch_request(posting):
+    schema = convert_to_openai_tool(LocationReading, strict=True)["function"]
+    schema["schema"] = schema.pop("parameters")
+    return {
+        "model": LOCATION_MODEL.split(":", 1)[1],
+        "messages": [{"role": "system", "content": LOCATION_PROMPT},
+                     {"role": "user", "content": json.dumps(payload(posting), ensure_ascii=False)}],
+        "reasoning_effort": LOCATION_EFFORT,
+        "max_completion_tokens": LOCATION_OUTPUT_LIMIT,
+        "prompt_cache_key": "rolewatch-" + sha256(LOCATION_PROMPT.encode()).hexdigest()[:24],
+        "response_format": {"type": "json_schema", "json_schema": schema},
+    }
+
+
+def read(posting, step) -> tuple[PostingFacts, Counter]:
+    """The grounded facts, and the quotes dropped per field. A failed call raises."""
+    if step == LOCATION_STEP:
+        schema, instructions, effort, limit = LocationReading, LOCATION_PROMPT, LOCATION_EFFORT, LOCATION_OUTPUT_LIMIT
+    else:
+        schema, instructions, effort, limit = DetailReading, DETAIL_PROMPT, None, None
+    model = structured_model(LOCATION_MODEL if step == LOCATION_STEP else MODEL, schema, instructions, timeout=60, reasoning_effort=effort,
+                             output_token_limit=limit)
+    reading = invoke_openai(model, instructions, payload(posting), step=step)
     if reading is None:
         raise ValueError("The description facts reply has no parsed output")
-    return reading
+    return ground(reading, posting["description"])
 
 
-def read_with_model(posting) -> Reading:
-    payload = {"title": posting["title"], "description": posting["description"]}
-    if EXTRACTION_GROUPING == "single":
-        return request(Reading, tuple(GROUPS), payload)
-    if EXTRACTION_GROUPING == "per_group":
-        return Reading(**{name: getattr(request(GROUP_READINGS[name], (name,), payload), name) for name in GROUPS})
-    raise ValueError(f"Unknown EXTRACTION_GROUPING {EXTRACTION_GROUPING!r}")
-
-
-ENGINES = {"luna": read_with_model}
-
-
-def read(posting) -> tuple[PostingFacts, Counter]:
-    """The grounded facts, and the quotes dropped per field. A failed call raises."""
-    return ground(ENGINES[ENGINE](posting), posting["description"])
-
-
-def read_key(posting) -> str:
-    """What the step reads: the title and the description. Versions with the same text share one saved read."""
+def read_key(posting):
+    """Key the saved read on the two model inputs, independently of the posting's identity."""
     return digest([posting["title"], posting["description"]])
 
 
-def extract(posting) -> PostingFacts:
+def extract(posting, step) -> PostingFacts:
     """Read the facts the description states. A failed call raises, so the caller can retry it."""
-    facts, dropped = read(posting)
+    facts, dropped = read(posting, step)
     if dropped:
-        event("description_quotes_dropped", level="warn", step=STEP, quote_not_found_count=sum(dropped.values()))
+        event("description_quotes_dropped", level="warn", step=step, quote_not_found_count=sum(dropped.values()))
     return facts
 
 
@@ -321,7 +357,7 @@ def countries(places):
 
 # A place the quote names that could be the market of a range, such as "US-based hires" or "within Brazil".
 MARKET_NAME = re.compile(
-    rf"(?<!\w)(?:{'|'.join(map(re.escape, [*COUNTRY_CODES_BY_NAME, *REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
+    rf"(?<!\w)(?:{'|'.join(map(re.escape, [*country_data.COUNTRY_CODES_BY_NAME, *criteria.REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
 
 
 # Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
@@ -338,10 +374,10 @@ def place_countries(places):
     """Map named places to countries. One place code cannot map leaves the whole area unknown."""
     found = []
     for place in map(bare, places):
-        place = place if country(place) or REGIONS.get(place.casefold()) else plain_place(place)
+        place = place if country(place) or criteria.REGIONS.get(place.casefold()) else plain_place(place)
         if code := country(place):
             found.append(code)
-        elif region := REGIONS.get(place.strip().casefold()):
+        elif region := criteria.REGIONS.get(place.strip().casefold()):
             found.extend(region)
         else:
             return None
@@ -370,23 +406,30 @@ def pay_context(quote, description):
     return False
 
 
+def zone_range(words, quote):
+    if not in_quote(words, quote):
+        return None
+    offsets = []
+    for zone in re.findall(ZONE_TOKEN, words.lower().replace("−", "-")):
+        if zone in ZONE_OFFSETS:
+            offsets.append(ZONE_OFFSETS[zone])
+        else:
+            hours, _, minutes = zone[4:].partition(":")
+            offsets.append((int(hours) + int(minutes or 0) / 60) * (-1 if zone[3] == "-" else 1))
+    if offsets and -12 <= (west := min(offsets)) <= (east := max(offsets)) <= 14:
+        return west, east
+
+
 def work_option(reading: WorkOptionReading, quote, description):
     """The option when its quote states the mode in the mode table's words and is not pay. Its hiring area, sites,
     attendance, and range stay only where the quote holds their words, and are unknown otherwise.
     """
     if not states(MODE_WORDS[reading.mode], quote) or pay_context(quote, description):
         return None
-    utc_range = reading.utc_range
-    # A range stays only beside words of the quote that name a time zone, and only when it does not cross the date
-    # line or leave the world's offsets, which code cannot compare.
-    if utc_range is not None and not (
-            in_quote(reading.zone_words, quote) and re.search(TIME_ZONE, reading.zone_words)
-            and -12 <= utc_range[0] <= utc_range[1] <= 14):
-        utc_range = None
     return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote)),
                       worksites=[site.strip() for site in reading.worksites if in_quote(site, quote)],
                       attendance=reading.attendance.strip() if in_quote(reading.attendance, quote) else None,
-                      located_utc_range=tuple(utc_range) if utc_range else None)
+                      located_utc_range=zone_range(reading.zone_words, quote))
 
 
 def requirement(reading: RequirementReading, quote):
@@ -524,12 +567,13 @@ def whole_sentence(quote, description):
     return re.sub(r"^[-•*\s]+", "", description[left:right]).strip() or quote
 
 
-def readings(reading: Reading):
+def readings(reading: LocationReading | DetailReading):
     """Each item the model returned, under the PostingFacts field it states.
 
     A duty or skill has no field yet, because its marker words decide it once its quote is grounded.
     """
-    for name, group in GROUPS.items():
+    for name in type(reading).model_fields:
+        group = GROUPS[name]
         value = getattr(reading, name)
         if name == "duties_and_skills":
             yield from ((name, item) for item in value.statements)
@@ -539,7 +583,7 @@ def readings(reading: Reading):
             yield from ((field, item) for item in (items if isinstance(items, list) else [items] if items else []))
 
 
-def ground(reading: Reading, description: str) -> tuple[PostingFacts, Counter]:
+def ground(reading: LocationReading | DetailReading, description: str) -> tuple[PostingFacts, Counter]:
     """Keep the claims whose quote is in the description, and count the quotes dropped by field.
 
     A pay range whose currency code cannot read is not a claim, because `PayRange` needs a currency.

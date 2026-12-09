@@ -112,6 +112,7 @@ def pytest_sessionstart(session):
 
 @pytest.fixture
 def database_environment(monkeypatch):
+    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "0")
     monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 

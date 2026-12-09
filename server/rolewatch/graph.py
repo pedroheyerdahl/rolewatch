@@ -127,7 +127,7 @@ STAGE_ORDER = tuple(STAGES)
 # The fit step reads the role level and pay that ranking and the card show, so description facts run before it.
 FIT_INPUT_STAGE = "description_facts"
 # The rules that read a fact the description also states, each with the first such fact. Their exclusions wait for it.
-DESCRIPTION_RULES = {rule: next(fact for fact in fields if fact in STAGES[FIT_INPUT_STAGE].fields)
+DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_INPUT_STAGE].fields)
                      for rule, fields in RULE_FACTS.items() if set(fields) & set(STAGES[FIT_INPUT_STAGE].fields)}
 # The stage that reads each kind of source, which names where an exclusion's evidence came from.
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
@@ -192,11 +192,17 @@ def next_stage(state, result: Check):
 
 
 def unconfirmed_rules(state):
-    """The rules whose exclusion the description could overturn, when the description failed to read their fact."""
-    if (description := state.get("stages", {}).get(FIT_INPUT_STAGE)) is None:
+    """The rules whose exclusion the description could overturn, when the description failed to read."""
+    description = state.get("stages", {}).get(FIT_INPUT_STAGE)
+    if description is None:
         return {}
-    causes = {rule: (fact, getattr(description, fact).unread_cause) for rule, fact in DESCRIPTION_RULES.items()}
-    return {rule: (fact, cause) for rule, (fact, cause) in causes.items() if cause in ("read_failed", "deferred")}
+    unconfirmed = {}
+    for rule, fields in DESCRIPTION_RULES.items():
+        for fact in fields:
+            if (cause := getattr(description, fact).unread_cause) in ("read_failed", "deferred"):
+                unconfirmed[rule] = (fact, cause)
+                break
+    return unconfirmed
 
 
 def check_node(state: State) -> Command[Literal["application_facts", "description_facts", "research_facts", "fit",
@@ -205,24 +211,27 @@ def check_node(state: State) -> Command[Literal["application_facts", "descriptio
     return Command(update={"check": result}, goto=next_stage(state, result))
 
 
-def read_stage(state, runtime, name, read):
-    """Run one fact stage. A failure retries the assessment, except on the last attempt and for research, where the
-    stage's facts stay unread with the cause and the funnel goes on. `read` returns the facts, the model calls it
-    made, and any issue that left part of the stage undone."""
+def read_stage(state, runtime, name, read, *, parts=None):
+    """Read the stage's fact groups independently so a final failure preserves the groups already read."""
     context = runtime.context or ScreeningAttempt()
-    try:
-        facts, calls, issues = read()
-    except PaidUsageLimit as error:
-        # A daily limit defers the assessment, and another assessment's pending hold clears shortly, so both retry.
-        if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not context.final):
-            raise
-        facts, calls, issues = unread(name, "deferred"), 0, [error.reason]
-    except READ_ERRORS as error:
-        # The worker pauses the run on a billing limit, and resumes the assessment when it clears.
-        if failure_reason(error) == OPENAI_QUOTA_ERROR or not context.final and name != "research_facts":
-            raise
-        event("fact_stage_unavailable", level="warn", step=name, reason=failure_reason(error))
-        facts, calls, issues = unread(name, "read_failed"), 0, [f"{name}_unavailable"]
+    records, calls, issues = [], 0, []
+    for step, fields in parts or ((name, STAGES[name].fields),):
+        try:
+            facts, count, problems = read(step)
+        except PaidUsageLimit as error:
+            if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not context.final):
+                raise
+            facts, count, problems = PostingFacts(**{field: Fact(unread_cause="deferred") for field in fields}), 0, [error.reason]
+        except READ_ERRORS as error:
+            if failure_reason(error) == OPENAI_QUOTA_ERROR or not context.final and name != "research_facts":
+                raise
+            event("fact_stage_unavailable", level="warn", step=step, reason=failure_reason(error))
+            facts = PostingFacts(**{field: Fact(unread_cause="read_failed") for field in fields})
+            count, problems = 0, [f"{step}_unavailable"]
+        records.append(facts)
+        calls += count
+        issues.extend(problems)
+    facts = merge(*records) if len(records) > 1 else records[0]
     update = {"stages": {**state.get("stages", {}), name: facts}, "model_calls": state.get("model_calls", 0) + calls}
     if issues:
         context.issues.extend(issues)
@@ -264,7 +273,7 @@ def board_stage(state: State) -> Command[Literal["check"]]:
 def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
 
-    def read():
+    def read(_step):
         reader = runtime.context.read_form if runtime.context is not None else read_form
         form = reader(posting.get("application_url") or posting["url"])
         if form.state != "read" or not form.questions:
@@ -279,9 +288,14 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
-    return read_stage(state, runtime, "description_facts", lambda: saved_read(
-        runtime, description_facts.STEP, description_facts.read_key(posting),
-        lambda: description_facts.extract(posting)))
+    key = description_facts.read_key(posting)
+    parts = (
+        (description_facts.LOCATION_STEP, ("work_options",)),
+        (description_facts.STEP, tuple(field for name in description_facts.DETAIL_GROUPS
+                                      for field in description_facts.GROUPS[name].fields)),
+    )
+    return read_stage(state, runtime, "description_facts", lambda step: saved_read(
+        runtime, step, key, lambda: description_facts.extract(posting, step)), parts=parts)
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
@@ -289,7 +303,7 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     needs = state["check"].needs
     wanted = {fact for rule in STAGES["research_facts"].rules for fact in needs.get(rule, ())}
 
-    def read():
+    def read(_step):
         retrieve = runtime.context.research if runtime.context is not None else employer.research
         sources, problem = retrieve(posting, need_employer="employer_hq_country" in wanted,
                                     need_hiring_area="work_options" in wanted)

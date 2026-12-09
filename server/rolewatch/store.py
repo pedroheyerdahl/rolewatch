@@ -4,7 +4,7 @@ import json
 import os
 import re
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime
 from threading import Event
@@ -25,9 +25,10 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import (consolidate, coverage_bench, crawl_subsets, enterprise_sites, first_matches_email, index_dedup,
-                         index_match, job_index, jsonld_sites, posting_click, product_feedback, registry_harvest,
-                         run_steps, saved_facts, screening_funnel, source_discovery, work_leases)
+from .migrations import (consolidate, coverage_bench, crawl_subsets, enterprise_sites, first_matches_email,
+                         index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
+                         product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
+                         source_discovery, work_leases)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -41,7 +42,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
-              (25, screening_funnel.migrate), (26, source_discovery.migrate))
+              (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
@@ -197,9 +198,9 @@ def claim_posting_facts(step_digest: str, read_digest: str):
         yield
 
 
-def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts) -> None:
+def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, *, conn=None) -> None:
     """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
-    with db(control=True) as conn:
+    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
                         ON CONFLICT (step_digest, read_digest) DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
