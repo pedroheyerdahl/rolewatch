@@ -50,9 +50,12 @@ STEPS = {
         "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
         "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
-    "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
+    "eligibility_research": (
+        "employer.HEADQUARTERS_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
+    ),
     "research_facts": (
         "employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL", "employer.POSTING_CONTEXT_CHARS",
+        "description_facts.HEADQUARTERS_WORDS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "search_suggestions": (
         "resume._SEARCH_TARGET_PROMPT", "resume.SearchTargetSuggestions", "resume.SUGGESTION_MODEL",

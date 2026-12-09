@@ -85,6 +85,22 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert limits == [8, 8, 8, 1, 1]
 
 
+@pytest.mark.parametrize(("text", "country", "expected"), [
+    ("Northstar AI is headquartered in Lisbon, Portugal.", "Portugal", "PT"),
+    # Research keeps a headquarters only through the description check: a legal entity is not a home base.
+    ('"Northstar" means Northstar Pte. Ltd., a Singapore corporate entity, with a place of business in Singapore.',
+     "Singapore", None),
+])
+def test_research_keeps_a_headquarters_only_where_a_page_states_a_home_base(monkeypatch, text, country, expected):
+    reading = employer.ResearchReading(
+        headquarters={"country": country, "quote": text, "source": 0}, work_options=[])
+    monkeypatch.setattr(employer, "structured_model", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(employer, "invoke_openai", lambda *_args, **_kwargs: reading)
+    posting = {"title": "Engineer", "company": "Northstar", "description": ""}
+    facts = employer.research_facts(posting, [{"url": "https://northstar.example/terms", "text": text}])
+    assert [claim.value for claim in facts.employer_hq_country.claims] == ([expected] if expected else [])
+
+
 def test_a_saved_headquarters_search_serves_every_posting_of_the_company(monkeypatch):
     url = "https://jobs.ashbyhq.com/research-fixture/{}"
     posting = {"key": "ashby:api.ashbyhq.com:research-fixture:{}", "company": "Research Fixture", "title": "Engineer"}

@@ -9,14 +9,14 @@ from .screening_runs import finish_rescreen, mark_inbox_changed
 from .store import POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
 
 # Open jobs that automatic screening excluded, under an earlier policy, on a rule that has since changed: on
-# location, by the old route or the funnel, or on a skill the user lacks, which screening now only flags. The old
-# route's eligibility stage excluded on location by any of its settings.
+# location, by the old route or the funnel, on what employer research read, or on a skill the user lacks, which
+# screening now only flags. The old route's eligibility stage excluded on location by any of its settings.
 OLD_EXCLUSIONS = f"""
     FROM jobs j JOIN assessments a ON a.version=j.current_version
     WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND a.state='complete'
       AND a.input->>'policy' IS DISTINCT FROM %(policy)s
       AND ({LOCATION_SCOPE}='excluded'
-           OR (a.result->>'screening_stage'='eligibility' AND a.result->>'outcome'='excluded')
+           OR (a.result->>'screening_stage' IN ('eligibility','research_facts') AND a.result->>'outcome'='excluded')
            OR (a.result->>'outcome'='excluded' AND (a.result->'preference_conflict'->>'kind'='missing_skill'
                                                     OR a.result->>'screening_criterion'='missing_skills')))"""
 # A job that passes `check` usually reads its application form and description and runs the fit step. Research and
@@ -117,7 +117,7 @@ def main():
     allow = commands.add_parser("allow", help="Approve an email in the Rolewatch database")
     allow.add_argument("email")
     rescreen = commands.add_parser("rescreen-old-exclusions",
-                                   help="Count, or with --apply queue, open jobs the old route excluded on location or on a missing skill")
+                                   help="Count, or with --apply queue, open jobs excluded under an earlier policy on location, employer research, or a missing skill")
     rescreen.add_argument("--apply", action="store_true")
     handover = commands.add_parser("hand-over-postings",
                                    help="Report, or with --apply make, the index the owner of discovery jobs' posting state")

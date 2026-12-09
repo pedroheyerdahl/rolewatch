@@ -284,8 +284,8 @@ outside the crawl windows, run `VACUUM FULL assessments` once as the database ow
 
 A release that changes screening rules bumps the screening policy. After it is live,
 re-screen the open jobs that automatic screening excluded under an earlier policy on
-location, by the old route or the funnel, or on a skill the user lacks, which the funnel
-only flags. Each gets a new assessment even when its posting and profile are unchanged,
+location, by the old route or the funnel, on what employer research read (such as its
+headquarters), or on a skill the user lacks, which the funnel only flags. Each gets a new assessment even when its posting and profile are unchanged,
 and its saved exclusion stays in effect until that assessment finishes. Count them first,
 then queue them:
 
