@@ -666,8 +666,8 @@ def cited(claims, posting):
     return list(found.values())
 
 
-def work_location(facts: PostingFacts, rules: Settings, posting):
-    claims = facts.work_options.claims
+def work_location(claims, rules: Settings, posting):
+    """The option the inbox shows, from the options screening counted."""
     options = [claim for claim in claims if claim.value.mode in allowed_modes(rules)] or claims
     if not options:
         return None
@@ -714,7 +714,7 @@ def card(state, work) -> dict:
     decision["location_scope"] = location
     if location == "excluded":
         decision["remote_evidence"] = decision["evidence"][0]
-    if place := work_location(facts, rules, posting):
+    if place := work_location(result_of_check.work_options, rules, posting):
         decision["work_location"] = place
     if headquarters := facts.employer_hq_country.claims:
         decision.update(employer_hq_country=headquarters[0].value,

@@ -14,6 +14,7 @@ from pydantic import create_model
 
 from rolewatch import description_facts, graph
 from rolewatch.boards.facts import board_facts
+from rolewatch.countries import COUNTRIES
 from rolewatch.eligibility import Settings
 from rolewatch.posting_facts import PostingFacts
 
@@ -82,7 +83,7 @@ SEARCHES = {
 }
 
 
-def expected(board, description, search):
+def expected(board, description, search, uncertain=True):
     residence, modes = SEARCHES[search]
     allowed = modes or ANY
 
@@ -92,7 +93,7 @@ def expected(board, description, search):
 
     options = [(mode, area, False) for mode, area in BOARDS[board][1]] + DESCRIPTIONS[description][2]
     # An uncertain option that could not fit the search is left out.
-    options = [(mode, area) for mode, area, uncertain in options if not uncertain or fits(mode, area)]
+    options = [(mode, area) for mode, area, unsure in options if not unsure or uncertain and fits(mode, area)]
     if not options:
         return "continue"
     # An option that names no place is the same option as one of its mode that does, which states where it hires.
@@ -112,28 +113,42 @@ def run(board, raw, text, readings, residence, modes):
     state = {"stages": {"board_facts": board_read, "application_facts": PostingFacts(),
                         "description_facts": description_read, "research_facts": PostingFacts()}}
     settings = Settings(residence=residence, work_arrangements=modes)
-    return graph.check(graph.facts_of(state), settings, graph.unconfirmed_rules(state)), board_read, description_read, \
-        dropped
+    result = graph.check(graph.facts_of(state), settings, graph.unconfirmed_rules(state))
+    envelope = {"posting": {"url": "https://jobs.example/1", "description": text},
+                "profile": {"criteria": settings.model_dump(exclude={"blocked_employers"})}}
+    published = graph.card({**state, "input": envelope, "check": result},
+                           None if result.outcome == "excluded" else graph.result("good", "Fits."))
+    return result, published, board_read, description_read, dropped
 
 
 def screen(board, description, search):
     label, _ = BOARDS[board]
     text, readings, _ = DESCRIPTIONS[description]
-    result, board_read, description_read, dropped = run(
+    result, published, board_read, description_read, dropped = run(
         "greenhouse", {"location": {"name": label}} if label else {}, text, readings, *SEARCHES[search])
     assert not dropped
-    return result, board_read, description_read
+    return result, published, board_read, description_read
 
 
 @pytest.mark.parametrize("board, description, search", list(itertools.product(BOARDS, DESCRIPTIONS, SEARCHES)))
 def test_a_posting_is_excluded_only_when_no_stated_option_fits_the_search(board, description, search):
-    result, board_read, description_read = screen(board, description, search)
+    result, published, board_read, description_read = screen(board, description, search)
     # The readers state the options the rule above is written against.
     assert [(claim.value.mode, (claim.value.hiring_area or [None])[0]) for claim in board_read.work_options.claims] \
         == BOARDS[board][1]
     assert [(claim.value.mode, (claim.value.hiring_area or [None])[0], claim.value.uncertain)
             for claim in description_read.work_options.claims] == DESCRIPTIONS[description][2]
     assert result.outcome == expected(board, description, search), result
+    # The inbox shows only certain options, and a posting only an uncertain option keeps is flagged.
+    certain = [(mode, area) for mode, area in BOARDS[board][1]] \
+        + [(mode, area) for mode, area, unsure in DESCRIPTIONS[description][2] if not unsure]
+    if place := published.get("work_location"):
+        assert any(place["arrangement"] == mode and (area is None or place["places"] == [COUNTRIES["names"][area]])
+                   for mode, area in certain), place
+    else:
+        assert not certain
+    if expected(board, description, search, uncertain=False) == "excluded" and result.outcome == "continue":
+        assert published["location_scope"] == "unknown", published
 
 
 # A description that states no way to work.
@@ -245,7 +260,7 @@ POSTINGS = {
 @pytest.mark.parametrize("name", POSTINGS)
 def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]
-    result, board_read, description_read, _ = run(*posting)
+    result, published, board_read, description_read, _ = run(*posting)
     assert result.outcome == outcome, (result, board_read.work_options, description_read.work_options)
 
 

@@ -152,7 +152,8 @@ def test_sources_that_disagree_keep_the_posting_with_the_disagreement():
 
 
 def test_empty_settings_add_no_restriction():
-    assert decide({}, work_options=fact(option("onsite", hiring_area=["US"]))) == decide({})
+    result = decide({}, work_options=fact(option("onsite", hiring_area=["US"])))
+    assert (result.outcome, result.unknowns) == ("continue", [])
     assert decide({}).unknowns == []
 
 
