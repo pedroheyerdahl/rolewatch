@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `8d - ` |
 | Batch | 8 |
-| Starts after | 8b is merged, and only if 8b kept a Jev engine for at least one stage. If it kept none, this prompt is dropped. |
+| Starts after | 8b is merged, and only if 8b kept its Jev engine. If it kept none, this prompt is dropped. |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
 | Paid runs | Paired runs, capped at \$2 |
 | Needs the owner | The gate decision |
@@ -27,7 +27,7 @@ Test whether `TypeSafeClassifier` from `langchain-typesafe` can replace the hand
 
 ## Measure
 
-A replay cannot test a transport, because replies are served before a request is sent. Run the panel of each stage 8b kept on Jev, and the committed `search_suggestions` panel whose judge also calls `evaluate` and reads its probabilities, live with each client and compare answers and probabilities case by case. Report differing answers, recorded input tokens per call for both, and the line count of `jev.py` before and after.
+A replay cannot test a transport, because replies are served before a request is sent. Run the application facts panel on Jev, a sample of `title_choices` choice questions, and the committed `search_suggestions` panel whose judge also calls `evaluate` and reads its probabilities, live with each client and compare answers and probabilities case by case. Report differing answers, recorded input tokens per call for both, and the line count of `jev.py` before and after.
 
 ## Adopt when
 
