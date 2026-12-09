@@ -144,9 +144,7 @@ def read_key(form: Form) -> str:
 def application_facts(form: Form) -> PostingFacts:
     """The application requirement facts of one form. A failed classification call raises."""
     if form.state != "read":
-        # A closed posting's form will never be read, as on a board without a reader.
-        cause = "no_reader" if form.state == "closed" else form.state
-        return PostingFacts(application_requirements=Fact(unread_cause=cause))
+        return PostingFacts(application_requirements=Fact(unread_cause=form.state))
     found = requirements(form.questions) if form.questions else {}
     claims = [Claim[ApplicationRequirement](value=value, source="application_form", ref=question.id,
                                             quote=question.label, required=question.required)

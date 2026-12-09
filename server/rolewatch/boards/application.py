@@ -46,8 +46,9 @@ class Question(BaseModel):
 
 
 class Form(BaseModel):
-    # A closed posting's board no longer has the form, which is an answer and not an outage.
-    state: Literal["read", "no_reader", "read_failed", "closed"]
+    # A closed posting's board no longer has the form: like a board without a reader, it will never be read,
+    # which is an answer and not an outage.
+    state: Literal["read", "no_reader", "read_failed"]
     url: str | None = None
     questions: list[Question] = Field(default_factory=list)
 
@@ -136,7 +137,7 @@ def _read(host, slug, job_id):
         if not isinstance(data, dict) or "jobPosting" not in data:
             return failed
         if (posting := data["jobPosting"]) is None:
-            return Form(state="closed", url=form_url)
+            return Form(state="no_reader", url=form_url)
         sections = (posting.get("applicationForm") or {}).get("sections")
         if posting.get("id") != job_id or not isinstance(sections, list):
             return failed
@@ -189,7 +190,7 @@ def _observed_read(target, step, request_format, reply):
         try:
             form = _read(*target) if observer else _cached_read(*target, int(time()) // 86400)
         except HTTPError as error:
-            form = Form(state="closed" if error.code in (404, 410) else "read_failed", url=_form_url(host, slug, job_id))
+            form = Form(state="no_reader" if error.code in (404, 410) else "read_failed", url=_form_url(host, slug, job_id))
         except (OSError, ValueError, TypeError, AttributeError):
             form = Form(state="read_failed", url=_form_url(host, slug, job_id))
         return reply(form)
