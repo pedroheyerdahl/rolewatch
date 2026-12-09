@@ -146,7 +146,12 @@ def gate(session, cwd):
         return "Finish what you were asked and reply first."
     state[branch] = {"session": session, "sent": 0}
     first = hand_out(state_file, state, branch, cwd)
-    return f"Before this pull request opens, do the following and reply:\n\n{first}"
+    return (
+        "Before this pull request opens, do the following and reply. Each later"
+        " step arrives as soon as a reply ends, so until the review is done, end"
+        " each reply plainly: in a project thread, post it without last_message"
+        f" and don't call no_reply_needed.\n\n{first}"
+    )
 
 
 def checkout(folder):
