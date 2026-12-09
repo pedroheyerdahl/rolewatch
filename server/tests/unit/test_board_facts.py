@@ -85,7 +85,7 @@ FULL = {
         "additionalLocations": ["Remote - Canada", "Denver, CO"], "timeType": "Full time",
     }}, {
         # The remote type describes only the primary location. Denver states no mode.
-        "work_options": [("hybrid", ["US"], ["Austin, TX, US"]), ("remote", ["CA"], []), (None, None, ["Denver, CO"])],
+        "work_options": [("hybrid", ["US"], ["Austin, TX, US"]), ("remote", ["CA"], []), (None, ["US"], ["Denver, CO"])],
         "employment_types": ["full-time"],
     }),
     "breezy": ({"locations": [{"name": "Bogotá", "country": {"name": "Colombia", "id": "CO"}, "is_remote": True}]},
@@ -120,7 +120,7 @@ FULL = {
         "office": "Berlin", "additionalOffices": ["Munich"], "employmentType": "permanent", "timeType": "full-time",
         "salaryInformation": {"min": "50000", "max": "70000", "currencyCode": "EUR", "type": "yearly"},
     }, {
-        "work_options": [(None, None, ["Berlin", "Munich"])], "employment_types": ["full-time"],
+        "work_options": [(None, ["DE"], ["Berlin", "Munich"])], "employment_types": ["full-time"],
         "pay": [(Decimal(50000), Decimal(70000), "EUR", "annual", None)],
     }),
     "pinpoint": ({
@@ -129,7 +129,7 @@ FULL = {
         "compensation": "£30,000 - £35,000 / year", "compensation_minimum": 30000.0, "compensation_maximum": 35000.0,
         "compensation_currency": "GBP", "compensation_frequency": "year",
     }, {
-        "work_options": [("onsite", None, ["Poole"])], "employment_types": ["full-time", "temporary"],
+        "work_options": [("onsite", ["GB"], ["Poole"])], "employment_types": ["full-time", "temporary"],
         "pay": [(Decimal(30000), Decimal(35000), "GBP", "annual", None)],
     }),
     "bamboohr": ({
@@ -217,14 +217,18 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
 @pytest.mark.parametrize("label, options", [
     # A Remote entry with no place states no hiring area. The other entry is a location with no stated mode.
     ("Canada | Remote", [("remote", None, []), (None, ["CA"], [])]),
-    ("Burlington, MA | Hybrid", [("hybrid", None, ["Burlington, MA"])]),
+    ("Burlington, MA | Hybrid", [("hybrid", ["US"], ["Burlington, MA"])]),
     ("Hybrid", [("hybrid", None, [])]),
     ("US Remote", [("remote", ["US"], [])]),
     ("Remote - Worldwide", [("remote", "anywhere", [])]),
     ("Remote - LATAM", [("remote", REGIONS["latam"], [])]),
     # A comma separates entries when each names its own mode.
     ("LATAM (Remote), US (Remote)", [("remote", [*REGIONS["latam"], "US"], [])]),
-    ("Austin, TX; Denver, CO", [(None, None, ["Austin, TX", "Denver, CO"])]),
+    ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
+    # A city with no country is in the country of the most populous city of that name, and a state name after a
+    # city is the state when the city is there.
+    ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
+    ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
     ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),
@@ -324,8 +328,8 @@ TUCSON = {"jobLocationType": "TELECOMMUTE",
     ({"applicantLocationRequirements": [{"@type": "Country", "name": "  "}], "employmentType": "FULL_TIME"},
      "read_failed"),
     # A worksite with no country states no hiring area, and so does a remote posting with no worksite country.
-    ({**TUCSON, "jobLocation": [TUCSON["jobLocation"], {"address": "London"}]},
-     [("remote", None, ["Tucson, AZ, US", "London"])]),
+    ({**TUCSON, "jobLocation": [TUCSON["jobLocation"], {"address": "Moon Base"}]},
+     [("remote", None, ["Tucson, AZ, US", "Moon Base"])]),
 ])
 def test_remote_job_posting_markup_falls_back_to_the_worksite_country_as_its_hiring_area(job, options):
     assert summary(board_facts("teamtailor", schema_job(**job), {}))["work_options"] == options
@@ -496,7 +500,7 @@ def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_t
     ({"workplaceType": "remote", "country": "US", "categories": {"location": "Georgia"}},
      [("remote", ["US"], ["Georgia, US"])]),
     # A remote option at a place in no known country states no hiring area.
-    ({"workplaceType": "remote", "categories": {"location": "Atlantis"}}, [("remote", None, ["Atlantis"])]),
+    ({"workplaceType": "remote", "categories": {"location": "Moon Base"}}, [("remote", None, ["Moon Base"])]),
 ])
 def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_states_them(raw, options):
     assert summary(board_facts("lever", raw, {}))["work_options"] == options

@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
-from ..countries import COUNTRIES, country_code
+from ..countries import CITY_COUNTRIES, COUNTRIES, SUBDIVISION_COUNTRIES, country_code, folded
 from .. import criteria
 from ..criteria import WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
@@ -262,9 +262,25 @@ def located(where, country):
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
-    reached = [country] if country else [named for piece in pieces if (named := country_named(piece))]
+    reached = [country] if country else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
+
+
+def place_country(pieces):
+    """The country of a place no board field places: the last piece that names a country, or a US state or Canadian
+    province, as in `Austin, TX` or `Cambridge, MA USA`, else the most populous city of its name, as for `Chicago`."""
+    city = CITY_COUNTRIES.get(folded(pieces[0]))
+    for index, piece in reversed(list(enumerate(pieces))):
+        # After the city, a piece can hold a state and a country, so its words are read too, the last first.
+        for name in [piece, *reversed(piece.split())] if index else [piece]:
+            # A two-letter state code counts only after a city, as `CA` does in `Ontario, CA`.
+            state = SUBDIVISION_COUNTRIES.get(name.casefold()) if index or len(name) > 2 else None
+            # The city tells `Atlanta, Georgia` from `Tbilisi, Georgia`.
+            if named := (state if state == city else None) or country_named(name) or state:
+                return [named]
+    return [city] if city else []
+
 
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""

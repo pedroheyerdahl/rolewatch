@@ -223,13 +223,14 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     ([option(None, hiring_area=["SG"])], "excluded"),
     ([option(None, hiring_area=["BR"])], "continue"),
     ([option(None, worksites=["Austin, TX"])], "continue"),
-    # A described remote option decides, and the location beside it is only one of the options.
-    ([option(None, hiring_area=["SG"]), option("remote", "description")], "continue"),
+    # A board that lists the posting only at places in known countries places a remote option no source places,
+    # whether the description or a bare Remote beside them states it. A site no country places leaves it open.
+    ([option(None, hiring_area=["SG"]), option("remote", "description")], "excluded"),
+    ([option(None, hiring_area=["SG"]), option("remote")], "excluded"),
+    ([option(None, hiring_area=["BR"]), option("remote")], "continue"),
+    ([option(None, hiring_area=["SG"]), option(None, worksites=["Austin, TX"]), option("remote")], "continue"),
     # It disputes the area another source states for the option, so neither decides alone.
     ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
-    # A source whose moded option names no place keeps a location without one apart. One that places every option
-    # lists the location as one more place the role hires in.
-    ([option(None, hiring_area=["SG"]), option("remote")], "continue"),
     ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "continue"),
 ])
 def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allowed_mode_is_described(claims, outcome):

@@ -9,7 +9,7 @@ from pathlib import Path
 from ... import graph
 from ...eligibility import RULE_FACTS, check
 from ...posting_facts import PostingFacts
-from .screening import fixture_panel
+from .screening import fixture_panel, unknown_reason
 
 DEFAULT_DATASET = "tests/fixtures/posting_facts_eval.json"
 HAS_IMPACT_GATE = False
@@ -34,8 +34,7 @@ def cases(args):
 def run(case):
     result = check(PostingFacts.model_validate(case["input"]["facts"]), graph.settings(case["input"]))
     return {"outcome": result.outcome, "criterion": result.criterion,
-            "unknowns": sorted({(unknown.criterion, unknown.unread_cause or unknown.state)
-                                for unknown in result.unknowns})}
+            "unknowns": sorted({(unknown.criterion, unknown_reason(unknown.model_dump())) for unknown in result.unknowns})}
 
 
 def score(case, output):
