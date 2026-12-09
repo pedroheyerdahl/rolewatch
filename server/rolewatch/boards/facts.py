@@ -268,10 +268,15 @@ def located(where, country):
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 
-def site_countries(site):
-    """The countries a worksite label places it in, or none when the label names no known country."""
+def site_countries(site, known=()):
+    """The countries a worksite label places it in, or none when the label names no known country. A code that ends
+    the label, as `BE` in `Namur, BE`, counts when the option's own hiring area already holds that country; alone it
+    may be a state, as `CA` is."""
     areas, _, reached, _ = located(site, None)
-    return areas or reached
+    if areas or reached:
+        return areas or reached
+    found = code(site.rsplit(",", 1)[-1].strip())
+    return [found] if found in known else []
 
 
 def entries(location, labelled):

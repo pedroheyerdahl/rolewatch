@@ -144,6 +144,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Salary: USD 100,000 per year. This role is fully remote within Brazil.\n"
            "Compensation\n"
            "Remote (Regardless of Location): $286,200 - $326,700\n"
+           "Remote, Canada:\nCAD 200,000 - 240,000\n"
            "Benefits\n"
            "We operate on a hybrid work model.\n"
            "Compensation\n"
@@ -160,6 +161,7 @@ def test_part_of_a_region_reads_as_the_region():
     (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
     # A pay label stays one when the quote leaves out its amount.
     (option("remote", "Remote (Regardless of Location):", hiring_area=["anywhere"]), None),
+    (option("remote", "Remote, Canada:", hiring_area=["Canada"]), None),
     # Pay stated before the quote on its line is another statement.
     (option("remote", "This role is fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
     # A benefits list is no pay heading: the employer's working model stated there is this role's mode. A quote that

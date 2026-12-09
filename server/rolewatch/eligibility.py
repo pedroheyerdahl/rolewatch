@@ -166,7 +166,8 @@ def described_options(facts):
 
 
 def site_bound(option):
-    places = [site_countries(site) for site in option.worksites]
+    known = option.hiring_area if isinstance(option.hiring_area, list) else []
+    places = [site_countries(site, known) for site in option.worksites]
     return bool(places) and all(places) and isinstance(option.hiring_area, list) \
         and set(option.hiring_area) <= {country for countries in places for country in countries}
 

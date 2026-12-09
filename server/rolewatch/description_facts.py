@@ -409,6 +409,11 @@ def pay_context(quote, description):
         amount = re.search(PAY_LINE, text)
         if amount and len(text[:amount.start()].split()) <= LABEL_WORDS:
             return True
+    # A label whose next line is an amount is a pay tier, as "Remote (Regardless of Location):" is above
+    # "$286,200 - $326,700".
+    following = next((line for line in description[end + 1:].splitlines() if line.strip()), "") if end >= 0 else ""
+    if source.endswith(":") and re.search(PAY_LINE, following):
+        return True
     # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
     # under it.
     own = [source] if source.endswith(":") else []

@@ -200,6 +200,8 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
     # remote option exclude a remote-only search. A site no country places, a bare country, a stated mode beside
     # it, or an attendance requirement decide as before.
     (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"])], {}, "excluded", []),
+    # A country code the board placed the site with counts when the hiring area holds it.
+    (["remote"], [option(None, worksites=["Namur, BE"], hiring_area=["BE"])], {}, "excluded", []),
     (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"]), option("remote", "description")], {},
      "continue", []),
     (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
