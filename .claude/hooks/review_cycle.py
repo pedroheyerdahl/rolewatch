@@ -9,8 +9,16 @@ calls then pass until the code changes. CI enforces the result: it fails a pull
 request unless its body has the line and the named tree belongs to one of the
 pull request's commits.
 
+Claude Code gets the hooks from the user's settings, not the project's, because
+cloud sessions start in the folder above the checkout and new worktrees start
+untrusted, and project hooks load in neither. `install` copies this script to
+~/.claude/hooks and registers that copy, so no checkout's own code runs as a
+hook. The copy acts only in Rolewatch checkouts: the one holding the session's
+folder, or the one directly inside it. Run `install` again after changing this
+file. Codex reads .codex/hooks.json from the checkout.
+
   review_cycle.py hook               PreToolUse/Stop hook for Claude Code and Codex
-  review_cycle.py next               the prompts, one per call, for agents without hooks
+  review_cycle.py install            copy this script and register it for Claude Code
   review_cycle.py check BASE HEAD    CI: verify the PR body on stdin
 """
 
@@ -23,6 +31,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+REPO = "pedroheyerdahl/rolewatch"
+INSTALLED = Path.home() / ".claude" / "hooks" / "rolewatch_review_cycle.py"
+HOOK = {
+    "type": "command",
+    "command": 'python3 "$HOME/.claude/hooks/rolewatch_review_cycle.py" hook',
+}
 MARKER = "Review cycle: complete"
 MARKER_LINE = re.compile(rf"^\s*{MARKER} ([0-9a-f]{{40}})\s*$", re.MULTILINE)
 
@@ -48,24 +62,6 @@ PROMPTS = json.loads(
         "aW50cm9kdWNlLCBhbmQgZml4IGFueSB5b3UgZmluZCB3aXRoaW4gc2NvcGUuIl0="
     )
 )
-FINISH = (
-    f"Review done. Now open the pull request, or mark it ready, with the line "
-    f"`{MARKER}` on its own line in its body (edit the body first if it "
-    f"already exists)."
-)
-DETACHED = (
-    "Switch to the pull request's branch first (git switch <branch>): the "
-    "review cycle is tracked per branch."
-)
-
-PR_CREATE = re.compile(r"repos/[^/\s'\"]+/[^/\s'\"]+/pulls(?=$|[\s'\"])")
-PR_READY = re.compile(r"/pulls/\d+/ccr/ready_for_review|markPullRequestReadyForReview")
-FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
-
-
-def has_marker(text):
-    """True if the completion line stands on a line of its own."""
-    return any(line.strip() == MARKER for line in str(text).splitlines())
 
 
 def finish(tree):
@@ -126,10 +122,8 @@ def load(cwd):
 
 
 def hand_out(state_file, state, branch, cwd):
-    """Return the branch's next prompt, or the finish line, or None once finished."""
+    """Return the branch's next prompt, or the finish line after the last one."""
     cycle = state[branch]
-    if cycle["sent"] > len(PROMPTS):
-        return None
     cycle["sent"] += 1
     if cycle["sent"] <= len(PROMPTS):
         message = PROMPTS[cycle["sent"] - 1]
@@ -155,11 +149,27 @@ def gate(session, cwd):
     return f"Before this pull request opens, do the following and reply:\n\n{first}"
 
 
+def checkout(folder):
+    """The Rolewatch checkout holding the folder, or the one directly inside it."""
+    for path in [folder, *sorted(Path(folder).glob("*/.git"))]:
+        top = run(
+            Path(path).parent if Path(path).name == ".git" else path,
+            "git",
+            "rev-parse",
+            "--show-toplevel",
+        )
+        origin = top and run(top, "git", "remote", "get-url", "origin")
+        if origin and REPO in origin:
+            return top
+    return None
+
+
 def hook():
     event = json.load(sys.stdin)
-    cwd = event.get("cwd") or "."
     session = event.get("session_id")
     if event.get("hook_event_name") == "Stop":
+        if not (cwd := checkout(event.get("cwd") or ".")):
+            return 0
         state_file, state, branch = load(cwd)
         cycle = state.get(branch)
         if cycle and cycle["session"] == session and "reviewed" not in cycle:
@@ -167,9 +177,33 @@ def hook():
             print(json.dumps({"decision": "block", "reason": message}))
         return 0
     if opens_or_readies_pr(event.get("tool_name", ""), event.get("tool_input") or {}):
-        if message := gate(session, cwd):
+        cwd = checkout(event.get("cwd") or ".")
+        if cwd and (message := gate(session, cwd)):
             print(message, file=sys.stderr)
             return 2
+    return 0
+
+
+def install():
+    """Copy this script to INSTALLED and register it, replacing older entries."""
+    INSTALLED.parent.mkdir(parents=True, exist_ok=True)
+    INSTALLED.write_text(Path(__file__).read_text())
+    user_file = Path.home() / ".claude" / "settings.json"
+    settings = json.loads(user_file.read_text()) if user_file.exists() else {}
+    hooks = settings.setdefault("hooks", {})
+    wanted = {"PreToolUse": "Bash|mcp__.*pull_request", "Stop": None}
+    for event, matcher in wanted.items():
+        groups = []
+        for group in hooks.get(event, []):
+            # Drop older review-cycle handlers but keep their siblings.
+            group["hooks"] = [
+                h for h in group["hooks"] if "review_cycle" not in h.get("command", "")
+            ]
+            if group["hooks"]:
+                groups.append(group)
+        new = {"hooks": [HOOK]} | ({"matcher": matcher} if matcher else {})
+        hooks[event] = groups + [new]
+    user_file.write_text(json.dumps(settings, indent=2) + "\n")
     return 0
 
 
@@ -181,9 +215,10 @@ def check(base, head):
         return 0
     problem = "names code that is not in this pull request" if match else "is missing"
     print(
-        f"The `{MARKER} <tree>` line {problem}. Run `python3 .claude/hooks/"
-        "review_cycle.py next`, do what it prints and reply, and repeat until it"
-        " gives the line."
+        f"The `{MARKER} <tree>` line {problem}. Open or ready the pull request"
+        " from a Claude Code or Codex session in this repository: its hooks hand"
+        " out the review prompts. If they don't, run `python3 .claude/hooks/"
+        "review_cycle.py install` and start a new session."
     )
     return 1
 
@@ -192,16 +227,8 @@ def main():
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "hook":
         return hook()
-    if command == "next":
-        state_file, state, branch = load(".")
-        cycle = state.get(branch)
-        if not cycle or cycle.get("reviewed", content_id(".")) != content_id("."):
-            state[branch] = {"session": "manual", "sent": 0}
-        print(
-            hand_out(state_file, state, branch, ".")
-            or finish(state[branch]["reviewed"])
-        )
-        return 0
+    if command == "install":
+        return install()
     if command == "check" and len(sys.argv) == 4:
         return check(sys.argv[2], sys.argv[3])
     print(__doc__, file=sys.stderr)
