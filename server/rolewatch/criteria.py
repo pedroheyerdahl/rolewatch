@@ -30,11 +30,8 @@ STAGE_FIELDS = {
         "employment_types", "excluded_posting_languages", "exclude_local_payroll", "work_arrangements", "residence",
     ),
     "page_reader": ("titles", "skills", "avoid", "residence"),
-    "screening": (
-        "titles", "skills", "avoid", "avoid_required_duties", "residence", "authorized", "employer_locations",
-        "employment_types", "work_arrangements", "excluded_posting_languages", "exclude_local_payroll",
-        "salary_minimum", "salary_target", "pay_currency", "languages", "missing_skills",
-    ),
+    # The fit step judges the work and the profile. `check` applies every other setting in code.
+    "fit": ("titles", "skills", "avoid", "avoid_required_duties", "languages", "missing_skills"),
 }
 # Each saved setting: the eligibility.py rule that checks it, or the step outside the funnel that owns it,
 # and the PostingFacts fields it is compared with.
@@ -76,8 +73,9 @@ serves an unfamiliar industry or function. Work the candidate chose to avoid is 
 it is a central deliverable, even if some supporting duties match. Use the role's outcomes,
 responsibilities, and requirements to distinguish central work from supporting work. For example,
 building data pipelines as part of a specialist role whose main output is trained and evaluated
-models does not make model training incidental. Use unclear when target work and avoided work
-are each central, or the posting leaves their importance unresolved."""
+models does not make model training incidental. When the posting names the role's primary deliverable and it is
+avoided work, the work is other even if target systems are used for it. Use unclear when target work and avoided
+work are each central, or the posting leaves their importance unresolved."""
 EMPLOYER_REGIONS = {
     "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
     "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",
@@ -95,6 +93,13 @@ EMPLOYER_SUBREGIONS = {
     "WESTERN_AFRICA": "Western Africa", "WESTERN_ASIA": "Western Asia", "WESTERN_EUROPE": "Western Europe",
 }
 EMPLOYER_LOCATION_NAMES = COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS
+# The countries of each region, by the names postings use, including groups of the regions above.
+REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "latam": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN")}
+REGIONS = {name.casefold(): COUNTRIES["regions"][key]
+           for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
+    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
 
 
 class SearchCriteria(BaseModel):
@@ -169,8 +174,6 @@ def allowed_work_arrangements(criteria: dict) -> list[WorkArrangement]:
 
 def stage_brief(criteria: dict, stage: str) -> dict:
     """Project normalized criteria and any supplied profile settings in payload order."""
-    if stage == "screening":
-        criteria = criteria | LEGACY_SCREENING_DEFAULTS
     return {field: criteria[field] for field in STAGE_FIELDS[stage] if field in criteria}
 
 

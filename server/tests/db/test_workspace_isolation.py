@@ -14,6 +14,7 @@ from tests.search_fixtures import expire_claims, process_next
 from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import record_usage, reserve_call
 
 def new_workspace(subject):
@@ -734,10 +735,16 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
 def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrated_database, local_workspace, monkeypatch):
     from tests.search_fixtures import POSTING
 
+    def queue_with_profile(conn, version, job_id, run_id, envelope):
+        # Inputs carried a copy of the profile before migration 25.
+        return conn.execute("INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s) RETURNING version",
+                            (version, job_id, run_id, Jsonb(envelope))).fetchone() is not None
+
     with monkeypatch.context() as version_nine:
         version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
         assert store.migrate(provision_local=True) == 2
-    with store.db() as conn:
+    with store.db() as conn, monkeypatch.context() as old_inputs:
+        old_inputs.setattr(store, "queue_assessment", queue_with_profile)
         collecting = store.enqueue_run(conn, "live")
         queued = store.enqueue_run(conn, "search")
         scheduled_for = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 hour'
@@ -785,7 +792,9 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     assert store.migrate(provision_local=True) == len(store.MIGRATIONS) - 2
     assert store.migrate(provision_local=True) == 0
     with store.db() as conn:
-        assert conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall() == previous
+        assert conn.execute(f"SELECT version,{SCREENING_INPUT} AS input,result FROM assessments a ORDER BY version"
+                            ).fetchall() == previous
+        assert not conn.execute("SELECT 1 FROM assessments WHERE input ? 'profile'").fetchone()
         assert conn.execute("SELECT id,job_id,status FROM application_events").fetchall() == applications
         assert conn.execute("SELECT step_id,state,payload FROM run_steps ORDER BY position").fetchall() == [
             {"step_id": "done", "state": "ok", "payload": {"saved": True}},

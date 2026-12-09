@@ -10,6 +10,7 @@ export const pollingJob = {
   evidence: [],
   profile_facts: [],
   uncertainties: [],
+  unknowns: [],
 };
 
 /** @param {unknown[]} jobs */

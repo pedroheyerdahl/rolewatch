@@ -4,7 +4,13 @@ import os
 import pytest
 
 from rolewatch.graph import build_graph
+from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE, screening_postings
+
+
+def screened(posting, profile, kind="web", payload=None):
+    posting = {**posting, "board_facts": posting_board_facts(kind, payload or {}, posting)}
+    return build_graph().invoke({"input": {"posting": posting, "profile": profile}})["result"]
 
 
 pytestmark = pytest.mark.skipif(os.getenv("ROLEWATCH_TEST_LIVE_MODEL") != "1",
@@ -18,15 +24,17 @@ pytestmark = pytest.mark.skipif(os.getenv("ROLEWATCH_TEST_LIVE_MODEL") != "1",
     ("Canada", "For this opening, we hire remotely from anywhere in Latin America.", ["remote"], "eligible"),
     ("Canada", "We also offer this same opening as a hybrid role in São Paulo, Brazil.", [], "eligible"),
 ])
-def test_remote_board_locations_are_screened_as_a_complete_scope(locations, terms, arrangements, expected):
-    posting = {**screening_postings()[0], "key": "web:fixture-engineer", "location": locations,
-               "url": "https://jobs.ashbyhq.com/fixture/engineer",
-               "workplace": "remote", "salary_cap": None, "salary": "Not disclosed",
-               "source_facts": {"workplace": [{"source": "workplaceType", "value": "remote"}]},
+def test_remote_board_locations_are_screened_as_a_complete_scope(monkeypatch, locations, terms, arrangements, expected):
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    posting = {**screening_postings()[0], "key": "web:fixture-engineer", "salary": "Not disclosed",
+               "url": "https://example.test/fixture/engineer",
                "description": f"Build and operate production agent orchestration and tool execution. {terms}"}
+    first, *others = locations.split(" | ")
+    payload = {"location": first, "secondaryLocations": [{"location": place} for place in others],
+               "workplaceType": "remote"}
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": arrangements}}
-    output = build_graph(allow_research=False).invoke({"input": {"posting": posting, "profile": profile}})
-    assert output["result"]["location_scope"] == expected, output["result"]
+    result = screened(posting, profile, "ashby", payload)
+    assert result["location_scope"] == expected, result
 
 
 @pytest.mark.parametrize(("case", "title", "description", "mode", "expected"), [
@@ -46,12 +54,11 @@ def test_location_screening_replay(monkeypatch, case, title, description, mode, 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     posting = {
         "key": case, "title": title, "company": "Example Systems", "url": "https://example.test/job",
-        "location": "San Francisco, United States", "workplace": mode, "salary": "Not disclosed",
+        "salary": "Not disclosed",
         "description": "Build production agent orchestration, context retrieval and tool execution. " + description,
     }
-    graph = build_graph()
-    output = graph.invoke({"input": {"posting": posting, "profile": DEMO_PROFILE}})
-    result = output["result"]
+    payload = {"categories": {"location": "San Francisco, United States"}, **({"workplaceType": mode} if mode else {})}
+    result = screened(posting, DEMO_PROFILE, "lever", payload)
     assert result["location_scope"] == expected, result
     assert (result["outcome"] == "excluded") == (expected == "excluded"), result
     if case in ("listed_city", "title_remote"):
@@ -75,8 +82,7 @@ def test_known_level_outside_the_target_stays_eligible_for_the_inbox(monkeypatch
                               "Build production agent orchestration and tool execution. "
                               "We hire worldwide, including Brazil. Annual base salary is USD 190000."}
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
-    output = build_graph().invoke({"input": {"posting": posting, "profile": profile}})
-    result = output["result"]
+    result = screened(posting, profile)
     assert result["outcome"] in ("strong", "plausible"), result
     assert result["role_level"]["level"] == "mid", result
     assert result["role_level"]["quote"] in posting["description"]
@@ -143,7 +149,7 @@ def test_screening_prioritizes_primary_ownership_over_tools_and_industry(
     }
     if profile_fact:
         profile["facts"] = [*profile["facts"], {"id": "additional-experience", "text": profile_fact}]
-    result = build_graph().invoke({"input": {"posting": posting, "profile": profile}})["result"]
+    result = screened(posting, profile)
     assert result["outcome"] in expected_outcomes, result
     assert {field: result[field] for field in expected_fit} == expected_fit, result
     assert result["central_duty"] in duties, result

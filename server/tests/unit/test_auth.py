@@ -24,23 +24,19 @@ def test_railway_requires_workos_mode(monkeypatch):
     ("", "", "OPENAI"),
     ("false", "", "EXA"),
     ("true", "2", "EXA"),
-    ("false", "", "JEV"),
 ])
 def test_workos_worker_checks_signup_limits_at_startup(monkeypatch, invite_only, cap, missing_limit):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", invite_only)
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", cap)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev" if missing_limit == "JEV" else "luna")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "100")
     variable = f"ROLEWATCH_{missing_limit}_DAILY_CALL_LIMIT"
     monkeypatch.delenv(variable, raising=False)
     monkeypatch.setattr(worker, "require_database_schema", lambda **_: pytest.fail("Worker opened the database"))
 
-    providers = "OpenAI, Exa, and Jev" if missing_limit == "JEV" else "both OpenAI and Exa"
-    with pytest.raises(RuntimeError, match=providers):
+    with pytest.raises(RuntimeError, match="both OpenAI and Exa"):
         worker.main()
 
     monkeypatch.setenv(variable, "100")

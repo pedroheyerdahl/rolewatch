@@ -139,7 +139,7 @@ def test_profiles_are_valid_settings():
     for name, profile in FIXTURE["profiles"].items():
         criteria = {key: value for key, value in profile["criteria"].items() if key != "salary_target"}
         SearchCriteria(**criteria)
-        assert profile.keys() == {"criteria", "blocked_employers", "languages", "missing_skills"}, name
+        assert profile.keys() == {"criteria", "facts", "blocked_employers", "languages", "missing_skills"}, name
 
 
 def test_case_ids_are_unique_and_twins_share_a_group():
@@ -198,50 +198,16 @@ def test_sample_draw_is_deterministic_stratified_and_capped_per_employer():
     assert max(Counter(row["company"] for row in first).values()) <= EMPLOYER_CAP
 
 
-def test_production_exclusions_name_the_setting_they_applied():
-    from rolewatch.evals.posting_facts_sample import production_criterion
-
-    assert production_criterion({"reason": "The employer lists this opening as office-based or hybrid."}) == \
-        "work_arrangements"
-    assert production_criterion({"reason": "Requires Kotlin.", "preference_conflict": {"kind": "missing_skill"}}) == \
-        "missing_skills"
-    assert production_criterion({"reason": "Other work.", "primary_work": "other"}) == "skills"
-    assert production_criterion({"reason": "Something else."}) == "unattributed"
-
-
-@pytest.mark.parametrize(("posting", "criteria", "expected"), [
-    # A stated hiring area that omits the residence ends the posting, whatever permissions are saved.
-    ({"source_facts": {"applicant_locations": [{"value": {"country": "US"}}]}},
-     {"residence": "BR", "authorized": ["US"]}, "residence"),
-    # A region the code cannot resolve to countries states no hiring area.
-    ({"source_facts": {"applicant_locations": [{"value": {"label": "Latin America"}}]}}, {"residence": "BR"}, None),
-    # A Workday mode scoped to the primary worksite is not a posting-wide mode.
-    ({"source_facts": {"workplace": [{"value": "hybrid", "scope": "primary_worksite"}]}},
-     {"work_arrangements": ["remote"]}, None),
-    ({"source_facts": {"workplace": [{"value": "hybrid"}]}}, {"work_arrangements": ["remote"]}, "work_arrangements"),
-    ({"salary": "USD 80,000 per year", "salary_cap": {"currency": "USD", "annual_maximum": 80_000}},
-     {"pay_currency": "USD", "salary_minimum": 100_000}, "salary_minimum"),
-    ({"salary": "EUR 80,000 per year", "salary_cap": {"currency": "EUR", "annual_maximum": 80_000}},
-     {"pay_currency": "USD", "salary_minimum": 100_000}, None),
+@pytest.mark.parametrize(("raw", "expected"), [
+    ({"location": "Remote - Canada", "workplaceType": "Remote"}, "Canada"),
+    ({"location": "Toronto", "workplaceType": "OnSite"}, ""),
 ])
-def test_board_stage_reads_board_fields_the_way_production_does(posting, criteria, expected):
-    from rolewatch.evals.posting_facts_sample import board_exclusion, board_facts, funnel_stage
-
-    row = {"kind": "workday", "posting": posting, "raw": None, "criteria": criteria, "blocked": []}
-    board = board_exclusion(row, board_facts(row))
-    assert board == expected
-    # The board rule also ends postings production kept visible.
-    assert funnel_stage({"outcome": "strong"}, board) == ("board" if expected else "published")
-
-
-@pytest.mark.parametrize(("citation", "expected"), [("Remote in Canada", "Canada"), ("Remote elsewhere", "")])
-def test_sample_prefills_remote_country_only_with_a_saved_description_citation(citation, expected):
+def test_sample_prefills_the_remote_hiring_area_the_board_states(raw, expected):
     from rolewatch.evals.posting_facts_sample import remote_hiring_area
 
-    row = {
-        "kind": "ashby", "raw": None, "posting": {"description": "Remote in Canada"},
-        "result": {"work_location": {"arrangement": "remote", "places": ["Canada"], "evidence": {"quote": citation}}},
-    }
+    url = "https://jobs.ashbyhq.com/acme/1"
+    row = {"url": url, "raw": raw, "result": {},
+           "posting": {"key": "ashby:acme:1", "title": "Engineer", "url": url, "description": "Build data systems."}}
     assert remote_hiring_area(row) == expected
 
 

@@ -11,8 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
-from .common import (Adapter, SITE_SLUG, TENANT, add_place_fact, add_source_fact, add_workplace_fact,
-                     https_parts, pages, plain)
+from .common import Adapter, SITE_SLUG, TENANT, https_parts, pages, plain
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
@@ -200,11 +199,9 @@ def requisition_country(info):
     return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
 
 
-def location_fields(info, facts):
+def location_fields(info):
     primary = info.get("location")
     _, code, descriptor = requisition_country(info)
-    # The country and remote type can describe just the primary worksite.
-    add_place_fact(facts, "worksites", "jobPostingInfo.location, jobRequisitionLocation.country", primary, code or descriptor)
     country_name = (COUNTRIES["names"].get(code) if isinstance(code, str) else None) or descriptor
     places = []
     if isinstance(primary, str) and primary and isinstance(country_name, str) and country_name:
@@ -213,23 +210,18 @@ def location_fields(info, facts):
     if isinstance(primary, str) and primary.strip():
         places.append(plain(primary))
     additional = info.get("additionalLocations") or []
-    for index, label in enumerate(additional):
-        add_place_fact(facts, "worksites", f"jobPostingInfo.additionalLocations[{index}]", label)
+    for label in additional:
         if isinstance(label, str) and label.strip():
             places.append(plain(label))
     remote_type = info.get("remoteType")
-    scope = {"scope": "primary_worksite"} if additional else {}
-    add_workplace_fact(facts, "jobPostingInfo.remoteType", remote_type, **scope)
     workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
                  "remote": "Remote", "fully remote": "Remote"}.get(str(remote_type).casefold())
     return places, workplace if len(places) <= 1 else None
 
 
 def posting_fields(raw):
-    facts = {}
-    add_source_fact(facts, "employment", "timeType", raw.get("timeType"))
-    places, workplace = location_fields(raw["jobPostingInfo"], facts)
-    return {**raw, "place_labels": places, "screening_locations": places, "workplaceType": workplace}, facts
+    places, workplace = location_fields(raw["jobPostingInfo"])
+    return {**raw, "place_labels": places, "screening_locations": places, "workplaceType": workplace}
 
 
 def _workday_detail(source, path):

@@ -1,1 +1,0 @@
-{"parsed": {"option_0": {"type": "boolean", "probability": 0.05}, "option_1": {"type": "boolean", "probability": 0.06}}, "input_tokens": 536, "output_tokens": 40, "dollars": 2.2512e-05, "latency_ms": 821.106125600636, "parsing_error": null}
