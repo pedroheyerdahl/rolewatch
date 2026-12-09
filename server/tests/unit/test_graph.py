@@ -350,7 +350,8 @@ def test_a_fit_reading_facts_sees_only_the_quoted_statements_and_cites_one_whole
     (_step, payload), = model.calls
     assert "description" not in payload
     assert payload["description_statements"] == {"primary_work": [DUTY], "mandatory_duties": [],
-                                                  "required_skills": [skill], "preferred_skills": []}
+                                                  "required_skills": [skill], "preferred_skills": [],
+                                                  "required_languages": []}
     # A quote of part of a statement cites the whole statement. One outside the statements, or across two, is dropped.
     assert (result["central_duty"], result["evidence"]) == (DUTY, [{"quote": DUTY, "fact_ids": ["agents"]}])
 
