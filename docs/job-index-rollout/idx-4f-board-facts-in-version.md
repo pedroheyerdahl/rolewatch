@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Pull request title | Starts with `idx-4f - ` |
-| Batch | idx-4. Runs beside idx-4d and idx-4e. Moved here from idx-6. |
+| Batch | idx-4. Runs beside idx-4d and idx-4e. Moved here from idx-6, and idx-6 waits for it. |
 | Starts after | idx-5 is merged (it is). |
 | Class | Neutral for users |
 | Paid runs | The location re-reads it triggers, under the existing daily budget |
@@ -27,7 +27,7 @@ A change to a board field that sets a fact, such as its location or workplace ta
 
 **At deploy**
 
-- Run the migration outside crawl windows. The rollback is the previous release.
+- Run the migration outside crawl windows. The previous release refuses the newer schema at startup, so the rollback is a forward fix that keeps the migration. The pull request tests the migration on a restored copy before deploy.
 
 ## Stop and report if
 
