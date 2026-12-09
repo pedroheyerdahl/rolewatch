@@ -114,6 +114,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     import pytest
     from psycopg.types.json import Jsonb
     from rolewatch import screening_runs, store
+    from rolewatch.queues import PROFILE_DIGEST
     from rolewatch.evals import recordings
     from rolewatch.evals.targets import screening
 
@@ -138,9 +139,17 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
         if not retired:
             result["model_calls"] = 0
         result = None if failed or queued else Jsonb(result)
-        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                     (version, job, run, state, None if retired else Jsonb(envelope), result, int(not queued)))
+        profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
+        conn.execute(f"""INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s)
+                         ON CONFLICT DO NOTHING""", {"profile": Jsonb(envelope["profile"])})
+        conn.execute(f"""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
+                         VALUES (%(version)s,%(job)s,%(run)s,%(state)s,
+                                 CASE WHEN %(retired)s THEN NULL
+                                      ELSE %(input)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}) END,
+                                 %(result)s,%(attempts)s)""",
+                     {"version": version, "job": job, "run": run, "state": state, "retired": retired,
+                      "input": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
+                      "profile": Jsonb(envelope["profile"]), "result": result, "attempts": int(not queued)})
         return envelope
 
     shared_description = "Shared job description"

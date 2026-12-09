@@ -7,7 +7,8 @@ def migrate(conn, _version):
     conn.execute("ALTER TABLE jobs DROP COLUMN posting_location_scope")
     conn.execute("""
         CREATE TABLE screening_profiles (
-            workspace_id uuid NOT NULL DEFAULT current_setting('rolewatch.workspace_id')::uuid,
+            workspace_id uuid NOT NULL DEFAULT current_setting('rolewatch.workspace_id')::uuid
+                REFERENCES rolewatch_control.workspaces(id),
             digest text NOT NULL,
             profile jsonb NOT NULL,
             PRIMARY KEY (workspace_id, digest)
