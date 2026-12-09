@@ -384,7 +384,12 @@ WHERE reserved_dollars > 0;
 ## Backfills
 
 Run backfills over personal Railway SSH on the deployed worker. Confirm the
-environment and workspace, preview the scope, and verify the result. Make runs
+environment and workspace, preview the scope, and verify the result. A backfill
+or re-screen that can change what users see runs without writing first and
+reports how many jobs would move from hidden to shown and from shown to hidden,
+by reason, with examples. The owner approves that report before it applies. On
+December 9 the block 7 location backfill showed wrong-location jobs that such a
+report would have caught. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
 existing records behave until then.
 
