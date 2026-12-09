@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
-from . import screening_runs
+from . import index_store, screening_runs
 from .boards import DETAIL_BOARDS, ats_identity_key, ats_lead, canonical_ats_url, is_jobgether_repost_board, posting_key
 from .boards.common import host_of
 from .collector import collect, collect_boards, match_board_requisitions
@@ -310,6 +310,8 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
                 for lead in live[offset:offset + BOARD_LEAD_BATCH_SIZE]
             )
             screening_runs.record_run_progress(conn, run_id, new_versions=count, inbox_changed=True)
+            # A board with a live find joins the index with it, so the next crawl reads it.
+            index_store.register_workspace_board(conn, board["kind"], board["url"], board["name"])
 
     if not (confirmed or unavailable):
         return

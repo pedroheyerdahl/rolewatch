@@ -200,34 +200,55 @@ def test_a_fully_failed_audit_is_not_saved_so_the_next_crawl_retries(disposable_
         assert conn.execute("SELECT 1 FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchone() is None
 
 
-def weekly_scorecard(references, recall, kinds=()):
+def gate_scorecard(references, recall, kinds=()):
     return {"recall": {"found": round(references * recall), "references": references, "recall": recall},
             "recall_by": {"source_kind": {kind: {"references": count, "recall": share} for kind, count, share in kinds}}}
 
 
-def test_the_gate_counts_consecutive_completed_weeks_that_meet_the_bar_and_names_what_failed(disposable_database):
-    now = datetime.now(UTC)
-    good = weekly_scorecard(600, 0.97, [("workday", 40, 0.1), ("greenhouse", 300, 0.98)])
-    weak = weekly_scorecard(600, 0.97, [("workday", 60, 0.5)])
+def test_the_gate_reads_the_latest_scorecard_and_names_what_failed(disposable_database):
+    good = gate_scorecard(600, 0.97, [("workday", 40, 0.1), ("greenhouse", 300, 0.98)])
+    weak = gate_scorecard(600, 0.97, [("workday", 60, 0.5)])
 
-    def store_weeks(*weeks_ago):
+    def latest(*scorecards, newest_age=0):
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.coverage_scorecards")
-            for age, scorecard in weeks_ago:
+            for age, scorecard in enumerate(reversed(scorecards)):
                 conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
-                                VALUES ('user_finds',%s,%s)""", (index_store.Jsonb(scorecard), now - timedelta(weeks=age)))
+                                VALUES ('user_finds',%s,now() - make_interval(hours => %s))""",
+                             (index_store.Jsonb(scorecard), age + newest_age))
             return index_coverage.gate(conn)
 
-    # Workday's 40 references are under the kind minimum, so it does not fail the week.
-    result = store_weeks((1, good), (2, good), (3, good), (4, good), (5, weak))
-    assert (result["streak"], result["holds"]) == (4, True)
-    result = store_weeks((1, good), (2, weak), (3, good), (4, good))
-    assert [week["failures"] for week in result["weeks"]] == [[], ["workday 50.0% of 60"], [], []]
-    assert (result["streak"], result["holds"]) == (1, False)
-    # Passing weeks that are not the latest completed ones do not carry the streak.
-    result = store_weeks((4, good), (5, good), (6, good), (7, good))
-    assert (result["streak"], result["holds"], result["weeks"][0]["failures"]) == (0, False, ["no scorecard"])
-    assert index_coverage.week_failures(weekly_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
+    assert latest()["failures"] == ["no scorecard"]
+    # Workday's 40 references are under the kind minimum, so they do not fail the scorecard.
+    result = latest(weak, good)
+    assert (result["holds"], result["failures"]) == (True, [])
+    assert latest(good, weak)["failures"] == ["workday 50.0% of 60"]
+    # A passing scorecard stops counting once scoring has stopped for longer than two days.
+    assert latest(good, newest_age=49)["holds"] is False
+    assert index_coverage.failures(gate_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
+
+
+def test_user_finds_count_only_since_the_first_crawl_and_at_their_latest_find(disposable_database):
+    workspace = uuid4()
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (workspace,))
+        conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,started_at,scope)
+                        VALUES (now() - interval '3 days','complete',now() - interval '3 days','boards')""")
+    with store.bind_workspace(workspace), store.db() as conn:
+        for number, ages in ((1, (5, 1)), (2, (5,))):
+            url = f"{JOBS}/{number}"
+            conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
+                            VALUES (%s,%s,'Acme',%s,'v',%s)""",
+                         (str(number), f"Engineer {number}", url, index_store.Jsonb({"location": "Remote"})))
+            for age in ages:
+                run_id = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(days=age))
+                conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,state,job_id)
+                                VALUES (%s,%s,'Engineer','','query','verified',%s)""", (run_id, url, str(number)))
+    with store.db(control=True) as conn:
+        found, = index_coverage.user_finds_references(conn)
+        latest = conn.execute("SELECT max(created_at) AS at FROM runs").fetchone()["at"]
+    # Engineer 2 was found only before the index existed, and Engineer 1 counts at its latest find.
+    assert (found["url"], found["found_at"]) == (f"{JOBS}/1", latest.isoformat())
 
 
 def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_and_postgres(disposable_database, monkeypatch):

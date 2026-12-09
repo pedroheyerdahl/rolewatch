@@ -532,8 +532,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 
 def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        # Up to the board facts migration (35).
-        before.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] < 35))
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 35])
         store.migrate()
     text = "Build data pipelines."
     posting = index_posting(1, raw={"location": {"name": "Pune, India"}}, description=text)
@@ -563,7 +562,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
                      (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
-    assert store.migrate() == 2  # Board facts, then the Workday file.
+    assert store.migrate() == store.MIGRATIONS[-1][0] - 34
     index_store.activate_board_facts_reader()
     assert index_store.refresh_board_facts() == 0
     assert index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE version='old-display'") == []

@@ -701,10 +701,10 @@ def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monk
         assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
 
 
-@pytest.mark.parametrize(("model_name", "expected_cost"), [("gpt-6.1-terra", 0.0249), ("gpt-6-luna", 0.00253)])
 def test_provider_limits_are_shared_and_admin_shows_reported_usage(
-    pilot_client, token, monkeypatch, exa_transport, capsys, model_name, expected_cost,
+    pilot_client, token, monkeypatch, exa_transport, capsys,
 ):
+    model_name, expected_cost = "gpt-6-luna", 0.00253
     alice, bob = token(), token("user_bob", "bob@example.test")
     for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
         store.allow_workspace_email(email)

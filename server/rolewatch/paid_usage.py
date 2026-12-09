@@ -47,7 +47,6 @@ OPENAI_BATCH_RATE = Decimal("0.5")
 # Standard USD per million tokens (input, cache read, 30-minute cache write, output).
 # https://developers.openai.com/api/docs/pricing
 OPENAI_TOKEN_RATES = {
-    "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), Decimal("5.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.01"), Decimal("0.125"), Decimal("0.50")),
 }
 # Standard USD per million input tokens.

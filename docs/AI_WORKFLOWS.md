@@ -1,6 +1,6 @@
 # Rolewatch AI workflows
 
-This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it. The [job index rollout](job-index-rollout/README.md) replaces per-user discovery and preferred-employer selection (sections 5.2 and 5.3) with one shared job index.
+This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. The [job index rollout](job-index-rollout/README.md) replaces per-user discovery and preferred-employer selection (sections 5.2 and 5.3) with one shared job index.
 
 ## 1. What the product has to deliver
 
@@ -173,9 +173,9 @@ board facts ─► check ─► application facts ─► check ─► descriptio
 | 4. Research facts | Facts the posting leaves unstated and a setting needs, such as headquarters or a remote option's hiring area | First-party retrieval | Paid, and rare |
 | 5. Fit | Whether the work is the target work, declined duties, missing skills, required languages the profile contradicts, the fit narrative, and at most one profile question | A model step that receives the description, the brief, and the profile | The largest call, on the fewest openings |
 
-Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user. It reads the whole description, because the description stage keeps a duty or skill only when the posting marks it as required or preferred, and the fit step needs the rest. [8a result](ai-workflow-rollout/results/8a.md)
+Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user. It reads the whole description, because the description stage keeps a duty or skill only when the posting marks it as required or preferred, and the fit step needs the rest. Reading only the description stage's statements in place of the description kept 79 of 95 good openings against 80 on the 516-case decisions set, and it lost duties and skills that postings write without a marker.
 
-In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. [Block 5b measures them again](ai-workflow-rollout/results/5b.md) on screenings from December 2 onward. The December 8 rerun found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
+In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. A December 8 rerun on 7,039 screened postings in 19 workspaces, 5,749 of them from one workspace, found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
 
 Title triage stays in front of the funnel on sources where reading a posting costs a request. Every hour, and as soon as a batch completes successfully, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Matching design](job-index-rollout/matching-design.md)
 
@@ -241,7 +241,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** Luna proposes and code grounds every field. The reader treats provider and validation errors as an unavailable page and lets code defects raise.
 
-**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, missed ATS handoffs, turns used, and cost per verified opening. An ATS reference checks whether the reader handed off the exact requisition. The board adapter establishes whether the opening was active. Private scorecards use confirmed references and report how many still need review. [Verification rollout results](ai-workflow-rollout/results/3e.md)
+**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, missed ATS handoffs, turns used, and cost per verified opening. An ATS reference checks whether the reader handed off the exact requisition. The board adapter establishes whether the opening was active. Private scorecards use confirmed references and report how many still need review. The private baselines use 40 hosted leads and 50 preferred-employer results.
 
 **Parameters to tune first.** Reader turns, characters of each page shown to the model, leads per batch, and follow depth.
 
@@ -380,11 +380,10 @@ Each tool is assigned the job it does better than hand-written code.
 |---|---|---|
 | Typed generative calls | LangChain chat models with Pydantic structured output | Keep. One invocation path that reserves budget, records usage, and names the step. |
 | Conditional workflow | LangGraph | Keep for screening, where the graph is the funnel: fact nodes, one `check` node, and routing on what `check` still needs. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
-| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Evaluated for title triage, application form requirements, and description location facts. The form stage retains Luna after [8b](ai-workflow-rollout/results/8b.md). |
+| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Evaluated for title triage, application form requirements, and description location facts, and kept only as the evaluation judge for search suggestions. On the 516-case decisions set Jev kept the same 76 of 95 good openings as Luna on the form stage, removed 21 fewer dismissed openings, and cost 2.92 times as much per form. |
 | Facts from structured sources | Board adapters, schema.org `JobPosting` markup, and application form readers | Keep and extend. A fact a source publishes as a field is never read by a model. |
-| Jev client | `langchain-typesafe` `TypeSafeClassifier` | Candidate replacement for the hand-written request and response parsing. It must keep per-attempt usage and the 402 billing response visible to Rolewatch's accounting. [LangChain integration](https://docs.langchain.com/oss/python/integrations/providers/typesafe) |
 | Discovery and first-party retrieval | Exa Search and Contents | Keep. |
-| Typed answers about one employer or opening | Exa Decisions | Candidate for employer headquarters lookups, where one search already targets one subject. It does not fit broad discovery queries. [Exa Decisions](https://exa.ai/docs/search/decisions) |
+| Typed answers about one employer or opening | Exa Decisions | Tried for employer headquarters and dropped. On 60 decisions-set cases it resolved 7 headquarters alone, changed no outcome, and cut cost per resolved question by 1.2%. Production keeps the follow-up read. |
 | Benchmark execution, recording, and replay | `rolewatch.evals` | Build. The case loop and the recorder are small and sit at functions that already exist. An HTTP cassette library would add a dependency and a request-matching problem across two HTTP clients. |
 | Experiment comparison in a hosted UI | LangSmith | Adopt for synthetic panels once uploading them is approved. Traces contain model inputs, so private sets never upload. [Observability](OBSERVABILITY.md) |
 | Step contracts | Pydantic models at every provider boundary | Keep. |
@@ -507,12 +506,3 @@ Small samples certify little. With zero failures in *n* independent cases, the 9
 | After a default changes | A new sample from later traffic | The result is confirmed or the default is switched back. The previous engine stays selectable until the owner retires it. |
 
 The [model regression workflow](../.github/workflows/model-regression.yml) is the trusted runner. Evaluation keys are separate from production keys and have their own spending caps, so a benchmark cannot exhaust production credit.
-
-## 8. Status
-
-This table lists the decisions above that `main` does not implement yet. A row is deleted by the pull request that implements it, and the section is deleted with the last row. [Rollout](ai-workflow-rollout/README.md)
-
-| Decision | Section | State on `main` | Work item |
-|---|---|---|---|
-| Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
-| Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |

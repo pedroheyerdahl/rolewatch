@@ -12,8 +12,9 @@ INDEX_SUBJECT = "rolewatch:index"
 INDEX_WORKSPACE_ID = UUID("00000000-0000-0000-0000-000000000002")
 
 OPENAI_MODEL = "openai:gpt-6-luna"
-# Historical namespace for saved assessment and title decisions, including migration v5.
-SEARCH_MODEL = "openai:gpt-6.1-terra"
+# Salts saved assessment versions and title decisions. It once named the search model, and its value is kept
+# so that nothing re-versions. Change it only to invalidate every saved result.
+RESULT_SALT = "openai:gpt-6.1-terra"
 JEV_MODEL = "typesafe-ai/jev-1.14.0"
 DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
 DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
