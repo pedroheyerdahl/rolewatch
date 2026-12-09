@@ -1,7 +1,8 @@
 """Submit and settle the index's asynchronous location reads."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-from itertools import chain, islice
+from itertools import batched, chain, islice
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
@@ -12,30 +13,33 @@ from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
 BUDGET = "index_facts"
-ENDPOINT = "/v1/chat/completions"
+# shortcut: remove the Chat parser after the upgrade and rollback window has ended.
+CHAT_ENDPOINT = "/v1/chat/completions"
 TERMINAL = {"completed", "failed", "expired", "cancelled"}
 EXPIRY = {"anchor": "created_at", "seconds": 7 * 86400}
 MAX_REQUESTS = 50_000
 MAX_BYTES = 180_000_000
+COUNT_CONCURRENCY = 12
 
 
 def pending(conn):
     return conn.execute("SELECT * FROM rolewatch_index.description_batches WHERE singleton").fetchone()
 
 
-def request(key, posting):
-    """One batch line and the most it can cost."""
-    body = description_facts.location_batch_request(posting)
-    line = (json.dumps({"custom_id": key, "method": "POST", "url": ENDPOINT, "body": body},
-                       ensure_ascii=False) + "\n").encode()
-    # Serialized bytes bound text tokens and include the schema. Allow for provider-side chat framing.
-    tokens = len(line) + 1024
-    return line, paid_usage.openai_batch_cost(body["model"], tokens, body["max_completion_tokens"], written=tokens)
+def request(client, key, posting):
+    """One batch line and its hold at the highest input rate and enforced output cap."""
+    body = description_facts.location_request(posting)
+    tokens = paid_usage.count_response_input(client, body)
+    cost = paid_usage.response_maximum_cost(body, tokens) * paid_usage.OPENAI_BATCH_RATE
+    line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
+                        "body": body}, ensure_ascii=False) + "\n").encode()
+    return line, cost
 
 
 def minimum_cost():
-    """The least a single read can hold: the request for an empty posting, with its prompt, schema and read digest."""
-    return request("0" * 64, {"title": "", "description": ""})[1]
+    """The output cap alone is a lower bound on any hold."""
+    model = description_facts.LOCATION_MODEL.split(":", 1)[1]
+    return paid_usage.openai_batch_cost(model, 0, description_facts.LOCATION_OUTPUT_LIMIT)
 
 
 def submit(client, step_digest, backlogs, claim_id):
@@ -46,23 +50,32 @@ def submit(client, step_digest, backlogs, claim_id):
     items, content, maximum = {}, bytearray(), Decimal(0)
     candidates = chain.from_iterable(backlog.items() for backlog in backlogs)
     minimum = minimum_cost()
-    while len(items) < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
-        store.check_worker_stopping()
-        with store.db(control=True) as conn:
-            index_store.renew_description_facts(conn, claim_id)
-            postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True)
-            # The scan ran without the lease, so another process may have read some of these since.
-            read = index_store.saved_reads(conn, step_digest, [key for key, _ in page])
-        for key, ref in page:
-            if ref not in postings or key in read:
-                continue
-            line, cost = request(key, postings[ref])
-            if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
-                continue
-            content.extend(line)
-            maximum += cost
-            items[key] = [*ref, str(cost)]
-            if len(items) == MAX_REQUESTS:
+    with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
+        while len(items) < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
+            store.check_worker_stopping()
+            with store.db(control=True) as conn:
+                index_store.renew_description_facts(conn, claim_id)
+                postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True)
+                # The scan ran without the lease, so another process may have read some of these since.
+                read = index_store.saved_reads(conn, step_digest, [key for key, _ in page])
+            ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
+            full = False
+            for group in batched(ready, COUNT_CONCURRENCY):
+                priced = counters.map(lambda item: request(client, item[0], item[2]), group)
+                for (key, ref, _), (line, cost) in zip(group, priced, strict=True):
+                    if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
+                        full = True
+                        continue
+                    content.extend(line)
+                    maximum += cost
+                    items[key] = [*ref, str(cost)]
+                    if len(items) == MAX_REQUESTS:
+                        full = True
+                        break
+                if full:
+                    # Finish pricing the current group, then defer the rest until the next selection.
+                    break
+            if full:
                 break
     if not items:
         return 0
@@ -71,8 +84,8 @@ def submit(client, step_digest, backlogs, claim_id):
         index_store.renew_description_facts(conn, claim_id)
         hold = paid_usage.reserve_call("openai", maximum, count=len(items), conn=conn)
         conn.execute("""INSERT INTO rolewatch_index.description_batches
-                     (input_file_id,hold_day,hold_dollars,step_digest,items) VALUES (%s,%s,%s,%s,%s)""",
-                     (file_id, hold[1], maximum, step_digest, Jsonb(items)))
+                     (input_file_id,hold_day,hold_dollars,step_digest,items,endpoint) VALUES (%s,%s,%s,%s,%s,%s)""",
+                     (file_id, hold[1], maximum, step_digest, Jsonb(items), description_facts.LOCATION_ENDPOINT))
         job = pending(conn)
     dispatch(client, job, claim_id)
     event("index_location_batch_submitted", reads=len(items), hold_usd=float(maximum))
@@ -99,7 +112,7 @@ def dispatch(client, job, claim_id):
         index_store.renew_description_facts(conn, claim_id)
         conn.execute("UPDATE rolewatch_index.description_batches SET attempted_at=now() WHERE singleton")
     try:
-        batch = client.batches.create(input_file_id=job["input_file_id"], endpoint=ENDPOINT, completion_window="24h",
+        batch = client.batches.create(input_file_id=job["input_file_id"], endpoint=job["endpoint"], completion_window="24h",
                                       output_expires_after=EXPIRY)
     except APIStatusError as error:
         if error.status_code in {400, 401, 403, 404, 422, 429}:
@@ -121,6 +134,7 @@ def collect(client, job, claim_id):
 
     facts, usage = {}, {}
     items = job["items"]
+    chat = job["endpoint"] == CHAT_ENDPOINT
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         postings = index_store.postings_for_facts(conn, (tuple(ref[:2]) for ref in items.values()))
@@ -138,23 +152,35 @@ def collect(client, job, claim_id):
             if key not in items or key in usage:
                 continue
             body = (row.get("response") or {}).get("body") or {}
-            if tokens := body.get("usage"):
-                details = tokens.get("prompt_tokens_details") or {}
-                cost = paid_usage.openai_batch_cost(
-                    body["model"], tokens["prompt_tokens"], tokens["completion_tokens"],
-                    cached=details.get("cached_tokens") or 0, written=details.get("cache_write_tokens") or 0)
+            if raw_usage := body.get("usage"):
+                if chat:
+                    details = raw_usage.get("prompt_tokens_details") or {}
+                    tokens = {
+                        "input_tokens": raw_usage["prompt_tokens"],
+                        "output_tokens": raw_usage["completion_tokens"],
+                        "input_token_details": {"cache_read": details.get("cached_tokens") or 0,
+                                                "cache_creation": details.get("cache_write_tokens") or 0},
+                    }
+                else:
+                    tokens = paid_usage.response_usage(raw_usage)
+                details = tokens["input_token_details"]
+                cost = paid_usage.openai_batch_cost(body["model"], tokens["input_tokens"], tokens["output_tokens"],
+                                                   cached=details["cache_read"], written=details["cache_creation"])
                 usage[key] = (cost if cost is not None else Decimal(items[key][2]),
-                              tokens["prompt_tokens"], tokens["completion_tokens"])
+                              tokens["input_tokens"], tokens["output_tokens"])
             elif (row.get("error") or {}).get("code") in {"batch_expired", "batch_cancelled"}:
                 usage[key] = (Decimal(0), 0, 0)
-            choices = body.get("choices") or []
             posting = postings.get(tuple(items[key][:2]))
-            if posting is None or description_facts.read_key(posting) != key or not choices:
+            if posting is None or description_facts.read_key(posting) != key:
                 continue
-            message = choices[0]["message"]
-            if choices[0]["finish_reason"] == "stop" and message.get("content"):
+            if chat:
+                choices = body.get("choices") or []
+                text = choices[0]["message"].get("content") if choices and choices[0]["finish_reason"] == "stop" else None
+            else:
+                text = paid_usage.response_text(body)
+            if text:
                 try:
-                    reading = description_facts.LocationReading.model_validate_json(message["content"])
+                    reading = description_facts.LocationReading.model_validate_json(text)
                 except ValidationError:
                     continue
                 facts[key], _ = description_facts.ground(reading, posting["description"])

@@ -48,7 +48,7 @@ idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the cover
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$1.50 a day | Aggregator keys |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
 | | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Location facts read once per posting version for every open opening, saved for every workspace | Neutral for users | \$15 a day | Set the daily budget |
-| | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | [No arm passed](results/idx-4d.md) |
+| | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | [Rerun results](results/idx-4d.md) |
 | | [idx-4e. Workday coverage](idx-4e-workday-coverage.md) | Workday openings held at the coverage bar through a continuous crawl | Neutral for users | \$0 | Merge |
 | | [idx-4f. Board facts in the posting version](idx-4f-board-facts-in-version.md) | A changed fact-setting board field makes a new version | Neutral for users | Re-reads under the daily budget | Approve the re-read |
 | **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank and check index candidates in a free dry run next to discovery, judged on strong positives | Behavior-changing, shadow only | Query embeddings only | Merge |

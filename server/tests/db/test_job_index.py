@@ -1366,14 +1366,25 @@ def location_batch(monkeypatch):
         on_submit = None
         silent = set()
         requests = ()
+        response_details = {"cached_tokens": 20, "cache_write_tokens": 30}
 
         def __enter__(self):
             self.files = SimpleNamespace(create=self.upload, content=self.outputs)
+            self.responses = SimpleNamespace(input_tokens=SimpleNamespace(count=self.count_input))
             self.batches = SimpleNamespace(create=self.submit, retrieve=self.retrieve, list=lambda **_: [self.submitted])
             return self
 
         def __exit__(self, *_):
             pass
+
+        def with_options(self, *, max_retries):
+            assert max_retries == 3
+            return self
+
+        def count_input(self, **body):
+            assert set(body) == {"model", "input", "text", "reasoning", "truncation"}
+            assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+            return SimpleNamespace(input_tokens=100)
 
         def upload(self, *, file, purpose, expires_after):
             assert purpose == "batch"
@@ -1382,7 +1393,7 @@ def location_batch(monkeypatch):
 
         def submit(self, *, input_file_id, endpoint, completion_window, **kwargs):
             assert input_file_id == "file-input"
-            assert endpoint == "/v1/chat/completions" and completion_window == "24h"
+            assert endpoint == "/v1/responses" and completion_window == "24h"
             self.submitted = SimpleNamespace(id="batch-1", input_file_id=input_file_id)
             if self.on_submit:
                 self.on_submit()
@@ -1398,13 +1409,21 @@ def location_batch(monkeypatch):
             rows = []
             for item in reversed(self.requests):
                 body = item["body"]
-                posting = json.loads(body["messages"][1]["content"])
+                posting = json.loads(body.get("input", body.get("messages"))[1]["content"])
                 options = [] if posting["title"] in self.silent or "remote" not in posting["description"].lower() else [
                     {"mode": "remote", "hiring_area": ["United States", "Brazil"], "worksites": [],
                      "attendance": None, "zone_words": None, "quote": posting["description"]}]
-                completion = {"model": body["model"], "usage": {"prompt_tokens": 100, "completion_tokens": 200},
-                              "choices": [{"finish_reason": "stop", "message": {
-                                  "content": json.dumps({"work_options": options})}}]}
+                text = json.dumps({"work_options": options})
+                completion = {"model": body["model"]}
+                if item["url"] == index_facts_batch.CHAT_ENDPOINT:
+                    completion.update(usage={"prompt_tokens": 100, "completion_tokens": 200},
+                                      choices=[{"finish_reason": "stop", "message": {"content": text}}])
+                else:
+                    completion.update(status="completed",
+                                      usage={"input_tokens": 100, "output_tokens": 200,
+                                             "input_tokens_details": self.response_details},
+                                      output=[{"type": "message",
+                                               "content": [{"type": "output_text", "text": text}]}])
                 rows.append(json.dumps({"custom_id": item["custom_id"], "response": {"body": completion}}))
             return SimpleNamespace(text="\n".join(rows))
 
@@ -1463,7 +1482,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
 
     location_batch.silent = {"Engineer 5"}
     index_crawl.run_index_facts(Decimal(1), announce=lambda _: None)
-    assert [json.loads(item["body"]["messages"][1]["content"])["title"] for item in location_batch.requests] == [
+    assert [json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests] == [
         "Engineer 2", "Engineer 1", "Engineer 5", "Engineer 4", "Engineer 3"]
     location_batch.terminal = True
     summary = index_crawl.run_index_facts(Decimal(1))
@@ -1490,9 +1509,8 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert row["summary"]["description_facts"]["unread"] == 1
     scan = index_crawl.scan_index_facts
     monkeypatch.setattr(index_crawl, "scan_index_facts", lambda *_: pytest.fail("Scanned without room for a read"))
-    # The gate prices a whole request, digest key included, so a budget a few tokens short of one read never scans.
-    short = index_facts_batch.request("", {"title": "", "description": ""})[1]
-    assert short < index_facts_batch.minimum_cost()
+    # A budget below the output cap's cost alone cannot buy a read.
+    short = index_facts_batch.minimum_cost() - Decimal("0.000001")
     assert not index_crawl.poll_index_facts(short, select=True)
     # A read another process saves after the unlocked scan is not submitted again.
     def scan_then_read_elsewhere(conn, step_digest):
@@ -1549,10 +1567,17 @@ def test_index_location_batch_leaves_screening_call_capacity(facts_boards, locat
         assert reached.value.reason == "shared_openai"
 
 
-def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch):
-    facts_boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Board-tagged.",
+@pytest.mark.parametrize("settlement,spend", [
+    ("responses", Decimal("0.000054475")),
+    ("missing_write_usage", Decimal("0.0000551")),
+    ("legacy_chat", Decimal("0.000055")),
+])
+def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch, settlement, spend):
+    old_endpoint = settlement == "legacy_chat"
+    first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
+    facts_boards.rows[BOARD] = [listing(1, content=first), listing(2, content="Board-tagged.",
                                                                       location={"name": "Remote - Canada"})]
-    budget = Decimal("0.0013")
+    budget = Decimal("0.0006")
     with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("source_discovery", Decimal(3)):
         prior = paid_usage.reserve_call("openai", Decimal(2))
         paid_usage.record_usage(prior, estimated_dollars=Decimal(2))
@@ -1564,12 +1589,16 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
         with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_facts", budget):
             # A different transaction sees the outstanding hold before the provider returns.
             with pytest.raises(paid_usage.PaidUsageLimit, match="daily index_facts budget"):
-                paid_usage.reserve_call("openai", Decimal("0.0012"))
+                paid_usage.reserve_call("openai", Decimal("0.0003"))
 
     location_batch.on_submit = on_submit
+    if settlement == "missing_write_usage":
+        location_batch.response_details = {"cached_tokens": 20}
     crawl_with_facts(budget=budget)
     assert len(location_batch.requests) == 1
-    batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
+    batch, = index_rows("SELECT hold_dollars,endpoint FROM rolewatch_index.description_batches")
+    # 100 counted input tokens at the cache-write rate and the complete 1,280 output cap.
+    assert batch == {"hold_dollars": Decimal("0.00032625"), "endpoint": "/v1/responses"}
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": 0, "reserved_dollars": batch["hold_dollars"]}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
@@ -1577,17 +1606,45 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     # Simulate a worker losing the successful create response before it records the provider ID.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.description_batches SET batch_id=NULL")
+        if old_endpoint:
+            conn.execute("UPDATE rolewatch_index.description_batches SET endpoint=DEFAULT,step_digest=%s", ("0" * 64,))
+            for item in location_batch.requests:
+                item["url"] = index_facts_batch.CHAT_ENDPOINT
+                item["body"]["messages"] = item["body"].pop("input")
     index_crawl.run_index_facts(Decimal(0))
     assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
     # Allow collection while paid submission is disabled, such as after a worker restart.
     location_batch.terminal = True
     index_crawl.run_index_facts(Decimal(0))
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
-    assert ledger == {"spent_dollars": Decimal("0.000055"), "reserved_dollars": 0}
+    assert ledger == {"spent_dollars": spend, "reserved_dollars": 0}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
-    assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
-    assert row["summary"]["description_facts"]["silent_share"] == 1
+    if old_endpoint:
+        saved, = index_rows("SELECT step_digest,facts FROM rolewatch_index.saved_facts")
+        assert saved["step_digest"] == "0" * 64
+        assert saved["facts"]["work_options"]["claims"][0]["value"]["mode"] == "remote"
+        assert row["summary"]["description_facts"]["unread_share"] == 1
+    else:
+        assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
+        assert row["summary"]["description_facts"]["silent_share"] == 1
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+
+def test_batch_fills_available_room_with_already_counted_reads(facts_boards, location_batch, monkeypatch):
+    facts_boards.rows[BOARD] = [
+        listing(1, content="First job."), listing(2, content="Expensive job."), listing(3, content="Third job."),
+    ]
+
+    def count_input(**body):
+        posting = json.loads(body["input"][1]["content"])
+        return SimpleNamespace(input_tokens=50_000 if posting["title"] == "Engineer 2" else 100)
+
+    monkeypatch.setattr(location_batch, "count_input", count_input)
+    crawl_with_facts(budget=Decimal("0.0007"))
+    titles = {json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests}
+    assert titles == {"Engineer 1", "Engineer 3"}
+    batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
+    assert batch["hold_dollars"] == Decimal("0.0006525")
 
 
 def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(

@@ -48,8 +48,8 @@ INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
 BUSY = "Another process is processing index description facts."
-# Mean Batch price on the benchmark's 200 random production postings.
-DESCRIPTION_FACTS_COST = Decimal("0.000128")
+# Backlog projection from the isolated arm at Standard rates, priced at the Batch rate.
+DESCRIPTION_FACTS_COST = Decimal("0.0000903")
 
 # Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
 _known_reads = BoundedSemaphore(4)

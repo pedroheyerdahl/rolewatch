@@ -42,6 +42,7 @@ LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
 SHARED_PROVIDER_CALLS = "(provider <> 'openai' OR workspace_id <> %(index_workspace)s)"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
+OPENAI_BATCH_RATE = Decimal("0.5")
 
 # Standard USD per million tokens (input, cache read, 30-minute cache write, output).
 # https://developers.openai.com/api/docs/pricing
@@ -237,7 +238,7 @@ def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0
     usage = {"input_tokens": input_tokens, "output_tokens": output_tokens,
              "input_token_details": {"cache_read": cached, "cache_creation": written}}
     cost = _openai_cost(model, usage)
-    return cost / 2 if cost is not None else None
+    return cost * OPENAI_BATCH_RATE if cost is not None else None
 
 
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
@@ -475,6 +476,69 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     if model.include_raw:
         return {"raw": raw, "parsed": parsed, "parsing_error": error}
     return parsed
+
+
+def count_response_input(client, body):
+    """Count the same prompt, structured schema and framing that inference will receive."""
+    counted = {key: body[key] for key in ("model", "input", "text", "reasoning", "truncation")}
+    # This endpoint is free and idempotent. Keep retries off the paid inference request.
+    return client.with_options(max_retries=3).responses.input_tokens.count(**counted).input_tokens
+
+
+def response_usage(tokens):
+    details = tokens.get("input_tokens_details") or {}
+    cached = details.get("cached_tokens") or 0
+    written = details.get("cache_write_tokens")
+    # Keep the highest possible price for non-cached input when the provider omits cache-write usage.
+    if written is None:
+        written = tokens["input_tokens"] - cached
+    return {
+        "input_tokens": tokens["input_tokens"],
+        "output_tokens": tokens["output_tokens"],
+        "input_token_details": {"cache_read": cached, "cache_creation": written},
+    }
+
+
+def response_text(body):
+    if body.get("status") == "completed":
+        return "".join(part["text"] for item in (body.get("output") or ()) if item["type"] == "message"
+                       for part in item["content"] if part["type"] == "output_text")
+
+
+def response_maximum_cost(body, input_tokens):
+    # The explicit cache breakpoint uses the 30-minute write rate, the highest input price for this request.
+    usage = {"input_tokens": input_tokens, "output_tokens": body["max_output_tokens"],
+             "input_token_details": {"cache_creation": input_tokens}}
+    return _openai_cost(body["model"], usage)
+
+
+def invoke_openai_responses(body, *, step):
+    """Run and observe the same Responses request the index sends through Batch."""
+    def live():
+        started = monotonic()
+        tokens, dollars = None, None
+        with OpenAI(timeout=60, max_retries=0) as client:
+            call = reserve_call("openai", response_maximum_cost(body, count_response_input(client, body)))
+            try:
+                answer = client.responses.create(**body, service_tier="default").model_dump(mode="json")
+                if answer.get("usage"):
+                    tokens = response_usage(answer["usage"])
+                    dollars = _openai_cost(answer["model"], tokens)
+            finally:
+                if call is not None:
+                    record_usage(call, input_tokens=tokens["input_tokens"] if tokens else 0,
+                                 output_tokens=tokens["output_tokens"] if tokens else 0, estimated_dollars=dollars)
+        text = response_text(answer)
+        return provider_reply(json.loads(text) if text else None, started,
+                              input_tokens=tokens["input_tokens"] if tokens else None,
+                              output_tokens=tokens["output_tokens"] if tokens else None, dollars=dollars)
+
+    observer = provider_observer.get()
+    if observer is None:
+        return live()["parsed"]
+    # The offline eval gate still needs an upper bound before it can dispatch the free count.
+    bound = len(json.dumps(body, ensure_ascii=False).encode()) + 1024
+    return observe_provider_call("openai", step, body, response_maximum_cost(body, bound), live)["parsed"]
 
 
 def embedding_cost_upper_bound(model, texts):
