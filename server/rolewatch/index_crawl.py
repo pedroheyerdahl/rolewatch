@@ -304,7 +304,8 @@ def run_index_facts(budget, *, announce=None, select=False):
     with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
             paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
         with db(control=True) as conn:
-            job = index_facts_batch.pending(conn) if client else None
+            # A zero-budget backlog report makes no paid call, so it leaves a pending batch to the worker.
+            job = index_facts_batch.pending(conn) if client and not (announce and budget <= 0) else None
         settled = None
         if job:
             with description_facts_claim() as claim_id:

@@ -3,6 +3,7 @@ from array import array
 from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import chain
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -19,7 +20,7 @@ from rolewatch.boards.facts import board_facts
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
-from rolewatch.posting_facts import merge
+from rolewatch.posting_facts import PostingFacts, merge
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -1427,8 +1428,19 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     scan = index_crawl.scan_index_facts
     monkeypatch.setattr(index_crawl, "scan_index_facts", lambda *_: pytest.fail("Scanned without room for a read"))
     assert not index_crawl.poll_index_facts(index_facts_batch.minimum_cost() - Decimal("0.000001"), select=True)
-    monkeypatch.setattr(index_crawl, "scan_index_facts", scan)
+    # A read another process saves after the unlocked scan is not submitted again.
+    def scan_then_read_elsewhere(conn, step_digest):
+        counts, backlogs = scan(conn, step_digest)
+        for key in chain.from_iterable(backlogs):
+            store.save_posting_facts(step_digest, key, PostingFacts())
+        return counts, backlogs
+
+    monkeypatch.setattr(index_crawl, "scan_index_facts", scan_then_read_elsewhere)
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
     assert not location_batch.requests
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.saved_facts")
+    monkeypatch.setattr(index_crawl, "scan_index_facts", scan)
 
     # The scan holds no lease, however long it runs. Losing the lease while submitting asks the next poll to select.
     renew = index_store.renew_description_facts

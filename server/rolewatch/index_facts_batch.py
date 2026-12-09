@@ -51,8 +51,10 @@ def submit(client, step_digest, backlogs, claim_id):
         with store.db(control=True) as conn:
             index_store.renew_description_facts(conn, claim_id)
             postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True)
+            # The scan ran without the lease, so another process may have read some of these since.
+            read = index_store.saved_reads(conn, step_digest, [key for key, _ in page])
         for key, ref in page:
-            if ref not in postings:
+            if ref not in postings or key in read:
                 continue
             line, cost = request(key, postings[ref])
             if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:

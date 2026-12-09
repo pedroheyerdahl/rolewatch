@@ -753,6 +753,20 @@ def index_facts_rows(conn, step_digest):
             yield row, board, description
 
 
+def saved_reads(conn, step_digest, read_digests):
+    """The given read digests with saved facts the current schema accepts."""
+    rows = conn.execute("""SELECT read_digest,facts FROM rolewatch_index.saved_facts
+                           WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, read_digests))
+    saved = set()
+    for row in rows:
+        try:
+            PostingFacts.model_validate(row["facts"])
+        except ValidationError:
+            continue
+        saved.add(row["read_digest"])
+    return saved
+
+
 def postings_for_facts(conn, refs, *, active=False):
     opening_ids, versions = zip(*refs)
     return {(row["opening_id"], row["version"]): row["posting"] for row in conn.execute("""
