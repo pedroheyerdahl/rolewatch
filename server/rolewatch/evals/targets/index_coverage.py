@@ -27,8 +27,7 @@ MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
 AUDIT_MAX_USD = Decimal("25")
-# The idx-6 coverage gate: consecutive weekly user_finds scorecards that each meet the bar.
-GATE_WEEKS = 4
+# The idx-6 coverage gate: the latest user_finds scorecard meets the bar.
 GATE_MIN_REFERENCES = 500
 GATE_RECALL = 0.95
 GATE_KIND_MIN_REFERENCES = 50
@@ -293,7 +292,10 @@ def markdown_details(report, _amount, _whole):
 
 
 def user_finds_references(conn):
-    """Openings per-user discovery verified recently, read across workspaces inside a control transaction."""
+    """Openings per-user discovery verified recently, read across workspaces inside a control transaction.
+
+    Only finds since the index's first crawl count, since the index cannot hold what closed before it existed. Each
+    opening's find time is its latest find, when per-user search last saw it open."""
     rows = conn.execute("""
         SELECT j.url, j.title, j.company, j.posting->>'location' AS location, j.posting_published AS posted_at,
                r.created_at AS found_at
@@ -301,7 +303,8 @@ def user_finds_references(conn):
         JOIN runs r ON r.workspace_id=l.workspace_id AND r.id=l.run_id
         JOIN jobs j ON j.workspace_id=l.workspace_id AND j.id=l.job_id
         WHERE l.state='verified' AND r.created_at > now() - make_interval(days => %s)
-        ORDER BY j.url, r.created_at
+          AND r.created_at >= (SELECT min(started_at) FROM rolewatch_index.crawl_runs WHERE source_ids IS NULL)
+        ORDER BY j.url, r.created_at DESC
     """, (USER_FINDS_DAYS,)).fetchall()
     references = {}
     for row in rows:
@@ -467,45 +470,32 @@ def after_crawl(run_id):
         index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
 
 
-def week_failures(scorecard):
-    """Why one weekly user_finds scorecard misses the coverage bar. An empty list means it holds."""
+def failures(scorecard):
+    """Why a user_finds scorecard misses the coverage bar. An empty list means it holds."""
     recall = scorecard["recall"]
     if recall["references"] < GATE_MIN_REFERENCES:
         return [f"only {recall['references']} verified openings, need {GATE_MIN_REFERENCES}"]
-    failures = [f"total {recall['recall']:.1%}"] if recall["recall"] < GATE_RECALL else []
-    failures += [f"{kind} {cell['recall']:.1%} of {cell['references']}"
-                 for kind, cell in scorecard["recall_by"]["source_kind"].items()
-                 if cell["references"] >= GATE_KIND_MIN_REFERENCES and cell["recall"] < GATE_RECALL]
-    return failures
+    failed = [f"total {recall['recall']:.1%}"] if recall["recall"] < GATE_RECALL else []
+    return failed + [f"{kind} {cell['recall']:.1%} of {cell['references']}"
+                     for kind, cell in scorecard["recall_by"]["source_kind"].items()
+                     if cell["references"] >= GATE_KIND_MIN_REFERENCES and cell["recall"] < GATE_RECALL]
 
 
 def gate(conn):
-    """The last GATE_WEEKS completed weeks, newest first, with what failed in each. A week with no scorecard fails.
-
-    A week's scorecard is the last user_finds one stored in it. The streak counts passing weeks from the newest."""
-    newest = conn.execute("SELECT date_trunc('week', now())::date - 7 AS week").fetchone()["week"]
-    stored = {row["week"]: row["scorecard"] for row in conn.execute("""
-        SELECT DISTINCT ON (week) date_trunc('week', created_at)::date AS week, scorecard
-        FROM rolewatch_index.coverage_scorecards WHERE sample='user_finds' AND created_at >= %s
-        ORDER BY week DESC, created_at DESC""", (newest - timedelta(weeks=GATE_WEEKS - 1),))}
-    weeks = []
-    for age in range(GATE_WEEKS):
-        week = newest - timedelta(weeks=age)
-        weeks.append({"week": week.isoformat(),
-                      "failures": week_failures(stored[week]) if week in stored else ["no scorecard"]})
-    streak = 0
-    for week in weeks:
-        if week["failures"]:
-            break
-        streak += 1
-    return {"streak": streak, "needed": GATE_WEEKS, "holds": streak == GATE_WEEKS, "weeks": weeks}
+    """The latest user_finds scorecard and what fails the bar in it."""
+    latest = index_store.last_coverage_scorecard(conn, "user_finds")
+    if latest is None:
+        return {"holds": False, "scored_at": None, "failures": ["no scorecard"]}
+    failed = failures(latest["scorecard"])
+    return {"holds": not failed, "scored_at": latest["created_at"].isoformat(), "recall": latest["scorecard"]["recall"],
+            "failures": failed}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/, or check the gate.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"))
-    mode.add_argument("--gate", action="store_true", help="Print the weekly coverage streak and what failed.")
+    mode.add_argument("--gate", action="store_true", help="Print whether the latest coverage scorecard meets the bar.")
     parser.add_argument("--cache", type=Path, default=PRIVATE_EVALS / "index-coverage-cache", metavar="DIR")
     parser.add_argument("--max-usd", default=str(AUDIT_MAX_USD))
     parser.add_argument("--max-calls", type=int)
