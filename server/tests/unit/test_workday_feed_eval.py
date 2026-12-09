@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals.targets import workday_feed
 from rolewatch.workday_feed import file_sha256
@@ -36,9 +38,5 @@ def test_a_panel_file_that_changed_since_it_was_pinned_is_refused(tmp_path):
     (tmp_path / "f.parquet").write_bytes(b"changed")
     (tmp_path / "panel.json").write_text(json.dumps({"files": [{"published": "2026-12-09", "path": "f.parquet",
                                                                 "sha256": "0" * 64}], "references": []}))
-    try:
+    with pytest.raises(ValueError, match="pinned hash"):
         workday_feed.load(str(tmp_path))
-    except ValueError as exc:
-        assert "pinned hash" in str(exc)
-    else:
-        raise AssertionError("a changed file loaded")
