@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"Fully remote work format.","mode":"remote","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1156,"output_tokens":158,"dollars":9.803e-05,"latency_ms":2355.718999169767,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"Fully remote work format.","mode":"remote","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1156,"output_tokens":142,"dollars":9.003e-05,"latency_ms":2136.7859339998176,"parsing_error":null}

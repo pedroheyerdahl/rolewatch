@@ -14,6 +14,16 @@ WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_leng
 EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
 WorkArrangement = Literal["remote", "hybrid", "onsite"]
 WORK_ARRANGEMENTS = get_args(WorkArrangement)
+# The words that state each work mode, in a description or in a board's location label.
+MODE_WORDS = {
+    "remote": ("remote", "remotely", "fully remote", "remoto", "remota", "teletrabajo", "teletrabalho", "télétravail",
+               "teletravail", "à distance", "a distancia", "home office", "homeoffice", "home-office", "home-based",
+               "home based", "homeworking", "work from home", "work-from-home", "work from anywhere", "wfh",
+               "telecommute", "telework"),
+    "hybrid": ("hybrid", "híbrido", "híbrida", "hibrido", "hibrida"),
+    "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
+               "presencial", "at our office", "from the office"),
+}
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.

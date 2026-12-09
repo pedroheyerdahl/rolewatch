@@ -4,6 +4,8 @@ from pathlib import Path
 
 COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 COUNTRY_CODES_BY_NAME = {name.casefold(): code for code, name in COUNTRIES["names"].items()} | {"brasil": "BR"}
+# Country names that are also US states, so a place written with one names no country for certain.
+STATE_NAMES = frozenset({"georgia"})
 
 
 def country_code(value, *, allow_iso_code=True):

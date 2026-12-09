@@ -196,10 +196,22 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
 
 
 @pytest.mark.parametrize("arrangements, claims, extra, outcome, unknown", [
-    # A location whose mode no source states may be worked on-site or hybrid, but it states no incompatible
-    # arrangement. A stated mode beside it, or an attendance requirement, excludes a remote-only search.
+    # A location whose mode no source states may be worked on-site or hybrid. Worksites in known countries and no
+    # remote option exclude a remote-only search. A site no country places, a bare country, a stated mode beside
+    # it, or an attendance requirement decide as before.
+    (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"])], {},
+     "excluded", []),
+    # A hiring area wider than the worksites' own countries, as `Canada | San Francisco, CA` states, stays open.
+    (["remote"], [option(None, worksites=["San Francisco, CA"], hiring_area=["CA"])], {}, "continue",
+     ["work_arrangements"]),
+    (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"]),
+                  option("remote", "description")], {},
+     "continue", []),
     (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
     (["remote"], [option(None, hiring_area=["BR"])], {}, "continue", ["work_arrangements"]),
+    # An area beside the site may be where a remote option hires, as in `Worldwide | London`.
+    (["remote"], [option(None, worksites=["London"], hiring_area="anywhere", worksite_countries=["GB"])], {}, "continue",
+     ["work_arrangements"]),
     (["remote"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "excluded", []),
     (["remote"], [option(None, worksites=["Austin, TX"])],
      {"application_requirements": fact(requirement("onsite_attendance"))}, "excluded", []),
@@ -208,7 +220,7 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
     # Beside a stated incompatible mode, the location may still be worked in an allowed one.
     (["hybrid"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "continue", ["work_arrangements"]),
 ])
-def test_a_location_with_no_stated_mode_never_states_an_incompatible_arrangement(arrangements, claims, extra, outcome,
+def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangements, claims, extra, outcome,
                                                                                   unknown):
     result = decide({"work_arrangements": arrangements}, work_options=fact(*claims), **extra)
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
@@ -223,8 +235,10 @@ def test_a_location_with_no_stated_mode_never_states_an_incompatible_arrangement
     ([option(None, hiring_area=["SG"]), option("remote", "description")], "continue"),
     # It disputes the area another source states for the option, so neither decides alone.
     ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
-    # A source that states the mode of its other locations keeps a location without one apart.
-    ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "excluded"),
+    # A source whose moded option names no place keeps a location without one apart. One that places every option
+    # lists the location as one more place the role hires in.
+    ([option(None, hiring_area=["SG"]), option("remote")], "continue"),
+    ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "continue"),
 ])
 def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allowed_mode_is_described(claims, outcome):
     result = decide({"residence": "BR"}, work_options=fact(*claims))

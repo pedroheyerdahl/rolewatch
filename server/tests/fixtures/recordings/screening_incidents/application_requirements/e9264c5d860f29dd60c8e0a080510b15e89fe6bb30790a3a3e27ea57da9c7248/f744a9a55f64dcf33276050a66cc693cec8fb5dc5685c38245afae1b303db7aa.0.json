@@ -1,1 +1,1 @@
-{"parsed":{"questions":[{"id":"questions[0]","requirements":[]}]},"input_tokens":904,"output_tokens":66,"dollars":0.0001234,"latency_ms":1939.4917630000066,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[]}]},"input_tokens":904,"output_tokens":59,"dollars":0.0001199,"latency_ms":1760.9346829995047,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

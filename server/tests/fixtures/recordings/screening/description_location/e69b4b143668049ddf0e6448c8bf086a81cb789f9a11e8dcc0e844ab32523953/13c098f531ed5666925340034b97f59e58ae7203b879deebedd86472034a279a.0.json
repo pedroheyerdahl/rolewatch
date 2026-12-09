@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"This is remote work from Brazil.","mode":"remote","hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1130,"output_tokens":91,"dollars":6.193e-05,"latency_ms":1765.104333870113,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"This is remote work from Brazil.","mode":"remote","hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1130,"output_tokens":47,"dollars":3.993e-05,"latency_ms":3412.4348340001234,"parsing_error":null}

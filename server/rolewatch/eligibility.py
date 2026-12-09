@@ -55,6 +55,7 @@ def check(facts: PostingFacts, settings: Settings,
           unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
     """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
     the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job."""
+    facts = fitting_uncertain(facts, settings)
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
@@ -69,6 +70,22 @@ def check(facts: PostingFacts, settings: Settings,
                            if getattr(facts, name).unread_cause in PENDING_CAUSES]:
                 needs[rule.__name__] = pending
     return Check(outcome="continue", needs=needs, unknowns=unknowns)
+
+
+def fitting_uncertain(facts, settings):
+    """The facts with an uncertain option kept only when it could fit the search: its mode is allowed and its hiring
+    area, when stated, holds the residence or no residence is saved. So it can keep a posting but never rule one out."""
+    allowed = allowed_modes(settings)
+
+    def fits(option):
+        area = option.hiring_area
+        return option.mode in allowed and (area in (None, "anywhere") or not settings.residence
+                                           or settings.residence in area)
+
+    claims = [claim for claim in facts.work_options.claims if not claim.value.uncertain or fits(claim.value)]
+    if len(claims) == len(facts.work_options.claims):
+        return facts
+    return facts.model_copy(update={"work_options": facts.work_options.model_copy(update={"claims": claims})})
 
 
 def gap(criterion, name, fact: Fact) -> Unknown:
@@ -164,6 +181,12 @@ def described_options(facts):
     return options, attendance
 
 
+def site_bound(option):
+    """An option whose hiring area is only the countries its own worksites are in."""
+    return bool(option.worksite_countries) and isinstance(option.hiring_area, list) \
+        and set(option.hiring_area) <= set(option.worksite_countries)
+
+
 def work_arrangements(facts, settings):
     allowed = allowed_modes(settings)
     if len(allowed) == len(WORK_ARRANGEMENTS):
@@ -175,17 +198,20 @@ def work_arrangements(facts, settings):
         if remote_only and facts.application_requirements.unread_cause in FORM_UNREAD:
             return [], [gap("work_arrangements", "application_requirements", facts.application_requirements)]
         return CLEAR
-    # A location whose mode no source states may be worked on-site or hybrid, but it never says the posting has no
-    # remote option: that needs a stated incompatible mode or an attendance requirement.
+    # A location whose mode no source states may be worked on-site or hybrid.
     unmoded = [claim for claim in options if not claim.value.mode]
     if unmoded and not remote_only:
         if {"hybrid", "onsite"} <= set(allowed):
             return CLEAR
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
-    if len(unmoded) < len(options) or remote_only and attendance:
+    # A posting that names worksites and never offers remote work has no remote option. That needs every worksite in
+    # a known country and no hiring area beyond those countries: a bare country says where, not how, a label no place
+    # reads may be a mode in other words, and an area beside a site, as in `Worldwide | London`, may be remote.
+    open_ = [claim for claim in unmoded if not site_bound(claim.value)]
+    if len(open_) < len(options) or remote_only and attendance:
         return options + (attendance if "remote" in allowed else []), []
-    if unmoded:
-        return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
+    if open_:
+        return [], [inconclusive("work_arrangements", "work_options", facts.work_options, open_)]
     return [], [gap("work_arrangements", "work_options", facts.work_options)]
 
 
@@ -237,9 +263,9 @@ def locations(facts, settings) -> list[Location]:
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     # A location whose source states no mode can dispute the hiring area another source states for an option, as a
     # board's `Latin America` does beside a description's "USA Contractor / 100% Remote". It never decides that area
-    # alone, and a source that states the mode of its other locations keeps it apart, as a board's bare Remote beside
-    # `Germany` does.
-    moded = {claim.source for claim in options if claim.value.mode}
+    # alone. A source whose moded option names no place keeps it apart, as a board's bare Remote beside `Germany`
+    # does, while one that places every option lists it as one more place, as in `United States | São Paulo, BR`.
+    moded = {claim.source for claim in options if claim.value.mode and not claim.value.hiring_area}
     disputing = [claim for claim in unmoded if claim.value.hiring_area and claim.source not in moded]
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []

@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"Trabalho 100% remoto no Brasil.","mode":"remote","hiring_area":["Brasil"],"worksites":[],"zone_words":null,"attendance":"100% remoto"}]},"input_tokens":1137,"output_tokens":163,"dollars":9.863e-05,"latency_ms":2394.694000482559,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"Trabalho 100% remoto no Brasil.","mode":"remote","hiring_area":["Brasil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1137,"output_tokens":83,"dollars":5.863e-05,"latency_ms":3291.0772310005996,"parsing_error":null}
