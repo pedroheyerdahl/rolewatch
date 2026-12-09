@@ -255,6 +255,9 @@ def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allo
 def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever_its_mode():
     claims = fact(option(None, hiring_area=["SG"]), option("hybrid", worksites=["Moon Base"]), option("remote"))
     assert decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
+    # Nor does a remote option that states the time zones it hires in.
+    claims = fact(option(None, hiring_area=["US"]), option("remote", "description", located_utc_range=[-5, 1]))
+    assert decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
     # Nor does a country listed beside it, as Workday's `Canada` beside `Greater London` is.
     claims = fact(option(None, hiring_area=["CA"], worksites=["Greater London"]), option("remote"))
     assert decide({"residence": "GB", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"

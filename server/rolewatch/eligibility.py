@@ -279,8 +279,10 @@ def locations(facts, settings) -> list[Location]:
     for group in groups.values() or [unmoded]:
         placed = any(claim.value.hiring_area for claim in group)
         # An option at a worksite no country places, as `Remote - Greater London` is, keeps its own place.
-        # An uncertain option, read beside pay, may be no option at all, so it takes no board places either.
-        sited = any(claim.value.worksites or claim.value.uncertain for claim in group)
+        # So does one that states the time zones it hires in, as "timezone restrictions (UK, Europe, or ET) but no
+        # location restrictions" does. An uncertain option, read beside pay, may be no option at all, so it takes no
+        # board places either.
+        sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
