@@ -39,13 +39,6 @@ RequirementKind = ApplicationRequirement.model_fields["kind"].annotation
 # when its own quote holds one of its row's words as a whole word. The model also copies the places, sites, language,
 # and time-zone words it relied on, and code checks that each is a whole word of the quote. A value without support is
 # dropped and its fact is unstated, because unknown is always allowed.
-MODE_WORDS = {
-    "remote": ("remote", "remotely", "remoto", "remota", "teletrabajo", "teletrabalho", "home office", "home-based",
-               "work from home", "work-from-home", "work from anywhere", "wfh", "telecommute"),
-    "hybrid": ("hybrid", "híbrido", "híbrida", "hibrido", "hibrida"),
-    "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
-               "presencial", "at our office", "from the office"),
-}
 # The whole place the model copies must be one of these. "anywhere in the United States" is a place, not anywhere.
 ANYWHERE_PHRASES = ("anywhere", "anywhere in the world", "anywhere on earth", "worldwide", "globally",
                     "around the world", "all locations", "every location", "all countries", "every country",
@@ -59,7 +52,7 @@ REQUIREMENT_WORDS = {
     "residency": ("reside", "resident", "residents", "residing", "residence", "live in", "living in", "based in",
                   "located in"),
     "relocation": ("relocate", "relocation", "move to"),
-    "onsite_attendance": MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
+    "onsite_attendance": criteria.MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
 }
 EMPLOYMENT_WORDS = {
     "full-time": ("full-time", "full time", "fulltime", "tempo integral"),
@@ -74,7 +67,7 @@ PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor
 # is a number after a currency symbol, or one the size of a salary beside a currency code, so "EST 9-5" is no pay.
 PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "equity", "remuneration")
 LABEL_WORDS = 6
-_SALARY = r"(?<!\d)(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
+_SALARY = r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
 PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b[A-Z]{{3}}\b\s*{_SALARY}|{_SALARY}\s*\b[A-Z]{{3}}\b"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
 ZONE_OFFSETS = {
@@ -431,16 +424,17 @@ def pay_label(statement, below=""):
     return len(after) <= LABEL_WORDS and (not label or label.endswith(":") and one_label(label[:-1]))
 
 
-def initial(word):
-    return re.fullmatch(r"(?:[A-Za-z]\.)+", word.strip("([{\"'“‘)]}")) is not None
-
-
 def one_label(text):
-    """A few words that name one thing: no other field separator and no finished sentence, though initials such as
-    `U.S.` may stop with a period."""
+    """A few words that name one thing: no other field separator, no finished sentence, though initials such as
+    `U.S.` may stop with a period, and no pay word, since `Remote within the U.S. Salary` is a mode and a field."""
     words = text.split()
     return len(words) <= LABEL_WORDS and not re.search(r"[:|;]", text) \
-        and not any(word.endswith((".", "!", "?")) and not initial(word) for word in words)
+        and not any(word.endswith((".", "!", "?")) and not initial(word) for word in words) \
+        and not any(in_quote(word, text) for word in PAY_HEADINGS)
+
+
+def initial(word):
+    return re.fullmatch(r"(?:[A-Za-z]\.)+", word.strip("([{\"'“‘)]}")) is not None
 
 
 def without_pay(quote, description):
@@ -481,7 +475,8 @@ def under_pay_heading(quote, description):
     for line in reversed(description[:description.find(quote)].splitlines() + own):
         line = line.strip()
         # A heading is a short line without sentence punctuation.
-        if line and len(line.split()) <= LABEL_WORDS and line[0] not in "-•*" and line[-1] not in ".!?,;":
+        if line and len(line.split()) <= LABEL_WORDS and line[0] not in "-•*" and line[-1] not in ".!?,;" \
+                and not re.search(PAY_LINE, line):
             return any(in_quote(word, line) for word in PAY_HEADINGS)
     return False
 
@@ -501,15 +496,17 @@ def zone_range(words, quote):
 
 
 def work_option(reading: WorkOptionReading, quote, description):
-    """The option when its quote, outside pay labels and pay headings, states the mode in the mode table's words. Its
-    hiring area, sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise.
-    A mode stated only beside an amount is an uncertain option with its hiring area: it can keep a posting it fits,
-    never exclude one."""
+    """The option when its quote, outside pay labels, states the mode in the mode table's words. Its hiring area,
+    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise. A mode stated
+    only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
+    it fits, never exclude one."""
+    kept, mixed = without_pay(quote, description)
+    # A heading such as `Compensation & Benefits` may hold more than pay, so a mode under it is uncertain too.
     if under_pay_heading(quote, description):
-        return None
-    quote, mixed = without_pay(quote, description)
-    if not states(MODE_WORDS[reading.mode], quote):
-        if not states(MODE_WORDS[reading.mode], mixed):
+        kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
+    quote = kept
+    if not states(criteria.MODE_WORDS[reading.mode], quote):
+        if not states(criteria.MODE_WORDS[reading.mode], mixed):
             return None
         return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, mixed), parts=True),
                           uncertain=True)

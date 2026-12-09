@@ -74,12 +74,13 @@ def check(facts: PostingFacts, settings: Settings,
 
 def fitting_uncertain(facts, settings):
     """The facts with an uncertain option kept only when it could fit the search: its mode is allowed and its hiring
-    area, when stated, holds the residence. So it can keep a posting but never rule one out."""
+    area, when stated, holds the residence or no residence is saved. So it can keep a posting but never rule one out."""
     allowed = allowed_modes(settings)
 
     def fits(option):
         area = option.hiring_area
-        return option.mode in allowed and (area in (None, "anywhere") or settings.residence in area)
+        return option.mode in allowed and (area in (None, "anywhere") or not settings.residence
+                                           or settings.residence in area)
 
     claims = [claim for claim in facts.work_options.claims if not claim.value.uncertain or fits(claim.value)]
     if len(claims) == len(facts.work_options.claims):

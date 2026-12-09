@@ -19,15 +19,15 @@ from .common import employment_terms, plain
 # Labels of employer-defined fields that hold the work mode or the employment type.
 MODE_FIELDS = frozenset({"workplace type", "role type", "work arrangement", "location type"})
 EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contract type", "type of contract"})
+# A mode field's value, compared by its letters: the mode words, plus the terms boards use in mode fields.
 _MODE_TERMS = {
-    "remote": "remote", "fullyremote": "remote", "home": "remote", "telecommute": "remote", "remoto": "remote",
-    "remota": "remote",
-    "hybrid": "hybrid", "partiallyremote": "hybrid",
-    "onsite": "onsite", "office": "onsite", "inoffice": "onsite",
+    **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in criteria.MODE_WORDS.items() for word in words},
+    "home": "remote", "partiallyremote": "hybrid", "office": "onsite",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
 # and has one way to match, so a long label from a board costs linear time.
-_MODE_WORD = r"(?:fully[\s-]+)?remote|remot[oa]|hybrid|on[\s-]?site"
+_MODE_WORD = "|".join(sorted({re.escape(word).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
+                               for words in criteria.MODE_WORDS.values() for word in words}, key=len, reverse=True))
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
@@ -57,7 +57,7 @@ class Unattributed(ValueError):
 
 
 def mode_term(value):
-    return _MODE_TERMS.get(re.sub(r"[^a-z]", "", value.casefold()))
+    return _MODE_TERMS.get(re.sub(r"[\W\d_]", "", value.casefold()))
 
 
 def claim(value, cites):
@@ -206,6 +206,8 @@ class Entry:
     reached: list[str] = field(default_factory=list)
     # A place whose country neither the label nor the board states.
     unplaced: bool = False
+    # A place that names another country than the board's one country field, which then holds for no place.
+    disputed: bool = False
 
 
 def trimmed(value):
@@ -299,8 +301,17 @@ def entries(location, labelled):
         if shared and labelled and not groups:
             # A label that names only a mode, such as `Hybrid`, states that mode at no named place.
             found.append(Entry(shared, [], cite))
+    # A board's one country field, as Lever's, cannot say which of several places it is for, so a place that names
+    # another country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
+    several = sum(1 for _, where in parts if where) > 1
     for entry in found:
         for where in entry.where:
+            if several and location.country:
+                own, _, own_reached, _ = located(where, None)
+                if {*own, *own_reached} - {"anywhere", location.country}:
+                    entry.sites.append(where)
+                    entry.disputed = True
+                    continue
             areas, site, reached, grounded = located(where, location.country)
             entry.areas += areas
             entry.sites += [site] if site else []
@@ -322,6 +333,8 @@ def option(mode, entries_, cites=(), areas=None):
     # The countries come from each worksite's own label or board country field, never from another place listed beside
     # it: `Canada | San Francisco, CA` leaves San Francisco unplaced.
     placed = sites and not any(entry.unplaced for entry in entries_)
+    if any(entry.disputed for entry in entries_):
+        hiring, placed = [], False
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
                   "worksites": list(dict.fromkeys(sites)),
                   "worksite_countries": list(dict.fromkeys(reached)) if placed else None},
