@@ -9,6 +9,8 @@ from ...store import digest
 from ...telemetry import failure_reason
 from ..scorecard import completed, total
 
+DEFAULT_DATASET = "tests/fixtures/page_reader_eval.json"
+
 
 def read_pages(pages):
     def restore(page):
@@ -53,11 +55,10 @@ def valid_reference(expected):
 
 
 def cases(args):
-    if args.dataset is None:
-        raise ValueError("page_reader requires --dataset.")
-    data = json.loads(args.dataset.read_text(encoding="utf-8"))
+    path = args.dataset
+    data = json.loads(path.read_text(encoding="utf-8"))
     private = data.get("requires_review", False)
-    rows = reviewed_cases(args.dataset, data["cases"]) if private else data["cases"]
+    rows = reviewed_cases(path, data["cases"]) if private else data["cases"]
     if private and len(rows) != len(data["cases"]):
         print(f"Page reader: {len(rows)} confirmed, {len(data['cases']) - len(rows)} awaiting review.", file=sys.stderr)
     if not rows:
@@ -131,7 +132,7 @@ def summary(rows):
 
 
 if __name__ == "__main__":
-    from .verification_build import build_main, page_reader_dataset
+    from ._verification_build import build_main, page_reader_dataset
 
     build_main("page_reader", page_reader_dataset, default_max_usd="1.25")
 

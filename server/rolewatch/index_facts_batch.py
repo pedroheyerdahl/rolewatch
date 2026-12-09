@@ -23,28 +23,40 @@ def pending(conn):
     return conn.execute("SELECT * FROM rolewatch_index.description_batches WHERE singleton").fetchone()
 
 
-def submit(client, step_digest, backlogs, crawl_id, claim_id):
-    """Upload public posting text and persist the hold before asking OpenAI to start the batch."""
+def request(key, posting):
+    """One batch line and the most it can cost."""
+    body = description_facts.location_batch_request(posting)
+    line = (json.dumps({"custom_id": key, "method": "POST", "url": ENDPOINT, "body": body},
+                       ensure_ascii=False) + "\n").encode()
+    # Serialized bytes bound text tokens and include the schema. Allow for provider-side chat framing.
+    tokens = len(line) + 1024
+    return line, paid_usage.openai_batch_cost(body["model"], tokens, body["max_completion_tokens"], written=tokens)
+
+
+def minimum_cost():
+    """The least a single read can hold: the request for an empty posting, with its prompt, schema and read digest."""
+    return request("0" * 64, {"title": "", "description": ""})[1]
+
+
+def submit(client, step_digest, backlogs, claim_id):
+    """Upload public posting text and persist the hold before asking OpenAI to start the batch. Returns how many
+    reads the batch holds, which is none when the day's budget has no room for the first one."""
     with store.db(control=True) as conn:
         dollars = paid_usage.remaining_index_budget(conn)
     items, content, maximum = {}, bytearray(), Decimal(0)
     candidates = chain.from_iterable(backlog.items() for backlog in backlogs)
-    minimum = paid_usage.openai_batch_cost(description_facts.LOCATION_MODEL.split(":", 1)[1], 0,
-                                        description_facts.LOCATION_OUTPUT_LIMIT)
+    minimum = minimum_cost()
     while len(items) < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
         store.check_worker_stopping()
         with store.db(control=True) as conn:
             index_store.renew_description_facts(conn, claim_id)
             postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True)
+            # The scan ran without the lease, so another process may have read some of these since.
+            read = index_store.saved_reads(conn, step_digest, [key for key, _ in page])
         for key, ref in page:
-            if ref not in postings:
+            if ref not in postings or key in read:
                 continue
-            body = description_facts.location_batch_request(postings[ref])
-            line = (json.dumps({"custom_id": key, "method": "POST", "url": ENDPOINT, "body": body},
-                               ensure_ascii=False) + "\n").encode()
-            # Serialized bytes bound text tokens and include the schema. Allow for provider-side chat framing.
-            tokens = len(line) + 1024
-            cost = paid_usage.openai_batch_cost(body["model"], tokens, body["max_completion_tokens"], written=tokens)
+            line, cost = request(key, postings[ref])
             if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
                 continue
             content.extend(line)
@@ -53,16 +65,18 @@ def submit(client, step_digest, backlogs, crawl_id, claim_id):
             if len(items) == MAX_REQUESTS:
                 break
     if not items:
-        return
+        return 0
     file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch", expires_after=EXPIRY).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         hold = paid_usage.reserve_call("openai", maximum, count=len(items), conn=conn)
         conn.execute("""INSERT INTO rolewatch_index.description_batches
-                     (input_file_id,hold_day,hold_dollars,step_digest,crawl_id,items) VALUES (%s,%s,%s,%s,%s,%s)""",
-                     (file_id, hold[1], maximum, step_digest, crawl_id, Jsonb(items)))
+                     (input_file_id,hold_day,hold_dollars,step_digest,items) VALUES (%s,%s,%s,%s,%s)""",
+                     (file_id, hold[1], maximum, step_digest, Jsonb(items)))
         job = pending(conn)
     dispatch(client, job, claim_id)
+    event("index_location_batch_submitted", reads=len(items), hold_usd=float(maximum))
+    return len(items)
 
 
 def dispatch(client, job, claim_id):

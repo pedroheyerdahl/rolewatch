@@ -20,3 +20,8 @@ def migrate(conn, _version):
             items jsonb NOT NULL
         );
     """)
+
+
+def read_on_schedule(conn, _version):
+    # Reads start on the worker's own schedule and coverage goes to the latest crawl, so a batch no longer names one.
+    conn.execute("ALTER TABLE rolewatch_index.description_batches DROP COLUMN crawl_id")

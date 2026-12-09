@@ -7,10 +7,10 @@ from ...paid_usage import provider_observer
 from ...store import digest
 
 
-def read_panel(args, filename):
+def read_panel(args):
     if args.workspace is not None or args.current_brief:
         raise ValueError("Profile panels use frozen synthetic inputs. Omit --workspace and --current-brief.")
-    path = Path(args.dataset) if args.dataset else Path(__file__).resolve().parents[3] / filename
+    path = Path(args.dataset)
     data = json.loads(path.read_text(encoding="utf-8"))
     if (not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]
             or not isinstance(data.get("cases"), list) or not data["cases"]):

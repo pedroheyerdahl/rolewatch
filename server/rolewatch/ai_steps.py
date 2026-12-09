@@ -1,6 +1,7 @@
 """Inputs to the AI change gate, named at the module binding the workflow reads."""
 import argparse
 import json
+from functools import lru_cache
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
@@ -117,11 +118,16 @@ DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_s
 FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
 
 
+@lru_cache
+def _schema_json(schema):
+    return schema.model_json_schema()
+
+
 def _value(ref):
     module, name = ref.rsplit(".", 1)
     value = getattr(import_module(f".{module}", __package__), name)
     if isinstance(value, type) and issubclass(value, BaseModel):
-        return value.model_json_schema()
+        return _schema_json(value)
     return value
 
 

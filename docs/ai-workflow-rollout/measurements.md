@@ -30,7 +30,7 @@ The recurring failure was a correct quote supporting a false conclusion. A caree
 
 | Sample | Result |
 |---|---|
-| 558 saved decisions and applications, 420 with usable descriptions, 116 blind-reviewed | 19 confirmed conflicts had been shown: 7 off-target primary work, 7 mandatory missing skill, 3 work arrangement, 2 pay below minimum. |
+| 558 saved decisions and applications, 420 with usable descriptions, 116 blind-reviewed | 19 confirmed conflicts had been shown: 7 off-target primary work, 7 mandatory missing skill, 3 work arrangement, 2 pay below minimum. Missing skills now flag an opening for review. |
 | 86 archived location exclusions | 45 stayed excluded under the evidence rule. 41 returned to review for insufficient evidence. |
 | 36 saved postings labeled by applied or skipped, first shared policy | False drops went from 1 to 2 of 12 and missed exclusions from 11 to 14 of 24. The change was held and revised. |
 | 24 labeled production postings, research disabled | Jev alone: 0 false drops, 2 missed conflicts, 1.4 s median, \$0.0139. Luna alone: 1 and 1, 16.0 s, \$0.0446. The previous live model cost about \$0.31. |

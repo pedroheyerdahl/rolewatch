@@ -1,5 +1,7 @@
 # 7. The funnel
 
+> The decisions set supersedes this block's original screening gate.
+
 | | |
 |---|---|
 | Pull request title | Starts with `7 - ` |

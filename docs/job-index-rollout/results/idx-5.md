@@ -54,7 +54,7 @@ and saves more screening spend than it costs.
 
 ### Review follow-up
 
-After migration 29, the restored index held 79,836 open postings. Six full search
+The restored index held 79,836 open postings. Six full search
 and shadow worker replays checked 5,000 eligible openings apiece while screening
 only the configured cut of 32. Match p95 was 4.76 seconds using synthetic embeddings. Each report
 retained at most 5,000 raw ranks plus deeper discovery-positive positions.

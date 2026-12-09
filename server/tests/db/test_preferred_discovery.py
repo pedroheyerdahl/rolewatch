@@ -6,7 +6,7 @@ import pytest
 
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, exa, preferred, store, worker
-from rolewatch.evals.targets.verification_build import capture_preferred_pools
+from rolewatch.evals.targets._verification_build import capture_preferred_pools
 from rolewatch.store import enqueue_run
 from tests.search_fixtures import claim_test_assessments
 

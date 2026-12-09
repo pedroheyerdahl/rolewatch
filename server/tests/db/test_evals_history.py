@@ -201,11 +201,9 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
         assert "data/evals/" in capsys.readouterr().err
         assert not (shared / "sample.json").exists()
     missing_archive_output = private / "missing-archive"
-    with pytest.raises(SystemExit) as exc:
-        screening.main(["--build", str(missing_archive_output)])
-    assert exc.value.code == 2
-    assert "locked_cases.json" in capsys.readouterr().err
-    assert not missing_archive_output.exists()
+    assert screening.main(["--build", str(missing_archive_output), "--window-end", window_end.isoformat()]) == 0
+    assert json.loads((missing_archive_output / "sample.json").read_text())["prior_review_cases"] == 0
+    capsys.readouterr()
     outputs = [private / "one", private / "two"]
     for output in outputs:
         assert screening.main(["--build", str(output), "--size", "20", "--seed", "1",

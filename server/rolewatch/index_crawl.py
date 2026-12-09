@@ -42,6 +42,7 @@ KNOWN_DETAIL_REFRESH_CRAWLS = 10
 INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
+BUSY = "Another process is processing index description facts."
 # Mean Batch price on the benchmark's 200 random production postings.
 DESCRIPTION_FACTS_COST = Decimal("0.000128")
 
@@ -246,19 +247,21 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
-def scan_index_facts(conn, step_digest, *, queue=False):
+def scan_index_facts(conn, step_digest):
+    """Count the open index's description coverage by source kind and list the unread versions to read, the ones
+    whose board leaves the mode or hiring area undetermined first."""
     counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
     undetermined, board_tagged = {}, {}
-    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest, with_board=queue)):
+    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest)):
         if number % 500 == 0:
             store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
         count["unread"] += description is None
         count["silent"] += description is not None and index_store.needs_description_facts(description)
-        if queue and description is None:
+        if description is None:
             # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
-            target = undetermined if index_store.needs_description_facts(board) else board_tagged
+            target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
             target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
     return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
                                    if key not in undetermined})
@@ -275,70 +278,107 @@ def description_coverage(counts):
     }
 
 
-def run_index_facts(budget, *, announce=None, crawl_id=None):
-    """Submit after a crawl and collect asynchronously without holding a database connection."""
-    step = description_facts.LOCATION_STEP
-    step_digest = ai_steps.digests((step,))[step]
-    collecting = model_configured() and (budget > 0 or announce is None)
-    if announce and budget > 0 and not collecting:
-        raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
-    claim_id = uuid4() if collecting else None
+@contextmanager
+def description_facts_claim():
+    """Hold the index's facts lease for one provider step, or yield None while another process holds it."""
+    claim_id = uuid4()
     with db(control=True) as conn:
-        job = index_facts_batch.pending(conn) if collecting else None
-        if not (job or announce or crawl_id):
-            return
-        if claim_id and not index_store.claim_description_facts(conn, claim_id):
-            if announce:
-                announce("Another process is processing index description facts.")
-            return
-
+        claimed = index_store.claim_description_facts(conn, claim_id)
     try:
-        with OpenAI(timeout=60, max_retries=0) if claim_id else nullcontext() as client:
-            settled = job and index_facts_batch.collect(client, job, claim_id)
-            if settled:
-                crawl_id = crawl_id or job["crawl_id"]
-            if not (settled or announce or crawl_id):
-                return
-            queue = budget > 0 and client is not None and (not job or settled == "completed")
-            with db(control=True) as conn:
-                counts, backlogs = scan_index_facts(conn, step_digest, queue=bool(queue or announce))
-            if announce:
-                count = sum(map(len, backlogs))
-                announce(f"{count:,} location reads due. Estimated full cost "
-                         f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
-            with db(control=True) as conn:
-                usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
-                    WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
-                    (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
-                report = {
-                    **description_coverage(sum(counts.values(), Counter())),
-                    "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
-                    "daily_spend_usd": float(usage["spent_dollars"]) if usage else 0.0,
-                }
-                if crawl_id:
-                    index_store.record_crawl_facts(conn, crawl_id, report)
-            if queue and any(backlogs):
-                with paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
-                    try:
-                        index_facts_batch.submit(client, step_digest, backlogs, crawl_id, claim_id)
-                    except paid_usage.PaidUsageLimit:
-                        # The reservation rechecks the dollar budget after sizing.
-                        pass
-            return report
+        yield claim_id if claimed else None
     finally:
-        if claim_id:
+        if claimed:
             with db(control=True) as conn:
                 index_store.release_description_facts(conn, claim_id)
 
 
-def record_index_facts(crawl_id, budget):
+def run_index_facts(budget, *, announce=None, select=False):
+    """Collect the batch in flight. Then, when selecting or when that batch completed, scan the open index without a
+    lease, save its coverage on the latest crawl, and submit the next batch of unread versions the day's budget fits.
+
+    The scan is read-only and can take minutes, so only the provider steps hold the facts lease."""
+    step = description_facts.LOCATION_STEP
+    step_digest = ai_steps.digests((step,))[step]
+    if announce and budget > 0 and not model_configured():
+        raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
+    with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
+            paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
+        job = settled = None
+        # A zero-budget backlog report makes no paid call, so it leaves a pending batch to the worker.
+        if client and not (announce and budget <= 0):
+            with description_facts_claim() as claim_id:
+                if claim_id is None:
+                    if announce:
+                        announce(BUSY)
+                    else:
+                        return  # Another process is collecting or submitting.
+                else:
+                    # Read the batch under the lease, so a collector never settles a batch another process replaced.
+                    with db(control=True) as conn:
+                        job = index_facts_batch.pending(conn)
+                    settled = job and index_facts_batch.collect(client, job, claim_id)
+        in_flight = bool(job) and not settled
+        if not (select or settled or announce):
+            return
+        with db(control=True) as conn:
+            room = not in_flight and budget > 0 and client is not None and \
+                paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
+            # Even with no budget to read, or a batch in flight, each new crawl gets the coverage report.
+            # The scan's counts go on the crawl chosen before it, so a crawl ending mid-scan stays due.
+            crawl = index_store.latest_crawl(conn)
+        report_due = crawl is not None and not crawl["reported"]
+        if not (room or settled or announce or report_due):
+            if not in_flight and budget > 0 and client is not None:
+                event("index_facts_idle", reason="budget_spent")
+            return
+        with db(control=True) as conn:
+            counts, backlogs = scan_index_facts(conn, step_digest)
+        report = {
+            **description_coverage(sum(counts.values(), Counter())),
+            "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
+        }
+        with db(control=True) as conn:
+            usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
+                WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
+                (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
+            report["daily_spend_usd"] = float(usage["spent_dollars"]) if usage else 0.0
+            if crawl is not None:
+                index_store.record_crawl_facts(conn, crawl["id"], report)
+        if announce:
+            count = sum(map(len, backlogs))
+            announce(f"{count:,} location reads due. Estimated full cost "
+                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
+        if not (room and any(backlogs)) or (job and settled != "completed" and not select):
+            # A failed or expired batch waits for the next selection rather than resubmitting at once.
+            return report
+        with description_facts_claim() as claim_id:
+            with db(control=True) as conn:
+                if claim_id is None or index_facts_batch.pending(conn):
+                    if announce:
+                        announce(BUSY)
+                    return report
+            try:
+                submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
+            except paid_usage.PaidUsageLimit:
+                # The reservation rechecks the dollar budget after sizing.
+                submitted = None
+                event("index_facts_idle", reason="budget_spent")
+            if submitted == 0:
+                event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
+        return report
+
+
+def poll_index_facts(budget, *, select):
+    """Run one facts poll. Returns True when a lost lease cut a step short, so the next poll selects again instead
+    of leaving the reads until the next scheduled selection. A failure waits for that selection."""
     try:
-        if run_index_facts(budget, crawl_id=crawl_id) is None:
-            return crawl_id
+        run_index_facts(budget, select=select)
     except CancelledError:
-        return
+        event("index_facts_idle", level="warn", reason="cancelled")  # A lost lease, or the worker stopping.
+        return True
     except Exception as exc:
         event("index_facts_failed", level="warn", reason=failure_reason(exc))
+    return False
 
 
 def run_crawl(run):
@@ -409,8 +449,8 @@ def crawl_tick(worker_id, *, now=None):
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now))
         run = index_store.claim_crawl(conn, worker_id)
-    if run is not None and finish(run) is not None and run["source_ids"] is None:
-        return run["id"]
+    if run is not None:
+        finish(run)
 
 
 def finish(run):
