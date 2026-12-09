@@ -186,23 +186,19 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     assert summary(board_facts("breezy", raw, POSTING))["work_options"] == [("remote", None, ["Toronto, CA"])]
 
 
-@pytest.mark.parametrize("kind, raw", [
-    ("lever", {"workplaceType": "remote", "categories": {"location": "LATAM, US", "allLocations": ["LATAM", "US"]}}),
-    ("ashby", {"workplaceType": "Remote", "location": "Americas", "secondaryLocations": [{"location": "United States"}]}),
+@pytest.mark.parametrize("kind, raw, named", [
+    ("lever", {"workplaceType": "remote", "categories": {"location": "LATAM, US", "allLocations": ["LATAM", "US"]}}, "US"),
+    ("ashby", {"workplaceType": "Remote", "location": "Americas", "secondaryLocations": [{"location": "United States"}]}, "US"),
     # A region list joined by `and` or `/`, as ClickHouse writes it.
-    ("ashby", {"workplaceType": "Remote", "location": "NAMER and LatAm"}),
-    ("ashby", {"workplaceType": "Remote", "location": "US/Brazil"}),
+    ("ashby", {"workplaceType": "Remote", "location": "NAMER and LatAm"}, "US"),
+    ("ashby", {"workplaceType": "Remote", "location": "US/Brazil"}, "US"),
+    # A country whose name has `and` in it stays one country.
+    ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
 ])
-def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw):
+def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw, named):
     """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""
     [option] = board_facts(kind, raw, POSTING).work_options.claims
-    assert {"BR", "US"} <= set(option.value.hiring_area)
-
-
-def test_a_country_name_with_and_stays_one_country_in_an_area_list():
-    [option] = board_facts("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"},
-                           POSTING).work_options.claims
-    assert {"BR", "TT"} <= set(option.value.hiring_area)
+    assert {"BR", named} <= set(option.value.hiring_area)
 
 
 def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
