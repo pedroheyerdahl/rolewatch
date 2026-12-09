@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `idx-6 - ` |
 | Batch | idx-6, alone. |
-| Starts after | idx-4f is deployed and a full crawl has completed after it, so every open posting's board facts were read under the new version rule. idx-5 is merged, its shadow records meet the evidence size in its impact evidence, and the [coverage gate](README.md#coverage-gate) holds |
+| Starts after | idx-4f is deployed, so board facts not yet re-read under its version rule stay `unread` and never exclude. idx-5 is merged, its shadow records meet the evidence size in its impact evidence, and the [coverage gate](README.md#coverage-gate) holds |
 | Class | Behavior-changing |
 | Paid runs | Controlled live screening measurements on index traffic, capped at \$20 |
 | Needs the owner | The gate decision |

@@ -17,7 +17,8 @@ A change to a board field that sets a fact, such as its location or workplace ta
 
 1. Include the board fields that `board_facts` reads in the crawler's posting version.
 2. Reconcile existing version references in a one-time migration. Preserve posting history, and reuse saved embeddings and saved facts when their input text is unchanged.
-3. Number the migration as `main`'s last plus one at merge.
+3. A posting whose listing has not been read in full under the new version rule since deploy keeps its board facts `unread`, so `check` never excludes on them. A known posting the crawl skips under the detail-refresh share, or a failed source read, leaves them `unread` until a later read refreshes them.
+4. Number the migration as `main`'s last plus one at merge.
 
 ## Owner actions
 
