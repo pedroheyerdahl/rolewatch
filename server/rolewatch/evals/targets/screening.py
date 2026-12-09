@@ -71,8 +71,8 @@ def flagged(row):
     """Whether a flag case was handled right: kept visible with something to ask the user, hidden by another saved
     setting, such as work the brief avoids or a posting language, or, when it was declined for its location, hidden by
     a location rule. A location hide of a case declined for another reason counts against, since the decision does
-    not confirm the place. Scored from the saved
-    card, so a baseline report is judged by the same rule as the run it is compared with."""
+    not confirm the place. Scored from the saved card, so a baseline report is judged by the same rule as the run it
+    is compared with."""
     card = row.get("result") or {}
     if row.get("current") == "excluded":
         criterion = card.get("screening_criterion")
