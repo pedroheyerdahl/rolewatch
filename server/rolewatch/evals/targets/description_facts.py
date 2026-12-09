@@ -47,9 +47,11 @@ def cases(args):
         quotes = {field: [claim["quote"] for claim in fact.get("claims", []) if claim["source"] == "description"]
                   for field, fact in row["expected_facts"].items() if field in STATEMENTS}
         # A panel can limit the read to the steps it labels, such as the location read alone.
-        yield case_input(row, panel, tuple(data.get("steps", STEPS)),
-                         {"title": posting["title"], "description": posting["description"]},
-                         {"facts": expected, "quotes": quotes})
+        case = case_input(row, panel, tuple(data.get("steps", STEPS)),
+                          {"title": posting["title"], "description": posting["description"]},
+                          {"facts": expected, "quotes": quotes})
+        # A panel built from production text is private, so the runner keeps its reports and recordings under data/evals/.
+        yield case | {"private": True} if data.get("private") else case
 
 
 def places(text):

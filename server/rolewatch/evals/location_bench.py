@@ -33,7 +33,7 @@ def build(conn, destination):
             if claim["quote"] not in posting["description"]:
                 raise ValueError(f"The saved text of {case['id']} no longer holds its labeled quote. Relabel the case.")
         cases.append(case | {"posting": {"title": posting["title"], "description": posting["description"]}})
-    write_json(private_path(destination), labels | {"cases": cases}, replace=False)
+    write_json(private_path(destination), labels | {"private": True, "cases": cases}, replace=False)
     return len(cases)
 
 

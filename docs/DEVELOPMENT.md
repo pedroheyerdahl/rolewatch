@@ -81,14 +81,16 @@ postings with corrected work-option labels, read by the location step alone. The
 labels are committed (`tests/fixtures/location_bench_labels.json`). The posting
 text is production data, so build the panel from the index into `data/evals/`
 on a machine with a restore or the production index, then run it live after a
-change to the location prompt, model, or grounding. Compare the missed and wrong
+change to the location prompt, model, or grounding. The runner treats the panel as
+private, so it needs `--max-usd` and keeps the report, recordings, and cache under
+`data/evals/`. Compare the missed and wrong
 work options and the cost per posting with the last run:
 
 ```sh
 uv run --locked --python 3.12 --directory server python -m rolewatch.evals.location_bench \
   --build "$PWD/data/evals/location-bench.json"
 uv run --locked --python 3.12 --directory server python -m rolewatch.evals description_facts \
-  --dataset "$PWD/data/evals/location-bench.json" --max-usd 1 --out "$PWD/location.json"
+  --dataset "$PWD/data/evals/location-bench.json" --max-usd 1 --out "$PWD/data/evals/location.json"
 ```
 
 Use the evaluation `OPENAI_API_KEY` for live screening. The panel never
