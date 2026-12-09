@@ -1169,9 +1169,12 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=1))
     reads.clear()
 
-    postings = collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False)
+    outcomes = {}
+    postings = collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
+                                 outcomes=outcomes)
 
     assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
+    assert outcomes["unread_details"] is True
     assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
 
     # A known page that drops its markup keeps its posting until the posting's validThrough passes.
