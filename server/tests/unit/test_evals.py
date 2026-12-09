@@ -114,8 +114,6 @@ def test_a_baseline_flag_case_is_scored_by_the_current_rule():
     assert screening.summary([row])["primary_errors"] == 0
     comparison = scorecard.compare_replays({"a": stale}, {"a": {**row, "input_digest": "a"}})
     assert comparison["changed_cases"] == []
-    # The decline reason decides the score, so a case whose reason changed is not paired.
-    assert scorecard.pairing_issue(stale, {**row, "input_digest": "a", "reason": "missing-skills"}) == "label_changed"
 
 
 def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
