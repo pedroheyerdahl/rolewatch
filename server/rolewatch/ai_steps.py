@@ -95,11 +95,6 @@ STEPS = {
         "application_stats.PROMPT", "application_stats.BatchSkills", "application_stats.OPENAI_MODEL",
         "application_stats.REASONING_EFFORT", "application_stats.BATCH_SIZE",
     ),
-    "jev_title_choice": (
-        "jev.TITLE_INSTRUCTIONS", "jev.TITLE_CHOICES", "jev.POSTING_WORK_INSTRUCTIONS", "jev.POSTING_WORK_CHOICES",
-        "jev.POSTING_TARGET_INSTRUCTIONS", "jev.MODEL", "jev.TITLE_CONFIDENCE_CUTOFF",
-        "jev.DESCRIPTION_TARGET_FLOOR", "jev.TIMEOUT",
-    ),
     "application_requirements": (
         "application_facts.PROMPT", "application_facts.FormRequirements", "application_facts.MODEL",
         "application_facts.ENGINE", "application_facts.VISA_COUNTRIES",

@@ -24,7 +24,7 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, post
 from .boards.facts import MAPPINGS, board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import index_version
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
@@ -877,7 +877,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def assessment_version(posting, profile, policy):
     material = {key: value for key, value in posting.items() if key not in ASSESSMENT_POSTING_METADATA}
-    return digest([material, profile, policy, "model", SEARCH_MODEL])
+    return digest([material, profile, policy, "model", RESULT_SALT])
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):

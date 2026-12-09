@@ -22,7 +22,7 @@ from . import (employer, graph, index_cascade, index_crawl, index_harvest, index
                source_discovery, stops)
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
+from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
@@ -53,7 +53,6 @@ READS_SELECTION_SECONDS = 3600
 # On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
 SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
-JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
@@ -63,7 +62,7 @@ SCREENING_GRAPH = build_graph()
 def board_title_filter(source, brief):
     if type(TITLE_TRIAGE_BATCH) is not int or TITLE_TRIAGE_BATCH < 0:
         raise ValueError("TITLE_TRIAGE_BATCH must be a nonnegative integer")
-    context_key = digest([SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, brief])
+    context_key = digest([RESULT_SALT, graph.TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
@@ -101,14 +100,6 @@ def board_title_filter(source, brief):
                 if reason == OPENAI_QUOTA_ERROR:
                     source["triage_billing_blocked"] = True
                     break
-            if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
-                # Hash order samples across completed decisions.
-                sample = nsmallest(JEV_SAMPLE_SIZE, (title for title in pending if title in decisions), key=digest)
-                if sample:
-                    source["title_triage_sample"] = {
-                        "brief": brief, "total": len(pending),
-                        "decisions": {title: decisions[title] for title in sample},
-                    }
         if complete:
             active = {title: decisions[title] for title in titles & decisions.keys()}
             source["title_triage"] = {"context": context_key, "titles": active} if active else None
@@ -121,9 +112,8 @@ def board_title_filter(source, brief):
 
 
 def save_board_step(conn, run_id, source, step):
-    payload = {key: source[key] for key in ("title_triage_usage", "title_triage_sample") if key in source}
-    if payload:
-        step["payload"] = payload
+    if "title_triage_usage" in source:
+        step["payload"] = {"title_triage_usage": source["title_triage_usage"]}
     screening_runs.save_run_step(conn, run_id, **step)
 
 

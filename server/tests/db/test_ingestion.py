@@ -612,7 +612,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         monkeypatch.setattr(paid_usage, "reserve_call", Mock(return_value=call))
         monkeypatch.setattr(paid_usage, "record_usage", record)
     respond = Mock(return_value=httpx.Response(200, json={
-        "id": "chatcmpl-test", "object": "chat.completion", "created": 0, "model": "gpt-6.1-terra",
+        "id": "chatcmpl-test", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
         "choices": [{"index": 0, "finish_reason": "content_filter" if refusal == "content_filter" else "stop",
                      "message": message}],
         "usage": {"prompt_tokens": 1600, "completion_tokens": 10, "total_tokens": 1610},
@@ -621,7 +621,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     context = record_provider_replies() if recorded else nullcontext((None, None))
     with (httpx.Client(transport=httpx.MockTransport(respond)) as http,
           ThreadPoolExecutor(max_workers=1) as pool, context as (records, replay)):
-        model = ChatOpenAI(model="gpt-6.1-terra", api_key="fixture", max_retries=0, http_client=http)
+        model = ChatOpenAI(model="gpt-6-luna", api_key="fixture", max_retries=0, http_client=http)
         monkeypatch.setattr(paid_usage, "init_chat_model", lambda *_args, **_options: model)
         monkeypatch.setattr(graph, "structured_model", paid_usage.structured_model.__wrapped__)
         assert process_next(pool)
@@ -650,7 +650,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert payload["search_criteria"]["skills"] == ["Build production agent systems"]
     assert "residence_country" not in payload and "salary_minimum" not in payload["search_criteria"]
     if refusal:
-        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
+        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.000165"))
         saved = conn.execute("SELECT state,attempts,retry_at,result,error FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
         assert (saved["state"], saved["attempts"], saved["result"]) == ("queued", 1, None)
         assert saved["retry_at"] is not None
@@ -1411,7 +1411,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
 
     from psycopg.types.json import Jsonb
 
-    from rolewatch import collector, graph, jev, store
+    from rolewatch import collector, graph, store
 
     board = store.add_source(conn, "Title Fixture", "workday",
                              "https://title.wd1.myworkdayjobs.com/wday/cxs/title/Careers/jobs")
@@ -1420,7 +1420,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
                "Engineer_JR3": "Staff AI Engineer", "Specialist_JR4": "Senior Specialist"}
     criteria = store.screening_profile(store.profile_data(conn))["criteria"]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
-    previous = {"context": digest([worker.SEARCH_MODEL, brief]), "titles": {"Compliance Lead": False}}
+    previous = {"context": digest([worker.RESULT_SALT, brief]), "titles": {"Compliance Lead": False}}
     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s", (Jsonb(previous), board["id"]))
     old = {**POSTING, "key": posting_key("workday", board["url"], "jr1"),
            "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
@@ -1454,9 +1454,6 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
     monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=triage))
-    monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Workday refresh called Jev"))
     runs = []
     for _ in range(2):
         runs.append(enqueue_run(conn, "live"))
@@ -1469,10 +1466,6 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     assert payloads[0]["title_triage_usage"] == {
         "model_calls": 1, "input_tokens": 37, "output_tokens": 5, "failed_batches": 0,
     }
-    assert payloads[0]["title_triage_sample"]["decisions"] == {
-        "Compliance Lead": True, "Senior Specialist": False, "Staff AI Engineer": False,
-    }
-    assert "title_triage_sample" not in payloads[1]
     assert {row["title"] for row in conn.execute("SELECT title FROM jobs")} == set(listing.values())
     assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 1}
 
