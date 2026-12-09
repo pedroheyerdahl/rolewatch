@@ -10,8 +10,9 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 from uuid import uuid4
 
+import httpx
 import pytest
-from openai import OpenAIError
+from openai import APIStatusError, OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
@@ -1630,19 +1631,30 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
 
 
-def test_batch_fills_available_room_with_already_counted_reads(facts_boards, location_batch, monkeypatch):
+@pytest.mark.parametrize("rejected_title", [None, "Engineer 2", ""], ids=["budget", "one_posting", "shared_request"])
+def test_batch_counts_other_reads_when_one_is_too_large_or_invalid(
+        facts_boards, location_batch, monkeypatch, caplog, rejected_title):
     facts_boards.rows[BOARD] = [
         listing(1, content="First job."), listing(2, content="Expensive job."), listing(3, content="Third job."),
     ]
 
     def count_input(**body):
         posting = json.loads(body["input"][1]["content"])
+        if posting["title"] == rejected_title:
+            response = httpx.Response(400, request=httpx.Request("POST", "https://api.openai.com"))
+            raise APIStatusError("Input count failed", response=response, body=None)
         return SimpleNamespace(input_tokens=50_000 if posting["title"] == "Engineer 2" else 100)
 
     monkeypatch.setattr(location_batch, "count_input", count_input)
     crawl_with_facts(budget=Decimal("0.0007"))
+    if rejected_title == "":
+        assert not location_batch.requests
+        assert "index_facts_failed" in caplog.messages
+        return
     titles = {json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests}
     assert titles == {"Engineer 1", "Engineer 3"}
+    if rejected_title:
+        assert "index_location_count_rejected" in caplog.messages
     batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
     assert batch["hold_dollars"] == Decimal("0.0006525")
 

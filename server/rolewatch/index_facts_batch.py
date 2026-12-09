@@ -29,7 +29,13 @@ def pending(conn):
 def request(client, key, posting):
     """One batch line and its hold at the highest input rate and enforced output cap."""
     body = description_facts.location_request(posting)
-    tokens = paid_usage.count_response_input(client, body)
+    try:
+        tokens = paid_usage.count_response_input(client, body)
+    except APIStatusError as error:
+        if error.status_code not in {400, 413, 422}:
+            raise
+        event("index_location_count_rejected", level="warn", status_code=error.status_code, read_digest=key)
+        return None
     cost = paid_usage.response_maximum_cost(body, tokens) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
@@ -47,6 +53,8 @@ def submit(client, step_digest, backlogs, claim_id):
     reads the batch holds, which is none when the day's budget has no room for the first one."""
     with store.db(control=True) as conn:
         dollars = paid_usage.remaining_index_budget(conn)
+    # Check the shared request once before isolating 4xx rejections from individual postings.
+    paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum = {}, bytearray(), Decimal(0)
     candidates = chain.from_iterable(backlog.items() for backlog in backlogs)
     minimum = minimum_cost()
@@ -62,7 +70,10 @@ def submit(client, step_digest, backlogs, claim_id):
             full = False
             for group in batched(ready, COUNT_CONCURRENCY):
                 priced = counters.map(lambda item: request(client, item[0], item[2]), group)
-                for (key, ref, _), (line, cost) in zip(group, priced, strict=True):
+                for (key, ref, _), result in zip(group, priced, strict=True):
+                    if result is None:
+                        continue
+                    line, cost = result
                     if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
                         full = True
                         continue

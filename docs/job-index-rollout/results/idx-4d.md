@@ -6,6 +6,8 @@ The isolated hiring-area edit passed the corrected panel at Standard rates with 
 
 Pedro's rulings classify `enr:40132` and `enr:38413` as hybrid with no hiring area, and `enr:42457` and `enr:42464` as remote with no hiring area. The panel contains 259 postings and 79 labeled options. Three labels changed. The fourth already agreed with the ruling. [Label rulings](https://github.com/pedroheyerdahl/rolewatch/pull/399#issuecomment-7556202417)
 
+The three corrected labels mark the mode as stated. The panel builder reads the supporting quotes from character spans in the private, version-pinned postings.
+
 All 98 saved runs were rescored with the original model replies and the existing work-option matcher. This includes the unavailable GPT-4.1 nano attempt, which had no replies to score. The model was not called for the rescore. The 12 main-family runs (`main`, `main-instrumented`, `baseline-direct`, and `disable-only`) span **14–19 missed and 4–9 wrong**. The comparison counts the full work option, including the mode, hiring area, and residence time zone. Failed historical replies are excluded from fact counts and shown in the completion denominator. Each new repeat must complete all 259 reads. [Benchmark instructions](../../DEVELOPMENT.md)
 
 | Run | Completed / 259 | Labeled | Missed | Wrong | Office country as hiring area, ruled pair | Avg. input | Avg. cached | Avg. written | Avg. output | Avg. reasoning | Standard / read | Batch / read |
@@ -133,6 +135,8 @@ Every hit read 1,331 cached tokens. The single write stored 1,331 tokens and lef
 
 A separate 18-request Responses batch finished all reads. Its six implicit requests wrote cache tokens, its six explicit requests without a breakpoint wrote none, and five of six requests with the shared breakpoint hit the cache. All 18 requests reported exactly the input count returned before submission.
 
+The production collector replayed the six breakpoint results from that Batch file in a disposable PostgreSQL database. It saved all six location facts, recorded \$0.00054965 in spend, and released the entire hold.
+
 ## Screening checks
 
 The refreshed synthetic recordings cover 35 screening cases, 66 screening challenge cases, and 177 screening incident runs. The main screening error counts were 1, 0, and 0 in those panels and stayed at 1, 0, and 0. The 165-run description facts panel improved from 16 to 1 missed work option and rose from 0 to 6 wrong. All six came from two cases with an in-office company statement and an explicitly remote board listing. The candidate read the company statement as onsite. The screening results agreed with main. The Brazil listing stayed plausible and the Mexico listing stayed excluded.
@@ -143,6 +147,8 @@ The paired owner decision set used the same 515 frozen cases for both arms. Main
 
 The location request builder is shared by synchronous screening, evaluations, and the index's `/v1/responses` Batch endpoint. Migration 34 stores the endpoint on pending batches so a Chat Completions batch submitted before the upgrade can still recover and settle. The batch ledger reserves counted input at the applicable cache-write rate plus the full 1,280-token output cap. The mean hold on the rerun panel was about \$0.000461 per request. A \$15 budget could hold about 32,600 requests at that mean, compared with 12,936 reads in the first production batch. When a batch settles, the same ledger transaction saves its facts, records its cost, and releases its hold. The free input count includes the prompt, its schema, and provider framing. If the provider omits cache-write usage, settlement prices the non-cached input at the write rate.
 
-On December 9, the production worker's active location digest had **12,906 already-read inputs** among **457,753 distinct open inputs**. Their reread projects to **\$1.17** at the new rate. The **444,847 unread inputs** project to **\$36.54** of backlog cost. An active old-digest batch had 11,121 more inputs pending. Refresh the saved-input count before deploy if that batch has settled.
+The worker validates the shared request with one free count before sizing the batch. If the count endpoint rejects an individual posting, the worker logs it and continues counting other jobs. The rejected posting stays due.
+
+At 13:45 São Paulo time on December 9, the production worker's active location digest had **12,906 already-read inputs** among **501,257 distinct open inputs**. Their reread projects to **\$1.17**. The **488,351 unread inputs** project to **\$44.11** of backlog cost. Both estimates use about \$0.00009032 per read, the mean projected Batch price from the three Standard repeats. An active old-digest batch had 11,121 more inputs pending. Refresh the saved-input count before deploy if that batch has settled.
 
 Before deploy, confirm the worker's existing OpenAI key can use Responses and the free input-count endpoint. Keep the configured daily budget. Let the active legacy batch settle before measuring the final reread count. For rollback, let any Responses batch settle before reverting the reader in a forward deployment that keeps migration 34.
