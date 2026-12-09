@@ -37,9 +37,8 @@ and shared classes to generated IDs or positions that may only match this sample
 is no pagination. For json use JSON
 Pointers (empty string for the root); rows must address an array, and url and next must give URLs. For JSON in an HTML
 script set script to its CSS selector. The title on each detail page must be in a heading or page title, or a
-structured title field in JSON. Select literal employer branding, such as og:site_name, and the job description.
-Location and the direct
-HTTPS application link may be null. Avoid navigation, articles, sharing controls and closed postings.
+structured title field in JSON. Select the job description. Location and the direct HTTPS application link may
+be null. Avoid navigation, articles, sharing controls and closed postings.
 Return a null spec when the supplied HTML or JSON cannot support extraction."""
 
 
@@ -104,7 +103,6 @@ class ListingFields(PageFields):
 
 class DetailFields(PageFields):
     title: Selector
-    employer: Selector
     location: Selector | None
     description: Selector
     apply: Selector | None
@@ -169,14 +167,15 @@ def _pointer(data, path):
 
 
 def _document(page, fields):
+    html = html_document(page) if fields.format == "html" or fields.script is not None else None
     if fields.format == "html":
-        return html_document(page)
+        return html, html
     body = page.body
-    if fields.script is not None:
-        script = html_document(page).select_one(fields.script)
+    if html is not None:
+        script = html.select_one(fields.script)
         body = script.string if script and script.string else ""
     try:
-        return json.loads(body)
+        return json.loads(body), html
     except (ValueError, RecursionError) as error:
         if fields.script is None and body.lstrip().startswith("<"):
             html_document(page)
@@ -191,8 +190,6 @@ def _field(item, path, fields, *, link=False):
         if node is None:
             return ""
         if not link:
-            if node.name == "meta" and node.get("property") == "og:site_name":
-                return (node.get("content") or "").strip()
             return node.get_text(" ", strip=True)
         if node.has_attr("disabled") or node.get("aria-disabled") == "true":
             return ""
@@ -208,17 +205,46 @@ def html_document(page):
     return document
 
 
+def _page_names_employer(document, html, employer):
+    brand = employer_brand(employer)
+    if not brand:
+        return False
+
+    def matches(text):
+        return headline_names(text, employer) or employer_brand(text) == brand
+
+    if html is not None:
+        site_name = html.find("meta", property="og:site_name")
+        if site_name is not None and matches(site_name.get("content") or ""):
+            return True
+        if html.title is not None and matches(html.title.get_text(" ", strip=True)):
+            return True
+        if headline_names(html.get_text(" ", strip=True), employer):
+            return True
+        if document is html:
+            return False
+
+    values = [document]
+    while values:
+        value = values.pop()
+        if isinstance(value, str) and matches(value):
+            return True
+        if isinstance(value, dict):
+            values.extend(value.values())
+        elif isinstance(value, list):
+            values.extend(value)
+    return False
+
+
 def _detail(page, fields, title, employer):
-    document = _document(page, fields)
+    document, html = _document(page, fields)
     read = lambda field: _field(document, getattr(fields, field), fields)
-    headline, named_employer = read("title"), read("employer")
+    headline = read("title")
     description = plain(read("description"))
     headings = document.select("title, h1, h2, h3, [role=heading]") if fields.format == "html" else None
     if not (title and headline_names(headline, title)
             and (headings is None or any(headline_names(node.get_text(" ", strip=True), title) for node in headings))
-            and named_employer and (employer_brand(employer) == employer_brand(named_employer)
-                                    or headline_names(named_employer, employer))
-            and description):
+            and description and _page_names_employer(document, html, employer)):
         return None
     application_url = link_url(page.url, _field(document, fields.apply, fields, link=True))
     location = read("location") or "Not disclosed"
@@ -242,7 +268,7 @@ def listed_jobs(spec, root, read):
             raise Drift("Pagination reached the listing page limit.")
         listing = read(next_url)
         seen.update((next_url, listing.url))
-        document = _document(listing, fields)
+        document, _ = _document(listing, fields)
         rows = document.select(fields.rows) if fields.format == "html" else _pointer(document, fields.rows)
         if not isinstance(rows, list):
             raise Drift("The listing no longer contains the expected array.")
@@ -361,7 +387,7 @@ def _sample_body(page, limit, *, reference=None):
         return PageSample(url=page.url, body=page.body[:limit])
     document = BeautifulSoup(page.body, "html.parser")
     for element in document.select(
-        "style, svg, img, meta:not([property='og:site_name']), link, noscript, "
+        "style, svg, img, meta, link, noscript, "
         "script:not([type='application/json']):not([type='application/ld+json'])"
     ):
         element.decompose()
@@ -384,7 +410,7 @@ def _sample_body(page, limit, *, reference=None):
     if len(markup) > limit:
         anchor = markup.find(str(focus)) if focus is not None else markup.find(route) if route else -1
         if anchor >= 0:
-            # Keep some head and employer context, then favor the actual job markup.
+            # Keep some page context, then favor the actual job markup.
             before = limit // 5
             start = min(max(before, anchor - before), len(markup) - (limit - before))
             if start > before:

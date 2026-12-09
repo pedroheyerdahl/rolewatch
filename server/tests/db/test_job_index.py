@@ -1490,7 +1490,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     spec = extracted.ExtractorSpec.model_validate({
         "listing_url": listing_url,
         "listing": {"format": "html", "script": None, "rows": "li", "url": "a", "title": "a", "next": None},
-        "detail": {"format": "html", "script": None, "title": "h1", "employer": "header", "location": None,
+        "detail": {"format": "html", "script": None, "title": "h1", "location": None,
                    "description": "p", "apply": ".apply"},
     })
     def invoke_writer(*_args):

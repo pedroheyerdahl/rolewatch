@@ -18,7 +18,7 @@ def spec(**changes):
         "listing_url": LISTING,
         "listing": {"format": "html", "script": None, "rows": "li.job", "url": "a",
                     "title": "a", "next": "a.next"},
-        "detail": {"format": "html", "script": None, "title": "h1", "employer": "header",
+        "detail": {"format": "html", "script": None, "title": "h1",
                    "location": ".where", "description": "article", "apply": "a.apply"},
     } | changes
 
@@ -75,19 +75,15 @@ def test_incomplete_http_body_cannot_be_used_as_a_listing(monkeypatch):
         extracted.PublicSite(HOST)._fetch(LISTING)
 
 
-def test_site_name_metadata_can_ground_the_employer(monkeypatch):
+@pytest.mark.parametrize(("branding", "grounded"), [
+    ('<meta property="og:site_name" content="A.C.M.E.">', True),
+    ("<title>Careers at Acme</title>", True),
+    ("<footer>Build data products at Acme.</footer>", True),
+    ("<footer>Acmeology</footer><script>Acme</script>", False),
+])
+def test_employer_must_be_named_on_the_detail_page(branding, grounded):
     listing = '<li class="job"><a href="/careers/one">Data Engineer</a></li>'
-    brand = '<meta property="og:site_name" content="Acme">'
-    page = detail("Data Engineer").replace("<header>Acme</header>", brand)
-    policy = spec()
-    policy["detail"]["employer"] = 'meta[property="og:site_name"]'
-
-    def write(_employer, _listing, sample):
-        assert 'property="og:site_name"' in sample.body and 'content="Acme"' in sample.body
-        return extracted.ExtractorSpec.model_validate(policy)
-
-    monkeypatch.setattr(extracted, "write_spec", write)
-    site = SimpleNamespace(root=HOST, read=reader({LISTING: listing, DETAIL: page}))
-    source = {"name": "Acme", "spec": None, "sample_urls": [DETAIL]}
-    _, postings = extracted.generate(site, source, {}, {})
-    assert [posting["company"] for posting in postings] == ["Acme"]
+    page = detail("Data Engineer").replace("<header>Acme</header>", branding)
+    result = extracted.crawl(extracted.ExtractorSpec.model_validate(spec()), "Acme", LISTING,
+                            reader({LISTING: listing, DETAIL: page}))
+    assert [posting["company"] for posting in result] == (["Acme"] if grounded else [])

@@ -355,7 +355,8 @@ owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
 
 `extractor_writer` reads one public listing and one detail page from the employer's site. It writes a typed CSS or
 JSON Pointer spec, or declines to write one. The crawler validates the spec against the public pages and verifies each
-opening's headline, employer, and description. A direct HTTPS application link is optional. The worker calls the model
+opening's headline and description. The interpreter checks whether the page names the employer using the page title,
+site metadata, or literal page content. A direct HTTPS application link is optional. The worker calls the model
 during onboarding and after drift, within a separate daily budget on the index workspace. Ordinary crawls run the
 accepted spec against static HTML or JSON and report observed JavaScript shells.
 
