@@ -401,10 +401,15 @@ def country(name):
     return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
 
 
-def pay_line(text):
-    """A few label words and then an amount, as `Remote, Canada: CAD 200,000` or `$286,200 - $326,700` is."""
+def pay_line(text, label_words=LABEL_WORDS):
+    """An amount after at most a short label, as `Remote, Canada: CAD 200,000` or `$286,200 - $326,700` is. A label is
+    one phrase: text that ends a sentence before the amount, as `Fully remote in Brazil. Salary: $100,000` does,
+    states something else."""
     amount = re.search(PAY_LINE, text)
-    return bool(amount) and len(text[:amount.start()].split()) <= LABEL_WORDS
+    if not amount:
+        return False
+    label = text[:amount.start()]
+    return len(label.split()) <= label_words and not re.search(r"[.!?](\s|$)", label)
 
 
 def pay_context(quote, description):
@@ -421,7 +426,7 @@ def pay_context(quote, description):
     # A label whose next line is itself a pay line is a pay tier, as "Remote (Regardless of Location):" is above
     # "$286,200 - $326,700". A sentence on that line that also names pay is not.
     following = next((line for line in description[end + 1:].splitlines() if line.strip()), "") if end >= 0 else ""
-    if any(map(pay_line, (quote, source, *([following] if source.endswith(":") else [])))):
+    if any(map(pay_line, (quote, source))) or source.endswith(":") and pay_line(following, label_words=0):
         return True
     # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
     # under it.
