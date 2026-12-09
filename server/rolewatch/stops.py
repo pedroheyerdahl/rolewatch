@@ -135,11 +135,10 @@ def watch():
         "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
             WHERE source_ids IS NULL AND scope='boards' AND state='complete'
               AND finished_at>now()-interval '26 hours')""", ()),
-        # A Workday run ends at every slot even when its IPs rest the whole time, so watch its completed reads.
+        # A Workday run ends at every slot even when its IPs rest the whole time, so watch its sources' reads.
         "workday_reads_idle": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active')
-            AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c
-                JOIN rolewatch_index.crawl_runs r ON r.id=c.run_id AND r.scope='workday'
-                WHERE c.state='complete' AND c.finished_at>now()-interval '12 hours')""", ()),
+            AND NOT EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday'
+                AND last_complete_read>now()-interval '12 hours')""", ()),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours

@@ -44,7 +44,7 @@ def workday_http(monkeypatch):
         calls.append((request.host, request.get_method(), now[0]))
         response = responses.popleft()
         if isinstance(response, dict):
-            raise HTTPError(request.full_url, 429, "Too Many Requests", response, BytesIO())
+            raise HTTPError(request.full_url, response.pop("status", 429), "Too Many Requests", response, BytesIO())
         return BytesIO(response if response is not None else b"{}")
 
     monkeypatch.setattr(source_http.OPENER, "open", open_request)
@@ -97,6 +97,15 @@ def test_an_index_read_waits_out_rests_that_grow_while_429s_continue(workday_htt
     assert gaps[0] == 16 and gaps == sorted(gaps, reverse=True) and gaps[-1] < 8
 
 
+def test_a_503_fails_only_its_own_request(workday_http):
+    responses, calls, _ = workday_http
+    responses.extend([{"status": 503}, None])
+    with pytest.raises(HTTPError) as outage:
+        workday.fetch_json(_WORKDAY_LIST)
+    assert outage.value.code == 503
+    assert workday.fetch_json(_WORKDAY_DETAIL) == {} and calls[-1][2] == 102.0  # The IP keeps its pace.
+
+
 def test_429s_already_in_flight_slow_the_lane_once(workday_http, monkeypatch):
     responses, calls, _ = workday_http
     both_sent = Barrier(2, timeout=5)
@@ -119,7 +128,8 @@ def test_a_stopped_index_read_keeps_the_details_it_fetched(workday_http):
         b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'])
     board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
     index_run = copy_context()
-    index_run.run(workday.stop_when, lambda: len(calls) >= 2)  # The run ends once the first detail is read.
+    # The run ends once the first detail request takes its turn, after the listing's at 100.
+    index_run.run(workday.stop_when, lambda: workday._lanes[0].ready_at > 102)
 
     (_, _, postings, failure), = index_run.run(lambda: list(collector.collect_boards(
         [(board, {})], collector.collect, check_cancelled=lambda: None, workday_wait=None)))
@@ -165,7 +175,7 @@ def test_workday_pacing_owns_the_backoff_and_a_direct_read_cools_every_tenant(wo
 def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(workday_http, monkeypatch, capsys):
     responses, calls, _ = workday_http
     opening = b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'
-    responses.extend([{"Retry-After": "60"}, opening, opening, opening, {"Retry-After": "60"}])
+    responses.extend([{"Retry-After": "60"}, opening, opening, opening, *[{"Retry-After": "60"}] * 2])
     checks = []
     for index in range(4):
         url = f"https://fixture{index}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
@@ -178,9 +188,10 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
     with telemetry.context(run_id="test-run", workspace_id="test-workspace"):
         results = list(collector.collect_boards(checks, collector.collect, concurrency=1))
 
-    # The boards that found the lane resting are read first once it rests out. The one that drew the 429 goes last.
+    # The boards that found the lane resting are read first once it rests out. The one that drew the 429 goes last,
+    # and fails once its IP rests longer than the second pass waits.
     hosts = [host for host, _, _ in calls]
-    assert hosts == [f"fixture{index}.wd3.myworkdayjobs.com" for index in (0, 1, 2, 3, 0)]
+    assert hosts == [f"fixture{index}.wd3.myworkdayjobs.com" for index in (0, 1, 2, 3, 0, 0)]
     assert calls[1][2] == 160.0
     assert sum(len(postings) for _, _, postings, _ in results) == 3
     failures = [failure for _, _, _, failure in results if failure is not None]
@@ -189,7 +200,7 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
         "reason": "rate_limited", "host": calls[index][0], "lane": 0, "run_id": "test-run",
         "workspace_id": "test-workspace",
-    } for index in (0, 4)]
+    } for index in (0, 4, 5)]
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
@@ -936,9 +947,9 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
     assert list(workday.tenant_sites(urls)) == [
         ("nvidia.wd5.myworkdayjobs.com", ["https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs"]),
         ("gone.wd1.myworkdayjobs.com", []), ("next.wd1.myworkdayjobs.com", [])]
-    # A throttled tenant registers nothing this harvest. The next tenant waits out the IP's rest before asking.
-    assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", "gone.wd1.myworkdayjobs.com",
-                                              "next.wd1.myworkdayjobs.com"]
+    # A throttled tenant is asked again after one rest. Its IP then rests longer than the harvest waits, so the
+    # next tenant registers nothing this harvest rather than draw more 429s.
+    assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2]
     assert calls[-1][2] - calls[-2][2] == 60
 
 

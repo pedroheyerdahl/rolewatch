@@ -245,6 +245,10 @@ API's pre-deploy migration, so it polls for up to 180 seconds until the schema c
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+Migration 33 replaces the crawl runs' unique slot with a unique slot and scope. A worker from before it that is idle
+between crawls when it commits fails its next crawl queueing and exits, which logs `worker_pass_failed`. The new
+worker carries on, so that alert during the deploy needs no action.
+
 Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
 can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
 (`LockNotAvailable`) until Postgres ends the session. The migration waits only 5 seconds for a lock, so to deploy
@@ -519,12 +523,14 @@ lane for employers' own sites. A host that answers 429 or 503 backs off and halv
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. Change feeds read after the boards.
 
-The Workday run reads Workday sites alone, the least recently read first, in one lane per egress proxy IP. Workday
-throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue, up to
-30 minutes) and halves its request rate, and each success raises the rate a little. A resting IP sends nothing, and
-the run waits it out rather than failing the read. When the next slot comes, the run ends with what it saved
-(`summary->'left_unread'` counts the sites it did not reach) and the next run starts with those, so every site is
-read about every 12 hours however slowly Workday answers. The worker logs `workday_pace` per IP every five minutes
+The Workday run reads Workday sites alone, the least recently read in full first, in one lane per egress proxy IP.
+Workday throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue,
+up to 30 minutes, or the capped Retry-After) and halves its request rate, and each success raises the rate a little.
+A resting IP sends nothing, and the run waits it out rather than failing the read. A 503 fails only its own request.
+When the next slot comes, the run starts no new sites, reads in flight save what they fetched as partial reads, and
+the run ends (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. On slow
+IPs a site can wait more than one slot. Workspace runs share the IPs: they wait out a rest of up to 15 seconds, and a
+board that meets a longer one gets a second pass that waits up to 60 seconds. The worker logs `workday_pace` per IP every five minutes
 with its successes, 429s, request interval and rest; this shows the rate each IP settled at:
 
 ```sh
@@ -539,7 +545,8 @@ time went:
 ```sh
 ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_s, sum(c.write_ms)/1000 AS write_s
   FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.sources s ON s.id=c.source_id
-  WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs) GROUP BY 1 ORDER BY 3 DESC"
+  WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
+  GROUP BY 1 ORDER BY 3 DESC"
 ```
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own

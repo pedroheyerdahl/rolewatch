@@ -232,9 +232,10 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None
             workday.stop_when(stop_when)
             checks = takewhile(lambda _: not stop_when(), checks)
         try:
-            # Workday reads wait out a resting lane rather than leave a board for a later pass.
+            # A rolling Workday run waits out a resting lane, since its end stops the wait. Other runs keep the
+            # bounded wait and second pass, so a subset never holds off the scheduled crawl.
             for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency,
-                                         workday_wait=None):
+                                         workday_wait=None if stop_when else workday.INLINE_WAIT):
                 put(result)
             put(None)
         except BaseException as error:  # The consumer raises it and stops every lane.
@@ -264,6 +265,8 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     generation = pages.get("generation_attempt", False)
     drift = isinstance(failure, extracted.Drift) and not generation
     terminal = isinstance(failure, extracted.Unsupported)
+    # A Workday read the run's end cut short keeps what it fetched, and is no failure of its source.
+    stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, workday.WorkdayStopped)
     revision = pages.get("extractor_revision")
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
@@ -274,7 +277,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               extractor_revision=revision,
                                               generation_deferred=isinstance(
                                                   failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
-                                              extractor_terminal=terminal)
+                                              extractor_terminal=terminal, stopped=stopped)
     except CancelledError:
         raise
     except Exception as exc:
@@ -282,7 +285,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               duration_ms=duration_ms, started=pages["started"],
                                               extractor_revision=revision)
         failure = exc
-    if failure is not None:
+    if failure is not None and not stopped:
         event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
     return {**step, "detail_reads": pages.get("detail_reads", 0),
@@ -451,8 +454,8 @@ def run_crawl(run):
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
     Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save.
-    A scheduled Workday run reads until the next slot comes and then ends with what it saved, so each site is read
-    about every 12 hours, the least recently read first, however long Workday takes to answer."""
+    A scheduled Workday run reads the sites least recently read in full first, until the next slot comes. It then
+    ends with what it saved, and the next run starts with the sites it left."""
     full = run["source_ids"] is None
     rolling = full and run["scope"] == "workday"
     checked = [0.0]

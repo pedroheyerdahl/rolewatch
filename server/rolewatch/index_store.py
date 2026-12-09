@@ -314,8 +314,8 @@ def claim_extractor_generation(conn, source_id, revision):
 
 
 def crawl_sources(conn, run, *, generate_extractors=False):
-    """The run's active sources it has not finished, the least recently read first. A scheduled run reads its scope's
-    kinds: Workday alone, or every other board. A source is on a platform host when that host lists at least
+    """The run's active sources it has not finished, the least recently read in full first. A scheduled run reads its
+    scope's kinds: Workday alone, or every other board. A source is on a platform host when that host lists at least
     PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""
     return conn.execute("""
         WITH active AS (
@@ -330,7 +330,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
                    ELSE a.id=ANY(%(ids)s) END
           AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
         ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
-                 a.read_started_at NULLS FIRST, a.id
+                 a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
           "scope": run["scope"], "run": run["id"]}).fetchall()
 
@@ -712,14 +712,14 @@ def _write(save):
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
                        without_posting=(), extractor_spec=None, extractor_drift=False, extractor_revision=None,
-                       generation_deferred=False, extractor_terminal=False):
+                       generation_deferred=False, extractor_terminal=False, stopped=False):
     """Save one source read of a crawl and its step in one transaction.
 
     started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
     a read that began before the read this board last saved is not saved: it would replace newer postings with
     older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
-    found no posting on."""
+    found no posting on. A stopped read ended with its run, so it counts as no failure of its source."""
     keys = [posting["key"] for posting in postings]
     write_started = monotonic()
 
@@ -773,7 +773,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                     count_failure=not (extractor_drift or extractor_terminal))
+                     count_failure=not (extractor_drift or extractor_terminal or stopped))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
 
     step, write_ms = _write(save)

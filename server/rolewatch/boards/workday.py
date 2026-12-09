@@ -28,7 +28,7 @@ _MAX_INTERVAL = 30.0
 _SPEEDUP = 0.97  # Interval multiplier per success: about 23 successes double the pace.
 _REST = 60.0
 _MAX_REST = 30 * 60.0
-INLINE_WAIT = 15  # How long a workspace read waits for its lane before deferring the board to a later pass.
+INLINE_WAIT = 15  # The longest rest a workspace read waits out before deferring the board to a later pass.
 RETRY_WAIT = 60  # A deferred board's second pass waits out one rest.
 _PACE_REPORT_SECONDS = 300
 _max_wait = ContextVar("workday_max_wait", default=INLINE_WAIT)  # None waits as long as the lane rests.
@@ -42,6 +42,7 @@ class _Lane:
     interval: float = _START_INTERVAL
     ready_at: float = 0.0
     rest: float = 0.0
+    rest_until: float = 0.0  # When the lane's latest rest ends.
     ok: int = 0
     throttled: int = 0
     reported_at: float = 0.0
@@ -88,7 +89,6 @@ def _fetch_workday(request, timeout):
     lane_id = source_http.egress_lane(request.full_url)
     lane, host = _lane(lane_id), urlsplit(request.full_url).hostname
     check_cancelled, max_wait, stopped = _check_cancelled.get(), _max_wait.get(), _stop_when.get()
-    deadline = None if max_wait is None else monotonic() + max_wait
     attempted = False
     while True:
         with lane.lock:
@@ -97,12 +97,13 @@ def _fetch_workday(request, timeout):
             if stopped and stopped():
                 raise WorkdayStopped(request.full_url)
             now = monotonic()
+            # Only a rest gives up the board. Every caller waits its turn at the lane's pace.
+            if max_wait is not None and lane.rest_until - now > max_wait:
+                raise WorkdayRateLimited(request.full_url, lane.rest_until - now, attempted=attempted)
             wait = lane.ready_at - now
             if wait <= 0:
-                lane.ready_at = now + lane.interval
+                sent_at, lane.ready_at = now, now + lane.interval
         if wait > 0:
-            if deadline is not None and now + wait > deadline:
-                raise WorkdayRateLimited(request.full_url, wait, attempted=attempted)
             # Waiting holds no lock, and a cancelled run leaves within a second.
             sleep(min(wait, 1) if check_cancelled else wait)
             continue
@@ -111,7 +112,8 @@ def _fetch_workday(request, timeout):
         try:
             body = source_http.read_response(request, timeout)
         except HTTPError as error:
-            if error.code not in (429, 503):
+            # A 503 is a tenant's outage, not throttling, so it fails only this request.
+            if error.code != 429:
                 raise
             with error:
                 retry_after = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
@@ -121,19 +123,22 @@ def _fetch_workday(request, timeout):
             with lane.lock:
                 now = monotonic()
                 lane.throttled += 1
-                # Requests already in flight when the lane began to rest draw 429s too. Only the first one slows it.
-                if lane.ready_at <= now + lane.interval:
+                # A response counts toward the pace only if its request was sent after the latest rest ended. 429s for
+                # requests already in flight when the lane began to rest do not lengthen it again.
+                if sent_at >= lane.rest_until:
                     lane.rest = min(_MAX_REST, max(_REST, lane.rest * 2))
                     lane.interval = min(_MAX_INTERVAL, lane.interval * 2)
-                lane.ready_at = max(lane.ready_at, now + max(lane.rest, retry_after))
+                    lane.rest_until = now + max(lane.rest, min(retry_after, _MAX_REST))
+                    lane.ready_at = max(lane.ready_at, lane.rest_until)
                 _report(lane, lane_id, now)
             continue
         finally:
             source_http.request_slot.reset(slot)
         with lane.lock:
             lane.ok += 1
-            lane.interval = max(_MIN_INTERVAL, lane.interval * _SPEEDUP)
-            lane.rest /= 2
+            if sent_at >= lane.rest_until:
+                lane.interval = max(_MIN_INTERVAL, lane.interval * _SPEEDUP)
+                lane.rest /= 2
             _report(lane, lane_id, monotonic())
         return body
 
@@ -144,8 +149,8 @@ def fetch_json(url, payload=None, *, timeout=25):
 
 
 def request_context(check_cancelled, *, max_wait=INLINE_WAIT):
-    """A context whose Workday requests check check_cancelled and wait up to max_wait seconds (None: as long as it
-    takes) for their lane, raising WorkdayRateLimited past that."""
+    """A context whose Workday requests check check_cancelled and raise WorkdayRateLimited when their lane rests
+    longer than max_wait seconds (None: never)."""
     context = copy_context()
     context.run(_check_cancelled.set, check_cancelled)
     context.run(_max_wait.set, max_wait)

@@ -398,7 +398,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.watch()
     with store.db(control=True) as conn:
         assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_reads_idle'").fetchone() is None
-        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='workday_reads_idle'").fetchone()
+        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='workday_reads_idle'").fetchone() is not None
         conn.execute("""UPDATE rolewatch_index.crawl_runs SET summary='{"description_facts":{"unread":3}}'""")
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)

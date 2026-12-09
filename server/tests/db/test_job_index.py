@@ -300,8 +300,8 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
     with store.db(control=True) as conn:
         for number, url in enumerate(sites):
             index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
-        # Site 1 was never read, site 2 was read before site 0.
-        conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=CASE url WHEN %s THEN now()-interval '1 hour'
+        # Site 1 was never read in full, site 2 was read before site 0.
+        conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
                             WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
     ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     due, reads, hand_over_after = [SLOT], [], [1]
@@ -328,7 +328,7 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
     reads.clear()
     index_crawl.crawl_tick(uuid4(), "boards")
     assert sorted(reads) == sorted([BOARD, OTHER_BOARD])
-    # The next slot's Workday run reads the sites the last one left first, the least recently read first.
+    # The next slot's Workday run reads the sites the last one left first, the least recently read in full first.
     reads.clear()
     hand_over_after[0] = None
     index_crawl.crawl_tick(uuid4(), "workday")
