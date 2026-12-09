@@ -30,7 +30,7 @@ The description stage is out of scope. The December 9 normalization benchmark al
 
 ## Measure
 
-Run `application_facts` on the incident set and the private fact sample, paired with a shared `--cache`, three runs each. Reverse option order on a tenth of the cases. Report per-fact errors, run agreement, cost per posting, and latency. If adopted, run the composed `screening` target on the incident and challenge sets and report the decisions-set numbers.
+Run `application_facts` on the incident set and the private fact sample, three independent runs each, each run pairing baseline and candidate on its own `--cache` so repeats never share a reply. Reverse option order on a tenth of the cases. Report per-fact errors, run agreement, cost per posting, and latency. If adopted, run the composed `screening` target on the incident and challenge sets and report the decisions-set numbers.
 
 ## Adopt when
 
