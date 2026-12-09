@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `idx-7 - ` |
 | Batch | idx-7, alone. |
-| Starts after | idx-4d and idx-6 are merged and the index has served at least 28 live crawls |
+| Starts after | idx-4d has been deployed for at least 14 live crawls, and idx-6 is merged with the index having served at least 28 live crawls |
 | Class | Tooling, plus constant changes the owner approves |
 | Paid runs | Extra crawls and bench runs, capped at \$10 |
 | Needs the owner | Decide the cadence and the three budgets |
