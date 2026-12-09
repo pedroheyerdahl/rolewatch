@@ -2204,18 +2204,23 @@ def test_hand_over_links_discovery_jobs_to_their_openings_and_drops_untracked_si
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         found = store.enqueue_run(conn, "live")
         indexed = store.ingest_posting(conn, posting["posting"], profile, found)[0]
+        # A web page that links Engineer 2's application shares that opening's identity keys, not its posting key.
+        other, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 2'")
+        web = {**other["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
+               "application_url": other["posting"]["url"]}
+        copied = store.ingest_posting(conn, web, profile, found)[0]
         gone = store.ingest_posting(conn, POSTING, profile, found)[0]
-        store.record_presence(conn, "web", [indexed, gone])
+        store.record_presence(conn, "web", [indexed, copied, gone])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
 
     pilot.hand_over_postings(apply=False)
     assert "Nothing changed" in capsys.readouterr().out
-    assert [posting_status(job)["open"] for job in (indexed, gone)] == [True, True]
+    assert [posting_status(job)["open"] for job in (indexed, copied, gone)] == [True, True, True]
     assert index_rows("SELECT count(*) AS n FROM index_job_openings") == [{"n": 0}]
     pilot.hand_over_postings(apply=True)
-    assert [posting_status(job)["open"] for job in (indexed, gone)] == [True, False]
-    assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": indexed}]
-    assert index_rows("SELECT on_board FROM job_sources") == [{"on_board": False}] * 2
+    assert [posting_status(job)["open"] for job in (indexed, copied, gone)] == [True, True, False]
+    assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted([indexed, copied])
+    assert index_rows("SELECT DISTINCT on_board FROM job_sources") == [{"on_board": False}]
 
 
 def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
