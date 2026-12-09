@@ -12,7 +12,6 @@ from openai import OpenAI
 
 from .. import ai_steps, description_facts, index_facts_batch
 from ..config import INDEX_WORKSPACE_ID
-from ..index_store import FULL_FACT_READ_DIGEST
 
 SQL_GATEWAY = Path(__file__).resolve().parents[3] / "ops/prod-sql.sh"
 
@@ -33,7 +32,7 @@ def sql(query):
 def backlog(step, previous):
     return sql(f"""
         WITH keys AS MATERIALIZED (
-            SELECT DISTINCT {FULL_FACT_READ_DIGEST} AS read_digest
+            SELECT DISTINCT v.read_digest AS read_digest
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             WHERE o.state='open'
@@ -78,7 +77,7 @@ def demand(step, start, end):
             WHERE state='complete' AND error IS NULL
             GROUP BY source_id
         ), inputs AS MATERIALIZED (
-            SELECT {FULL_FACT_READ_DIGEST} AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,
+            SELECT v.read_digest AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,
                    CASE WHEN first_complete < r.started_at THEN 'known_source'
                    WHEN first_complete IS NULL AND r.kind='jobtech' THEN 'incomplete_change_feed'
                    WHEN first_complete IS NULL THEN 'never_completed_source'
@@ -93,7 +92,7 @@ def demand(step, start, end):
         ), first_in_sample AS (
             SELECT DISTINCT ON (read_digest) * FROM inputs ORDER BY read_digest,seen_at,source_id
         ), earlier_keys AS MATERIALIZED (
-            SELECT DISTINCT {FULL_FACT_READ_DIGEST} AS read_digest
+            SELECT DISTINCT v.read_digest AS read_digest
             FROM rolewatch_index.posting_versions v
             WHERE v.seen_at < '{start}'
         )

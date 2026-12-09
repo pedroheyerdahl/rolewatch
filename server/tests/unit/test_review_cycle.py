@@ -41,8 +41,12 @@ def test_silent_turn_ending_is_refused_until_stop_hands_out_next_step(
         check=True,
     )
 
-    def hook(handler, **event):
-        event = {"session_id": "s", "cwd": str(repo), **event}
+    # The chat starts in the checkout but opens its pull request from a worktree.
+    worktree = tmp_path / "wt"
+    subprocess.run([*git, "worktree", "add", "-q", "-b", "work", worktree], check=True)
+
+    def hook(handler, cwd=repo, **event):
+        event = {"session_id": "s", "cwd": str(cwd), **event}
         return subprocess.run(
             ["bash", "-c", handler["hooks"][0]["command"]],
             input=json.dumps(event),
@@ -53,7 +57,11 @@ def test_silent_turn_ending_is_refused_until_stop_hands_out_next_step(
 
     pr = {"command": "gh pr create --fill"}
     first = hook(
-        pre_tool, hook_event_name="PreToolUse", tool_name="Bash", tool_input=pr
+        pre_tool,
+        worktree,
+        hook_event_name="PreToolUse",
+        tool_name="Bash",
+        tool_input=pr,
     )
     assert first.returncode == 2 and "Ponytail" in first.stderr
 

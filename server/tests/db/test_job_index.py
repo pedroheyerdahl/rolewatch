@@ -1,6 +1,7 @@
 import json
 from array import array
 from base64 import b64encode
+from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import chain
@@ -564,6 +565,8 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
     assert store.migrate() == store.MIGRATIONS[-1][0] - 34
+    assert all(row["read_digest"] == description_facts.read_key(row["posting"])
+               for row in index_rows("SELECT posting,read_digest FROM rolewatch_index.posting_versions"))
     # The Workday file migration records that our reads saw the postings saved before it.
     assert index_rows("SELECT read_first_seen IS NOT NULL AS ours FROM rolewatch_index.posting_presence") == [
         {"ours": True}]
@@ -1794,12 +1797,11 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     assert summary["silent_share"] == 1 / 5
     assert summary["by_source_kind"]["ashby"]["silent_share"] == 1 / 2
     titles = {row["id"]: row["title"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
+    step = index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
     with store.db(control=True) as conn:
-        for row, board, saved in index_store.index_facts_rows(
-            conn, index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
-        ):
-            assert board is None  # Read versions skip loading their postings.
-            assert check(merge(boards[titles[row["opening_id"]]], saved), settings).outcome == "continue"
+        assert not list(index_store.unread_versions(conn, step))
+        for row, _, saved in index_store.match_facts(conn, titles, [step]):
+            assert check(merge(boards[titles[row["id"]]], saved[step]), settings).outcome == "continue"
 
 
 def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards, location_batch, monkeypatch):
@@ -1811,26 +1813,26 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert not index_crawl.poll_index_facts(Decimal(0), select=True)
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
     assert row["summary"]["description_facts"]["unread"] == 1
-    scan = index_crawl.scan_index_facts
-    monkeypatch.setattr(index_crawl, "scan_index_facts", lambda *_: pytest.fail("Scanned without room for a read"))
+    select = index_crawl.unread_backlogs
+    monkeypatch.setattr(index_crawl, "unread_backlogs", lambda *_: pytest.fail("Selected without room for a read"))
     # A budget below the output cap's cost alone cannot buy a read.
     short = index_facts_batch.minimum_cost() - Decimal("0.000001")
     assert not index_crawl.poll_index_facts(short, select=True)
-    # A read another process saves after the unlocked scan is not submitted again.
-    def scan_then_read_elsewhere(conn, step_digest):
-        counts, backlogs = scan(conn, step_digest)
+    # A read another process saves after the unlocked selection is not submitted again.
+    def select_then_read_elsewhere(conn, step_digest):
+        backlogs = select(conn, step_digest)
         for key in chain.from_iterable(backlogs):
             store.save_posting_facts(step_digest, key, PostingFacts())
-        return counts, backlogs
+        return backlogs
 
-    monkeypatch.setattr(index_crawl, "scan_index_facts", scan_then_read_elsewhere)
+    monkeypatch.setattr(index_crawl, "unread_backlogs", select_then_read_elsewhere)
     assert not index_crawl.poll_index_facts(Decimal(1), select=True)
     assert not location_batch.requests
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts")
-    monkeypatch.setattr(index_crawl, "scan_index_facts", scan)
+    monkeypatch.setattr(index_crawl, "unread_backlogs", select)
 
-    # The scan holds no lease, however long it runs. Losing the lease while submitting asks the next poll to select.
+    # The selection holds no lease, however long it runs. Losing the lease while submitting asks the next poll to select.
     renew = index_store.renew_description_facts
 
     def lose_lease(conn, claim_id):
@@ -1936,6 +1938,32 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
         assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
         assert row["summary"]["description_facts"]["silent_share"] == 1
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+
+def test_a_submit_cut_short_by_a_deploy_reuses_its_saved_input_counts(facts_boards, location_batch, monkeypatch):
+    facts_boards.rows[BOARD] = [listing(1), listing(2)]
+    crawl()
+    upload = location_batch.upload
+
+    def stop_worker(**_):
+        raise CancelledError
+
+    monkeypatch.setattr(location_batch, "upload", stop_worker)
+    assert index_crawl.poll_index_facts(Decimal(1), select=True)
+    assert len(index_rows("SELECT input_tokens FROM rolewatch_index.read_input_tokens")) == 2
+    monkeypatch.setattr(location_batch, "upload", upload)
+
+    def count_shared_request_only(**body):
+        assert json.loads(body["input"][1]["content"])["title"] == "", "Counted a saved read again"
+        return SimpleNamespace(input_tokens=100)
+
+    monkeypatch.setattr(location_batch, "count_input", count_shared_request_only)
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
+    assert len(location_batch.requests) == 2
+    # Settling the batch drops its counts.
+    location_batch.terminal = True
+    index_crawl.run_index_facts(Decimal(0))
+    assert not index_rows("SELECT 1 FROM rolewatch_index.read_input_tokens")
 
 
 @pytest.mark.parametrize("rejected_title", [None, "Engineer 2", ""], ids=["budget", "one_posting", "shared_request"])

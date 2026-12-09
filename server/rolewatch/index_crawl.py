@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from openai import OpenAI
+from pydantic import ValidationError
 
 from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
                paid_usage, source_http, store)
@@ -24,6 +25,7 @@ from .boards.common import opening_path, url_parts
 from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .evals.targets import index_coverage
+from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -326,24 +328,34 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
-def scan_index_facts(conn, step_digest):
-    """Count the open index's description coverage by source kind and list the unread versions to read, the ones
-    whose board leaves the mode or hiring area undetermined first."""
-    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
+def unread_backlogs(conn, step_digest):
+    """The open index's unread versions by read key, the ones whose board leaves the mode or hiring area undetermined
+    first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields."""
     undetermined, board_tagged = {}, {}
-    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest)):
+    for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
+        if number % 500 == 0:
+            store.check_worker_stopping()
+        target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
+        target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+    return undetermined, {key: candidate for key, candidate in board_tagged.items() if key not in undetermined}
+
+
+def coverage_counts(conn, step_digest):
+    """Count the open index's description coverage by source kind. A saved read that no longer parses is silent."""
+    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
+    for number, row in enumerate(index_store.coverage_rows(conn, step_digest)):
         if number % 500 == 0:
             store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
-        count["unread"] += description is None
-        count["silent"] += description is not None and index_store.needs_description_facts(description)
-        if description is None:
-            # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
-            target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
-            target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-    return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
-                                   if key not in undetermined})
+        if row["facts"] is None:
+            count["unread"] += 1
+            continue
+        try:
+            count["silent"] += index_store.needs_description_facts(PostingFacts.model_validate(row["facts"]))
+        except ValidationError:
+            count["silent"] += 1
+    return counts
 
 
 def description_coverage(counts):
@@ -372,10 +384,11 @@ def description_facts_claim():
 
 
 def run_index_facts(budget, *, announce=None, select=False):
-    """Collect the batch in flight. Then, when selecting or when that batch completed, scan the open index without a
-    lease, save its coverage on the latest crawl, and submit the next batch of unread versions the day's budget fits.
+    """Collect the batch in flight. Then, when selecting or when that batch completed, submit the next batch of unread
+    versions the day's budget fits, and save the coverage on the latest crawl.
 
-    The scan is read-only and can take minutes, so only the provider steps hold the facts lease."""
+    Selection and coverage read stored keys, not posting text, so they take seconds and hold no lease. Only the
+    provider steps hold the facts lease."""
     step = description_facts.LOCATION_STEP
     step_digest = ai_steps.digests((step,))[step]
     if announce and budget > 0 and not model_configured():
@@ -403,15 +416,23 @@ def run_index_facts(budget, *, announce=None, select=False):
             room = not in_flight and budget > 0 and client is not None and \
                 paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or a batch in flight, each new crawl gets the coverage report.
-            # The scan's counts go on the crawl chosen before it, so a crawl ending mid-scan stays due.
+            # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
         report_due = crawl is not None and not crawl["reported"]
         if not (room or settled or announce or report_due):
             if not in_flight and budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
             return
+        # A failed or expired batch waits for the next selection rather than resubmitting at once.
+        submit = room and (select or not job or settled == "completed")
+        backlogs = ({}, {})
+        if submit or announce:
+            with db(control=True) as conn:
+                backlogs = unread_backlogs(conn, step_digest)
+        if submit and any(backlogs):
+            submit_reads(client, step_digest, backlogs, announce)
         with db(control=True) as conn:
-            counts, backlogs = scan_index_facts(conn, step_digest)
+            counts = coverage_counts(conn, step_digest)
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
@@ -427,24 +448,25 @@ def run_index_facts(budget, *, announce=None, select=False):
             count = sum(map(len, backlogs))
             announce(f"{count:,} location reads due. Estimated full cost "
                      f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
-        if not (room and any(backlogs)) or (job and settled != "completed" and not select):
-            # A failed or expired batch waits for the next selection rather than resubmitting at once.
-            return report
-        with description_facts_claim() as claim_id:
-            with db(control=True) as conn:
-                if claim_id is None or index_facts_batch.pending(conn):
-                    if announce:
-                        announce(BUSY)
-                    return report
-            try:
-                submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
-            except paid_usage.PaidUsageLimit:
-                # The reservation rechecks the dollar budget after sizing.
-                submitted = None
-                event("index_facts_idle", reason="budget_spent")
-            if submitted == 0:
-                event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
         return report
+
+
+def submit_reads(client, step_digest, backlogs, announce):
+    """Submit the next batch under the facts lease, unless another process holds it or a batch is pending."""
+    with description_facts_claim() as claim_id:
+        with db(control=True) as conn:
+            if claim_id is None or index_facts_batch.pending(conn):
+                if announce:
+                    announce(BUSY)
+                return
+        try:
+            submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
+        except paid_usage.PaidUsageLimit:
+            # The reservation rechecks the dollar budget after sizing.
+            submitted = None
+            event("index_facts_idle", reason="budget_spent")
+        if submitted == 0:
+            event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
 
 
 def poll_index_facts(budget, *, select):

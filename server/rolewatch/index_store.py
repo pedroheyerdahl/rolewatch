@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
 from .boards.common import host_of, public_url
-from . import index_version
+from . import description_facts, index_version
 from .posting_facts import PostingFacts
 from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, SKIPPED
 from .screening_runs import LEASE_DURATION
@@ -522,10 +522,12 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                  {"source": source_id, "key": posting["key"], "opening": opening["id"], "version": version,
                   "seen": seen_at})
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions
-                                  (opening_id,version,posting,source_id,board_facts,board_facts_revision,embedding_key)
-                                  VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                                  (opening_id,version,posting,source_id,board_facts,board_facts_revision,embedding_key,
+                                   read_digest)
+                                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                                (opening["id"], version, Jsonb(posting), source_id, Jsonb(facts),
-                                index_version.BOARD_FACTS_REVISION, index_version.embedding_key(posting))).rowcount > 0
+                                index_version.BOARD_FACTS_REVISION, index_version.embedding_key(posting),
+                                description_facts.read_key(posting))).rowcount > 0
     if not new_version:
         conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts=%(facts)s,board_facts_revision=%(revision)s
                         WHERE (opening_id,version)=(%(opening)s,%(version)s)
@@ -1094,7 +1096,6 @@ def needs_description_facts(facts: PostingFacts) -> bool:
 # Match description_facts.read_key, including the separator between the JSON strings.
 FACT_READ_DIGEST = """encode(sha256(convert_to(
     json_build_array(v.posting->>'title', {})::text,'UTF8')), 'hex')"""
-FULL_FACT_READ_DIGEST = FACT_READ_DIGEST.format("v.posting->>'description'")
 SCREENED_FACT_READ_DIGEST = (
     f"CASE WHEN COALESCE(length(v.posting->>'description'),{MAX_POSTING_DESCRIPTION_CHARS + 1})"
     f" > {MAX_POSTING_DESCRIPTION_CHARS} THEN "
@@ -1243,7 +1244,7 @@ def match_facts(conn, opening_ids, step_digests):
         LEFT JOIN LATERAL (
             SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest={SCREENED_FACT_READ_DIGEST}) AS facts
             FROM rolewatch_index.saved_facts
-            WHERE read_digest IN ({FULL_FACT_READ_DIGEST},{SCREENED_FACT_READ_DIGEST}) AND step_digest=ANY(%(steps)s)
+            WHERE read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST}) AND step_digest=ANY(%(steps)s)
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
@@ -1258,45 +1259,54 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def index_facts_rows(conn, step_digest):
-    """Stream current versions and matching reads, loading board facts only for the description backlog."""
-    with conn.cursor("index_facts_rows") as cursor:
-        # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
+def unread_versions(conn, step_digest):
+    """Stream the open index's current versions with no saved read at the step, newest first, with the board facts
+    that order the reads. Each version stores its read key, so this never loads posting text."""
+    with conn.cursor("unread_versions") as cursor:
         cursor.execute(f"""
-            SELECT v.opening_id,v.version,s.kind,CASE WHEN f.facts IS NULL THEN {index_version.CURRENT_BOARD_FACTS} END AS board_facts,
-                   content.read_digest,f.facts
+            SELECT v.opening_id,v.version,v.read_digest,{index_version.CURRENT_BOARD_FACTS} AS board_facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            JOIN rolewatch_index.sources s ON s.id=v.source_id
-            CROSS JOIN LATERAL (SELECT {FULL_FACT_READ_DIGEST} AS read_digest) content
-            LEFT JOIN LATERAL (
-                SELECT facts FROM rolewatch_index.saved_facts
-                WHERE step_digest=%(step)s AND read_digest=content.read_digest LIMIT 1
-            ) f ON true
-            WHERE o.state='open'
+            WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
+                                                 WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
             ORDER BY v.seen_at DESC,v.opening_id DESC
         """, {"step": step_digest, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
-            try:
-                description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
-            except ValidationError:
-                description = None
-            board = PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
-            yield row, board, description
+            yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
+
+
+def coverage_rows(conn, step_digest):
+    """Stream each open current version's source kind and its saved read at the step, None when unread."""
+    with conn.cursor("coverage_rows") as cursor:
+        cursor.execute("""
+            SELECT s.kind,f.facts
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            JOIN rolewatch_index.sources s ON s.id=v.source_id
+            LEFT JOIN rolewatch_index.saved_facts f ON f.step_digest=%s AND f.read_digest=v.read_digest
+            WHERE o.state='open'
+        """, (step_digest,))
+        yield from cursor
 
 
 def saved_reads(conn, step_digest, read_digests):
-    """The given read digests with saved facts the current schema accepts."""
-    rows = conn.execute("""SELECT read_digest,facts FROM rolewatch_index.saved_facts
-                           WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, read_digests))
-    saved = set()
-    for row in rows:
-        try:
-            PostingFacts.model_validate(row["facts"])
-        except ValidationError:
-            continue
-        saved.add(row["read_digest"])
-    return saved
+    """The given read digests that have a saved read at the step."""
+    return {row["read_digest"] for row in conn.execute(
+        "SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=ANY(%s)",
+        (step_digest, read_digests))}
+
+
+def counted_input_tokens(conn, step_digest, read_digests):
+    """The provider's saved input count for each given read's request, None where it rejected the request."""
+    return {row["read_digest"]: row["input_tokens"] for row in conn.execute(
+        """SELECT read_digest,input_tokens FROM rolewatch_index.read_input_tokens
+           WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, read_digests))}
+
+
+def save_input_tokens(conn, step_digest, counts):
+    conn.cursor().executemany("""INSERT INTO rolewatch_index.read_input_tokens (step_digest,read_digest,input_tokens)
+                                 VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
+                              [(step_digest, key, tokens) for key, tokens in counts.items()])
 
 
 def postings_for_facts(conn, refs, *, active=False):
