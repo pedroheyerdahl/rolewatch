@@ -79,7 +79,8 @@ def overrides_for(args, refs, stack, recorded):
 
 def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     calls = CaseCalls(item_id)
-    input_digest = digest(case["input"])
+    # A target can pair on the frozen input alone, leaving out what it derives from it with current code.
+    input_digest = digest(case.get("pairing_input", case["input"]))
     pair = {"input_digest": input_digest, "expected": case["expected"],
             "group": case["group"], "split": case["split"]}
     for field in ("label", "quality"):

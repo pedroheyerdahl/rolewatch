@@ -31,15 +31,16 @@ from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, connection_pool, db, digest,
+                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
                     save_posting_facts, saved_criteria, saved_posting_facts, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-# Workspace runs and assessments, plus the crawl's writers and known-posting reads (index_crawl).
-WORKER_POOL_SIZE = 20
+# Workspace runs and assessments, plus the crawl's writers and known-posting reads (index_crawl), plus one connection
+# per assessment that holds its fact-read claim.
+WORKER_POOL_SIZE = 20 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
@@ -362,7 +363,8 @@ def assess(task, graph):
         partial(screening_runs.reserve_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=FactStore(saved_posting_facts, save_posting_facts))
+                               saved_facts=FactStore(saved_posting_facts, save_posting_facts,
+                                                                     claim_posting_facts))
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):

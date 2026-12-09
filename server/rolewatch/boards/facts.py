@@ -609,11 +609,12 @@ def bamboohr_(raw):
     def options():
         path, city, region, country = bamboohr.location(raw)
         location_type = text(raw, "locationType")
-        # The location type is the dedicated field. The remote flag is older and generic.
         workplace = bamboohr.WORKPLACES.get(location_type)
-        return work_options([composed((path, city), (path, region), (path, country), country=(path, country))],
-                            [Mode(mode_term(workplace), "locationType", location_type) if workplace
-                             else flagged(raw, "isRemote", "remote")])
+        modes = [Mode(mode_term(workplace), "locationType", location_type)] if workplace else []
+        # The older remote flag can disagree with the location type. Both fields are the board's, so both options stand.
+        if not any(found.mode == "remote" for found in modes):
+            modes.append(flagged(raw, "isRemote", "remote"))
+        return work_options([composed((path, city), (path, region), (path, country), country=(path, country))], modes)
 
     return {"work_options": options,
             "employment_types": lambda: employment("employmentStatusLabel", raw.get("employmentStatusLabel"))}

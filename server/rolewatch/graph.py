@@ -6,6 +6,7 @@ can supply one of them, and the fit step, the only one that sees the user, runs 
 """
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from http.client import HTTPException
@@ -31,7 +32,7 @@ from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import matching_posting_quote, posting_language
 from .store import digest
-from .telemetry import event, failure_reason, stage
+from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
 FIT_MODEL = OPENAI_MODEL
@@ -89,9 +90,11 @@ def triage_titles(titles, brief):
 
 
 class FactStore(NamedTuple):
-    """Facts a posting-reading step saved, shared by every workspace and the job index."""
+    """Facts a posting-reading step saved, shared by every workspace and the job index. `claim` holds one read while
+    it runs, so a second assessment of the same posting waits for it instead of paying for it again."""
     load: Callable[[str, str], PostingFacts | None]
     save: Callable[[str, str, PostingFacts], None]
+    claim: Callable[[str, str], AbstractContextManager] = lambda _step, _read: nullcontext()
 
 
 @dataclass
@@ -123,6 +126,9 @@ STAGES = {
 STAGE_ORDER = tuple(STAGES)
 # The fit step reads the role level and pay that ranking and the card show, so description facts run before it.
 FIT_INPUT_STAGE = "description_facts"
+# The rules that read a fact the description also states, each with the first such fact. Their exclusions wait for it.
+DESCRIPTION_RULES = {rule: next(fact for fact in fields if fact in STAGES[FIT_INPUT_STAGE].fields)
+                     for rule, fields in RULE_FACTS.items() if set(fields) & set(STAGES[FIT_INPUT_STAGE].fields)}
 # The stage that reads each kind of source, which names where an exclusion's evidence came from.
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
                  "description": "description_facts", "research": "research_facts"}
@@ -172,7 +178,7 @@ def next_stage(state, result: Check):
         # A description can offer another option, a broader hiring area, another employment type or the pay range of
         # the candidate's market, and a setting is ruled out only when every source rules it out. So an exclusion on
         # a fact the description also reads waits for the description.
-        if set(RULE_FACTS[result.criterion]) & set(STAGES[FIT_INPUT_STAGE].fields) and FIT_INPUT_STAGE not in stages:
+        if result.criterion in DESCRIPTION_RULES and FIT_INPUT_STAGE not in stages:
             return FIT_INPUT_STAGE
         return "publish"
     for name in STAGE_ORDER:
@@ -185,9 +191,18 @@ def next_stage(state, result: Check):
     return "fit"
 
 
+def unconfirmed_rules(state):
+    """The rules whose exclusion the description could overturn, when the description failed to read."""
+    description = state.get("stages", {}).get(FIT_INPUT_STAGE)
+    cause = description and description.pay.unread_cause
+    if cause not in ("read_failed", "deferred"):
+        return {}
+    return {rule: (fact, cause) for rule, fact in DESCRIPTION_RULES.items()}
+
+
 def check_node(state: State) -> Command[Literal["application_facts", "description_facts", "research_facts", "fit",
                                                 "publish"]]:
-    result = check(facts_of(state), settings(state["input"]))
+    result = check(facts_of(state), settings(state["input"]), unconfirmed_rules(state))
     return Command(update={"check": result}, goto=next_stage(state, result))
 
 
@@ -204,7 +219,8 @@ def read_stage(state, runtime, name, read):
             raise
         facts, calls, issues = unread(name, "deferred"), 0, [error.reason]
     except READ_ERRORS as error:
-        if not context.final and name != "research_facts":
+        # The worker pauses the run on a billing limit, and resumes the assessment when it clears.
+        if failure_reason(error) == OPENAI_QUOTA_ERROR or not context.final and name != "research_facts":
             raise
         event("fact_stage_unavailable", level="warn", step=name, reason=failure_reason(error))
         facts, calls, issues = unread(name, "read_failed"), 0, [f"{name}_unavailable"]
@@ -220,11 +236,17 @@ def saved_read(runtime, step, read_digest, read):
     and the number of model calls made."""
     store = runtime.context.saved_facts if runtime.context is not None else None
     step_digest = digests([step])[step]
-    if store and (saved := store.load(step_digest, read_digest)) is not None:
+    if not store:
+        reserve_screening_call()
+        return read(), 1, []
+    if (saved := store.load(step_digest, read_digest)) is not None:
         return saved, 0, []
-    reserve_screening_call()
-    facts = read()
-    if store:
+    with store.claim(step_digest, read_digest):
+        # Another assessment may have saved this read while this one waited.
+        if (saved := store.load(step_digest, read_digest)) is not None:
+            return saved, 0, []
+        reserve_screening_call()
+        facts = read()
         store.save(step_digest, read_digest, facts)
     return facts, 1, []
 
@@ -276,8 +298,13 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
         if not sources:
             # A search that found no first-party page leaves the facts unstated, or unread when it failed.
             return (unread("research_facts", "read_failed") if problem else PostingFacts()), 0, issues
-        reserve_screening_call()
-        return employer.research_facts(posting, sources), 1, issues
+        facts, calls, _ = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
+                                     lambda: employer.research_facts(posting, sources))
+        if problem:
+            # One search failed, so a needed fact the other search's pages leave unstated stays unread with that cause.
+            facts = facts.model_copy(update={name: Fact(unread_cause="read_failed") for name in wanted
+                                             if not getattr(facts, name).claims})
+        return facts, calls, issues
 
     return read_stage(state, runtime, "research_facts", read)
 

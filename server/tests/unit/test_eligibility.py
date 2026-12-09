@@ -175,6 +175,16 @@ def test_office_days_of_a_hybrid_option_leave_the_remote_option_beside_it():
     assert result.outcome == "continue"
 
 
+def test_a_residency_rule_quoted_inside_a_hybrid_option_leaves_the_remote_option_open():
+    hybrid = "Hybrid applicants must live in the United States."
+    result = decide(REMOTE_BR,
+                    work_options=fact(option("remote", "description", "Fully remote work is available."),
+                                      option("hybrid", "description", hybrid, hiring_area=["US"])),
+                    application_requirements=fact(claim({"kind": "residency", "country": "US"}, "description",
+                                                        "applicants must live in the United States")))
+    assert result.outcome == "continue"
+
+
 def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search():
     result = decide(REMOTE_BR,
                     work_options=fact(option("onsite", worksites=["Austin"]), option("onsite", worksites=["Denver"])),

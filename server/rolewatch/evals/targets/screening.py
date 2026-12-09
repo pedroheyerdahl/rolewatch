@@ -82,6 +82,13 @@ def replay_summary(rows):
             "history_size": len(rows)}
 
 
+def frozen(envelope):
+    """The input as saved. Board facts are read from the board payload by current code, so a change to that reader
+    leaves the input, and its pairing with an earlier report, the same."""
+    posting = {key: value for key, value in envelope["posting"].items() if key != "board_facts"}
+    return {**envelope, "posting": posting}
+
+
 def panel_posting(case_id, posting):
     """A fixture posting as versioning saves it: the facts its board states, read once."""
     posting = {"company": posting.get("employer", "Example employer"), "url": f"https://example.test/jobs/{case_id}",
@@ -260,7 +267,12 @@ def cases(args):
                "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
-               "report_fields": report_fields(row)}
+               "report_fields": report_fields(row), **({"pairing_input": frozen(envelope)} if envelope else {})}
+
+
+# The issue a fixture's deferred research raises. Its expectation scores the result, so the issue does not make the
+# run incomplete; any other issue, such as a failed read, does.
+FIXTURE_DEFERRAL = "shared_exa"
 
 
 def fixture_attempt(posting):
@@ -273,7 +285,7 @@ def fixture_attempt(posting):
     def search(_posting, **_needs):
         if research is None or research["state"] != "read":
             if research is not None and research.get("cause") == "deferred":
-                raise PaidUsageLimit("The fixture's research was deferred.", None, reason="shared_exa")
+                raise PaidUsageLimit("The fixture's research was deferred.", None, reason=FIXTURE_DEFERRAL)
             return None, None
         return tuple(research["pages"]), None
 
@@ -301,8 +313,7 @@ def score(case, output):
     item = {"result": decision}
     if issues := output.get("screening_issues"):
         item["screening_issues"] = issues
-    if issues and not case.get("fixture"):
-        # A fixture simulates its own issues, such as deferred research, and its expectation scores the result.
+    if set(issues or ()) - ({FIXTURE_DEFERRAL} if case.get("fixture") else set()):
         status = "incomplete"
     elif not decision or decision.get("outcome") not in OUTCOMES:
         status = "unavailable"

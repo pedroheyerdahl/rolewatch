@@ -115,7 +115,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "ec5e43342a9ee59bc18bdb6a10c01c2ddf2bd56b7d4e76c25bb6c4ddf6c162f5",
+      "input_digest": "9e14ff932c59835b89a9f967ca3bd48971ccf1eae7c8ce2b3b36f0b04998c069",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -235,7 +235,7 @@
           ]
         }
       },
-      "input_digest": "75f132c056368fdb971068a2744dfeb90f38479621539c6436f1d96f4c580973",
+      "input_digest": "ff7a209c90c54118ceea551d95466063943658c55ea95231c41c42659f5d2bea",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -343,7 +343,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "329c57754ad69b7b68ec8ed51452e1b1b57738a6b6c15b2fe2e8cb002fbb0680",
+      "input_digest": "23e1d12897f3645aa902b0fa529078b1d80eeafe162c60a19f55e5f59d9c54fe",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -457,7 +457,7 @@
           ]
         }
       },
-      "input_digest": "f23d647f538a46f405f2be89a037e033866fafe572da0136cb921d7ec1e7d631",
+      "input_digest": "3b04ffbaa5dde695b45813ddacf556245278dd9ceb882393395c0868fdd29444",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -550,7 +550,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "de77dd52ed192407a2fea87d15f5c4a8cbf3fee7cee0f852bc7cd3b8e1756059",
+      "input_digest": "79651d8df276c9ace4810ae62ee129149412c54c9056aa62c05cb004542c260d",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -664,7 +664,7 @@
           ]
         }
       },
-      "input_digest": "85aabaa45d3d3d32e67daaf06f938ae8567d9f841b2fb4afa5b05fa4086ed670",
+      "input_digest": "280060d6da43fd90736a0073dd9b4b6bdc9e403ed83a532edcaf214254007dd3",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -758,7 +758,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "6385b4daf7f7a75c6ec4083663c94f7d29e74848410ab5c598b98ecf4735f3f1",
+      "input_digest": "de2834fda77d91da27fd53c80e0f0fd589547f0e908837691e75f2ab8cc096e2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -841,7 +841,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "08c1ac828c0262e2dcd010e676427c88c0636791d11029d7516d3c68bf289ea5",
+      "input_digest": "3ecbd053f547017b43e5684eb8a5f72241e1f26f25c318521a3cf8178543bfd3",
       "expected": {
         "outcome": "visible"
       },
@@ -928,7 +928,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bc361df40c7d12f86440b48989628650cf4f15a7e623b5104fc0c0c682cf77dc",
+      "input_digest": "62717f4a41636125ec23563997feb3282156b3aa3d33e606048dd2db3f7134f8",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -1016,7 +1016,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "5f45040ce95ce90183f4ea747132775535f182e9b713f5b31143598e72896d36",
+      "input_digest": "a1805299981a9432fde64a1f73be3caab151bfeb608e34172dd5f7a2723068e2",
       "expected": {
         "outcome": "visible"
       },
@@ -1099,7 +1099,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f51ed075a0f1a2c3cb16100445f4675f28dbc72a52ec767a3f52389b74cf870c",
+      "input_digest": "59346a2a5e15b02298ecd24906b6e931c61fe5623234d595c1c09bfe1b4d2b79",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -1206,7 +1206,7 @@
           ]
         }
       },
-      "input_digest": "c83d212e1602c9d02325b1afed5d656d48641a192ae870817d980ee91352854f",
+      "input_digest": "6f21e427bb491b8b53c03386f2dd79f1a5afab35c3f95864f2641510503ae2e3",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -1310,7 +1310,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "ee6064c76e4666ec69a95623ee90ac5e1f0615fba905f26ba6adaa57b9e7dfdf",
+      "input_digest": "8e3c670b9d573f78994e3a142c9b9d5acaf565ddd92cbd2a4e987a51b944253e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -1413,7 +1413,7 @@
           ]
         }
       },
-      "input_digest": "bc6cd0e3ee8af10fcc8759cdf0576f6ae51c6f13538a3ef3e38e7b2ba1791eb4",
+      "input_digest": "9213eeb0d4896a69f4beb46b31210c1c33154a89891613e8bb2c456236ac4bb2",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -1531,7 +1531,7 @@
         "outcome": "visible",
         "screening_criterion": null
       },
-      "input_digest": "459e4ca356ad7e3b1dde77fc5b6298732ee8f7c2e265d86d79f92e27a9f85bdc",
+      "input_digest": "6bc7d2e6404953367a680b942799d50590cf1cf0d6848223e5b7c425e4efbe08",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -1655,7 +1655,7 @@
           ]
         }
       },
-      "input_digest": "2bffdd7d093f5ed811537a3cc57d80f92e0bd196b3732295e6d8ce10093c4f5f",
+      "input_digest": "153cbd4ff3b45f21660f91a1a2f5c6be8cb8ee75b60c5a2c08dde6abf46649f0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -1764,7 +1764,7 @@
           ]
         }
       },
-      "input_digest": "69874f2252232b7bed59b21e493d48fefa614d184099f6a31df9bae1ee907cb4",
+      "input_digest": "85f4e26c2c8b5b758a754e73ab07087a3b996fcb357abf268fe676838e5e9780",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -1857,7 +1857,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "2d011d726e6ba661333f031f62771b5fab6e7c8c2955f2bd31ae929c1edcd9c9",
+      "input_digest": "8f4797f785de55550d013ef3cceeea0afea49a84df5ca6e5de93c0824d95f8e4",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -1925,7 +1925,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "66254b10f0df9adcef004721cd89f50c35630ccb64b39f39a67d5390b9be098b",
+      "input_digest": "8943b623437605e980b4f90e24a08866f0a5c6ac878b3e6ebd25976f2276e50e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "blocked_employers"
@@ -2007,7 +2007,7 @@
           ]
         }
       },
-      "input_digest": "0d8a390a4a6c2543b95563dd71500f94299b446c375857cf541cdb0000f3be0a",
+      "input_digest": "fceb484a3fc4f6c7a39e326032ad7a62e83b6fc1e595a70a4392337b287c09a0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -2095,7 +2095,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "e6f9643d461ef1b5586b30cd9152202839bc76ab40238c204d2368f8d02b966f",
+      "input_digest": "9f2a171ffca0cd77c6268d03786881e569f8ef560938056961c10b7fe4b6515e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "excluded_posting_languages"
@@ -2177,7 +2177,7 @@
           ]
         }
       },
-      "input_digest": "48814e93d4a5bb4f1f50ade6140d59db1c10c39f1678777ae98d8cb2b802e0fc",
+      "input_digest": "d05a35c959162a728189a9586a0de0e1768cfcdb6760fd47b6bbbc988a4f94d6",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -2254,7 +2254,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f9a866122db74d171b150bfb71214f9fc408e73cb99dd555b433f0fdcf0b9e19",
+      "input_digest": "644d0093dd1e98e25e1889cc3b683341c1269130e25dcd5015b95f51ca2c879f",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "employment_types"
@@ -2349,7 +2349,7 @@
           ]
         }
       },
-      "input_digest": "7d5d3419b8d3778975f5ab9e900fc68d0045cb4b4f467bfeabb56887310980f9",
+      "input_digest": "303a0478c78fcb3bd6ac66205f3d5be8356ee302a8748535857c9ee825f9d9c8",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -2460,7 +2460,7 @@
         "outcome": "visible",
         "screening_criterion": null
       },
-      "input_digest": "bbc0d092ef22ef5db7899f1d52dc7f7b8bd32429cdd98b3ac762a70d0991af6b",
+      "input_digest": "923d6518d5c7906cd6b4dde110d02026d90afbb8ad112a957c66b3a868010ec7",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "salary_minimum"
@@ -2573,7 +2573,7 @@
           "unexpected": []
         }
       },
-      "input_digest": "a4ef4bec0f95595686f00a44a28daee5cb32d7b3a752a774e08d56bcf869165c",
+      "input_digest": "f59052167cf2fb2df802a34f9e88ee98901f4a9f0cdcb10a804f3f8a3de36b7d",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -2691,7 +2691,7 @@
           "unexpected": []
         }
       },
-      "input_digest": "e06cec964f203cd12ea050a03f403bac74b565989f257284b7fa1c48a66e1cc7",
+      "input_digest": "908425e9b9c030633907bb7d94ed4fdd016b40177adee043c107591b9403d9e8",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -2795,7 +2795,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "024fe71730a955885e849760e986b9a2db55f96a302c25954c601a291a1fbdcd",
+      "input_digest": "2f43c02140f790fbca14549ef8cb464f77ac7a7b8720301bcb8bf1d003245fe2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -2900,7 +2900,7 @@
           ]
         }
       },
-      "input_digest": "f2be27419ed40005dfc9e521d07450ca593c6daf47dede52c798f2e33cf23d7d",
+      "input_digest": "05ccd24097f289fd331bb0ea43236e0c2691b5ea24e428c67d93c7c6bcd687c2",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -3003,7 +3003,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "fcc18e4b96acf9385e69f358be0cff682cd404a6ca2ddefa64c428fbef0aff23",
+      "input_digest": "35f5fb2667c9cff0703d8b05c91e08cefdf460e3e9fc5a5108f3fade44746212",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -3115,7 +3115,7 @@
           ]
         }
       },
-      "input_digest": "dda2ad3f52d0b18667bcf6dc96e707a281c2e3f87d7da5cc3c65c6754f26a390",
+      "input_digest": "7c6a4058ebe4b80a968db13c0a6cb527bbd8f90729651c062bad3a320c44e80f",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -3214,7 +3214,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "2082e6386f8b65a970428c26c454e480722450ace768b03846fc18da0b43eb62",
+      "input_digest": "30901ee457943b6e452bd7e31bf90c144e6d52f8812aa9b2a9384af7835418b0",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -3304,7 +3304,7 @@
           ]
         }
       },
-      "input_digest": "dd179f61fcd05e586f2e96fd8ad07b696c2fbe2e862e9574b176b9f326abcea5",
+      "input_digest": "dcddcf1d67ff0add5782c6bc682e68f014e9906c079ce3eb156c6468de242ac3",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -3390,7 +3390,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "445877011ac418540719d8787e2b29a49e8ae45b4ae34b3cf279fd04abc565bd",
+      "input_digest": "9caea4641930e0beb1420e16a8370db266a6b3db059bc96a788b0b982e376803",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -3499,7 +3499,7 @@
           ]
         }
       },
-      "input_digest": "e6c43a41660ab8507c161986838cd4d8e759413ca4a77e3b54bb5f8ddf174ad6",
+      "input_digest": "c8303db49cc44e34f35a4dda14b073155232e8a407427ef05e417c9a025ba2ab",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -3617,7 +3617,7 @@
           ]
         }
       },
-      "input_digest": "668066e4a0be924bffdd28adf4a791fb1ef99366fdbad973854a4bf82cb4135c",
+      "input_digest": "ddb34c330cf70d1e23af0b2a2675a8d945c2e7ebf834240bc97bf48653fff0f1",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -3715,7 +3715,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "791af3a6c846d072c03f11ca8080488e39656039b5b745cb0766e0e333f33ab4",
+      "input_digest": "f35cf878bfe697662cb463186f4ad0a4786084c6031d0d2d432a20397ba011dd",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -3825,7 +3825,7 @@
           ]
         }
       },
-      "input_digest": "c9f5a39c0d65403b930395545a4407889280dec1dce315fadaed3694edf6fb6e",
+      "input_digest": "16916038f5d3f90d0406d47efb8c44411e6ff806193e0266ac20d502add5f15b",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -3918,7 +3918,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "0db8f0104ac9e6ecd05eb8fc0c72a2430e19d7c45413a74ea125082d21dcec19",
+      "input_digest": "fc7db94a518ca855e7f89a567a5a960d8b0a4dba2860548b1ccc0468cc2d6f01",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -4022,7 +4022,7 @@
           ]
         }
       },
-      "input_digest": "40cb7832f314449a7dfac26191959b2df42b6ed27b57dfd482274d13e059a32d",
+      "input_digest": "82a8cabe8fe957575e44e137088c3e2bafc4d4c28971a959af33975c27b66d02",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -4115,7 +4115,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "4fb35ec4f6538c236c444446631acaa42ee3e524edd3be30106f179511e8257e",
+      "input_digest": "fb8e1129d85c64a979c8e302b4e9fc09c78ca90d346cd0bdeade3c24812cdaa2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -4218,7 +4218,7 @@
           ]
         }
       },
-      "input_digest": "c7364a2f808b45bda96b6fbf4b326f0179e1bc3a2b291e5a1f2e68f1d05aa712",
+      "input_digest": "f5723d217246f07892560e9f1bc8985e908bb68670bea25ace7a8b42bc4c2c1a",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -4315,7 +4315,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "334bed34535902b40660e04380e75d76e4e045699096d8bff89ab8464d1592ab",
+      "input_digest": "a556fe48842052daedf46ea0c41a2b02cd01ae273a37025908f3cf79079ef5bd",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -4414,7 +4414,7 @@
           ]
         }
       },
-      "input_digest": "bebd8e1e65fed24c8dd4071ee51762eda75ee772e863ea0eb8a5e19a52f86e8b",
+      "input_digest": "e1b1542ff055b836078ddde9ddd31b929c743f0c96dbba3c6eeb3f1839dbdaa0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -4505,7 +4505,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "ab33eda781a000d0226cea339d0eb8ae6a2706a559c1b2c66264377c392c72c2",
+      "input_digest": "8825636367d7a66fb5b1bbd081218f36bc9f285fe09aa25d29cc4e811cccffc7",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -4614,7 +4614,7 @@
           ]
         }
       },
-      "input_digest": "b5c371ab1d35981bb4631c7893060860c4c8c82388684884656dddfcfe559ad1",
+      "input_digest": "3f9e313d9b17d4f17ef71d0ac405df2c29aefd69185a1f1da6f59817b939b0e0",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -4711,7 +4711,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "038cee6a30907a0ab60b78a69361e5bb2d9ff82e57cd93dac6a7265ac74f9c6d",
+      "input_digest": "3506af1fc0d375db96d5013ffaee084bf91733d1e52e7faab64b639fb2810ae1",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "exclude_local_payroll"
@@ -4812,7 +4812,7 @@
           ]
         }
       },
-      "input_digest": "307a14b51631e58a30c7a6bef1e68591d0790e94714ef55e70a66d7ce1b993fe",
+      "input_digest": "863d0affe3e4afb6464cb141d049585753ce4631a299ad735130b74ba1f831db",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -4909,7 +4909,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "5ac6a7684ed1aaed1229edfc34e07c155306a891c052bc4ff90d2acda7ae5d6e",
+      "input_digest": "3eade9d2d47ca8d16eee3d8960a4c2660189712f928fbc04f4403fb68934f205",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "employer_locations"
@@ -5031,7 +5031,7 @@
           ]
         }
       },
-      "input_digest": "94e5e94f11740bab19742f9b5e978cc8e3eecb1657c12c118c9cc53ba36b66b7",
+      "input_digest": "8f89897fc332fea3b749956a0fb792f49be73d83b1c8dd3ee82192a2fb83e5c9",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -5134,7 +5134,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f28dff0c1455cbf4ea5c911ca5057477834e4a3dd82450a311956770d1e62e1b",
+      "input_digest": "d7d34080014c39193d8e16a3ce3138e61a72fa376c4de60e6afa4580c80aa9d9",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "avoid_required_duties"
@@ -5249,7 +5249,7 @@
           ]
         }
       },
-      "input_digest": "d58ab5a9f627f64ba4ba937f610f08ecf9774c3b25891f3c772dd3918d2e881d",
+      "input_digest": "0ac54adcf6e49a06319c43383eaf933ba90f5cb6cfc6171557e168b283794135",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -5352,7 +5352,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bac63f3f6c35a7cb9084ffc062663c7e36f253882d7143dce3675a1c2894ea1b",
+      "input_digest": "0e07de84c12820f804063d402bc46a338d5838326e1c7bacc0826f15d0fd97ea",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "missing_skills"
@@ -5473,7 +5473,7 @@
           ]
         }
       },
-      "input_digest": "c7f8c7c935ee52f39705e1f7f2f5396c4072fe9e28b5722a19a3dff3b7dc0243",
+      "input_digest": "94b4cae99e46233088613550fe306f90ddd87c530804b90aeb206c39f87003a5",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -5571,7 +5571,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "77ed4f2f2c01e0f5a58f97ce4d9a2c86815ee4f58338c7f67a5265727536b7e2",
+      "input_digest": "1828aa40938462219e4ac51ae82208a041a02c1bd4f221bdfcaea4d3b62d2396",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "skills"
@@ -5677,7 +5677,7 @@
           ]
         }
       },
-      "input_digest": "36ffc11c2916f0723c1521546a42655c121d5372d043a5b8954905b8b4dd4057",
+      "input_digest": "d2129486082b48399d8822e2d3a83d03c388efb8fa74aad5b4ec9e9d7a8c903e",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -5776,7 +5776,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "46a0b1d7615d4300fdae442644857fad601756b01094651a1282b6b79b89413b",
+      "input_digest": "541b9d556055874f49564de993e8f6f2b20105f1b067bfb2287f5a7b6950d694",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "languages"
@@ -5898,7 +5898,7 @@
           ]
         }
       },
-      "input_digest": "c7b94a52b0ba48029e67801b955480faadfcf02887ba821b8f102572ce1ba4ec",
+      "input_digest": "0706dfe58b02ef035ab0d379e7e8a1d3a3a83854d26edfca08bf5142dd4c98d2",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -6000,7 +6000,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "0aefff63836c7f399c57425e77d29cdfe2261bae776cfba552483dca6e0d4c71",
+      "input_digest": "24e91cc042d0c9174d4145daf1309e44f7240c739ac332c105ab2737100777ed",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -6095,7 +6095,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "ec5e43342a9ee59bc18bdb6a10c01c2ddf2bd56b7d4e76c25bb6c4ddf6c162f5",
+      "input_digest": "9e14ff932c59835b89a9f967ca3bd48971ccf1eae7c8ce2b3b36f0b04998c069",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -6212,7 +6212,7 @@
           ]
         }
       },
-      "input_digest": "75f132c056368fdb971068a2744dfeb90f38479621539c6436f1d96f4c580973",
+      "input_digest": "ff7a209c90c54118ceea551d95466063943658c55ea95231c41c42659f5d2bea",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -6320,7 +6320,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "329c57754ad69b7b68ec8ed51452e1b1b57738a6b6c15b2fe2e8cb002fbb0680",
+      "input_digest": "23e1d12897f3645aa902b0fa529078b1d80eeafe162c60a19f55e5f59d9c54fe",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -6433,7 +6433,7 @@
           ]
         }
       },
-      "input_digest": "f23d647f538a46f405f2be89a037e033866fafe572da0136cb921d7ec1e7d631",
+      "input_digest": "3b04ffbaa5dde695b45813ddacf556245278dd9ceb882393395c0868fdd29444",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -6526,7 +6526,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "de77dd52ed192407a2fea87d15f5c4a8cbf3fee7cee0f852bc7cd3b8e1756059",
+      "input_digest": "79651d8df276c9ace4810ae62ee129149412c54c9056aa62c05cb004542c260d",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -6640,7 +6640,7 @@
           ]
         }
       },
-      "input_digest": "85aabaa45d3d3d32e67daaf06f938ae8567d9f841b2fb4afa5b05fa4086ed670",
+      "input_digest": "280060d6da43fd90736a0073dd9b4b6bdc9e403ed83a532edcaf214254007dd3",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -6734,7 +6734,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "6385b4daf7f7a75c6ec4083663c94f7d29e74848410ab5c598b98ecf4735f3f1",
+      "input_digest": "de2834fda77d91da27fd53c80e0f0fd589547f0e908837691e75f2ab8cc096e2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -6817,7 +6817,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "08c1ac828c0262e2dcd010e676427c88c0636791d11029d7516d3c68bf289ea5",
+      "input_digest": "3ecbd053f547017b43e5684eb8a5f72241e1f26f25c318521a3cf8178543bfd3",
       "expected": {
         "outcome": "visible"
       },
@@ -6904,7 +6904,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bc361df40c7d12f86440b48989628650cf4f15a7e623b5104fc0c0c682cf77dc",
+      "input_digest": "62717f4a41636125ec23563997feb3282156b3aa3d33e606048dd2db3f7134f8",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -6991,7 +6991,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "5f45040ce95ce90183f4ea747132775535f182e9b713f5b31143598e72896d36",
+      "input_digest": "a1805299981a9432fde64a1f73be3caab151bfeb608e34172dd5f7a2723068e2",
       "expected": {
         "outcome": "visible"
       },
@@ -7074,7 +7074,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f51ed075a0f1a2c3cb16100445f4675f28dbc72a52ec767a3f52389b74cf870c",
+      "input_digest": "59346a2a5e15b02298ecd24906b6e931c61fe5623234d595c1c09bfe1b4d2b79",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -7179,7 +7179,7 @@
           ]
         }
       },
-      "input_digest": "c83d212e1602c9d02325b1afed5d656d48641a192ae870817d980ee91352854f",
+      "input_digest": "6f21e427bb491b8b53c03386f2dd79f1a5afab35c3f95864f2641510503ae2e3",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -7283,7 +7283,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "ee6064c76e4666ec69a95623ee90ac5e1f0615fba905f26ba6adaa57b9e7dfdf",
+      "input_digest": "8e3c670b9d573f78994e3a142c9b9d5acaf565ddd92cbd2a4e987a51b944253e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -7384,7 +7384,7 @@
           ]
         }
       },
-      "input_digest": "bc6cd0e3ee8af10fcc8759cdf0576f6ae51c6f13538a3ef3e38e7b2ba1791eb4",
+      "input_digest": "9213eeb0d4896a69f4beb46b31210c1c33154a89891613e8bb2c456236ac4bb2",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -7502,7 +7502,7 @@
         "outcome": "visible",
         "screening_criterion": null
       },
-      "input_digest": "459e4ca356ad7e3b1dde77fc5b6298732ee8f7c2e265d86d79f92e27a9f85bdc",
+      "input_digest": "6bc7d2e6404953367a680b942799d50590cf1cf0d6848223e5b7c425e4efbe08",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -7626,7 +7626,7 @@
           ]
         }
       },
-      "input_digest": "2bffdd7d093f5ed811537a3cc57d80f92e0bd196b3732295e6d8ce10093c4f5f",
+      "input_digest": "153cbd4ff3b45f21660f91a1a2f5c6be8cb8ee75b60c5a2c08dde6abf46649f0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -7734,7 +7734,7 @@
           ]
         }
       },
-      "input_digest": "69874f2252232b7bed59b21e493d48fefa614d184099f6a31df9bae1ee907cb4",
+      "input_digest": "85f4e26c2c8b5b758a754e73ab07087a3b996fcb357abf268fe676838e5e9780",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -7827,7 +7827,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "2d011d726e6ba661333f031f62771b5fab6e7c8c2955f2bd31ae929c1edcd9c9",
+      "input_digest": "8f4797f785de55550d013ef3cceeea0afea49a84df5ca6e5de93c0824d95f8e4",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -7895,7 +7895,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "66254b10f0df9adcef004721cd89f50c35630ccb64b39f39a67d5390b9be098b",
+      "input_digest": "8943b623437605e980b4f90e24a08866f0a5c6ac878b3e6ebd25976f2276e50e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "blocked_employers"
@@ -7977,7 +7977,7 @@
           ]
         }
       },
-      "input_digest": "0d8a390a4a6c2543b95563dd71500f94299b446c375857cf541cdb0000f3be0a",
+      "input_digest": "fceb484a3fc4f6c7a39e326032ad7a62e83b6fc1e595a70a4392337b287c09a0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -8065,7 +8065,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "e6f9643d461ef1b5586b30cd9152202839bc76ab40238c204d2368f8d02b966f",
+      "input_digest": "9f2a171ffca0cd77c6268d03786881e569f8ef560938056961c10b7fe4b6515e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "excluded_posting_languages"
@@ -8147,7 +8147,7 @@
           ]
         }
       },
-      "input_digest": "48814e93d4a5bb4f1f50ade6140d59db1c10c39f1678777ae98d8cb2b802e0fc",
+      "input_digest": "d05a35c959162a728189a9586a0de0e1768cfcdb6760fd47b6bbbc988a4f94d6",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -8231,7 +8231,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f9a866122db74d171b150bfb71214f9fc408e73cb99dd555b433f0fdcf0b9e19",
+      "input_digest": "644d0093dd1e98e25e1889cc3b683341c1269130e25dcd5015b95f51ca2c879f",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "employment_types"
@@ -8326,7 +8326,7 @@
           ]
         }
       },
-      "input_digest": "7d5d3419b8d3778975f5ab9e900fc68d0045cb4b4f467bfeabb56887310980f9",
+      "input_digest": "303a0478c78fcb3bd6ac66205f3d5be8356ee302a8748535857c9ee825f9d9c8",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -8433,7 +8433,7 @@
         "outcome": "visible",
         "screening_criterion": null
       },
-      "input_digest": "bbc0d092ef22ef5db7899f1d52dc7f7b8bd32429cdd98b3ac762a70d0991af6b",
+      "input_digest": "923d6518d5c7906cd6b4dde110d02026d90afbb8ad112a957c66b3a868010ec7",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "salary_minimum"
@@ -8546,7 +8546,7 @@
           "unexpected": []
         }
       },
-      "input_digest": "a4ef4bec0f95595686f00a44a28daee5cb32d7b3a752a774e08d56bcf869165c",
+      "input_digest": "f59052167cf2fb2df802a34f9e88ee98901f4a9f0cdcb10a804f3f8a3de36b7d",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -8664,7 +8664,7 @@
           "unexpected": []
         }
       },
-      "input_digest": "e06cec964f203cd12ea050a03f403bac74b565989f257284b7fa1c48a66e1cc7",
+      "input_digest": "908425e9b9c030633907bb7d94ed4fdd016b40177adee043c107591b9403d9e8",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -8768,7 +8768,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "024fe71730a955885e849760e986b9a2db55f96a302c25954c601a291a1fbdcd",
+      "input_digest": "2f43c02140f790fbca14549ef8cb464f77ac7a7b8720301bcb8bf1d003245fe2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -8873,7 +8873,7 @@
           ]
         }
       },
-      "input_digest": "f2be27419ed40005dfc9e521d07450ca593c6daf47dede52c798f2e33cf23d7d",
+      "input_digest": "05ccd24097f289fd331bb0ea43236e0c2691b5ea24e428c67d93c7c6bcd687c2",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -8976,7 +8976,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "fcc18e4b96acf9385e69f358be0cff682cd404a6ca2ddefa64c428fbef0aff23",
+      "input_digest": "35f5fb2667c9cff0703d8b05c91e08cefdf460e3e9fc5a5108f3fade44746212",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -9090,7 +9090,7 @@
           ]
         }
       },
-      "input_digest": "dda2ad3f52d0b18667bcf6dc96e707a281c2e3f87d7da5cc3c65c6754f26a390",
+      "input_digest": "7c6a4058ebe4b80a968db13c0a6cb527bbd8f90729651c062bad3a320c44e80f",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -9189,7 +9189,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "2082e6386f8b65a970428c26c454e480722450ace768b03846fc18da0b43eb62",
+      "input_digest": "30901ee457943b6e452bd7e31bf90c144e6d52f8812aa9b2a9384af7835418b0",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -9279,7 +9279,7 @@
           ]
         }
       },
-      "input_digest": "dd179f61fcd05e586f2e96fd8ad07b696c2fbe2e862e9574b176b9f326abcea5",
+      "input_digest": "dcddcf1d67ff0add5782c6bc682e68f014e9906c079ce3eb156c6468de242ac3",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -9365,7 +9365,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "445877011ac418540719d8787e2b29a49e8ae45b4ae34b3cf279fd04abc565bd",
+      "input_digest": "9caea4641930e0beb1420e16a8370db266a6b3db059bc96a788b0b982e376803",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -9474,7 +9474,7 @@
           ]
         }
       },
-      "input_digest": "e6c43a41660ab8507c161986838cd4d8e759413ca4a77e3b54bb5f8ddf174ad6",
+      "input_digest": "c8303db49cc44e34f35a4dda14b073155232e8a407427ef05e417c9a025ba2ab",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -9594,7 +9594,7 @@
           ]
         }
       },
-      "input_digest": "668066e4a0be924bffdd28adf4a791fb1ef99366fdbad973854a4bf82cb4135c",
+      "input_digest": "ddb34c330cf70d1e23af0b2a2675a8d945c2e7ebf834240bc97bf48653fff0f1",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -9692,7 +9692,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "791af3a6c846d072c03f11ca8080488e39656039b5b745cb0766e0e333f33ab4",
+      "input_digest": "f35cf878bfe697662cb463186f4ad0a4786084c6031d0d2d432a20397ba011dd",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -9800,7 +9800,7 @@
           ]
         }
       },
-      "input_digest": "c9f5a39c0d65403b930395545a4407889280dec1dce315fadaed3694edf6fb6e",
+      "input_digest": "16916038f5d3f90d0406d47efb8c44411e6ff806193e0266ac20d502add5f15b",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -9893,7 +9893,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "0db8f0104ac9e6ecd05eb8fc0c72a2430e19d7c45413a74ea125082d21dcec19",
+      "input_digest": "fc7db94a518ca855e7f89a567a5a960d8b0a4dba2860548b1ccc0468cc2d6f01",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -9995,7 +9995,7 @@
           ]
         }
       },
-      "input_digest": "40cb7832f314449a7dfac26191959b2df42b6ed27b57dfd482274d13e059a32d",
+      "input_digest": "82a8cabe8fe957575e44e137088c3e2bafc4d4c28971a959af33975c27b66d02",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -10088,7 +10088,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "4fb35ec4f6538c236c444446631acaa42ee3e524edd3be30106f179511e8257e",
+      "input_digest": "fb8e1129d85c64a979c8e302b4e9fc09c78ca90d346cd0bdeade3c24812cdaa2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -10193,7 +10193,7 @@
           ]
         }
       },
-      "input_digest": "c7364a2f808b45bda96b6fbf4b326f0179e1bc3a2b291e5a1f2e68f1d05aa712",
+      "input_digest": "f5723d217246f07892560e9f1bc8985e908bb68670bea25ace7a8b42bc4c2c1a",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -10290,7 +10290,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "334bed34535902b40660e04380e75d76e4e045699096d8bff89ab8464d1592ab",
+      "input_digest": "a556fe48842052daedf46ea0c41a2b02cd01ae273a37025908f3cf79079ef5bd",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -10389,7 +10389,7 @@
           ]
         }
       },
-      "input_digest": "bebd8e1e65fed24c8dd4071ee51762eda75ee772e863ea0eb8a5e19a52f86e8b",
+      "input_digest": "e1b1542ff055b836078ddde9ddd31b929c743f0c96dbba3c6eeb3f1839dbdaa0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -10480,7 +10480,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "ab33eda781a000d0226cea339d0eb8ae6a2706a559c1b2c66264377c392c72c2",
+      "input_digest": "8825636367d7a66fb5b1bbd081218f36bc9f285fe09aa25d29cc4e811cccffc7",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -10587,7 +10587,7 @@
           ]
         }
       },
-      "input_digest": "b5c371ab1d35981bb4631c7893060860c4c8c82388684884656dddfcfe559ad1",
+      "input_digest": "3f9e313d9b17d4f17ef71d0ac405df2c29aefd69185a1f1da6f59817b939b0e0",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -10684,7 +10684,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "038cee6a30907a0ab60b78a69361e5bb2d9ff82e57cd93dac6a7265ac74f9c6d",
+      "input_digest": "3506af1fc0d375db96d5013ffaee084bf91733d1e52e7faab64b639fb2810ae1",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "exclude_local_payroll"
@@ -10785,7 +10785,7 @@
           ]
         }
       },
-      "input_digest": "307a14b51631e58a30c7a6bef1e68591d0790e94714ef55e70a66d7ce1b993fe",
+      "input_digest": "863d0affe3e4afb6464cb141d049585753ce4631a299ad735130b74ba1f831db",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -10882,7 +10882,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "5ac6a7684ed1aaed1229edfc34e07c155306a891c052bc4ff90d2acda7ae5d6e",
+      "input_digest": "3eade9d2d47ca8d16eee3d8960a4c2660189712f928fbc04f4403fb68934f205",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "employer_locations"
@@ -11002,7 +11002,7 @@
           ]
         }
       },
-      "input_digest": "94e5e94f11740bab19742f9b5e978cc8e3eecb1657c12c118c9cc53ba36b66b7",
+      "input_digest": "8f89897fc332fea3b749956a0fb792f49be73d83b1c8dd3ee82192a2fb83e5c9",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -11110,7 +11110,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f28dff0c1455cbf4ea5c911ca5057477834e4a3dd82450a311956770d1e62e1b",
+      "input_digest": "d7d34080014c39193d8e16a3ce3138e61a72fa376c4de60e6afa4580c80aa9d9",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "avoid_required_duties"
@@ -11225,7 +11225,7 @@
           ]
         }
       },
-      "input_digest": "d58ab5a9f627f64ba4ba937f610f08ecf9774c3b25891f3c772dd3918d2e881d",
+      "input_digest": "0ac54adcf6e49a06319c43383eaf933ba90f5cb6cfc6171557e168b283794135",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -11328,7 +11328,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bac63f3f6c35a7cb9084ffc062663c7e36f253882d7143dce3675a1c2894ea1b",
+      "input_digest": "0e07de84c12820f804063d402bc46a338d5838326e1c7bacc0826f15d0fd97ea",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "missing_skills"
@@ -11449,7 +11449,7 @@
           ]
         }
       },
-      "input_digest": "c7f8c7c935ee52f39705e1f7f2f5396c4072fe9e28b5722a19a3dff3b7dc0243",
+      "input_digest": "94b4cae99e46233088613550fe306f90ddd87c530804b90aeb206c39f87003a5",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -11547,7 +11547,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "77ed4f2f2c01e0f5a58f97ce4d9a2c86815ee4f58338c7f67a5265727536b7e2",
+      "input_digest": "1828aa40938462219e4ac51ae82208a041a02c1bd4f221bdfcaea4d3b62d2396",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "skills"
@@ -11659,7 +11659,7 @@
           ]
         }
       },
-      "input_digest": "36ffc11c2916f0723c1521546a42655c121d5372d043a5b8954905b8b4dd4057",
+      "input_digest": "d2129486082b48399d8822e2d3a83d03c388efb8fa74aad5b4ec9e9d7a8c903e",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -11758,7 +11758,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "46a0b1d7615d4300fdae442644857fad601756b01094651a1282b6b79b89413b",
+      "input_digest": "541b9d556055874f49564de993e8f6f2b20105f1b067bfb2287f5a7b6950d694",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "languages"
@@ -11880,7 +11880,7 @@
           ]
         }
       },
-      "input_digest": "c7b94a52b0ba48029e67801b955480faadfcf02887ba821b8f102572ce1ba4ec",
+      "input_digest": "0706dfe58b02ef035ab0d379e7e8a1d3a3a83854d26edfca08bf5142dd4c98d2",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -11982,7 +11982,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "0aefff63836c7f399c57425e77d29cdfe2261bae776cfba552483dca6e0d4c71",
+      "input_digest": "24e91cc042d0c9174d4145daf1309e44f7240c739ac332c105ab2737100777ed",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -12077,7 +12077,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "ec5e43342a9ee59bc18bdb6a10c01c2ddf2bd56b7d4e76c25bb6c4ddf6c162f5",
+      "input_digest": "9e14ff932c59835b89a9f967ca3bd48971ccf1eae7c8ce2b3b36f0b04998c069",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -12200,7 +12200,7 @@
           ]
         }
       },
-      "input_digest": "75f132c056368fdb971068a2744dfeb90f38479621539c6436f1d96f4c580973",
+      "input_digest": "ff7a209c90c54118ceea551d95466063943658c55ea95231c41c42659f5d2bea",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -12308,7 +12308,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "329c57754ad69b7b68ec8ed51452e1b1b57738a6b6c15b2fe2e8cb002fbb0680",
+      "input_digest": "23e1d12897f3645aa902b0fa529078b1d80eeafe162c60a19f55e5f59d9c54fe",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -12419,7 +12419,7 @@
           ]
         }
       },
-      "input_digest": "f23d647f538a46f405f2be89a037e033866fafe572da0136cb921d7ec1e7d631",
+      "input_digest": "3b04ffbaa5dde695b45813ddacf556245278dd9ceb882393395c0868fdd29444",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -12512,7 +12512,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "de77dd52ed192407a2fea87d15f5c4a8cbf3fee7cee0f852bc7cd3b8e1756059",
+      "input_digest": "79651d8df276c9ace4810ae62ee129149412c54c9056aa62c05cb004542c260d",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -12628,7 +12628,7 @@
           ]
         }
       },
-      "input_digest": "85aabaa45d3d3d32e67daaf06f938ae8567d9f841b2fb4afa5b05fa4086ed670",
+      "input_digest": "280060d6da43fd90736a0073dd9b4b6bdc9e403ed83a532edcaf214254007dd3",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -12722,7 +12722,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "6385b4daf7f7a75c6ec4083663c94f7d29e74848410ab5c598b98ecf4735f3f1",
+      "input_digest": "de2834fda77d91da27fd53c80e0f0fd589547f0e908837691e75f2ab8cc096e2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -12805,7 +12805,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "08c1ac828c0262e2dcd010e676427c88c0636791d11029d7516d3c68bf289ea5",
+      "input_digest": "3ecbd053f547017b43e5684eb8a5f72241e1f26f25c318521a3cf8178543bfd3",
       "expected": {
         "outcome": "visible"
       },
@@ -12892,7 +12892,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bc361df40c7d12f86440b48989628650cf4f15a7e623b5104fc0c0c682cf77dc",
+      "input_digest": "62717f4a41636125ec23563997feb3282156b3aa3d33e606048dd2db3f7134f8",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -12985,7 +12985,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "5f45040ce95ce90183f4ea747132775535f182e9b713f5b31143598e72896d36",
+      "input_digest": "a1805299981a9432fde64a1f73be3caab151bfeb608e34172dd5f7a2723068e2",
       "expected": {
         "outcome": "visible"
       },
@@ -13068,7 +13068,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f51ed075a0f1a2c3cb16100445f4675f28dbc72a52ec767a3f52389b74cf870c",
+      "input_digest": "59346a2a5e15b02298ecd24906b6e931c61fe5623234d595c1c09bfe1b4d2b79",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -13181,7 +13181,7 @@
           ]
         }
       },
-      "input_digest": "c83d212e1602c9d02325b1afed5d656d48641a192ae870817d980ee91352854f",
+      "input_digest": "6f21e427bb491b8b53c03386f2dd79f1a5afab35c3f95864f2641510503ae2e3",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -13285,7 +13285,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "ee6064c76e4666ec69a95623ee90ac5e1f0615fba905f26ba6adaa57b9e7dfdf",
+      "input_digest": "8e3c670b9d573f78994e3a142c9b9d5acaf565ddd92cbd2a4e987a51b944253e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -13388,7 +13388,7 @@
           ]
         }
       },
-      "input_digest": "bc6cd0e3ee8af10fcc8759cdf0576f6ae51c6f13538a3ef3e38e7b2ba1791eb4",
+      "input_digest": "9213eeb0d4896a69f4beb46b31210c1c33154a89891613e8bb2c456236ac4bb2",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -13506,7 +13506,7 @@
         "outcome": "visible",
         "screening_criterion": null
       },
-      "input_digest": "459e4ca356ad7e3b1dde77fc5b6298732ee8f7c2e265d86d79f92e27a9f85bdc",
+      "input_digest": "6bc7d2e6404953367a680b942799d50590cf1cf0d6848223e5b7c425e4efbe08",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -13630,7 +13630,7 @@
           ]
         }
       },
-      "input_digest": "2bffdd7d093f5ed811537a3cc57d80f92e0bd196b3732295e6d8ce10093c4f5f",
+      "input_digest": "153cbd4ff3b45f21660f91a1a2f5c6be8cb8ee75b60c5a2c08dde6abf46649f0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -13738,7 +13738,7 @@
           ]
         }
       },
-      "input_digest": "69874f2252232b7bed59b21e493d48fefa614d184099f6a31df9bae1ee907cb4",
+      "input_digest": "85f4e26c2c8b5b758a754e73ab07087a3b996fcb357abf268fe676838e5e9780",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -13831,7 +13831,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "2d011d726e6ba661333f031f62771b5fab6e7c8c2955f2bd31ae929c1edcd9c9",
+      "input_digest": "8f4797f785de55550d013ef3cceeea0afea49a84df5ca6e5de93c0824d95f8e4",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -13899,7 +13899,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "66254b10f0df9adcef004721cd89f50c35630ccb64b39f39a67d5390b9be098b",
+      "input_digest": "8943b623437605e980b4f90e24a08866f0a5c6ac878b3e6ebd25976f2276e50e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "blocked_employers"
@@ -13981,7 +13981,7 @@
           ]
         }
       },
-      "input_digest": "0d8a390a4a6c2543b95563dd71500f94299b446c375857cf541cdb0000f3be0a",
+      "input_digest": "fceb484a3fc4f6c7a39e326032ad7a62e83b6fc1e595a70a4392337b287c09a0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -14069,7 +14069,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "e6f9643d461ef1b5586b30cd9152202839bc76ab40238c204d2368f8d02b966f",
+      "input_digest": "9f2a171ffca0cd77c6268d03786881e569f8ef560938056961c10b7fe4b6515e",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "excluded_posting_languages"
@@ -14151,7 +14151,7 @@
           ]
         }
       },
-      "input_digest": "48814e93d4a5bb4f1f50ade6140d59db1c10c39f1678777ae98d8cb2b802e0fc",
+      "input_digest": "d05a35c959162a728189a9586a0de0e1768cfcdb6760fd47b6bbbc988a4f94d6",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -14228,7 +14228,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f9a866122db74d171b150bfb71214f9fc408e73cb99dd555b433f0fdcf0b9e19",
+      "input_digest": "644d0093dd1e98e25e1889cc3b683341c1269130e25dcd5015b95f51ca2c879f",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "employment_types"
@@ -14323,7 +14323,7 @@
           ]
         }
       },
-      "input_digest": "7d5d3419b8d3778975f5ab9e900fc68d0045cb4b4f467bfeabb56887310980f9",
+      "input_digest": "303a0478c78fcb3bd6ac66205f3d5be8356ee302a8748535857c9ee825f9d9c8",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -14416,7 +14416,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bbc0d092ef22ef5db7899f1d52dc7f7b8bd32429cdd98b3ac762a70d0991af6b",
+      "input_digest": "923d6518d5c7906cd6b4dde110d02026d90afbb8ad112a957c66b3a868010ec7",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "salary_minimum"
@@ -14520,7 +14520,7 @@
           "unexpected": []
         }
       },
-      "input_digest": "a4ef4bec0f95595686f00a44a28daee5cb32d7b3a752a774e08d56bcf869165c",
+      "input_digest": "f59052167cf2fb2df802a34f9e88ee98901f4a9f0cdcb10a804f3f8a3de36b7d",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -14645,7 +14645,7 @@
           ]
         }
       },
-      "input_digest": "e06cec964f203cd12ea050a03f403bac74b565989f257284b7fa1c48a66e1cc7",
+      "input_digest": "908425e9b9c030633907bb7d94ed4fdd016b40177adee043c107591b9403d9e8",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -14749,7 +14749,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "024fe71730a955885e849760e986b9a2db55f96a302c25954c601a291a1fbdcd",
+      "input_digest": "2f43c02140f790fbca14549ef8cb464f77ac7a7b8720301bcb8bf1d003245fe2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -14854,7 +14854,7 @@
           ]
         }
       },
-      "input_digest": "f2be27419ed40005dfc9e521d07450ca593c6daf47dede52c798f2e33cf23d7d",
+      "input_digest": "05ccd24097f289fd331bb0ea43236e0c2691b5ea24e428c67d93c7c6bcd687c2",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -14957,7 +14957,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "fcc18e4b96acf9385e69f358be0cff682cd404a6ca2ddefa64c428fbef0aff23",
+      "input_digest": "35f5fb2667c9cff0703d8b05c91e08cefdf460e3e9fc5a5108f3fade44746212",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "work_arrangements"
@@ -15071,7 +15071,7 @@
           ]
         }
       },
-      "input_digest": "dda2ad3f52d0b18667bcf6dc96e707a281c2e3f87d7da5cc3c65c6754f26a390",
+      "input_digest": "7c6a4058ebe4b80a968db13c0a6cb527bbd8f90729651c062bad3a320c44e80f",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -15170,7 +15170,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "2082e6386f8b65a970428c26c454e480722450ace768b03846fc18da0b43eb62",
+      "input_digest": "30901ee457943b6e452bd7e31bf90c144e6d52f8812aa9b2a9384af7835418b0",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -15260,7 +15260,7 @@
           ]
         }
       },
-      "input_digest": "dd179f61fcd05e586f2e96fd8ad07b696c2fbe2e862e9574b176b9f326abcea5",
+      "input_digest": "dcddcf1d67ff0add5782c6bc682e68f014e9906c079ce3eb156c6468de242ac3",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -15346,7 +15346,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "445877011ac418540719d8787e2b29a49e8ae45b4ae34b3cf279fd04abc565bd",
+      "input_digest": "9caea4641930e0beb1420e16a8370db266a6b3db059bc96a788b0b982e376803",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -15455,7 +15455,7 @@
           ]
         }
       },
-      "input_digest": "e6c43a41660ab8507c161986838cd4d8e759413ca4a77e3b54bb5f8ddf174ad6",
+      "input_digest": "c8303db49cc44e34f35a4dda14b073155232e8a407427ef05e417c9a025ba2ab",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -15575,7 +15575,7 @@
           ]
         }
       },
-      "input_digest": "668066e4a0be924bffdd28adf4a791fb1ef99366fdbad973854a4bf82cb4135c",
+      "input_digest": "ddb34c330cf70d1e23af0b2a2675a8d945c2e7ebf834240bc97bf48653fff0f1",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -15673,7 +15673,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "791af3a6c846d072c03f11ca8080488e39656039b5b745cb0766e0e333f33ab4",
+      "input_digest": "f35cf878bfe697662cb463186f4ad0a4786084c6031d0d2d432a20397ba011dd",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -15781,7 +15781,7 @@
           ]
         }
       },
-      "input_digest": "c9f5a39c0d65403b930395545a4407889280dec1dce315fadaed3694edf6fb6e",
+      "input_digest": "16916038f5d3f90d0406d47efb8c44411e6ff806193e0266ac20d502add5f15b",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -15874,7 +15874,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "0db8f0104ac9e6ecd05eb8fc0c72a2430e19d7c45413a74ea125082d21dcec19",
+      "input_digest": "fc7db94a518ca855e7f89a567a5a960d8b0a4dba2860548b1ccc0468cc2d6f01",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -15978,7 +15978,7 @@
           ]
         }
       },
-      "input_digest": "40cb7832f314449a7dfac26191959b2df42b6ed27b57dfd482274d13e059a32d",
+      "input_digest": "82a8cabe8fe957575e44e137088c3e2bafc4d4c28971a959af33975c27b66d02",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -16071,7 +16071,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "4fb35ec4f6538c236c444446631acaa42ee3e524edd3be30106f179511e8257e",
+      "input_digest": "fb8e1129d85c64a979c8e302b4e9fc09c78ca90d346cd0bdeade3c24812cdaa2",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -16174,7 +16174,7 @@
           ]
         }
       },
-      "input_digest": "c7364a2f808b45bda96b6fbf4b326f0179e1bc3a2b291e5a1f2e68f1d05aa712",
+      "input_digest": "f5723d217246f07892560e9f1bc8985e908bb68670bea25ace7a8b42bc4c2c1a",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -16271,7 +16271,7 @@
       "failed_checks": {
         "screening_criterion": "authorized"
       },
-      "input_digest": "334bed34535902b40660e04380e75d76e4e045699096d8bff89ab8464d1592ab",
+      "input_digest": "a556fe48842052daedf46ea0c41a2b02cd01ae273a37025908f3cf79079ef5bd",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -16370,7 +16370,7 @@
           ]
         }
       },
-      "input_digest": "bebd8e1e65fed24c8dd4071ee51762eda75ee772e863ea0eb8a5e19a52f86e8b",
+      "input_digest": "e1b1542ff055b836078ddde9ddd31b929c743f0c96dbba3c6eeb3f1839dbdaa0",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -16461,7 +16461,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "ab33eda781a000d0226cea339d0eb8ae6a2706a559c1b2c66264377c392c72c2",
+      "input_digest": "8825636367d7a66fb5b1bbd081218f36bc9f285fe09aa25d29cc4e811cccffc7",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "residence"
@@ -16568,7 +16568,7 @@
           ]
         }
       },
-      "input_digest": "b5c371ab1d35981bb4631c7893060860c4c8c82388684884656dddfcfe559ad1",
+      "input_digest": "3f9e313d9b17d4f17ef71d0ac405df2c29aefd69185a1f1da6f59817b939b0e0",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -16665,7 +16665,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "038cee6a30907a0ab60b78a69361e5bb2d9ff82e57cd93dac6a7265ac74f9c6d",
+      "input_digest": "3506af1fc0d375db96d5013ffaee084bf91733d1e52e7faab64b639fb2810ae1",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "exclude_local_payroll"
@@ -16766,7 +16766,7 @@
           ]
         }
       },
-      "input_digest": "307a14b51631e58a30c7a6bef1e68591d0790e94714ef55e70a66d7ce1b993fe",
+      "input_digest": "863d0affe3e4afb6464cb141d049585753ce4631a299ad735130b74ba1f831db",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -16863,7 +16863,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "5ac6a7684ed1aaed1229edfc34e07c155306a891c052bc4ff90d2acda7ae5d6e",
+      "input_digest": "3eade9d2d47ca8d16eee3d8960a4c2660189712f928fbc04f4403fb68934f205",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "employer_locations"
@@ -16985,7 +16985,7 @@
           ]
         }
       },
-      "input_digest": "94e5e94f11740bab19742f9b5e978cc8e3eecb1657c12c118c9cc53ba36b66b7",
+      "input_digest": "8f89897fc332fea3b749956a0fb792f49be73d83b1c8dd3ee82192a2fb83e5c9",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -17088,7 +17088,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "f28dff0c1455cbf4ea5c911ca5057477834e4a3dd82450a311956770d1e62e1b",
+      "input_digest": "d7d34080014c39193d8e16a3ce3138e61a72fa376c4de60e6afa4580c80aa9d9",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "avoid_required_duties"
@@ -17203,7 +17203,7 @@
           ]
         }
       },
-      "input_digest": "d58ab5a9f627f64ba4ba937f610f08ecf9774c3b25891f3c772dd3918d2e881d",
+      "input_digest": "0ac54adcf6e49a06319c43383eaf933ba90f5cb6cfc6171557e168b283794135",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -17307,7 +17307,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "bac63f3f6c35a7cb9084ffc062663c7e36f253882d7143dce3675a1c2894ea1b",
+      "input_digest": "0e07de84c12820f804063d402bc46a338d5838326e1c7bacc0826f15d0fd97ea",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "missing_skills"
@@ -17426,7 +17426,7 @@
           ]
         }
       },
-      "input_digest": "c7f8c7c935ee52f39705e1f7f2f5396c4072fe9e28b5722a19a3dff3b7dc0243",
+      "input_digest": "94b4cae99e46233088613550fe306f90ddd87c530804b90aeb206c39f87003a5",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -17524,7 +17524,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "77ed4f2f2c01e0f5a58f97ce4d9a2c86815ee4f58338c7f67a5265727536b7e2",
+      "input_digest": "1828aa40938462219e4ac51ae82208a041a02c1bd4f221bdfcaea4d3b62d2396",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "skills"
@@ -17630,7 +17630,7 @@
           ]
         }
       },
-      "input_digest": "36ffc11c2916f0723c1521546a42655c121d5372d043a5b8954905b8b4dd4057",
+      "input_digest": "d2129486082b48399d8822e2d3a83d03c388efb8fa74aad5b4ec9e9d7a8c903e",
       "expected": {
         "outcome": "visible",
         "unknowns": []
@@ -17729,7 +17729,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "46a0b1d7615d4300fdae442644857fad601756b01094651a1282b6b79b89413b",
+      "input_digest": "541b9d556055874f49564de993e8f6f2b20105f1b067bfb2287f5a7b6950d694",
       "expected": {
         "outcome": "excluded",
         "screening_criterion": "languages"
@@ -17857,7 +17857,7 @@
           ]
         }
       },
-      "input_digest": "c7b94a52b0ba48029e67801b955480faadfcf02887ba821b8f102572ce1ba4ec",
+      "input_digest": "0706dfe58b02ef035ab0d379e7e8a1d3a3a83854d26edfca08bf5142dd4c98d2",
       "expected": {
         "outcome": "visible",
         "unknowns": [
@@ -17959,7 +17959,7 @@
         "profile_question": null
       },
       "failed_checks": {},
-      "input_digest": "0aefff63836c7f399c57425e77d29cdfe2261bae776cfba552483dca6e0d4c71",
+      "input_digest": "24e91cc042d0c9174d4145daf1309e44f7240c739ac332c105ab2737100777ed",
       "expected": {
         "outcome": "visible",
         "unknowns": []

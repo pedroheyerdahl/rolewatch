@@ -563,4 +563,6 @@ def ground(reading: Reading, description: str) -> tuple[PostingFacts, Counter]:
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
-    return PostingFacts(**{name: Fact(claims=items) for name, items in found.items()}), dropped
+    # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
+    return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)
+                           for name, items in found.items()}), dropped

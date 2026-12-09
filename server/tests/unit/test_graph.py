@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -124,6 +125,26 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
     assert (result["model_calls"], reads["description"], model.calls) == (2, 1, [])
 
 
+def test_a_board_pay_conflict_stays_unknown_when_the_last_description_read_fails(model, reads):
+    """A failed read is never evidence against a job, so the board's conflict waits as an unknown."""
+    reads["facts"] = OSError("Luna connection lost")
+    pay = {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}}
+    result = screen(opening(pay, workplaceType="remote"), final=True)["result"]
+    assert result["outcome"] != "excluded"
+    assert ("salary_minimum", "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
+                                                 for unknown in result["unknowns"]}
+
+
+def test_an_employment_type_conflict_stays_unknown_when_the_last_description_read_fails(model, reads):
+    reads["facts"] = OSError("Luna connection lost")
+    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "employment_types": ["full-time"]}}
+    result = screen(opening({"workplaceType": "remote", "categories": {"commitment": "Internship"}}), profile,
+                    final=True)["result"]
+    assert result["outcome"] != "excluded"
+    assert ("employment_types", "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
+                                                  for unknown in result["unknowns"]}
+
+
 def test_a_remote_label_waits_for_the_form_of_a_remote_only_search(monkeypatch, model, reads):
     """Office days that only the application form states rule out the remote option the board labels."""
     question = "Can you work from our São Paulo office three days a week?"
@@ -154,7 +175,7 @@ def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     assert "residence" not in json.dumps(payload)
 
 
-@pytest.mark.parametrize("found", [True, False])
+@pytest.mark.parametrize("found", [True, False, "partly"])
 def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkeypatch, model, reads, found):
     page = {"url": "https://northstar.example/about", "text": "Northstar AI is headquartered in Lisbon, Portugal."}
     asked = []
@@ -163,22 +184,25 @@ def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkey
         asked.append(needs)
         if not found:
             raise OSError("search unavailable")
-        return (page,), None
+        # A partial result: the headquarters search failed, and another search found a page that does not state it.
+        return (page,), "employer_research_unavailable" if found == "partly" else None
 
     monkeypatch.setattr(employer, "research_facts", lambda _posting, _sources: PostingFacts.model_validate(
-        {"employer_hq_country": claim("PT", "headquartered in Lisbon, Portugal", "research")}))
+        {"employer_hq_country": claim("PT", "headquartered in Lisbon, Portugal", "research")}
+        if found is True else {}))
     profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "employer_locations": ["BR"]}}
     output = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), profile,
                     research=research)
     result = output["result"]
     assert asked == [{"need_employer": True, "need_hiring_area": False}]
-    if found:
+    if found is True:
         assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
             "excluded", "employer_locations", "research_facts")
         assert result["employer_hq_country"] == "PT"
     else:
         assert result["outcome"] == "strong"
-        assert output["screening_issues"] == ["research_facts_unavailable"]
+        assert output["screening_issues"] == [
+            "employer_research_unavailable" if found else "research_facts_unavailable"]
         assert ("employer_locations", "read_failed") in {
             (unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]}
 
@@ -216,6 +240,20 @@ def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     assert reads["description"] == 1
     assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (2, 1)
     assert second["result"]["role_level"]["level"] == "senior"
+
+
+def test_a_read_another_assessment_saved_while_this_one_waited_is_not_paid_for_again(model, reads):
+    """Two assessments of one posting: the second misses the store, waits on the claim, then finds the saved read."""
+    saved, other = {}, PostingFacts.model_validate({"role_level": claim("senior", DUTY)})
+
+    @contextmanager
+    def claim_read(step, key):
+        saved[(step, key)] = other  # The other assessment finished its read while this one waited.
+        yield
+
+    store = graph.FactStore(lambda step, key: saved.get((step, key)), lambda *_: pytest.fail("Read again"), claim_read)
+    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), saved_facts=store)
+    assert (reads["description"], result["result"]["role_level"]["level"]) == (0, "senior")
 
 
 @pytest.mark.parametrize(("grounded", "already_answered"), [(True, False), (False, False), (True, True)])

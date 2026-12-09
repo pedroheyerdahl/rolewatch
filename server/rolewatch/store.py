@@ -44,6 +44,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (25, screening_funnel.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
+FACT_READ_LOCK = 111931
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
@@ -184,6 +185,15 @@ def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | No
         return PostingFacts.model_validate(row["facts"])
     except ValidationError:
         return None
+
+
+@contextmanager
+def claim_posting_facts(step_digest: str, read_digest: str):
+    """Hold one fact read for its duration, so concurrent assessments of the same posting wait for it."""
+    with db(control=True) as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"{step_digest}:{read_digest}",
+                                                                                 FACT_READ_LOCK))
+        yield
 
 
 def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts) -> None:

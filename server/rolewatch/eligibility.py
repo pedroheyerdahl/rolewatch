@@ -49,10 +49,16 @@ class Check(BaseModel):
 CLEAR = ((), ())
 
 
-def check(facts: PostingFacts, settings: Settings) -> Check:
+def check(facts: PostingFacts, settings: Settings,
+          unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
+    """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
+    the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job."""
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
+        if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
+            unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
+            continue
         if evidence:
             return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence)
         if unresolved:
@@ -130,7 +136,8 @@ def salary_minimum(facts, settings):
         return [], [gap("salary_minimum", "pay", pay)]
     applying, caps = applying_pay(facts, settings)
     below = [claim for claim, cap in caps if quoted_pay_below_minimum(cap, floor, claim.quote)]
-    if applying and len(below) == len(applying):
+    # A range from a source that is not read yet, or whose quote failed, may apply and reach the minimum.
+    if applying and len(below) == len(applying) and not pay.unread_cause:
         return below, []
     if any(cap >= floor for _, cap in caps):
         return CLEAR
@@ -217,10 +224,13 @@ def locations(facts, settings) -> list[Location]:
     unmoded = [claim for claim in options if not claim.value.mode]
     requirements = [claim for claim in facts.application_requirements.claims if claim.value.country]
     # A residency rule quoted from a passage that also states one option's hiring area, such as "Remote applicants
-    # must live in the United States", belongs to that option and not to the whole posting.
-    scoped = {claim.quote for claim in options if claim.value.mode and claim.value.hiring_area}
+    # must live in the United States", belongs to that option and not to the whole posting, also when one quote holds
+    # the other.
+    scoped = [(claim.source, claim.quote) for claim in options if claim.value.mode and claim.value.hiring_area]
     residency = [(claim, [claim.value.country]) for claim in requirements
-                 if claim.value.kind == "residency" and claim.quote not in scoped]
+                 if claim.value.kind == "residency"
+                 and not any(source == claim.source and (claim.quote in quote or quote in claim.quote)
+                             for source, quote in scoped)]
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
