@@ -718,35 +718,39 @@ def _seen_again(conn, source_id, openings_by_key, seen_at=None):
                     WHERE o.id=s.opening""", ([openings_by_key[key] for key in keys], times))
 
 
-def save_feed_rows(conn, source, postings, seen_at):
+def save_feed_rows(source, postings, seen_at):
     """Save a daily dataset's rows for one site as sightings of the site's own postings. Returns the counts.
 
     seen_at maps each posting key to when the dataset saw it. A sighting older than what our own reads last saw of a
     posting changes nothing, and one older than its confirmed closure, or than a closure with no recorded time, never
     reopens it. A row whose title and description match the posting's saved version only refreshes its sighting, since
-    the dataset lacks fields our own detail read saves."""
-    held = {row["posting_key"]: row for row in conn.execute("""
-        SELECT p.posting_key,p.present,p.last_seen,p.closed_at,p.opening_id,v.posting->>'title' AS title,
-               v.posting->>'description' AS description
-        FROM rolewatch_index.posting_presence p
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-        WHERE p.source_id=%s AND p.posting_key=ANY(%s)""", (source["id"], [posting["key"] for posting in postings]))}
-    fresh, unchanged = [], {}
-    for posting in postings:
-        row = held.get(posting["key"])
-        if row is None:
-            fresh.append(posting)
-        elif row["present"] and seen_at[posting["key"]] > row["last_seen"]:
-            if (row["title"], row["description"]) == (posting["title"], posting["description"]):
-                unchanged[posting["key"]] = row["opening_id"]
-            else:
+    the dataset lacks fields our own detail read saves. The rows save in one transaction, again if it deadlocked."""
+    def save(conn):
+        held = {row["posting_key"]: row for row in conn.execute("""
+            SELECT p.posting_key,p.present,p.last_seen,p.closed_at,p.opening_id,v.posting->>'title' AS title,
+                   v.posting->>'description' AS description
+            FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+            WHERE p.source_id=%s AND p.posting_key=ANY(%s)""",
+            (source["id"], [posting["key"] for posting in postings]))}
+        fresh, unchanged = [], {}
+        for posting in postings:
+            row = held.get(posting["key"])
+            if row is None:
                 fresh.append(posting)
-        elif not row["present"] and row["closed_at"] is not None and seen_at[posting["key"]] > row["closed_at"]:
-            fresh.append(posting)
-    _seen_again(conn, source["id"], unchanged, seen_at)
-    present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
-    _refresh_openings(conn, sorted(changed))
-    return {"seen": len(unchanged) + len(present), "skipped": len(postings) - len(unchanged) - len(fresh), **counts}
+            elif row["present"] and seen_at[posting["key"]] > row["last_seen"]:
+                if (row["title"], row["description"]) == (posting["title"], posting["description"]):
+                    unchanged[posting["key"]] = row["opening_id"]
+                else:
+                    fresh.append(posting)
+            elif not row["present"] and row["closed_at"] is not None and seen_at[posting["key"]] > row["closed_at"]:
+                fresh.append(posting)
+        _seen_again(conn, source["id"], unchanged, seen_at)
+        present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
+        _refresh_openings(conn, sorted(changed))
+        return {"seen": len(unchanged) + len(present), "skipped": len(postings) - len(unchanged) - len(fresh), **counts}
+
+    return _write(save)[0]
 
 
 def mark_feed_candidates(conn, source_id, listed, snapshot_at):

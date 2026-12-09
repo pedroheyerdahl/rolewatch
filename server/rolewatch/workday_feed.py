@@ -159,24 +159,30 @@ def import_file(path, file, *, dry_run=False):
         sources = _sources(conn, {url: employers[url] for url in listed})
     totals = defaultdict(int)
 
-    def save(source, batch):
-        with db(control=True) as conn:
-            return index_store.save_feed_rows(conn, source, [posting for posting, _ in batch],
-                                              {posting["key"]: seen for posting, seen in batch})
+    def save(sites):
+        counts = defaultdict(int)
+        for source, batch in sites.values():
+            for field, count in index_store.save_feed_rows(source, [posting for posting, _ in batch],
+                                                           {posting["key"]: seen for posting, seen in batch}).items():
+                counts[field] += count
+        return counts
 
     with ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers:
         for rows in _rows(path):
             store.check_worker_stopping()
-            by_site = {}
+            by_tenant = defaultdict(dict)
             for row in rows:
                 if (site := _site(row)) is None or not row.get("title") or not row.get("description"):
                     totals["unusable_rows"] += site is not None
                     continue
                 board, requisition, seen = site
                 source = sources[board["url"]]
-                by_site.setdefault(source["id"], (source, []))[1].append((posting(source, row, requisition), seen))
-            # One site's rows save in one writer, so two writers never race on a site's postings.
-            for counts in writers.map(lambda site: copy_context().run(save, *site), by_site.values()):
+                saved = posting(source, row, requisition)
+                tenant = by_tenant[saved["key"].rpartition(":")[0]]
+                tenant.setdefault(source["id"], (source, []))[1].append((saved, seen))
+            # A tenant's sites share its requisitions, so one writer saves them in turn. Writers on different tenants
+            # never lock the same openings.
+            for counts in writers.map(lambda sites: copy_context().run(save, sites), by_tenant.values()):
                 for field, count in counts.items():
                     totals[field] += count
     candidates = unread = 0
