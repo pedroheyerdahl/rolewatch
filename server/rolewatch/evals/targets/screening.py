@@ -15,6 +15,7 @@ from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
                       profile_data, replay_workspace_id, with_board_facts)
+from ..decision_set import decision_rows
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
 from ..screening_sample import sample_rows, write_sample
 from .application_facts import stored_form
@@ -222,8 +223,13 @@ def cases(args):
                    for item in args.baseline_report["items"]):
             raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
     workspace = None
-    sample = bool(args.dataset and args.dataset.is_dir())
-    if sample:
+    decisions = bool(args.dataset and (args.dataset / "decisions.json").is_file())
+    sample = bool(args.dataset and args.dataset.is_dir()) and not decisions
+    if decisions:
+        if args.workspace is not None or args.current_brief:
+            raise ValueError("The decision set uses its saved profile. Omit --workspace and --current-brief.")
+        panel, profile, rows = None, None, decision_rows(args.dataset)
+    elif sample:
         if args.current_brief:
             raise ValueError("The frozen sample uses its saved profiles.")
         saved_workspace, rows = sample_rows(args.dataset)
@@ -263,7 +269,7 @@ def cases(args):
             posting = envelope["posting"]
             envelope = {"posting": posting, "profile": profile if profile is not None else envelope["profile"]}
             group = group or posting.get("company") or row["version"]
-        yield {**row, "id": row["version"], "input": envelope, "profile_is_historical": profile is None,
+        yield {**row, "id": row["version"], "input": envelope,
                "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
@@ -305,7 +311,7 @@ def report_fields(case):
     fields = {"version": case["version"], "original_result": original, "current": "unavailable"}
     if traffic:
         return {**fields, "traffic": True, "replayable": case["replayable"]}
-    return {**fields, "label": case["label"], "original_queue": case["stratum"]}
+    return {**fields, "label": case["label"], "original_queue": case["stratum"], "reason": case.get("reason")}
 
 
 def score(case, output):
@@ -400,6 +406,21 @@ if __name__ == "__main__":
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     lines = []
+    if "comparable_consider" in quality:
+        kept = quality["comparable_consider"] - quality["current_screened_out"]
+        removed = quality["comparable_skip"] - quality["current_unwanted_in_inbox"]
+        lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
+                      f"bad removed {removed} of {quality['labeled_skip']}** · "
+                      f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
+        by_reason = {}
+        for row in report["items"]:
+            # Only the decision set records why an opening was declined.
+            if row.get("label") == "skip" and (reason := row.get("reason")):
+                total, gone = by_reason.get(reason, (0, 0))
+                by_reason[reason] = (total + 1, gone + (row["current"] == "excluded"))
+        if by_reason:
+            lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
+            lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
