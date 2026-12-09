@@ -5,7 +5,7 @@ import pytest
 
 from rolewatch.boards import ADAPTERS
 from rolewatch.boards.fact_inputs import BOARD_INPUTS, board_inputs
-from rolewatch.boards.facts import MAPPINGS, board_facts
+from rolewatch.boards.facts import MAPPINGS, board_facts, title_options
 from rolewatch.criteria import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
@@ -233,6 +233,23 @@ def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(titl
     assert [(item.ref, item.value.mode, area in item.value.hiring_area) for item in titled] == (
         [("title", "remote", True)] if area else [])
     assert area != "AR" or titled[0].value.hiring_area == ["AR"]
+
+
+@pytest.mark.parametrize("title, options", [
+    # Each option keeps its own mode and place.
+    ("Data Engineer - Hybrid, US | Remote, Brazil", {("hybrid", "US"), ("remote", "BR")}),
+    ("Brazil - Remote | US - Hybrid - Data Engineer", {("remote", "BR"), ("hybrid", "US")}),
+    ("Data Engineer - Mexico (Hybrid) or Brazil (Hybrid)", {("hybrid", "MX"), ("hybrid", "BR")}),
+    # Which place goes with which mode is unsure, so every mode takes every place.
+    ("Data Engineer - Remote Mexico, Hybrid (Latin America)", {("remote", "BR"), ("hybrid", "BR"), ("hybrid", "MX")}),
+    # An option the reader cannot read may hold another place, so the title states nothing.
+    ("Data Engineer - Remote (Mexico) | 100% Remote India", set()),
+])
+def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, options):
+    claims = title_options(title)
+    assert {(mode, country) for mode, country in options} <= {
+        (item["value"]["mode"], country) for item in claims for country in item["value"]["hiring_area"]}
+    assert bool(claims) == bool(options)
 
 
 def test_a_title_never_stands_in_for_a_board_read_that_failed():

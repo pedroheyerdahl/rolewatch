@@ -30,6 +30,7 @@ _MODE_TERMS = {
 _MODE_WORD = "|".join(sorted({re.escape(word).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
                                for words in [*criteria.MODE_WORDS.values(), ("virtual", "distributed")]
                                for word in words}, key=len, reverse=True))
+_MODE_ANYWHERE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
@@ -42,7 +43,9 @@ _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
 _PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 # The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
-_TITLE_PART = re.compile(r"\s+[-–—|]\s+|[()]")
+_TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
+# A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
+_TITLE_JOINER = re.compile(r"^(?:(?:or|and|&|/|,|\+)\s*)+|(?:\s*(?:or|and|&|/|,|\+))+$", re.I)
 # Titles are short. The cap bounds the work on a malformed one.
 TITLE_CHARS = 300
 # Words that take places out of an area, as in `LATAM (excluding Brazil)`.
@@ -941,21 +944,26 @@ def title_options(title):
     source of its own beside the board's location.
 
     The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
-    or both, as in `Remote - LATAM - Argentina` or `(Remote) - EMEA`. Its parts narrow one another, so its hiring area
-    is the countries every place part holds, and places that share no country, as in `Japan - Remote (US)`, state none.
-    A part beside the run that may be a place the reader cannot resolve, such as a city or `excluding Brazil`, may
-    narrow it further, so the run states nothing then. Parts with no letters, such as a requisition number, are
-    skipped."""
+    or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A part beside the run that may be a
+    place the reader cannot resolve, such as a city or `excluding Brazil`, may narrow it, so the run states nothing
+    then. Parts with no letters, such as a requisition number, are skipped."""
     text = " ".join((title or "").split())[:TITLE_CHARS]
-    parts = [part.strip() for part in _TITLE_PART.split(text) if re.search(r"[^\W\d_]", part)]
+    parts, strong, pipe = [], [], False
+    for index, piece in enumerate(_TITLE_PART.split(text)):
+        if index % 2:
+            pipe = pipe or "|" in piece
+        elif re.search(r"[^\W\d_]", piece):
+            strong += [pipe] if parts else []
+            parts.append(_TITLE_JOINER.sub("", piece.strip()))
+            pipe = False
     read = [title_part(part) for part in parts]
     found = []
     for first, last in [(0, next((i for i, item in enumerate(read) if item is None), len(read))),
                         (next((i + 1 for i in reversed(range(len(read))) if read[i] is None), 0), len(read))]:
         neighbours = parts[last:last + 1] + parts[max(first - 1, 0):first]
-        if first == last or any(place_like(part) for part in neighbours):
+        if first == last or any(location_like(part) for part in neighbours):
             continue
-        for mode_, areas in title_suffix(read[first:last]):
+        for mode_, areas in title_suffix(read[first:last], strong[first:last - 1]):
             found.append(claim({"mode": mode_, "hiring_area": areas, "worksites": [], "worksite_countries": None},
                                [("title", title)]))
     return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
@@ -971,11 +979,12 @@ def title_part(part):
     return (modes, area_) if (modes or area_) and (area_ or not where) else None
 
 
-def place_like(part):
-    """Whether a part may name a place: a city or country the reader resolves, or an exclusion."""
+def location_like(part):
+    """Whether a part may be about location: a mode word, a city or country the reader resolves, or an exclusion. A
+    part such as `100% Remote India` reads as neither, but may be another option."""
     _, where = label_part(part)
     areas, _, reached, _ = located(where, None) if where else ([], None, [], False)
-    return bool(areas or reached or _EXCLUSION.search(part))
+    return bool(areas or reached or _EXCLUSION.search(part) or _MODE_ANYWHERE.search(part))
 
 
 def title_place(where):
@@ -988,13 +997,36 @@ def title_place(where):
     return areas if areas and not site and named else None
 
 
-def title_suffix(run):
-    """One (mode, hiring area) per mode the run names, with the area its place parts share, or none when it states
-    no mode or no shared place."""
-    modes = list(dict.fromkeys(mode_ for part_modes, _ in run for mode_ in part_modes))
-    places = [areas for _, areas in run if areas and areas != ["anywhere"]]
-    if not any(areas for _, areas in run):
-        return []
-    shared = [country for country in dict.fromkeys(places[0]) if all(country in areas for areas in places)] \
-        if places else "anywhere"
-    return [(mode_, shared) for mode_ in modes] if shared else []
+def title_suffix(run, strong):
+    """One (mode, hiring area) per work option the run names. Pipes part options, as in `Hybrid, US | Remote, Brazil`,
+    and a pipe-free stretch with no mode belongs to the stretch before it, else the one after. Within a stretch the
+    places narrow its mode: its area is the countries all of them hold, and places that share none, as in `Japan -
+    Remote (US)`, state no option. A stretch naming several modes pairs each with its own place only when every part
+    names both, as in `Hybrid, US - Remote, Brazil`. Otherwise which place goes with which mode is unsure, as in
+    `Remote Mexico, Hybrid (LATAM)`, so every mode there takes all its places. `strong[i]` says a pipe parts run[i] and run[i + 1]."""
+    groups = [[run[0]]]
+    for item, pipe in zip(run[1:], strong):
+        groups[-1:] = [groups[-1], [item]] if pipe else [groups[-1] + [item]]
+    moded = [index for index, group in enumerate(groups) if any(modes for modes, _ in group)]
+    stretches = {index: [] for index in moded}
+    for index, group in enumerate(groups):
+        if moded:
+            stretches[max([m for m in moded if m <= index], default=moded[0])] += group
+    found = []
+    for group in stretches.values():
+        seeds = [(modes, areas) for modes, areas in group if modes]
+        several = len(seeds) > 1 or len(seeds[0][0]) > 1
+        if len(seeds) > 1 and all(modes and areas for modes, areas in group):
+            found += [(mode_, areas) for modes, areas in seeds for mode_ in modes]
+            continue
+        places = [areas for _, areas in group if areas and areas != ["anywhere"]]
+        if not any(areas for _, areas in group):
+            continue
+        if several:
+            shared = "anywhere" if any(areas == ["anywhere"] for _, areas in group) else \
+                list(dict.fromkeys(country for areas in places for country in areas))
+        else:
+            shared = [country for country in dict.fromkeys(places[0]) if all(country in areas for areas in places)] \
+                if places else "anywhere"
+        found += [(mode_, shared) for mode_ in dict.fromkeys(m for modes, _ in seeds for m in modes)] if shared else []
+    return found
