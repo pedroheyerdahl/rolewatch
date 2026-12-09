@@ -56,6 +56,8 @@ BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 _seen = set()
 _seen_lock = Lock()
 _next_watch = _next_send = 0.0
+# The stops of an email that failed to send, retried as they were so the retry keeps its idempotency key.
+_unsent = {}
 _log = logging.getLogger(__name__)
 
 
@@ -134,13 +136,16 @@ def watch():
             WHERE source_ids IS NULL AND state='complete' AND finished_at>now()-interval '26 hours')""", ()),
     }
     if index_facts_daily_usd() > 0:
-        # Reads follow each full crawl, so a finished crawl with no read for a day means reads stopped.
-        checks["index_reads_idle"] = ("""NOT EXISTS (SELECT FROM rolewatch_control.daily_budgets
-                WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
-                  AND spent_dollars+reserved_dollars>0)
+        # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
+        # old, has no report or left openings unread, and nothing was spent on reads for a day and no batch is out.
+        checks["index_reads_idle"] = ("""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
+                    WHERE source_ids IS NULL AND state='complete' ORDER BY finished_at DESC LIMIT 1) latest
+                WHERE latest.finished_at<now()-interval '2 hours'
+                  AND coalesce((latest.summary->'description_facts'->>'unread')::int,1)>0)
             AND NOT EXISTS (SELECT FROM rolewatch_index.description_batches)
-            AND EXISTS (SELECT FROM rolewatch_index.crawl_runs WHERE source_ids IS NULL AND state='complete'
-                        AND finished_at<now()-interval '2 hours')""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
+            AND NOT EXISTS (SELECT FROM rolewatch_control.daily_budgets
+                WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
+                  AND spent_dollars+reserved_dollars>0)""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
     if source_discovery_daily_usd() and now.hour >= 6:
         checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
                                            (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))
@@ -174,16 +179,21 @@ def deliver_alerts(admin_subject, *, now=None):
 
         urgent = due("s.alerted_at IS NULL AND s.urgent")
         daily = due("s.digested_at IS NULL AND s.first_at<%s", digest_after) if now >= digest_after else []
-    for column, stops, subject in (
-            ("alerted_at", urgent, f"Rolewatch stopped: {_title(urgent[0])}" if urgent else ""),
-            ("digested_at", daily, f"Rolewatch stops summary: {len(daily)} since the last one")):
+    for column, stops in (("alerted_at", urgent), ("digested_at", daily)):
+        if column in _unsent:
+            stops = [stop for stop in stops if stop["id"] in _unsent[column]]
         if not stops:
+            _unsent.pop(column, None)
             continue
         ids = [stop["id"] for stop in stops]
+        subject = (f"Rolewatch stopped: {_title(stops[0])}" if column == "alerted_at"
+                   else f"Rolewatch stops summary: {len(stops)} since the last one")
         text = "\n".join(_line(stop) for stop in stops)
         if not send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
+            _unsent[column] = set(ids)
             _next_send = monotonic() + RETRY_SECONDS
             return
+        _unsent.pop(column, None)
         with db(control=True) as conn:
             conn.execute(f"UPDATE rolewatch_control.stops SET {column}=now() WHERE id=ANY(%s)", (ids,))
 

@@ -11,5 +11,8 @@ def migrate(conn, _version):
             alerted_at timestamptz,
             digested_at timestamptz,
             UNIQUE NULLS NOT DISTINCT (day, kind, reason, workspace_id)
-        )
+        );
+        -- A send attempt schedules its retry here, so the due time keeps how long an email has waited.
+        ALTER TABLE rolewatch_control.workspaces ADD COLUMN first_matches_email_retry_at timestamptz;
+        ALTER TABLE rolewatch_control.invite_requests ADD COLUMN notification_retry_at timestamptz;
     """)

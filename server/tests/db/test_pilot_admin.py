@@ -279,7 +279,7 @@ def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, 
     assert (saved["email"], saved["source"]) == (email, "reddit")
 
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_control.invite_requests SET notification_due_at=now() WHERE email=%s", (email,))
+        conn.execute("UPDATE rolewatch_control.invite_requests SET notification_retry_at=now() WHERE email=%s", (email,))
     worker.deliver_invite_request_email("user_alice")
     worker.deliver_invite_request_email("user_alice")
     assert attempts == [(key, message)] * 2
@@ -329,7 +329,7 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
         worker.deliver_first_matches_email()
         assert email_state() == {"due": True, "emailed": False}
         with store.db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_control.workspaces SET first_matches_email_due_at=now()")
+            conn.execute("UPDATE rolewatch_control.workspaces SET first_matches_email_retry_at=now()")
         worker.deliver_first_matches_email()
         assert email_state() == {"due": False, "emailed": True}
         finish_search(match=True)
@@ -337,11 +337,12 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
         # An in-flight conflict retries. Once Resend reports the key used, a retry in a new language counts as sent.
         with store.db(control=True) as conn:
             conn.execute("""UPDATE rolewatch_control.workspaces
-                SET first_matches_email_due_at=now(),first_matches_emailed_at=NULL,locale='pt-BR'""")
+                SET first_matches_email_due_at=now(),first_matches_email_retry_at=NULL,first_matches_emailed_at=NULL,
+                    locale='pt-BR'""")
         worker.deliver_first_matches_email()
         assert email_state() == {"due": True, "emailed": False}
         with store.db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_control.workspaces SET first_matches_email_due_at=now()")
+            conn.execute("UPDATE rolewatch_control.workspaces SET first_matches_email_retry_at=now()")
         worker.deliver_first_matches_email()
         assert email_state() == {"due": False, "emailed": True}
 
@@ -353,16 +354,19 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
 
 
 def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, token, hosted_worker_email, monkeypatch):
-    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_next_send", 0.0)):
+    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_next_send", 0.0), ("_unsent", {})):
         monkeypatch.setattr(stops, state, value)
     monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "15")
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     alice = store.workspace_id_for_subject("user_alice")
-    sent = []
+    sent, keys = [], []
 
     def send(request, **kwargs):
+        keys.append(request.get_header("Idempotency-key"))
+        if len(keys) == 1:  # Resend may accept a send whose response is lost.
+            raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
         sent.append(json.loads(request.data))
         return BytesIO(b'{"id":"stop_alert_test"}')
 
@@ -377,18 +381,32 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         event("provider_failed", level="warn", provider="workday", reason="rate_limited")
         event("stage_completed", level="error", reason="parsing_failed")
     with store.db(control=True) as conn:
-        conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject,email,first_matches_email_due_at)
-                        VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours')""")
-        # A crawl finished hours ago with no description reads since. Today's discovery ran.
+        # Bob's email has waited two hours, though its last failed attempt set a retry.
+        conn.execute("""INSERT INTO rolewatch_control.workspaces
+                            (id,auth_subject,email,first_matches_email_due_at,first_matches_email_retry_at)
+                        VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours',
+                                now()+interval '5 minutes')""")
+        # A crawl finished hours ago and nothing was read since. Today's discovery ran.
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
-                        VALUES (now(),'complete',now()-interval '3 hours','{}')""")
+                        VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
                      (f"discovery-{datetime.now(timezone.utc).date().isoformat()}",))
+    # With every opening read, quiet reads are healthy.
+    stops.watch()
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_reads_idle'").fetchone() is None
+        conn.execute("""UPDATE rolewatch_index.crawl_runs SET summary='{"description_facts":{"unread":3}}'""")
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
     stops.deliver_alerts("user_alice", now=before_digest)
+    # A stop arriving while the send waits to retry leaves the retried email, and its key, as they were.
+    monkeypatch.setattr(stops, "_next_send", 0.0)
+    with stops.recording():
+        event("index_crawl_failed", level="warn", reason="database_error")
     stops.deliver_alerts("user_alice", now=before_digest)
-    [urgent] = sent
+    stops.deliver_alerts("user_alice", now=before_digest)
+    [urgent, later] = sent
+    assert keys[0] == keys[1] != keys[2] and "(database_error)" in later["text"]
     assert urgent["to"] == ["alice@example.test"]
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
@@ -399,8 +417,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         conn.execute("UPDATE rolewatch_control.stops SET first_at=first_at-interval '1 day'")
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
-    [_, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 5 since the last one"
+    [_, _, summary] = sent
+    assert summary["subject"] == "Rolewatch stops summary: 6 since the last one"
     assert "(account_exa, account alice@example.test)" in summary["text"]
     assert "(workday rate_limited)" in summary["text"]
 

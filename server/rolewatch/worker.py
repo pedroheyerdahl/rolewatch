@@ -579,20 +579,21 @@ def deliver_invite_request_email(admin: str):
                     JOIN rolewatch_control.workspaces a
                       ON a.auth_subject=%s AND a.blocked_at IS NULL AND a.email IS NOT NULL
                     WHERE r.notification_due_at<=now() AND {PENDING_INVITE_REQUEST}
+                      AND (r.notification_retry_at IS NULL OR r.notification_retry_at<=now())
                     ORDER BY r.notification_due_at,r.email LIMIT 1 FOR UPDATE OF r SKIP LOCKED
                 )
                 UPDATE rolewatch_control.invite_requests r
-                SET notification_due_at=clock_timestamp()+interval '5 minutes'
+                SET notification_retry_at=clock_timestamp()+interval '5 minutes'
                 FROM due WHERE r.email=due.email
-                RETURNING r.email,due.admin_email,r.notification_due_at
+                RETURNING r.email,due.admin_email,r.notification_retry_at
             """, (admin,)).fetchone()
         # On a retry Resend receives the same idempotency key, including after a worker interruption.
         if request and send_invite_request_email(request["admin_email"], request["email"]):
             with db(control=True) as conn:
                 conn.execute("""
-                    UPDATE rolewatch_control.invite_requests SET notification_due_at=NULL
-                    WHERE email=%s AND notification_due_at=%s
-                """, (request["email"], request["notification_due_at"]))
+                    UPDATE rolewatch_control.invite_requests SET notification_due_at=NULL,notification_retry_at=NULL
+                    WHERE email=%s AND notification_retry_at=%s
+                """, (request["email"], request["notification_retry_at"]))
     except DatabaseError:
         event("invite_request_email_failed", level="warn", reason="database_error")
 
@@ -605,21 +606,23 @@ def deliver_first_matches_email():
                     SELECT id FROM rolewatch_control.workspaces
                     WHERE first_matches_email_due_at<=now() AND first_matches_emailed_at IS NULL
                       AND blocked_at IS NULL AND email IS NOT NULL
+                      AND (first_matches_email_retry_at IS NULL OR first_matches_email_retry_at<=now())
                     ORDER BY first_matches_email_due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
                 UPDATE rolewatch_control.workspaces w
-                SET first_matches_email_due_at=clock_timestamp()+interval '5 minutes'
+                SET first_matches_email_retry_at=clock_timestamp()+interval '5 minutes'
                 FROM due WHERE w.id=due.id
-                RETURNING w.id,w.email,w.locale,w.first_matches_email_due_at
+                RETURNING w.id,w.email,w.locale,w.first_matches_email_retry_at
             """).fetchone()
         # A retry sends the same idempotency key, so Resend delivers the email once.
         if due and send_first_matches_email(due["email"], due["locale"]):
             with db(control=True) as conn:
                 conn.execute("""
                     UPDATE rolewatch_control.workspaces
-                    SET first_matches_email_due_at=NULL,first_matches_emailed_at=clock_timestamp()
-                    WHERE id=%s AND first_matches_email_due_at=%s
-                """, (due["id"], due["first_matches_email_due_at"]))
+                    SET first_matches_email_due_at=NULL,first_matches_email_retry_at=NULL,
+                        first_matches_emailed_at=clock_timestamp()
+                    WHERE id=%s AND first_matches_email_retry_at=%s
+                """, (due["id"], due["first_matches_email_retry_at"]))
     except DatabaseError:
         event("first_matches_email_failed", level="warn", reason="database_error")
 
