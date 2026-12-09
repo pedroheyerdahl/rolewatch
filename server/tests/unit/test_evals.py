@@ -81,22 +81,39 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
     items = [{"label": "skip", "reason": "local-employer", "current": "excluded"},
-             {"label": "flag", "reason": "missing-skills", "current": "plausible", "flagged": True},
-             {"label": "flag", "reason": "missing-skills", "current": "strong", "flagged": False},
+             {"label": "flag", "reason": "missing-skills", "current": "plausible", "result": {"requirements_fit": "gaps"}},
+             {"label": "flag", "reason": "missing-skills", "current": "strong", "result": {}},
              {"label": "flag", "reason": "country-restriction", "current": "excluded"},
              {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
-    assert "**Flagged correctly 1 of 4** · shown without a flag 1 · hidden 1 · unavailable 1" in lines
+    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
-def test_flag_labeled_case_is_flagged_only_when_visible_and_asking_something():
-    def flagged(**card):
-        return screening.score({"label": "flag"}, {"result": {"outcome": "plausible", **card}})["flagged"]
+@pytest.mark.parametrize(("reason", "current", "card", "right"), [
+    ("missing-skills", "needs_review", {"outcome": "needs_review"}, True),
+    ("missing-skills", "plausible", {"unknowns": [{"criterion": "pay"}]}, True),
+    ("missing-skills", "plausible", {"requirements_fit": "gaps"}, True),
+    ("missing-skills", "plausible", {}, False),
+    ("missing-skills", "excluded", {"unknowns": [{"criterion": "pay"}], "screening_criterion": "residence"}, False),
+    ("missing-skills", "unavailable", {"requirements_fit": "gaps"}, False),
+    ("country-restriction", "excluded", {"screening_criterion": "residence"}, True),
+    ("country-restriction", "excluded", {"screening_criterion": "skills"}, False)])
+def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_for_its_location(reason, current, card, right):
+    case = {"label": "flag", "reason": reason, "current": current}
+    assert screening.flagged({**case, "result": {"outcome": current, **card}}) is right
 
-    assert flagged(outcome="needs_review") and flagged(unknowns=[{"criterion": "pay"}]) and flagged(requirements_fit="gaps")
-    assert not flagged() and not flagged(outcome="excluded", unknowns=[{"criterion": "pay"}])
+
+def test_a_baseline_flag_case_is_scored_by_the_current_rule():
+    # A report saved under an earlier rule stored its own verdict; both sides are judged from the saved card.
+    row = {"label": "flag", "reason": "country-restriction", "original_queue": "inbox", "current": "excluded",
+           "result": {"outcome": "excluded", "screening_criterion": "residence"}}
+    stale = {**row, "flagged": False, "input_digest": "a"}
+    assert screening.summary([stale]) == screening.summary([row])
+    assert screening.summary([row])["primary_errors"] == 0
+    comparison = scorecard.compare_replays({"a": stale}, {"a": {**row, "input_digest": "a"}})
+    assert comparison["changed_cases"] == []
 
 
 def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():

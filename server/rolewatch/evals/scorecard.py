@@ -65,7 +65,8 @@ def compare_replays(baseline, candidate, *, summarize=None):
         changed = []
         if status == "comparable":
             paired.append(case_id)
-            optional = {"path", "failed_checks", "screening_features"}
+            # Older screening reports also stored their own verdict on a flag case, which is now scored from the card.
+            optional = {"path", "failed_checks", "screening_features", "flagged"}
             fields = (before.keys() | after.keys()) - MEASUREMENT_FIELDS - optional
             fields |= (before.keys() & after.keys()) & optional
             changed = sorted(field for field in fields if before.get(field) != after.get(field))

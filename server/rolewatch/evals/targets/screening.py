@@ -15,7 +15,7 @@ from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
                       profile_data, replay_workspace_id, with_board_facts)
-from ..decision_set import decision_rows
+from ..decision_set import LOCATION_REASONS, decision_rows
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
 from ..screening_sample import sample_rows, write_sample
 from .application_facts import stored_form
@@ -25,6 +25,9 @@ DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_du
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
                    "primary_work", "screening_criterion", "screening_stage", "unknowns"}
 EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
+# The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
+# right when one of them hides it, as well as when it stays visible with a flag.
+LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
@@ -64,11 +67,22 @@ def decision_evidence(decision, *, include_profile_question=False):
     return None if decision is None else {key: value for key, value in decision.items() if key in fields}
 
 
+def flagged(row):
+    """Whether a flag case was handled right: kept visible with something to ask the user, or, when it was declined for
+    its location, hidden by a location rule. Scored from the saved card, so a baseline report is judged by the same
+    rule as the run it is compared with."""
+    card = row.get("result") or {}
+    if row.get("current") == "excluded":
+        return row.get("reason") in LOCATION_REASONS and card.get("screening_criterion") in LOCATION_CRITERIA
+    return row.get("current") in VISIBLE_OUTCOMES and (
+        card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
+
+
 def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
     skipped = [row for row in comparable if row["label"] == "skip"]
-    flagged = [row for row in comparable if row["label"] == "flag"]
+    flags = [row for row in comparable if row["label"] == "flag"]
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
     return {"labeled_consider": total_consider, "comparable_consider": len(considered),
@@ -81,7 +95,8 @@ def replay_summary(rows):
             "original_unwanted_in_inbox": sum(row["original_queue"] == "inbox" for row in skipped),
             "current_unwanted_in_inbox": sum(row["current"] in VISIBLE_OUTCOMES for row in skipped),
             # An opening the rules keep visible with a flag is a good one when it is hidden.
-            "comparable_flag": len(flagged), "current_flag_hidden": sum(row["current"] == "excluded" for row in flagged),
+            "comparable_flag": len(flags),
+            "current_flag_hidden": sum(row["current"] == "excluded" and not flagged(row) for row in flags),
             "comparable": len(comparable), "unavailable": len(rows) - len(comparable),
             "history_size": len(rows)}
 
@@ -344,10 +359,6 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
-        if case.get("label") == "flag":
-            # A flag is a result that keeps the opening visible and asks the user about something.
-            item["flagged"] = card["outcome"] != "excluded" and (
-                card["outcome"] == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item
@@ -430,11 +441,13 @@ def markdown_details(report, _amount, _whole):
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
-            hidden = sum(row["current"] == "excluded" for row in flag)
-            flagged = sum(bool(row.get("flagged")) for row in flag)
+            located = sum(row["current"] == "excluded" and flagged(row) for row in flag)
+            hidden = sum(row["current"] == "excluded" for row in flag) - located
+            right = sum(map(flagged, flag))
             unavailable = sum(row["current"] == "unavailable" for row in flag)
-            lines.extend(["", f"**Flagged correctly {flagged} of {len(flag)}** · shown without a flag "
-                          f"{len(flag) - flagged - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
+            lines.extend(["", f"**Flagged correctly {right} of {len(flag)}** (hidden by a location rule for a "
+                          f"location decline {located}) · shown without a flag "
+                          f"{len(flag) - right - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
         by_reason = {}
         for row in report["items"]:
             # Only the decision set records why an opening was declined.
