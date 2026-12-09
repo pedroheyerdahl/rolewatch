@@ -544,6 +544,7 @@ def test_a_recording_run_searches_a_repeated_exa_request_once_and_never_uses_the
         return {"result": {"outcome": "strong"}}
 
     monkeypatch.setattr(screening, "run", run)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("EXA_API_KEY", "production-key")
     monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "eval-key")
     report = tmp_path / "report.json"
