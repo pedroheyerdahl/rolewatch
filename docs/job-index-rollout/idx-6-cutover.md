@@ -22,7 +22,7 @@ Make the index the only way runs find openings and remove per-user discovery, it
 ## Build
 
 1. **Gate.** Cut over only when all of these hold. Otherwise stop and report.
-   - Coverage: in the latest coverage scorecard, on at least 500 openings per-user discovery verified since the index's first crawl, the index held at least 95% of them open around their latest find, in total and on every source kind with at least 50 of them. [Coverage gate](README.md#coverage-gate)
+   - Coverage: in the latest coverage scorecard, stored within the last two days, on at least 500 openings per-user discovery verified since the index's first crawl, the index held at least 95% of them open around their latest find, in total and on every source kind with at least 50 of them. [Coverage gate](README.md#coverage-gate)
    - Matching: idx-5 meets the strong-label recall-at-cut and no-wrong-drops gates.
    - During the reversible live rollout, verify end-to-end recall, inbox yield, title-triage impact, screening cost, and total spend. Keep the cutover only when those gates pass or the owner accepts a spend difference.
 2. **Re-measure the defaults on index traffic.** The screening funnel was tuned on board and discovery traffic. Index candidates arrive ranked and already checked, and many have their description facts saved, so far fewer end at an early stage. Before switching, build a fresh sample of index candidates with the screening sample builder, rerun the composed `screening` scorecard on it, report the share of candidates each funnel stage ends, and keep or switch each default by the impact gate. Measure title triage on that traffic during the cutover. Record the scorecard in the pull request.

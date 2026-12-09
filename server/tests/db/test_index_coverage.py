@@ -209,13 +209,13 @@ def test_the_gate_reads_the_latest_scorecard_and_names_what_failed(disposable_da
     good = gate_scorecard(600, 0.97, [("workday", 40, 0.1), ("greenhouse", 300, 0.98)])
     weak = gate_scorecard(600, 0.97, [("workday", 60, 0.5)])
 
-    def latest(*scorecards):
+    def latest(*scorecards, newest_age=0):
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.coverage_scorecards")
             for age, scorecard in enumerate(reversed(scorecards)):
                 conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
                                 VALUES ('user_finds',%s,now() - make_interval(hours => %s))""",
-                             (index_store.Jsonb(scorecard), age))
+                             (index_store.Jsonb(scorecard), age + newest_age))
             return index_coverage.gate(conn)
 
     assert latest()["failures"] == ["no scorecard"]
@@ -223,6 +223,8 @@ def test_the_gate_reads_the_latest_scorecard_and_names_what_failed(disposable_da
     result = latest(weak, good)
     assert (result["holds"], result["failures"]) == (True, [])
     assert latest(good, weak)["failures"] == ["workday 50.0% of 60"]
+    # A passing scorecard stops counting once scoring has stopped for longer than two days.
+    assert latest(good, newest_age=49)["holds"] is False
     assert index_coverage.failures(gate_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
 
 

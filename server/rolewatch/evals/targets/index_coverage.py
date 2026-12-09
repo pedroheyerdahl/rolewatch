@@ -31,6 +31,8 @@ AUDIT_MAX_USD = Decimal("25")
 GATE_MIN_REFERENCES = 500
 GATE_RECALL = 0.95
 GATE_KIND_MIN_REFERENCES = 50
+# Crawls run twice a day, so an older latest scorecard means scoring stopped and says nothing current.
+GATE_MAX_AGE = timedelta(days=2)
 # Weekly by default. user_finds runs after every crawl.
 AUDIT_INTERVAL = timedelta(days=7)
 AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "IN", "IT", "MX", "NL", "NZ", "PL",
@@ -488,6 +490,8 @@ def gate(conn):
     if latest is None:
         return {"holds": False, "scored_at": None, "failures": ["no scorecard"]}
     failed = failures(latest["scorecard"])
+    if latest["created_at"] < datetime.now(timezone.utc) - GATE_MAX_AGE:
+        failed.insert(0, f"scored {latest['created_at']:%Y-%m-%d %H:%M} UTC, older than {GATE_MAX_AGE.days} days")
     return {"holds": not failed, "scored_at": latest["created_at"].isoformat(), "recall": latest["scorecard"]["recall"],
             "failures": failed}
 
