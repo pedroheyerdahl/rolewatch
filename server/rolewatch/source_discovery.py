@@ -160,15 +160,20 @@ def due_employers():
     with db(control=True) as conn:
         misses = index_store.coverage_misses(conn, MISS_SAMPLES)
         waiting = index_store.employers_waiting(conn)
-    employers = {}
+    candidates = []
     for miss in misses:
         key = _name_key(miss.get("employer") or "")
-        if key and key not in waiting and key not in employers:
-            employers[key] = {"key": key, "employer": miss["employer"], "url": miss["url"],
-                              "own": _own_source(miss["url"])}
-    read = _read_by_index(employer["own"] for employer in employers.values() if employer["own"])
-    # Where the index reads the employer's own source, a miss is a crawl failure, not a missing source.
-    return [employer for employer in employers.values() if not (employer["own"] and employer["own"]["url"] in read)]
+        if key and key not in waiting:
+            candidates.append({"key": key, "employer": miss["employer"], "url": miss["url"],
+                               "own": _own_source(miss["url"])})
+    read = _read_by_index(candidate["own"] for candidate in candidates if candidate["own"])
+    # Where the index reads a miss's own source, that miss is a crawl failure, not a missing source, so the
+    # employer's first other miss stands for it.
+    employers = {}
+    for candidate in candidates:
+        if not (candidate["own"] and candidate["own"]["url"] in read):
+            employers.setdefault(candidate["key"], candidate)
+    return list(employers.values())
 
 
 def _register(label, boards, listed, report):

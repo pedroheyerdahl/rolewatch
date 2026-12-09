@@ -355,7 +355,7 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
             with db(control=True) as conn:
                 index_store.renew_crawl_lease(conn, worker_id)
 
-    Thread(target=renew, daemon=True).start()
+    Thread(target=copy_context().run, args=(renew,), daemon=True).start()  # Renew on the caller's database.
     try:
         return run, finish(run)
     finally:
