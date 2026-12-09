@@ -41,7 +41,7 @@ On 2026-12-09 we tested the alternatives:
    - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself.
 
    Stop and report if dropped rows are mostly still open.
-1. **File reader.** Once a day, after a new file is published, read it as a complete read of each Workday site it holds. Hand each site's rows to the existing per-site save path, the same one the Workday run uses. The file is another way to read a Workday site, not a new kind of source with its own saving or closing.
+1. **File reader.** Once a day, after a new file is published, read it as a complete read of each Workday site it holds. Hand each site's rows to the existing per-site save path (`save_read` in `index_crawl.py`), the same one the Workday run uses. The file is another way to read a Workday site, not a new kind of source with its own saving or closing.
    - **Reading.** Stream the file in row groups, so the worker never holds 650 MB in memory. Add one Parquet reader dependency.
    - **Rows become Workday postings.** Each row's URL is the employer's own Workday posting, so the row is that posting, read through the dataset. The dataset is not its publisher. Key the row by the same identity as the Workday adapter (host, site, requisition), so the dataset and our crawl update one opening, never two.
    - **Saving.** Store `raw` in the shape `workday_` in `boards/facts.py` reads, from Workday-origin fields only.
