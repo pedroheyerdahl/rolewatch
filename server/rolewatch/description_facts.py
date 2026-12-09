@@ -648,7 +648,8 @@ def requirement(reading: RequirementReading, quote):
 
 
 def headquarters(reading: HeadquartersReading, quote):
-    """The country when the quote writes it and a word that states a home base."""
+    """The country when the quote writes it and a word that states a home base. Both the description and the research
+    readers keep a headquarters only through this check."""
     if not re.search(HEADQUARTERS_WORDS, quote, re.I) or not in_quote(reading.country, quote):
         return None
     return country(reading.country)
