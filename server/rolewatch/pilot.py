@@ -5,14 +5,15 @@ from decimal import Decimal
 from .auth import local_workspace_id
 from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .screening_runs import finish_rescreen, mark_inbox_changed
-from .store import allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
+from .store import POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
 
-# Open jobs that automatic screening excluded on a rule that has since changed: on location, by the old route or
-# the funnel, whose location rules changed after it shipped, or on a skill the user lacks, which screening now only
-# flags. The old route's eligibility stage excluded on location by any of its settings.
+# Open jobs that automatic screening excluded, under an earlier policy, on a rule that has since changed: on
+# location, by the old route or the funnel, or on a skill the user lacks, which screening now only flags. The old
+# route's eligibility stage excluded on location by any of its settings.
 OLD_EXCLUSIONS = f"""
     FROM jobs j JOIN assessments a ON a.version=j.current_version
     WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND a.state='complete'
+      AND a.input->>'policy' IS DISTINCT FROM %(policy)s
       AND ({LOCATION_SCOPE}='excluded'
            OR (a.result->>'screening_stage'='eligibility' AND a.result->>'outcome'='excluded')
            OR (a.result->>'outcome'='excluded' AND (a.result->'preference_conflict'->>'kind'='missing_skill'
@@ -34,17 +35,14 @@ def rescreen_old_exclusions(apply):
     total = 0
     for workspace in workspaces:
         with bind_workspace(workspace), db() as conn:
-            jobs = conn.execute(f"SELECT j.posting,a.version {OLD_EXCLUSIONS} ORDER BY j.id FOR UPDATE OF a").fetchall()
+            jobs = conn.execute(f"SELECT j.posting {OLD_EXCLUSIONS} ORDER BY j.id", {"policy": POLICY}).fetchall()
             count = len(jobs)
             if jobs and apply:
                 profile = profile_data(conn, lock=True)
                 run_id = enqueue_run(conn, "rescreen")
                 conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
-                # The rules changed while the posting, profile and policy may not have, so the saved exclusion is
-                # superseded and screening queues the same version again instead of reusing it.
-                conn.execute("UPDATE assessments SET state='superseded' WHERE version=ANY(%s)",
-                             ([job["version"] for job in jobs],))
-                count = sum(version_posting(conn, job["posting"], profile, run_id) for job in jobs)
+                # A new assessment under the current policy, with the saved exclusion in effect until it finishes.
+                count = sum(version_posting(conn, job["posting"], profile, run_id, reuse=False) for job in jobs)
                 finish_rescreen(conn, run_id, len(jobs))
                 mark_inbox_changed(conn)
         if jobs:

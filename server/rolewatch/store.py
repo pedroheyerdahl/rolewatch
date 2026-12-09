@@ -34,7 +34,7 @@ from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-screening-funnel"
+POLICY = "2026-12-funnel-flags"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -896,8 +896,9 @@ def with_board_facts(posting, job):
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
-    """Insert one assessment per material version and profile/policy context."""
+def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:
+    """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
+    an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
     kind = board_kind(posting, lead)
@@ -992,7 +993,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
-            if same_context and reusable and screening_content(old_posting) == screening_content(material):
+            if reuse and same_context and reusable and screening_content(old_posting) == screening_content(material):
                 conn.execute("""UPDATE jobs SET url=%s,posting=%s,review_fingerprint=%s
                                 WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
                              (posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
