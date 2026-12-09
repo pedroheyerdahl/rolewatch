@@ -55,15 +55,22 @@ class _LeverQuestions(HTMLParser):
     def __init__(self):
         super().__init__()
         self.fields = []
+        self.has_form = False
+        self.has_cards = False
         self.has_template = False
         self.incomplete = False
 
+    @property
+    def complete(self):
+        # A form without custom questions has no card, so nothing but the application form marks the page as read.
+        return not self.incomplete and (self.has_template or self.has_form and not self.has_cards)
+
     def handle_starttag(self, tag, attrs):
-        if tag != "input":
-            return
         attrs = dict(attrs)
         name = attrs.get("name") or ""
-        if not name.endswith("[baseTemplate]"):
+        self.has_form = self.has_form or tag == "form" and attrs.get("id") == "application-form"
+        self.has_cards = self.has_cards or name.startswith("cards[")
+        if tag != "input" or not name.endswith("[baseTemplate]"):
             return
         try:
             template = json.loads(attrs.get("value") or "")
@@ -139,7 +146,7 @@ def _read(host, slug, job_id):
         parser = _LeverQuestions()
         parser.feed(fetch(form_url, "text/html", timeout=8,
                           max_bytes=_MAX_FORM_BYTES).decode("utf-8", errors="replace"))
-        if not parser.has_template or parser.incomplete:
+        if not parser.complete:
             return failed
         fields = ((field_id, field.get("text"), field.get("required"),
                    [option.get("text") for option in field.get("options") or [] if isinstance(option, dict)])
