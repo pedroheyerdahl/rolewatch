@@ -85,3 +85,9 @@ def migrate(conn, _version):
                  (INDEX_WORKSPACE_ID, INDEX_SUBJECT))
     from ..index_store import seed_from_workspaces  # index_store imports store, which imports this module.
     seed_from_workspaces(conn)
+
+
+def register_found_boards(conn, _version):
+    """Register the boards of per-user finds made before discovery registered them when it verifies a find."""
+    from ..index_store import seed_from_workspaces
+    seed_from_workspaces(conn)
