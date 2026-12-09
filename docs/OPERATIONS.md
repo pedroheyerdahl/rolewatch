@@ -177,7 +177,8 @@ a fact the description also reads (location, pay, employment type, payroll,
 headquarters) first waits for the description, which can offer another option or
 the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
-description is read once and a settings change re-screens with no new read. The fit step runs last, only for openings that pass every check.
+description is read once and a settings change re-screens with no new read. The pages of the
+headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
 
 A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
 stage that cannot be read after the worker's last attempt, publishes the opening

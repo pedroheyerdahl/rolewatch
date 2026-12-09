@@ -63,7 +63,8 @@ def build_main(target, build, *, default_max_usd):
     if args.max_calls is not None and args.max_calls < 1:
         parser.error("--max-calls must be positive.")
     try:
-        print(json.dumps(build_dataset(target, args, build), indent=2))
+        with recordings.eval_exa_key():
+            print(json.dumps(build_dataset(target, args, build), indent=2))
     except (OSError, ValueError, CaseStopped) as exc:
         parser.error(str(exc))
 

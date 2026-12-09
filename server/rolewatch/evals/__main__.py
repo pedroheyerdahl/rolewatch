@@ -20,7 +20,8 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder, dump_json, private_path, recording_metadata, write_atomic, write_json
+from .recordings import (CaseCalls, CaseStopped, Recorder, dump_json, eval_exa_key, private_path, recording_metadata,
+                         write_atomic, write_json)
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 12
@@ -178,6 +179,8 @@ def run(args, target, baseline, evidence):
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
+        if args.mode != "replay":
+            stack.enter_context(eval_exa_key())
         if args.mode == "replay":
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))

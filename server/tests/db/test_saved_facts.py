@@ -36,3 +36,16 @@ def test_workspaces_cannot_reach_the_global_table(disposable_database):
     store.save_posting_facts(STEP, READ, facts())
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn, pytest.raises(InsufficientPrivilege):
         conn.execute("SELECT 1 FROM rolewatch_index.saved_facts")
+
+
+def test_saved_employer_pages_are_shared_until_they_are_older_than_the_limit(disposable_database):
+    pages = ({"url": "https://acme.com/contact", "text": "Headquarters"},)
+    assert store.saved_employer_pages("key", 30) is None
+    store.save_employer_pages("key", pages)
+    assert store.saved_employer_pages("key", 30) == pages
+    assert store.saved_employer_pages("other", 30) is None
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '31 days'")
+    assert store.saved_employer_pages("key", 30) is None
+    store.save_employer_pages("key", ())
+    assert store.saved_employer_pages("key", 30) == ()
