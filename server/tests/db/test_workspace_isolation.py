@@ -514,7 +514,8 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
         assert overview()['onboarding']['hidden']
 
 
-def test_worker_requires_migration_before_dispatching(unmigrated_database):
+def test_worker_requires_migration_before_dispatching(unmigrated_database, monkeypatch):
+    monkeypatch.setattr(worker, "SCHEMA_WAIT_SECONDS", 0)
     with store.db(control=True) as conn:
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
