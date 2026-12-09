@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `idx-8 - ` |
 | Batch | idx-8, alone. |
-| Starts after | idx-6 is merged and post-cutover first runs hold at least 200 strong positives (applied, saved, or restored jobs and hand labels) for the paired benchmark |
+| Starts after | idx-6 is merged and the paired benchmark's labeled sample holds at least 200 distinct positives from at least 5 workspaces |
 | Class | Tooling, plus constant changes the owner approves |
 | Paid runs | Bench runs, capped at \$10 |
 | Needs the owner | Decide the screening budget and which deferred items to start |
@@ -21,7 +21,7 @@ Decide from live index matching how many candidates each first run screens, repo
 
 ## Build
 
-1. **Screening budget.** Live runs screen at one configured cap and idx-6 removes shadow mode, so live scorecards can't compare caps. Run a paired benchmark instead: the caps 600, 1,000, and 2,000 against the same labeled sample of post-cutover first runs, the same index snapshot, and the same briefs. Report, per cap, recall on strong positives and the screening spend of a first run, including title triage.
+1. **Screening budget.** Live runs screen at one configured cap and idx-6 removes shadow mode, so live scorecards can't compare caps. Run a paired benchmark instead: the caps 600, 1,000, and 2,000 against the same labeled sample of post-cutover first runs, the same index snapshot, and the same briefs. Users can only act on jobs the live cap surfaced, so decisions alone make any cap above it look free of gain. Add positives judged independently of the live run, by hand labels on a random sample of candidates ranked between the live cap and 2,000. Report, per cap, recall on strong positives and the screening spend of a first run, including title triage.
 2. **Deferred items.** For each deferred item in the matching design, report whether its condition is met, with the figure. For learned ranking, count labeled applies and dismissals by workspace.
 3. **Recommendation.** The recommended `MATCH_CANDIDATES` with its expected recall and cost, and each deferred item to start. Change the constant in this pull request only as the owner decides.
 4. **Retire the folder.** Delete `docs/job-index-rollout/`. Remove every link to it, including the sentence in the opening paragraph of AI workflows and the links from the AI workflow rollout if that folder still exists. Move any measurement a standing decision cites into [AI workflows](../AI_WORKFLOWS.md) or [the architecture](../ARCHITECTURE.md) as one sentence with its sample size.
