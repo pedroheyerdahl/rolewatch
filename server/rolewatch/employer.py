@@ -15,7 +15,7 @@ from . import exa_client
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
-from .description_facts import GROUPS, WorkOptionReading, country, in_quote, work_option
+from .description_facts import GROUPS, WorkOptionReading, UNSURE, country, in_quote, work_option
 from .paid_usage import invoke_openai, provider_observer, structured_model
 from .posting_facts import Claim, Fact, PostingFacts
 from .screening_facts import matching_posting_quote
@@ -199,7 +199,8 @@ def research_facts(posting, sources) -> PostingFacts:
         facts.employer_hq_country = Fact(claims=[Claim(value=code, source="research", ref=place[1], quote=place[0])])
     options = []
     for item in reading.work_options:
-        if (place := grounded(item)) and (value := work_option(item, place[0], sources[item.source]["text"])):
+        if (place := grounded(item)) and (value := work_option(item, place[0], sources[item.source]["text"])) \
+                and value is not UNSURE:
             options.append(Claim(value=value, source="research", ref=place[1], quote=place[0]))
     facts.work_options = Fact(claims=options)
     return facts

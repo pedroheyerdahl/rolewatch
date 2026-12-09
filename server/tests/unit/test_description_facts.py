@@ -188,7 +188,7 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("hybrid", "Work Schedule:\nHybrid working mode, 08:00 - 17:00."), ("hybrid", None)),
     # A heading is a pay tier only when the next line is a pay line, not a sentence that also names pay.
     (option("remote", "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
-            hiring_area=["Canada"]), ("remote", ["CA"])),
+            hiring_area=["Canada"]), "unsure"),
     # A sentence ends before the amount, so the line states the mode, and a label above it is no pay tier unless the
     # next line opens with the amount.
     (option("remote", "Fully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
@@ -229,9 +229,10 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "Remote anywhere in the United States.", hiring_area=["anywhere in the United States"]),
      ("remote", None)),
     (option("remote", "Trabalho em home office."), ("remote", None)),
-    # A sentence that states the mode and a pay amount is still a work option, unlike a short pay label.
+    # A sentence that states the mode beside a pay amount may be either, so the option stays unread rather than
+    # being read or dropped as a pay label.
     (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
-     ("remote", ["BR"])),
+     "unsure"),
     # An anywhere phrase beside a named country is still anywhere, and a demonym names its country.
     (option("remote", "Applicants may work fully remotely from any country, including Brazil.",
             hiring_area=["any country", "Brazil"]), ("remote", "anywhere")),
@@ -245,6 +246,10 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
     assert not dropped
+    if expected == "unsure":
+        assert (facts.work_options.claims, facts.work_options.unread_cause) == ([], "read_failed")
+        return
+    assert facts.work_options.unread_cause is None
     if expected is None:
         assert facts.work_options.state == "unstated"
         return
@@ -562,3 +567,54 @@ def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_ste
     assert sample["id"] == "a1" and "BR" in sample["expected"]["sample"]["remote_hiring_area"]
     assert scored["missed"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
     assert scored["wrong"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
+
+
+ADVERSARIAL_PAY = [
+    # Pay tiers: an amount after a short label states pay, not a way to work, however much of it the quote holds.
+    ("U.S. Remote: $100,000–$120,000", "U.S. Remote: $100,000–$120,000", None),
+    ("U.S. Remote: $100,000–$120,000", "U.S. Remote:", None),
+    ("U.S. Remote: $100,000–$120,000", "U.S. Remote", None),
+    ("Remote (U.S. only): $100,000–$120,000", "Remote (U.S. only)", None),
+    ("Remote (U.S. only): $100,000–$120,000", "Remote (U.S.", None),
+    ("Remote, Canada:\nCAD 200,000 - 240,000", "Remote, Canada:", None),
+    ("Remote (Regardless of Location): $286,200 - $326,700 per year", "Remote (Regardless of Location)", None),
+    ("Remote - EU: €70,000 - €80,000", "Remote - EU", None),
+    ("Remote U.K.: £60,000", "Remote U.K.", None),
+    ("Remote, US: $120,000 - $150,000 + equity", "Remote, US", None),
+    ("Compensation\nRemote: $100,000", "Remote", None),
+    # Statements beside a separate pay sentence keep their mode wherever the quote ends.
+    ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil.", ("remote", ["BR"])),
+    ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil. Salary: $100,000 per year.",
+     ("remote", ["BR"])),
+    ("Fully remote in Peru. $100,000 per year.", "Fully remote in Peru.", ("remote", ["PE"])),
+    ("Fully remote in Peru. $100,000 per year.", "Fully remote in Peru. $100,000 per year.", ("remote", ["PE"])),
+    ("Salary: USD 100,000 per year. This role is fully remote within Chile.", "This role is fully remote within Chile.",
+     ("remote", ["CL"])),
+    ("This role is remote in Mexico.\nPay: MXN 900,000", "This role is remote in Mexico.", ("remote", ["MX"])),
+    ("Remote:\nFully remote in Mexico. Salary: $90,000", "Remote:\nFully remote in Mexico.", ("remote", ["MX"])),
+    # A mode beside an amount in one statement may be either, so it stays unread: never an exclusion either way.
+    ("Fully remote within Brazil (salary $100,000–$120,000).", "Fully remote within Brazil", "unsure"),
+    ("Fully remote within Brazil (salary $100,000–$120,000).", "Fully remote within Brazil (salary $100,000–$120,000).",
+     "unsure"),
+    ("Fully remote within Brazil - $100,000 per year", "Fully remote within Brazil", "unsure"),
+    ("fully remote in brazil. salary: $100,000", "fully remote in brazil.", "unsure"),
+    ("Location: Remote (US) | Salary: $150,000", "Location: Remote (US)", "unsure"),
+    ("Remote (Brazil) — R$ 20.000 por mês", "Remote (Brazil)", "unsure"),
+    ("We are a remote company; salary $90,000 - $110,000.", "We are a remote company", "unsure"),
+    ("This role is fully remote in Brazil, with annual pay of USD 100,000.", "This role is fully remote in Brazil",
+     "unsure"),
+]
+
+
+@pytest.mark.parametrize("line, quote, expected", ADVERSARIAL_PAY)
+def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
+    description = f"Platform Engineer\nOwn the data platform.\n{line}\nApply on our site."
+    area = next((place for place in ("Brazil", "Peru", "Chile", "Mexico", "US", "Canada", "EU") if place in quote), None)
+    claim = option("remote", quote, hiring_area=[area] if area else [])
+    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), description)
+    assert not dropped
+    found = [(item.value.mode, item.value.hiring_area) for item in facts.work_options.claims]
+    if expected == "unsure":
+        assert (found, facts.work_options.unread_cause) == ([], "read_failed")
+    else:
+        assert (found, facts.work_options.unread_cause) == ([expected] if expected else [], None)

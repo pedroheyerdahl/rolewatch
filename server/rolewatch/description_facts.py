@@ -401,6 +401,10 @@ def country(name):
     return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
 
 
+# A value code could not ground either way; its fact stays partly unread so it never decides an exclusion.
+UNSURE = object()
+
+
 def opens_with_amount(text):
     """The text starts with an amount, after only the colon or dash that ends a label."""
     amount = re.search(PAY_LINE, text)
@@ -421,32 +425,55 @@ def statements(text):
     yield start, len(text)
 
 
+def pay_label(statement, below=""):
+    """A statement that only states pay: an amount alone, an amount after a short label and its colon, as
+    `Remote (U.S. only): $100,000–$120,000` is, or a short label and its colon above a line that opens with an
+    amount, as `Remote, Canada:` is. A few words may follow the amount, such as `per year`."""
+    amount = re.search(PAY_LINE, statement)
+    if amount is None:
+        return statement.endswith(":") and one_label(statement[:-1]) and opens_with_amount(below)
+    label, after = statement[:amount.start()].strip(), statement[amount.end():].split()
+    return len(after) <= LABEL_WORDS and (not label or label.endswith(":") and one_label(label[:-1]))
+
+
+def initial(word):
+    return re.fullmatch(r"(?:[A-Za-z]\.)+", word.strip("([{\"'“‘)]}")) is not None
+
+
+def one_label(text):
+    """A few words that name one thing: no other field separator and no finished sentence, though initials such as
+    `U.S.` may stop with a period."""
+    words = text.split()
+    return len(words) <= LABEL_WORDS and not re.search(r"[:|;]", text) \
+        and not any(word.endswith((".", "!", "?")) and not initial(word) for word in words)
+
+
 def without_pay(quote, description):
-    """The quote without its pay labels. Each statement the quote touches is judged whole, as the posting writes it,
-    so the result does not depend on where the quote ends. A pay label is a statement with an amount after at most a
-    few label words, as `Remote (U.S. only): $100,000` is, or a label line above a line that opens with an amount, as
-    `Remote, Canada:` is. Other statements stay, so `Fully remote in Brazil.` keeps its mode beside
-    `Salary: $100,000 per year.`"""
+    """The quote's text outside pay labels, and its text in statements that mix pay with something else.
+
+    Each statement the quote touches is judged whole, as the posting writes it, so the result does not depend on where
+    the quote ends. A pay label says where a pay tier applies, not how the role is worked, so it is left out. A
+    statement that also names an amount, as `Fully remote within Brazil (salary $100,000–$120,000).` does, may be
+    either, so it is set apart rather than read or dropped."""
     base = description.find(quote)
     text, base = (description, base) if base >= 0 else (quote, 0)
     first = text.rfind("\n", 0, base) + 1
     last = text.find("\n", base + len(quote))
     last = len(text) if last < 0 else last
-    kept = []
+    kept, mixed = [], []
     for start, end in statements(text[first:last]):
         start, end = first + start, first + end
         part = text[max(start, base):min(end, base + len(quote))].strip()
         if not part:
             continue
         statement = text[start:end].strip()
-        amount = re.search(PAY_LINE, statement)
         line_end = text.find("\n", end - 1 if text[end - 1:end] == "\n" else end)
+        rest = text[end:line_end].strip() if line_end >= 0 else text[end:].strip()
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
-        label = statement.endswith(":") and not text[end:line_end if line_end >= 0 else None].strip() \
-            and opens_with_amount(below)
-        if not (amount and len(statement[:amount.start()].split()) <= LABEL_WORDS or label):
-            kept.append(part)
-    return "\n".join(kept)
+        if pay_label(statement, "" if rest else below):
+            continue
+        (mixed if re.search(PAY_LINE, statement) else kept).append(part)
+    return "\n".join(kept), "\n".join(mixed)
 
 
 def under_pay_heading(quote, description):
@@ -479,15 +506,14 @@ def zone_range(words, quote):
 
 
 def work_option(reading: WorkOptionReading, quote, description):
-    """The option when its quote, outside pay labels and pay headings, states the mode in the mode table's words. Its hiring area, sites,
-    attendance, and range stay only where the quote holds their words, and are unknown otherwise.
-    """
+    """The option when its quote, outside pay labels and pay headings, states the mode in the mode table's words. Its
+    hiring area, sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise.
+    A mode stated only beside an amount is UNSURE: it neither makes an option nor is dropped as pay."""
     if under_pay_heading(quote, description):
         return None
-    # Pay labels in the quote say where a pay tier applies, not how the role is worked.
-    quote = without_pay(quote, description)
+    quote, mixed = without_pay(quote, description)
     if not states(MODE_WORDS[reading.mode], quote):
-        return None
+        return UNSURE if states(MODE_WORDS[reading.mode], mixed) else None
     return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote), parts=True),
                       worksites=[site.strip() for site in reading.worksites if in_quote(site, quote)],
                       attendance=reading.attendance.strip() if in_quote(reading.attendance, quote) else None,
@@ -652,6 +678,7 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
     A pay range whose currency code cannot read is not a claim, because `PayRange` needs a currency.
     """
     found, dropped = {name: [] for name in PostingFacts.model_fields}, Counter()
+    unsure = set()
     for name, item in readings(reading):
         if not (quote := matching_posting_quote(item.quote, description)):
             dropped[name] += 1
@@ -661,8 +688,13 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
             continue
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
+        if value is UNSURE:
+            unsure.add(name)
+            continue
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
-    # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
-    return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)
+    # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread, as does a
+    # work option stated only beside pay.
+    return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed"
+                                      if name == "pay" and dropped[name] or name in unsure else None)
                            for name, items in found.items()}), dropped
