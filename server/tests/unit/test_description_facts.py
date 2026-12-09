@@ -229,8 +229,8 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "Remote anywhere in the United States.", hiring_area=["anywhere in the United States"]),
      ("remote", None)),
     (option("remote", "Trabalho em home office."), ("remote", None)),
-    # A sentence that states the mode beside a pay amount may be either, so the option stays unread rather than
-    # being read or dropped as a pay label.
+    # A sentence that states the mode beside a pay amount may be either, so its option is uncertain rather than read
+    # or dropped as a pay label.
     (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
      "unsure"),
     # An anywhere phrase beside a named country is still anywhere, and a demonym names its country.
@@ -247,9 +247,11 @@ def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
     assert not dropped
     if expected == "unsure":
-        assert (facts.work_options.claims, facts.work_options.unread_cause) == ([], "read_failed")
+        [found] = facts.work_options.claims
+        assert (found.value.mode, found.value.hiring_area, found.value.uncertain) == (
+            claim["mode"], description_facts.countries(claim["hiring_area"], parts=True), True)
         return
-    assert facts.work_options.unread_cause is None
+    assert not any(item.value.uncertain for item in facts.work_options.claims)
     if expected is None:
         assert facts.work_options.state == "unstated"
         return
@@ -592,7 +594,8 @@ ADVERSARIAL_PAY = [
      ("remote", ["CL"])),
     ("This role is remote in Mexico.\nPay: MXN 900,000", "This role is remote in Mexico.", ("remote", ["MX"])),
     ("Remote:\nFully remote in Mexico. Salary: $90,000", "Remote:\nFully remote in Mexico.", ("remote", ["MX"])),
-    # A mode beside an amount in one statement may be either, so it stays unread: never an exclusion either way.
+    # A mode beside an amount in one statement may be either, so it is an uncertain option, which can keep a posting
+    # it fits but never rule one out.
     ("Fully remote within Brazil (salary $100,000–$120,000).", "Fully remote within Brazil", "unsure"),
     ("Fully remote within Brazil (salary $100,000–$120,000).", "Fully remote within Brazil (salary $100,000–$120,000).",
      "unsure"),
@@ -613,8 +616,8 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     claim = option("remote", quote, hiring_area=[area] if area else [])
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), description)
     assert not dropped
-    found = [(item.value.mode, item.value.hiring_area) for item in facts.work_options.claims]
+    found = [(item.value.mode, item.value.hiring_area, item.value.uncertain) for item in facts.work_options.claims]
     if expected == "unsure":
-        assert (found, facts.work_options.unread_cause) == ([], "read_failed")
+        assert found == [("remote", description_facts.countries([area], parts=True) if area else None, True)]
     else:
-        assert (found, facts.work_options.unread_cause) == ([expected] if expected else [], None)
+        assert found == ([(*expected, False)] if expected else [])

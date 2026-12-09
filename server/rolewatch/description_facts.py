@@ -400,10 +400,6 @@ def country(name):
     return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
 
 
-# A value code could not ground either way; its fact stays partly unread so it never decides an exclusion.
-UNSURE = object()
-
-
 def opens_with_amount(text):
     """The text starts with an amount, after only the colon or dash that ends a label."""
     amount = re.search(PAY_LINE, text)
@@ -507,12 +503,16 @@ def zone_range(words, quote):
 def work_option(reading: WorkOptionReading, quote, description):
     """The option when its quote, outside pay labels and pay headings, states the mode in the mode table's words. Its
     hiring area, sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise.
-    A mode stated only beside an amount is UNSURE: it neither makes an option nor is dropped as pay."""
+    A mode stated only beside an amount is an uncertain option with its hiring area: it can keep a posting it fits,
+    never exclude one."""
     if under_pay_heading(quote, description):
         return None
     quote, mixed = without_pay(quote, description)
     if not states(MODE_WORDS[reading.mode], quote):
-        return UNSURE if states(MODE_WORDS[reading.mode], mixed) else None
+        if not states(MODE_WORDS[reading.mode], mixed):
+            return None
+        return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, mixed), parts=True),
+                          uncertain=True)
     return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote), parts=True),
                       worksites=[site.strip() for site in reading.worksites if in_quote(site, quote)],
                       attendance=reading.attendance.strip() if in_quote(reading.attendance, quote) else None,
@@ -677,7 +677,6 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
     A pay range whose currency code cannot read is not a claim, because `PayRange` needs a currency.
     """
     found, dropped = {name: [] for name in PostingFacts.model_fields}, Counter()
-    unsure = set()
     for name, item in readings(reading):
         if not (quote := matching_posting_quote(item.quote, description)):
             dropped[name] += 1
@@ -687,13 +686,8 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
             continue
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
-        if value is UNSURE:
-            unsure.add(name)
-            continue
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
-    # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread, as does a
-    # work option stated only beside pay.
-    return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed"
-                                      if name == "pay" and dropped[name] or name in unsure else None)
+    # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
+    return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)
                            for name, items in found.items()}), dropped

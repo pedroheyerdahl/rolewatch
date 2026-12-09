@@ -55,6 +55,7 @@ def check(facts: PostingFacts, settings: Settings,
           unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
     """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
     the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job."""
+    facts = fitting_uncertain(facts, settings)
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
@@ -69,6 +70,21 @@ def check(facts: PostingFacts, settings: Settings,
                            if getattr(facts, name).unread_cause in PENDING_CAUSES]:
                 needs[rule.__name__] = pending
     return Check(outcome="continue", needs=needs, unknowns=unknowns)
+
+
+def fitting_uncertain(facts, settings):
+    """The facts with an uncertain option kept only when it could fit the search: its mode is allowed and its hiring
+    area, when stated, holds the residence. So it can keep a posting but never rule one out."""
+    allowed = allowed_modes(settings)
+
+    def fits(option):
+        area = option.hiring_area
+        return option.mode in allowed and (area in (None, "anywhere") or settings.residence in area)
+
+    claims = [claim for claim in facts.work_options.claims if not claim.value.uncertain or fits(claim.value)]
+    if len(claims) == len(facts.work_options.claims):
+        return facts
+    return facts.model_copy(update={"work_options": facts.work_options.model_copy(update={"claims": claims})})
 
 
 def gap(criterion, name, fact: Fact) -> Unknown:
