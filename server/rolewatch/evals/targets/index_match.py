@@ -1,6 +1,5 @@
 """Compare index rankers on a frozen open index and saved Search Briefs."""
 import argparse
-import json
 from collections import Counter
 from itertools import batched
 from math import sqrt
@@ -17,7 +16,7 @@ from ...config import admin_subject
 from ...criteria import stage_brief
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...source_http import retry_after_seconds
-from ..recordings import private_path, write_atomic
+from ..recordings import private_path, write_json
 from ..scorecard import completed, percentiles
 from .profile_panel import read_panel
 
@@ -285,7 +284,7 @@ def main():
     args = parser.parse_args()
     path = private_path(args.build / "panel.json")
     data = build(args.workspace, filtered=args.filtered)
-    write_atomic(path, lambda file: json.dump(data, file, ensure_ascii=False, separators=(",", ":")))
+    write_json(path, data)
     print(f"Saved {len(data['postings'])} openings and {len(data['cases'][0]['positives'])} positives to {path}.")
 
 

@@ -1,6 +1,6 @@
 # idx-4c validation
 
-The rollout will use the 6c work-options group with `gpt-6-luna` at medium effort through OpenAI Batch. The deploy proposal is `INDEX_FACTS_DAILY_USD=15`. Screening will reuse the location read and save the remaining description facts on first use. The screening funnel from #371 is on main. The Batch integration still waits for the shared budget in #368.
+Index location reads use the 6c work-options group with `gpt-6-luna` at medium effort through OpenAI Batch. The deploy proposal is `INDEX_FACTS_DAILY_USD=15`. Screening reuses the location read and saves the remaining description facts on first use.
 
 ## Reader benchmark
 
@@ -14,13 +14,15 @@ The benchmark covered 314 postings. It used 55 cases with human references, 200 
 | Location only, Luna without reasoning, Batch pricing | $0.000100 | 8 / 39 | 3 / 7 | 5 |
 | Jev only | $0.000174 | 11 / 43 | 28 / 1 | 7 |
 
-At 100,000 jobs a day, the selected read costs about $13 at the sampled rate. The benchmark ran the half-price flex tier and used equivalent Batch pricing. Flex returned capacity-related 429s. The selected design uses Batch and counts queued postings as unread until grounded results are saved. The maximum reservation covers uncached input and the completion cap, including reasoning. The realized daily throughput also depends on how quickly batches settle and release the unused hold. [OpenAI Batch guide](https://developers.openai.com/api/docs/guides/batch)
+At 100,000 jobs a day, the selected read costs about $13 at the sampled rate. At that rate, the 69,677-read restored backlog projects to $8.92 and the 260,559-read production snapshot to $33.35. The benchmark ran the half-price flex tier and used equivalent Batch pricing. Flex returned capacity-related 429s. Production uses Batch and counts queued postings as unread until grounded results are saved. The maximum reservation covers uncached input and the completion cap, including reasoning. The realized daily throughput also depends on how quickly batches settle and release the unused hold. [OpenAI Batch guide](https://developers.openai.com/api/docs/guides/batch)
 
-The local integration asks for named time-zone endpoints and code converts the quoted names to offsets. It also requires a role-specific offer of a work mode and retains the distinction between offices and hiring areas. Country normalization now recognizes Brasil. Keep the unquoted worldwide wording, `#LI-Remote`, and the other missed posting phrases as recall cases.
+The new prompt asks for named time-zone endpoints and code converts the quoted names to offsets. It also requires a role-specific offer of a work mode and retains the distinction between offices and hiring areas. Country normalization now recognizes Brasil. Keep the unquoted worldwide wording, `#LI-Remote`, and the other missed posting phrases as recall cases.
 
-The local integration has also been verified on a live one-posting Batch and a 79,836-opening restored copy. The zero-budget backlog reported 69,677 distinct reads due with $0 spent. In a synchronous check with the final location prompt, the seven labeled time-zone ranges were recovered and the seven selected company-policy and office cases yielded no work options.
+The final prompt recovered all seven labeled time-zone ranges and returned no work option on the seven company-policy and office cases selected from the benchmark disagreements. That targeted check used the same model request on the synchronous API. The separate live Batch rerun returned all 67 replies. It recovered six of the seven ranges and left one explicit Central or Eastern range unquoted. It returned no work option on six of the seven company-policy and office cases. In the remaining case it retained a hybrid option from flexible-work wording and left the hiring area unknown.
 
-The new 6c scorecard completed all 165 cases and replayed with zero changes. Compared with the old 6c scorecard, it missed 17 of 108 work options, up from 8, and returned no wrong options, down from 3. The added misses came from the known unquoted worldwide-work sentence.
+The re-recorded 6c scorecard completed all 165 cases through the two-read route and replayed with zero changed cases. On that panel, work-option misses rose from 8 to 17 out of 108 references, and wrong work options fell from 3 to 0. The added misses were instances of the known unquoted worldwide-work sentence. The new Brazil alias recovered the three readings of Brasil. The live index smoke test submitted one public fixture to Batch under a $0.004 cap. It held $0.001381625 at submission, reported the description as unread while pending, then settled $0.0001018 and saved the quoted UTC−8 to UTC−6 range.
+
+The restored copy upgraded through migration 27 in the integration preview and reported 69,677 distinct location reads due across 79,836 open postings with spending disabled. The upstream screening migration needed a longer statement timeout on this copy to move profiles out of 55,864 assessment inputs. The idx-4c migration ran with the standard timeout.
 
 ## Full-reader baseline and restored coverage
 
@@ -62,7 +64,7 @@ Both arms of the 6c incident scorecard completed 55 cases with three independent
 | Missed primary work statements | 0/24 | 6/24 |
 | Cost per read | $0.000215 | $0.000189 |
 
-The implementation keeps the full description. The 165 committed full-description evaluations replayed with zero changed cases.
+The implementation keeps the full description. All 165 baseline recordings replayed with zero changed cases.
 
 ### Exact boilerplate removal
 
@@ -82,6 +84,6 @@ Compare `medium`, `low`, and `none` on the 6c scorecard and a representative set
 
 ## Running the backlog
 
-`python -m rolewatch.index_crawl facts-backlog` prints the number of distinct reads due and the estimated full cost before extraction. Run it from the server environment against the target database. Set `INDEX_FACTS_DAILY_USD=0` for a report without paid calls. A hosted worker requires an explicit daily budget. Before enabling it, confirm `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` leaves enough room for the shared screening and index calls.
+`python -m rolewatch.index_crawl facts-backlog` prints the number of distinct location reads due and the estimated full cost before submission. The worker collects finished batches on later passes. Run it from the server environment against the target database. Set `INDEX_FACTS_DAILY_USD=0` for a report without paid calls. With a positive budget the worker key needs Files and Batches access. A hosted worker requires an explicit daily budget. Before enabling it, confirm `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` leaves enough room for the shared screening and index calls.
 
 The December 8 build instructions queue work with missing board facts ahead of complete board tags that the description can contradict. Until the current description has been read, index matching treats those board work options as provisional and leaves work mode and hiring area deferred. A new 6c digest invalidates prior reads for this purpose.

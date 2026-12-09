@@ -1,173 +1,29 @@
 {
-  "version": "index-match-synthetic-v1",
-  "postings": [
-    {
-      "id": 1,
-      "title": "Data Platform Engineer",
-      "description": "Build lakehouse ingestion in Python and Snowflake. Maintain Airflow pipelines and publish trustworthy warehouse tables."
-    },
-    {
-      "id": 2,
-      "title": "Analytics Engineer",
-      "description": "Write dbt models for sales and product analytics. Tune SQL and maintain a semantic layer."
-    },
-    {
-      "id": 3,
-      "title": "Machine Learning Engineer",
-      "description": "Ship PyTorch models, evaluate their quality and manage serving infrastructure."
-    },
-    {
-      "id": 4,
-      "title": "Applied AI Engineer",
-      "description": "Build retrieval and evaluation for language-model applications and ship production agents."
-    },
-    {
-      "id": 5,
-      "title": "Metrics Analyst",
-      "description": "Use SQL and dashboards to monitor subscriptions and interpret experiments."
-    },
-    {
-      "id": 6,
-      "title": "Senior Backend Engineer",
-      "description": "Own tenant data ingestion, event schemas and API integrations in Go."
-    },
-    {
-      "id": 7,
-      "title": "Customer Support Specialist",
-      "description": "Resolve billing questions, document fixes and answer customer email."
-    },
-    {
-      "id": 8,
-      "title": "Power Systems Engineer",
-      "description": "Design transformers and specify protections for substations."
-    },
-    {
-      "id": 9,
-      "title": "Hospital Aide",
-      "description": "Assist patients with mobility and coordinate medical supplies."
-    },
-    {
-      "id": 10,
-      "title": "Records Systems Developer",
-      "description": "Maintain an Airflow installation for archival workflows. Improve retention and automate record exports."
-    },
-    {
-      "id": 11,
-      "title": "Cloud Data Engineer",
-      "description": "Design reliable streaming platforms and manage Kafka topics and incident response."
-    },
-    {
-      "id": 12,
-      "title": "Platform Engineer",
-      "description": "Maintain Kubernetes clusters and CI pipelines."
-    },
-    {
-      "id": 13,
-      "title": "Store Manager",
-      "description": "Hire staff and supervise a retail store."
-    },
-    {
-      "id": 14,
-      "title": "Technical Writer",
-      "description": "Write reference documentation for a package manager."
-    },
-    {
-      "id": 15,
-      "title": "Robotics Engineer",
-      "description": "Integrate real-time sensors and controllers for factory automation."
-    },
-    {
-      "id": 16,
-      "title": "AI Product Engineer",
-      "description": "Implement agent tools, review production traces and design offline quality measurements."
-    },
-    {
-      "id": 17,
-      "title": "Actuary",
-      "description": "Build financial forecasts and present risk estimates to insurers."
-    },
-    {
-      "id": 18,
-      "title": "Research Scientist",
-      "description": "Investigate novel learning algorithms and publish benchmark results."
-    },
-    {
-      "id": 19,
-      "title": "Enterprise Search Developer",
-      "description": "Implement language-model retrieval and measure grounding and answer quality."
-    },
-    {
-      "id": 20,
-      "title": "Field Sales Lead",
-      "description": "Run customer meetings and negotiate commercial agreements."
-    }
-  ],
-  "cases": [
-    {
-      "id": "data-platform",
-      "group": "data-platform",
-      "split": "synthetic",
-      "brief": {
-        "titles": [
-          "Data Platform Engineer",
-          "Analytics Engineer"
-        ],
-        "skills": [
-          "Build warehouse models and data pipelines",
-          "Airflow",
-          "Snowflake",
-          "dbt"
-        ]
-      },
-      "positives": [
-        1,
-        2,
-        10,
-        11
-      ],
-      "negatives": [
-        7,
-        8,
-        9,
-        13,
-        20
-      ],
-      "applied": [
-        1,
-        2
-      ]
-    },
-    {
-      "id": "applied-ai",
-      "group": "applied-ai",
-      "split": "synthetic",
-      "brief": {
-        "titles": [
-          "Applied AI Engineer",
-          "Machine Learning Engineer"
-        ],
-        "skills": [
-          "Ship production AI applications",
-          "Retrieval evaluation and model serving"
-        ]
-      },
-      "positives": [
-        3,
-        4,
-        16,
-        19
-      ],
-      "negatives": [
-        7,
-        8,
-        9,
-        13,
-        20
-      ],
-      "applied": [
-        4,
-        16
-      ]
-    }
-  ]
+"version":"index-match-synthetic-v1",
+"postings":[
+{"id":1,"title":"Data Platform Engineer","description":"Build lakehouse ingestion in Python and Snowflake. Maintain Airflow pipelines and publish trustworthy warehouse tables."},
+{"id":2,"title":"Analytics Engineer","description":"Write dbt models for sales and product analytics. Tune SQL and maintain a semantic layer."},
+{"id":3,"title":"Machine Learning Engineer","description":"Ship PyTorch models, evaluate their quality and manage serving infrastructure."},
+{"id":4,"title":"Applied AI Engineer","description":"Build retrieval and evaluation for language-model applications and ship production agents."},
+{"id":5,"title":"Metrics Analyst","description":"Use SQL and dashboards to monitor subscriptions and interpret experiments."},
+{"id":6,"title":"Senior Backend Engineer","description":"Own tenant data ingestion, event schemas and API integrations in Go."},
+{"id":7,"title":"Customer Support Specialist","description":"Resolve billing questions, document fixes and answer customer email."},
+{"id":8,"title":"Power Systems Engineer","description":"Design transformers and specify protections for substations."},
+{"id":9,"title":"Hospital Aide","description":"Assist patients with mobility and coordinate medical supplies."},
+{"id":10,"title":"Records Systems Developer","description":"Maintain an Airflow installation for archival workflows. Improve retention and automate record exports."},
+{"id":11,"title":"Cloud Data Engineer","description":"Design reliable streaming platforms and manage Kafka topics and incident response."},
+{"id":12,"title":"Platform Engineer","description":"Maintain Kubernetes clusters and CI pipelines."},
+{"id":13,"title":"Store Manager","description":"Hire staff and supervise a retail store."},
+{"id":14,"title":"Technical Writer","description":"Write reference documentation for a package manager."},
+{"id":15,"title":"Robotics Engineer","description":"Integrate real-time sensors and controllers for factory automation."},
+{"id":16,"title":"AI Product Engineer","description":"Implement agent tools, review production traces and design offline quality measurements."},
+{"id":17,"title":"Actuary","description":"Build financial forecasts and present risk estimates to insurers."},
+{"id":18,"title":"Research Scientist","description":"Investigate novel learning algorithms and publish benchmark results."},
+{"id":19,"title":"Enterprise Search Developer","description":"Implement language-model retrieval and measure grounding and answer quality."},
+{"id":20,"title":"Field Sales Lead","description":"Run customer meetings and negotiate commercial agreements."}
+],
+"cases":[
+{"id":"data-platform","group":"data-platform","split":"synthetic","brief":{"titles":["Data Platform Engineer","Analytics Engineer"],"skills":["Build warehouse models and data pipelines","Airflow","Snowflake","dbt"]},"positives":[1,2,10,11],"negatives":[7,8,9,13,20],"applied":[1,2]},
+{"id":"applied-ai","group":"applied-ai","split":"synthetic","brief":{"titles":["Applied AI Engineer","Machine Learning Engineer"],"skills":["Ship production AI applications","Retrieval evaluation and model serving"]},"positives":[3,4,16,19],"negatives":[7,8,9,13,20],"applied":[4,16]}
+]
 }

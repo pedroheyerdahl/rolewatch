@@ -74,6 +74,18 @@ def exa_api_key():
     return os.getenv("EXA_API_KEY", "").strip()
 
 
+def source_discovery_daily_usd() -> Decimal | None:
+    """The daily dollar budget of source discovery. Unset or 0 turns discovery off."""
+    value = os.getenv("SOURCE_DISCOVERY_DAILY_USD", "").strip()
+    try:
+        dollars = Decimal(value or "0")
+    except InvalidOperation:
+        dollars = Decimal(-1)
+    if not dollars.is_finite() or dollars < 0:
+        raise RuntimeError("SOURCE_DISCOVERY_DAILY_USD must be a dollar amount")
+    return dollars or None
+
+
 def positive_limit(name):
     value = os.getenv(name, "")
     if not value:

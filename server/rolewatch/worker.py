@@ -17,11 +17,11 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import graph, index_crawl, index_harvest, index_store, screening_runs
+from . import graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_facts_daily_usd,
-                     model_configured, pilot_enabled, validate_pilot_limits)
+                     model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -43,6 +43,7 @@ CONCURRENT_RUNS = 6
 # per assessment that holds its fact-read claim.
 WORKER_POOL_SIZE = 20 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
+FACTS_POLL_SECONDS = 60
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
@@ -602,9 +603,9 @@ def deliver_emails(invite_admin):
 def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_budget):
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = crawl = harvest = final_attempt = None
+    maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
     facts = pending_facts_crawl = None
-    last_tick = None
+    last_tick = last_facts_poll = None
     while True:
         for active in (active_runs, active_assessments):
             for future in tuple(active):
@@ -626,15 +627,21 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
                 if crawl is not None:
                     pending_facts_crawl = crawl.result() or pending_facts_crawl
                 crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id)
-            if pending_facts_crawl is not None and (facts is None or facts.done()):
+            facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
+            if (pending_facts_crawl is not None or facts_poll != last_facts_poll) and (facts is None or facts.done()):
                 if facts is not None:
-                    facts.result()
+                    pending_facts_crawl = pending_facts_crawl or facts.result()
                 facts = runs.submit(copy_context().run, index_crawl.record_index_facts, pending_facts_crawl, facts_budget)
                 pending_facts_crawl = None
+                last_facts_poll = facts_poll
             if harvest is None or harvest.done():
                 if harvest is not None:
                     harvest.result()
                 harvest = runs.submit(copy_context().run, index_harvest.harvest_tick)
+            if discovery is None or discovery.done():
+                if discovery is not None:
+                    discovery.result()
+                discovery = runs.submit(copy_context().run, source_discovery.discovery_tick)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
@@ -665,6 +672,7 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
+    source_discovery_daily_usd()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()
@@ -675,7 +683,7 @@ def main():
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 5) as runs,
+              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
               stop_worker_work_on_exit()):
             worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
     except Exception as exc:

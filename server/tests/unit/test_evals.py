@@ -47,7 +47,7 @@ def on_board(posting, kind="web", payload=None):
 
 def read_description(monkeypatch, facts=None):
     """The description step reads the given facts without a model call."""
-    monkeypatch.setattr(description_facts, "extract", lambda posting: facts or PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda posting, _step: facts or PostingFacts())
 
 
 def observed_reply(reply):
@@ -266,7 +266,7 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
     duty = case["posting"]["description"].split(". ", 1)[0] + "."
     restriction = "Remote applicants must live in the United States."
     read = PostingFacts()
-    monkeypatch.setattr(description_facts, "extract", lambda posting: read)
+    monkeypatch.setattr(description_facts, "extract", lambda posting, _step: read)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kw: object())
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, step: {"raw": None, "parsed": {
@@ -727,3 +727,13 @@ def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends(
     finally:
         paid_usage.provider_observer.reset(token)
     assert stopped.is_set()
+
+
+def test_reports_are_compact_json_with_one_case_per_line(tmp_path):
+    data = {"header": {"target": "t", "note": "é"}, "items": [{"id": "a", "n": [1, 2]}, {"id": "b"}], "empty": []}
+    report, reply = tmp_path / "report.json", tmp_path / "reply.json"
+    recordings.write_json(report, data, rows=True)
+    recordings.write_json(reply, data)
+    assert json.loads(report.read_text(encoding="utf-8")) == json.loads(reply.read_text(encoding="utf-8")) == data
+    assert len(report.read_text(encoding="utf-8").splitlines()) == 8
+    assert "\n" not in reply.read_text(encoding="utf-8") and ", " not in reply.read_text(encoding="utf-8")

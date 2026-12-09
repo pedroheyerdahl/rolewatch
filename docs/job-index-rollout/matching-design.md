@@ -39,7 +39,7 @@ Every stage before screening is free at query time. The order inside that free p
 | Crawl and change detection | Each crawl slot | Registry sources | New posting versions, by content digest | Requests | idx-1 to idx-4b |
 | Dedup | Each new opening | Openings | One opening per job | Rare model call | idx-3d |
 | Board facts | When needed | A version's saved `raw` | `PostingFacts` from fields | Free | AI 6a |
-| Description facts | After the crawl and source coverage scorecard, for open versions without a current read | Title and description | `PostingFacts` from prose, quotes checked in code | One small model call per distinct input, shared | AI 6c, called by idx-4c |
+| Description facts | After the crawl and source coverage scorecard, for open versions without a current read | Title and description | `PostingFacts` from prose, quotes checked in code | One Batch location read per distinct input, shared | AI 6c, called by idx-4c |
 | Embedding | Each new version | Title and description start | One vector | Fractions of a cent, shared | idx-3a |
 | Relevance ranking | Each run | Brief and the pool | Openings ordered by similarity | One brief embedding | idx-3a, idx-5 |
 | Check | Each run, in ranked pages | Saved facts and settings | Excluded with evidence, or continue with unknowns | Free | AI 5a, called by idx-5 |
@@ -48,7 +48,7 @@ Every stage before screening is free at query time. The order inside that free p
 
 Three choices in that table carry the design.
 
-**Description facts are read after the crawl.** Versions with missing board facts go first, followed by versions with board tags the description could contradict. The index and screening share the record AI 6c saves for the same description input and step digest. A daily budget caps reads, newest first within each priority group. A version past the cap stays `unread` with cause `deferred`. A read can leave a work mode or hiring area `unstated` when the posting omits it.
+**Description facts are read after the crawl.** Versions with missing board facts go first, followed by versions with board tags the description could contradict. The index and screening share the saved location read for the same description input and location-step digest. Screening reads the other description facts under a separate step digest. A daily budget caps reads, newest first within each priority group. A version past the cap or still awaiting a Batch result stays `unread`. A read can leave a work mode or hiring area `unstated` when the posting omits it.
 
 **`check` runs in code on ranked pages, not as SQL before the ranking.** Filtering first and ranking the survivors returns the same openings as ranking first and checking pages until enough pass, because the filter never depends on the rank. The second form keeps one implementation of the rules in `check` and lets the match step use every fact `check` uses, including pay, language, and employment type, with no SQL copy of the policy. The draft's SQL columns for remote-only and applicant countries re-derived screening's rules and are dropped. A SQL prefilter comes back only if the measured match latency needs it, and then only on stored keys that a test proves never exclude an opening `check` keeps.
 

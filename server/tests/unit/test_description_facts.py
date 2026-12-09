@@ -3,6 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from pydantic import create_model
 
 from rolewatch import description_facts
 from rolewatch.evals import __main__ as cli
@@ -30,18 +31,21 @@ POSTING = {
 }
 
 
+CombinedFixtureReading = create_model("CombinedFixtureReading", **{name: (group.output, ...) for name, group in description_facts.GROUPS.items()})
+
+
 def empty_reading(**groups):
     reading = {"work_options": [], "application_requirements": [],
                "employment": {"employment_types": [], "local_payroll_only": None}, "pay": [],
                "employer_hq_country": None, "required_languages": [], "role_level": None,
                "duties_and_skills": {"statements": []},
                "primary_work": []}
-    return description_facts.Reading.model_validate(reading | groups)
+    return CombinedFixtureReading.model_validate(reading | groups)
 
 
 def option(mode, quote, hiring_area=None, **fields):
     return {"mode": mode, "hiring_area": hiring_area, "worksites": [],
-            "attendance": None, "utc_range": None, "zone_words": None, "quote": quote} | fields
+            "attendance": None, "zone_words": None, "quote": quote} | fields
 
 
 def requirement(kind, country, quote):
@@ -52,28 +56,17 @@ def pay(quote, *, minimum, maximum, currency, market=None):
     return {"minimum": minimum, "maximum": maximum, "currency": currency, "market": market, "quote": quote}
 
 
-@pytest.mark.parametrize("grouping, calls", [("single", 1), ("per_group", len(description_facts.GROUPS))])
-def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, grouping, calls):
-    requests = []
-
+@pytest.mark.parametrize("step,groups", [(description_facts.LOCATION_STEP, ("work_options",)),
+                                        (description_facts.STEP, description_facts.DETAIL_GROUPS)])
+def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, step, groups):
     def reply(model, prompt, payload, *, step):
-        requests.append((model.schema, payload, step))
-        groups = model.schema.model_fields.keys()
-        return model.schema.model_validate({name: empty_reading().model_dump()[name] for name in groups})
+        assert tuple(model.schema.model_fields) == groups
+        assert payload.keys() == {"title", "description"}
+        return model.schema.model_validate(empty_reading().model_dump())
 
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setattr(description_facts, "EXTRACTION_GROUPING", grouping)
     monkeypatch.setattr(description_facts, "invoke_openai", reply)
-
-    facts = description_facts.extract(POSTING)
-
-    assert len(requests) == calls
-    for schema, payload, step in requests:
-        assert step == "description_facts"
-        # Nothing from the user's criteria or profile reaches the model.
-        assert payload.keys() == {"title", "description"}
-    assert {name for schema, _, _ in requests for name in schema.model_fields} == description_facts.GROUPS.keys()
-    # A group the model leaves empty is unstated.
+    facts = description_facts.extract(POSTING, step)
     assert {getattr(facts, name).state for name in type(facts).model_fields} == {"unstated"}
 
 
@@ -81,7 +74,7 @@ def test_a_failed_reply_raises_so_the_caller_can_retry(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(description_facts, "invoke_openai", lambda *args, **kwargs: None)
     with pytest.raises(ValueError):
-        description_facts.extract(POSTING)
+        description_facts.extract(POSTING, description_facts.STEP)
 
 
 def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
@@ -111,19 +104,22 @@ def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
     assert facts.work_options.claims[0].value.hiring_area is None
 
 
-@pytest.mark.parametrize("utc_range, zone_words, expected", [
-    ([-6, -3], "UTC-6 and UTC-3", (-6, -3)),
-    # The words must name a zone or an offset, and be words of the quote.
-    ([-6, -3], "Brazil", None),
-    ([-6, -3], "UTC-9", None),
-    # A range that crosses the date line is not one code can compare.
-    ([10, -3], "UTC-6 and UTC-3", None),
+@pytest.mark.parametrize("zone_words, expected", [
+    ("US Time Zones (EST–PST)", (-8, -5)),
+    ("Central or Eastern time zones", (-6, -5)),
+    ("UTC-6 and UTC-3", (-6, -3)),
+    ("CET", (1, 1)),
+    ("UTC-9", None),
+    ("Brasil", None),
+    ("UTC-16", None),
 ])
-def test_a_time_zone_range_stays_only_beside_words_that_name_a_zone(utc_range, zone_words, expected):
-    description = "Fully remote within Brazil, living between UTC-6 and UTC-3."
-    reading = empty_reading(work_options=[option("remote", description, utc_range=utc_range, zone_words=zone_words)])
+def test_a_time_zone_range_uses_supported_zone_words_from_its_quote(zone_words, expected):
+    description = ("Fully remote within Brasil and living in US Time Zones (EST–PST), Central or Eastern time zones, "
+                   "UTC-6 and UTC-3, CET, or UTC-16.")
+    reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brasil"], zone_words=zone_words)])
     facts, _ = description_facts.ground(reading, description)
     assert facts.work_options.claims[0].value.located_utc_range == expected
+    assert facts.work_options.claims[0].value.hiring_area == ["BR"]
 
 
 WORKDAY = ("Fully remote within Brazil.\n"
@@ -167,7 +163,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
     # A region with a leading "the", or a name for a group of regions, maps to its countries.
     (option("remote", "We hire remotely throughout the Americas and Latin America.",
             hiring_area=["the Americas", "Latin America"]),
-     ("remote", list(dict.fromkeys(description_facts.REGIONS["americas"] + description_facts.REGIONS["latin america"])))),
+     ("remote", list(dict.fromkeys(description_facts.criteria.REGIONS["americas"] + description_facts.criteria.REGIONS["latin america"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
@@ -296,7 +292,7 @@ def anywhere(quote):
 
 def places(codes, quote):
     """Each country as the quote writes it. A country the quote does not name is left out, as a model would."""
-    words = [(code, [description_facts.COUNTRIES["names"][code], code, "U.S."]) for code in codes or []]
+    words = [(code, [description_facts.COUNTRIES["names"][code], code, "U.S.", "Brasil"]) for code in codes or []]
     found = [next((word for word in options if description_facts.in_quote(word, quote)
                    and description_facts.country(word) == code), None) for code, options in words]
     return [word for word in found if word]
@@ -315,7 +311,7 @@ def scripted_reading(case):
                 names = places(area, quote) if isinstance(area, list) else []
                 reading[field].append(option(
                     value["mode"], quote, hiring_area=[anywhere(quote)] if area == "anywhere" else names,
-                    worksites=value["worksites"], attendance=value["attendance"], utc_range=value["located_utc_range"],
+                    worksites=value["worksites"], attendance=value["attendance"],
                     zone_words=quote[:40].rsplit(" ", 1)[0] if value["located_utc_range"] else None))
             elif field == "application_requirements":
                 name = next(iter(places([value["country"]], quote)), None)
@@ -373,15 +369,15 @@ def test_target_scores_the_incident_set_and_run_agreement_through_the_cli(tmp_pa
     # ("Brasil"), a country named in another sentence than the declined sponsorship, and modes the quote only implies
     # ("You can live between UTC-8 and UTC-6"). Code leaves those unstated, so they read as missed, and the first two
     # as a wrong value where the reference has a country.
-    assert quality["primary_errors"] == 6
+    assert quality["primary_errors"] == 3
     assert {case.partition("#")[0] for case in quality["cases_with_wrong_fact"]} == {
-        "rule-posting-language-pt", "rule-sponsorship-declined-in-description"}
+        "rule-sponsorship-declined-in-description"}
     assert {name for name, field in quality["by_field"].items() if field["wrong"]} == {
-        "application_requirements", "work_options"}
+        "application_requirements"}
     assert quality["by_field"]["primary_work"]["dropped_quotes"] == 3
     assert quality["agreement"]["duties_and_skills"]["differing"] == ["rule-declined-duty-optional"]
     assert quality["agreement"]["work_options"]["share"] == 1
-    assert quality["tokens_per_posting"] == {"input_tokens": 1000, "output_tokens": 200}
+    assert quality["tokens_per_posting"] == {"input_tokens": 2000, "output_tokens": 400}
 
     monkeypatch.delenv("OPENAI_API_KEY")
     replay = tmp_path / "replay.json"

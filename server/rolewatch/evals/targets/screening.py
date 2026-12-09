@@ -186,7 +186,7 @@ def fixture_score(item):
 
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
-FACT_STEPS = ("application_requirements", "description_facts", "research_facts")
+FACT_STEPS = ("application_requirements", "description_location", "description_facts", "research_facts")
 SEARCH_STEPS = ("eligibility_research",)
 
 

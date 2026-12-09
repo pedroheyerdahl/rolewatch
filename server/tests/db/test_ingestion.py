@@ -584,7 +584,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     # The description states nothing about location, so only the fit step calls the model.
-    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
     }).status_code == 200
@@ -716,7 +716,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
             parsed = {"confirmed": True}
         return {"parsed": parsed}
 
-    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
@@ -790,8 +790,8 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
             reply["qualification_conflict"] = {"quote": requirement, "fact_ids": [missing_experience["id"]]}
         return {"parsed": reply}
 
-    def read_description(posting):
-        if quote not in posting["description"]:
+    def read_description(posting, step):
+        if step != description_facts.LOCATION_STEP or quote not in posting["description"]:
             return PostingFacts()
         return PostingFacts(work_options=Fact(claims=[Claim(
             value=WorkOption(mode="onsite", worksites=["São Paulo"]), source="description", ref="description",

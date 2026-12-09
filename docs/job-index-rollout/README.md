@@ -45,7 +45,7 @@ idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-
 | | [idx-3b. Structured-data sites](idx-3b-structured-data-sites.md) | `JobPosting` JSON-LD crawled from sitemaps | Neutral for users | \$0 | Merge |
 | | [idx-3c. Public employment services](idx-3c-employment-services.md) | National vacancy feeds with open or keyed APIs | Neutral for users | \$0 | API keys and terms per feed |
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
-| **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$50 a day | Aggregator keys |
+| **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$1.50 a day | Aggregator keys |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
 | | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where mode or hiring area is undetermined, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
 | **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank, check, cut, and screen index candidates in a dry run next to discovery, measured per stage | Behavior-changing, shadow only | \$15 | Merge |
@@ -126,7 +126,8 @@ Per-user search finds openings at companies nobody listed in advance, because it
 
 | Item | Needed before | Detail |
 |---|---|---|
-| Daily budget for the source discovery agent | idx-4a | Decided 2026-12-07: \$50 a day to start, to be replaced by idx-7's numbers. |
+| Daily budget for the source discovery agent | idx-4a | Decided 2026-12-09: \$1.50 a day to start (about \$45 a month), replacing the \$50 set on 2026-12-07. Revisit with the idx-4a coverage measurement and idx-7's numbers. |
+| Index storage strategy | Revisit 2026-12-29 | Pinned 2026-12-08: coverage is not capped to save disk. On 2026-12-08 the database was 2.7 GB on a 20 GB Railway Pro volume. An opening costs about 6.8 KB on disk, or about 4 KB once PR 369's leaner posting storage is live, and closed openings are kept. At the starting \$1.50 a day, source discovery adds roughly 100 sources and 3k openings a day, about 12 MB, which the disk holds for years. At \$50 a day it could add about 3,500 sources and 105k openings a day, about 0.4 GB, which would fill the disk in about six weeks. Options: drop the stored text of openings closed past a retention window and keep their compact facts and IDs; move posting bodies to another storage type, such as object storage; or grow the volume (Pro resizes live up to 1 TB at \$0.15 per GB-month). |
 | Remove per-user discovery at cutover | idx-6 | Recommended: remove it entirely, per the one-owner rule. The alternative is a smaller on-demand deep search. |
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |

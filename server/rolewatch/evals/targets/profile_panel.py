@@ -20,7 +20,7 @@ def read_panel(args, filename):
 
 def case_input(row, panel, step, inputs, expected):
     return {"id": row["id"], "group": row["group"], "split": row["split"], "panel": panel,
-            "input": inputs, "expected": expected, "steps": (step,),
+            "input": inputs, "expected": expected, "steps": (step,) if isinstance(step, str) else step,
             "providers": ("openai",)}
 
 

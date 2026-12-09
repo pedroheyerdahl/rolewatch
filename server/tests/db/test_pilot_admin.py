@@ -19,8 +19,8 @@ from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs, api, discovery, exa, exa_client, source_http, store, worker
-from rolewatch.config import LOCAL_WORKSPACE_ID
-from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, invoke_openai, record_usage, reserve_call
+from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, daily_budget, invoke_openai, record_usage, reserve_call
 from tests.search_fixtures import POSTING
 
 
@@ -566,6 +566,15 @@ def test_provider_usage_shares_the_rollback_transaction(conn):
     assert usage == {"calls": 1, "input_tokens": 12}
     with store.db() as observer:
         assert observer.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone() is None
+
+
+def test_openai_honors_completion_limit_under_a_named_index_budget(disposable_database):
+    def invoke(_messages, *, config):
+        assert config.get("configurable") == {"rolewatch_openai_request": "budgeted"}
+        return "facts"
+
+    with store.bind_workspace(INDEX_WORKSPACE_ID), daily_budget("index_facts", Decimal(1)):
+        assert invoke_openai(SimpleNamespace(invoke=invoke), "Read facts.", "A posting", step="description_facts") == "facts"
 
 
 def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database, monkeypatch, exa_transport, capsys):

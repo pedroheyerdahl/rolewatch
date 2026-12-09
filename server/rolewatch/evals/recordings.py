@@ -41,6 +41,24 @@ def write_atomic(path, write, *, replace=True):
                 os.unlink(temp)
 
 
+def dump_json(data, file, *, rows=False):
+    """Write compact JSON. With rows, each top-level key and list item gets its own line so diffs stay readable."""
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if not rows or not isinstance(data, dict):
+        file.write(encode(data))
+        return
+    parts = []
+    for key, value in data.items():
+        body = ("[\n" + ",\n".join(encode(item) for item in value) + "\n]") if isinstance(value, list) and value else encode(value)
+        parts.append(f"{encode(key)}:{body}")
+    file.write("{\n" + ",\n".join(parts) + "\n}\n")
+
+
+def write_json(path, data, *, replace=True, rows=False):
+    write_atomic(path, lambda file: dump_json(data, file, rows=rows), replace=replace)
+
+
 def recording_metadata(directory):
     for name in (RECORDING_METADATA, "report.json"):
         path = directory / name
@@ -234,6 +252,5 @@ class Recorder:
                     self.spent += actual
 
     @staticmethod
-    def save(path, reply, *, replace=True, indent=None):
-        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False, indent=indent),
-                     replace=replace)
+    def save(path, reply, *, replace=True):
+        write_json(path, reply, replace=replace)

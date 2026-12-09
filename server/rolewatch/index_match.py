@@ -8,7 +8,7 @@ from psycopg import sql
 
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check, invoke_embedding
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
 from .telemetry import event, failure_reason
 
@@ -25,6 +25,8 @@ RANKING_ENGINE = "dense_per_title"
 ENGINES = ("dense", "dense_per_title", "fused")
 RRF_K = 60
 EMBEDDING_STEP = "index_embedding"
+# The daily_budgets name INDEX_EMBEDDING_DAILY_USD bounds.
+EMBEDDING_BUDGET = "index_embedding"
 QUERY_STEP = "index_match"
 
 OPEN_POSTINGS = """
@@ -106,18 +108,18 @@ def _versions_to_embed(conn, after, model):
 def embed_openings(check_cancelled):
     """Fill missing current embeddings for open postings, saving each request before advancing."""
     try:
-        daily_budget = Decimal(os.getenv("INDEX_EMBEDDING_DAILY_USD", "1.00"))
-        if not daily_budget.is_finite() or daily_budget < 0:
+        dollars = Decimal(os.getenv("INDEX_EMBEDDING_DAILY_USD", "1.00"))
+        if not dollars.is_finite() or dollars < 0:
             raise InvalidOperation
     except InvalidOperation:
         event("index_embedding_failed", level="warn", reason="invalid_daily_budget")
         return 0
-    if not daily_budget:
+    if not dollars:
         return 0
 
     after, total = 0, 0
     model = embedding_model()
-    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
+    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET, dollars):
         while True:
             check_cancelled()
             with db(control=True) as conn:
@@ -132,7 +134,7 @@ def embed_openings(check_cancelled):
                 check_cancelled()
                 try:
                     vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
-                                                  step=EMBEDDING_STEP, daily_budget=daily_budget)
+                                                  step=EMBEDDING_STEP)
                 except PaidUsageLimit as exc:
                     event("index_embedding_deferred", reason=exc.reason, embedded=total)
                     return total

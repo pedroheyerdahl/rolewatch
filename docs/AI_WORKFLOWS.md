@@ -177,7 +177,9 @@ Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step 
 
 In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. [Block 5b measures them again](ai-workflow-rollout/results/5b.md) on screenings from December 2 onward. The December 8 rerun found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
 
-Title triage stays in front of the funnel on sources where reading a posting costs a request. In the job index, description facts are read when a posting version is crawled if its board facts leave a work option's mode or hiring area undetermined, and matching applies `check` to those facts before a workspace screens anything. [Matching design](job-index-rollout/matching-design.md) Other description facts and application facts are read the first time any workspace screens a posting version. Every read is saved for every other workspace.
+Title triage stays in front of the funnel on sources where reading a posting costs a request. After each index crawl, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Matching design](job-index-rollout/matching-design.md)
+
+Screening reuses the saved location read or fills it synchronously when it is pending or missing. It reads the other description facts on first screening and saves them separately under the same content key. Application facts have their own reader and key. Every saved read serves all workspaces.
 
 ## 4. Conventions every step follows
 
@@ -260,7 +262,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 |---|---|---|
 | `posting_facts_board` | Saved board payloads with expected facts | Facts missed and facts wrong, per field and per board kind |
 | `application_facts` | Saved forms with expected requirements | Requirements missed, requirements invented, forms unread by cause |
-| `description_facts` | Postings with expected facts and accepted quotes | Per fact: missed, wrong, ungrounded quotes dropped, and agreement across three runs |
+| `description_location` and `description_facts` | Postings with expected facts and accepted quotes | Per fact: missed, wrong, ungrounded quotes dropped, and agreement across three runs |
 | `eligibility_check` | Hand-written facts and settings with the expected decision | Every rule in section 2.2 with a case that excludes and a twin that stays |
 | `screening_fit` | Facts, briefs, and profiles with fit labels | False drops and missed conflicts by criterion, question warranted or not |
 | `screening` | Panel, challenge set, incident set, and a fresh sample | False drops, missed conflicts, share of visible openings with an unknown and why, share excluded without a model call, cost and latency by stage |
@@ -339,6 +341,16 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
 
+### 5.12 Source discovery
+
+**Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery adds sources the index lacks: boards on the supported ATS hosts and employers' own careers sites. It looks for sources, never for jobs, because every source it adds is read on every crawl after. A registered source that publishes no jobs is the primary error. A day that ends with budget left while searches still add sources is the secondary error.
+
+**Structure.** Bench misses come first. For each employer in the latest `user_finds` and `audit` misses whose board or site the index does not read, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
+
+**Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
+
+**Parameters to tune first.** The daily budget, `QUERIES_PER_PLAN`, and the share of `ats` and `web` searches the plan returns.
+
 ## 6. Tooling
 
 Each tool is assigned the job it does better than hand-written code.
@@ -396,6 +408,8 @@ python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
 Replies are saved by step and request digest, and the request is never stored. The digest covers everything that determines the reply, including the full output schema and the model options.
 
 Use a separate directory for `--record` and a shared reply cache. A cache run can reuse replies from a per-case recording while keeping the original recording format. A recording directory admits one writer at a time.
+
+Recordings, reports and committed evaluation datasets are written by one function, `dump_json` in `evals/recordings.py`: compact JSON, with reports and datasets putting each top-level key and list item on its own line so diffs stay readable. Do not pretty-print them.
 
 To replay a shared cache with the same providers and overrides, save the run's report as `report.json` in the cache directory or pass the report with `--baseline`.
 

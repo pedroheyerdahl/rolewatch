@@ -10,11 +10,13 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from ... import description_facts
+from ...posting_facts import merge
 from ..posting_facts_sample import SAMPLE_VERSION
 from ..scorecard import completed
 from .profile_panel import case_input, read_panel, text_key
 
 STEP = description_facts.STEP
+STEPS = (description_facts.LOCATION_STEP, STEP)
 DEFAULT_DATASET = "tests/fixtures/posting_facts_eval.json"
 GROUP_FIELDS = {name: group.fields for name, group in description_facts.GROUPS.items()}
 FIELDS = tuple(field for fields in GROUP_FIELDS.values() for field in fields)
@@ -44,7 +46,7 @@ def cases(args):
                     for field, fact in row["expected_facts"].items() if field in FIELDS}
         quotes = {field: [claim["quote"] for claim in fact.get("claims", []) if claim["source"] == "description"]
                   for field, fact in row["expected_facts"].items() if field in STATEMENTS}
-        yield case_input(row, panel, STEP, {"title": posting["title"], "description": posting["description"]},
+        yield case_input(row, panel, STEPS, {"title": posting["title"], "description": posting["description"]},
                          {"facts": expected, "quotes": quotes})
 
 
@@ -81,11 +83,13 @@ def sample_cases(args, directory):
         yield {"id": case["id"], "group": text_key(case["employer"]), "split": "sample", "traffic": True,
                "workspace": case["workspace"], "input": {"title": case["title"],
                                                         "description": case["posting"]["description"]},
-               "expected": {"sample": expected}, "steps": (STEP,), "providers": ("openai",)}
+               "expected": {"sample": expected}, "steps": STEPS, "providers": ("openai",)}
 
 
 def run(case):
-    return description_facts.read(case["input"])
+    location, location_dropped = description_facts.read(case["input"], description_facts.LOCATION_STEP)
+    details, details_dropped = description_facts.read(case["input"], STEP)
+    return merge(location, details), location_dropped + details_dropped
 
 
 def key(field, value):

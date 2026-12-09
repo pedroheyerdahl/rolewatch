@@ -1,7 +1,8 @@
 {
   "application_requirements": "7b4f245297ddd3ba739121be1be7348182c14e1b14610a626975ede4ef93e567",
   "audit_search": "aed060a49bc0ec5977b2d8177f377d73ded59da0f9a76703fea7bdc1600fcefc",
-  "description_facts": "2b2d85d460987dd52503449c42f26c0f887caa0527dddf7686e8a76f6a6dcd5c",
+  "description_facts": "2be84cbbfe3181485d38a4a8bd302790f3a44abb0c3a75c26ee99c3aa1bc7b4e",
+  "description_location": "b9518e9696f7456a09d64f4c5a4b5223f4d256e734d845095d06f6cb29b308b8",
   "discovery_planner": "7a9f8c60f55ad5f075c3a7135ccfcd371cbe718075db1ced61076c2cf0791df6",
   "discovery_search": "7da42ecdf7005c4745dbd50e44a9c3e1fd2849e6d1a99d50f128c9576e7648e1",
   "eligibility_research": "e96cac5dc2d88db084e28fd111186232ca84cb6ff651a4d0da373e48915c4c21",
@@ -19,10 +20,12 @@
   "preferred_selection": "8569b888b7e402249eda605966a583b1c8032da6ffb629ca2481c73b8c8abba5",
   "qualification_confirmation": "770c62949466a3564a6463db3fca0cc3265aa5dacfd00e0c634b4d134a202799",
   "requirement_confirmation": "b930b62ebdbb32531ece1494bf7969fc921ba8350f372394e7f75c6cde9d1b73",
-  "research_facts": "32a717877235a6999be1db0e8585332a8a300afacce0a55e8eda16d206bb87f2",
+  "research_facts": "4a5220dd5332e5bdc46fed7969dc011eface4db279d1feb2f8eea287cbfedb90",
   "resume_extraction": "be2d1c6882deab22b6c5a3fc818ac7769326fd6e0ac3eed1be53c5079694f56c",
   "screening_fit": "47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d",
   "search_suggestions": "6b99f2b06491de7c6d3cbd2326981661fbdc06bdc172b65923b990f816a3085c",
   "skill_analysis": "4eff3bed17ce51056bc24daa8c6f973905e65320df76c05e3b90c35e6cf67cf9",
+  "source_discovery_planner": "a5682017e2976fa2b72bb66f49261a15e9d0a81317753f8b0771835a478e4071",
+  "source_discovery_search": "467c11c5a9263aa28b16706646a68e5265f673484766c3a59d15bbbbb0765e94",
   "title_triage": "988c8584a17559ee1ef8ab05dbe468ae8c7908eefe9f33165af5f922c6b82582"
 }

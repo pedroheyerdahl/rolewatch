@@ -34,15 +34,19 @@ STEPS = {
         "graph.REQUIREMENT_CONFLICT_PROMPT", "graph.QUALIFICATION_CONFLICT_RULE",
         "graph.ConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),
+    "description_location": (
+        "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
+        "description_facts.LOCATION_EFFORT", "description_facts.LOCATION_OUTPUT_LIMIT",
+        "description_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
+        "description_facts.ZONE_RANGE", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+        "description_facts.PLACE_QUALIFIERS", "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
+    ),
     "description_facts": (
-        "description_facts.INSTRUCTIONS", "description_facts.RULES", "description_facts.Reading",
-        "description_facts.MODEL", "description_facts.ENGINE", "description_facts.EXTRACTION_GROUPING",
-        # The rules code checks every value against. A saved result is valid only while they are unchanged.
-        "description_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.REQUIREMENT_WORDS",
-        "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS",
-        "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE", "description_facts.TIME_ZONE",
-        "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS", "description_facts.PREFERRED_WORDS",
-        "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS", "description_facts.REGIONS",
+        "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
+        "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
+        "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
+        "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
+        "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
     "research_facts": ("employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL"),
@@ -98,6 +102,13 @@ STEPS = {
         "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_TITLE_FLOOR",
         "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
         "index_dedup.SHINGLE_CHARS",
+    ),
+    "source_discovery_planner": (
+        "source_discovery.PROMPT", "source_discovery.SourcePlan", "source_discovery.PLANNER_MODEL",
+        "source_discovery.PLAN_HISTORY", "source_discovery.PLAN_HISTORY_DAYS",
+    ),
+    "source_discovery_search": (
+        "source_discovery.RESULTS_PER_QUERY", "source_discovery.EMPLOYER_RESULTS", "source_discovery.EXCLUDED_DOMAINS",
     ),
 }
 

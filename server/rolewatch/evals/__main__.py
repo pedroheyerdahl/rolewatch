@@ -20,7 +20,7 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder, private_path, recording_metadata, write_atomic
+from .recordings import CaseCalls, CaseStopped, Recorder, dump_json, private_path, recording_metadata, write_atomic, write_json
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 4
@@ -284,11 +284,10 @@ def main(argv=None):
         baseline = scorecard.index_cases(args.baseline_report.get("items")) if args.baseline_report is not None else None
         evidence = read_json(args.promotion_evidence) if args.promotion_evidence else None
         report = run(args, target, baseline, evidence)
-        rendered = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out:
-            write_atomic(args.out, lambda file: file.write(rendered))
+            write_json(args.out, report, rows=True)
         else:
-            print(rendered, end="")
+            dump_json(report, sys.stdout, rows=True)
         if args.markdown:
             markdown = scorecard.markdown(report, target)
             write_atomic(args.markdown, lambda file: file.write(markdown))
