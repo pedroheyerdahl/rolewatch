@@ -23,14 +23,14 @@ The cut follows the boundary in [pipeline and boundaries](../AI_WORKFLOWS.md#3-p
 Prompts carry an `idx-` prefix so they never collide with other rollouts. A number groups related work and gives the rough order. A letter is one prompt and one pull request. A prompt starts as soon as every prompt named in its **Starts after** row has merged, not when its whole number has. Only real dependencies are named: code or data the prompt needs.
 
 ```text
-merged: idx-1, idx-2 (a to d), idx-3b, idx-3c, idx-3d, AI 6a and 6c
+merged: idx-1 to idx-5, AI 6a and 6c
 
-idx-3a ──────────┐
-idx-4c ──────────┴─► idx-5 ───────────┐
-idx-4a, idx-4b ─► coverage gate ──────┴─► idx-6 ─► idx-7
+idx-5 shadow evidence ────────────────┐
+idx-4a, idx-4b, idx-4e ─► coverage gate ┴─► idx-6 ─► idx-7
+idx-4d, idx-4f (no dependents) ─────────────────────┘
 ```
 
-idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-4a's shared daily budget. idx-5 needs idx-3a's ranking and idx-4c's facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
+idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read idx-7 budgets. idx-4f moved out of idx-6, because it is cheaper while the index is small. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
 
 ## Order
 
@@ -47,8 +47,11 @@ idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-
 | | [idx-3d. Semantic dedup](idx-3d-semantic-dedup.md) | Field match, embedding similarity, model check on close pairs | Behavior-changing | \$5 | Merge |
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$1.50 a day | Aggregator keys |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
-| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Board facts, and description facts where mode or hiring area is undetermined, saved once per posting version for every workspace | Neutral for users | \$5, then a daily budget | Set the daily budget |
-| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank, check, cut, and screen index candidates in a dry run next to discovery, measured per stage | Behavior-changing, shadow only | \$15 | Merge |
+| | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Location facts read once per posting version for every open opening, saved for every workspace | Neutral for users | \$15 a day | Set the daily budget |
+| | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | Gate decision |
+| | [idx-4e. Workday coverage](idx-4e-workday-coverage.md) | Workday openings held at the coverage bar through a continuous crawl | Neutral for users | \$0 | Merge |
+| | [idx-4f. Board facts in the posting version](idx-4f-board-facts-in-version.md) | A changed fact-setting board field makes a new version | Neutral for users | Re-reads under the daily budget | Approve the re-read |
+| **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank and check index candidates in a free dry run next to discovery, judged on strong positives | Behavior-changing, shadow only | \$0 | Merge |
 | **idx-6** | [idx-6. Cutover](idx-6-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
 | **idx-7** | [idx-7. Cadence and spend review](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency, the three budgets, and the deferred matching items; folder deleted | Tooling | \$10 | Decide cadence and budgets |
 
@@ -106,6 +109,8 @@ Per-user search finds openings at companies nobody listed in advance, because it
 11. Each prompt has a section named **Owner actions**. End the pull request description with a section of that name, and repeat it as the last thing in your final message. List every step the owner must take by hand, in order, under three headings: before merge, after merge, and at deploy. Start from the prompt's list, drop what you already did, and add what you found. Give exact inputs for each Model regression run, the directory each downloaded recording is committed to, every environment variable to set or remove on the API or the worker, every migration or backfill with its command, whether saved assessments re-version and what re-screening costs, and the rollback. Write "None" under a heading with no step. A step you could not do yourself is never reported as done.
 12. Paid runs use evaluation keys, pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`.
 13. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
+14. **No automatic stop is silent.** A new budget cap, call limit, paused queue, or other automatic stop adds its event name to `stops.STOPS`, so the stop alerts email the owner. Until the stop alerts merge, the pull request lists each new stop under Owner actions.
+15. **A backfill runs dry first.** A backfill or re-read that can change what a user sees first runs without writing and reports what would change, by direction and reason, with examples. The owner approves that report before it applies.
 
 ## Decisions recorded
 
@@ -132,6 +137,6 @@ Per-user search finds openings at companies nobody listed in advance, because it
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |
 | Screening budget per first run | idx-5 | `MATCH_CANDIDATES`. Recommended: 1,000, up to about 89% recall once facts are known, at most \$1.08 for a first run. 600 would cost at most \$0.65 at about 69%. |
-| Daily budget for description facts on the index | idx-4c | `INDEX_FACTS_DAILY_USD`. Proposed start: \$5 a day, to be replaced by idx-7's numbers. |
+| Daily budget for description facts on the index | idx-4c | `INDEX_FACTS_DAILY_USD`. Set to \$15 a day on 2026-12-09, to be replaced by idx-7's numbers after idx-4d. |
 | Licensed sample vendor | idx-2b | Decided 2026-12-08: TheirStack, 7,600 jobs bought for the first scorecard. |
 | Audit panel in local languages | idx-2b follow-up | Decided 2026-12-08: no paid SerpApi plan. The audit runs on Adzuna for every country and family once its keys and daily limit are set, plus SerpApi's free monthly searches with local-language family names. It tracks the wider market and feeds idx-4a; the cutover gate does not depend on it. |

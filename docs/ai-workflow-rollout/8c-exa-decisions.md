@@ -4,7 +4,7 @@
 |---|---|
 | Pull request title | Starts with `8c - ` |
 | Batch | 8 |
-| Starts after | Batch 7 is merged |
+| Starts after | Batch 7 is merged. Employer research changed after block 7 (one headquarters search per company), so run a fresh baseline. |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
 | Paid runs | Paired runs, capped at \$2 |
 | Needs the owner | The gate decision |

@@ -515,6 +515,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
-| Engine chosen per fact stage | 4 | Every fact stage runs on Luna | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
+| Engine chosen for the application form stage | 4 | It runs on Luna. The description stage stays on Luna after the December 9 location benchmark. | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
 | Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
 | Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |
