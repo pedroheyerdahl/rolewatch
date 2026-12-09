@@ -1,6 +1,8 @@
 """Reserve provider capacity and record reported usage per workspace."""
+import base64
 import json
 import re
+from array import array
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import ConfigurableField
 from langchain_openai.chat_models.base import OpenAIRefusalError
-from openai import ContentFilterFinishReasonError, LengthFinishReasonError
+from openai import ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
@@ -43,6 +45,9 @@ OPENAI_TOKEN_RATES = {
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), Decimal("5.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.01"), Decimal("0.125"), Decimal("0.50")),
 }
+# Standard USD per million input tokens.
+EMBEDDING_TOKEN_RATES = {"text-embedding-3-small": Decimal("0.02")}
+EMBEDDING_TIMEOUT = 60
 
 
 @contextmanager
@@ -120,7 +125,7 @@ def check_unpaid_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
+def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, daily_budget=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -137,14 +142,15 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
         # The lifetime budget is per user. Global work is bounded by the daily provider limits.
-        reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT) else maximum_cost
+        lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
+        reserved = maximum_cost if lifetime_limited or daily_budget is not None else Decimal(0)
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
             before_reserve(conn=conn)
         if check_claim := _provider_claim_check.get():
             check_claim(conn)
-        if reserved:
+        if lifetime_limited:
             totals = conn.execute("""SELECT
                     COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,
                     COALESCE(sum(reserved_dollars),0) AS held
@@ -159,6 +165,13 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
                     "Other requests are holding the remaining lifetime provider budget. Try again shortly.",
                     None, reason=LIFETIME_RESERVATION_PENDING,
                 )
+        if daily_budget is not None:
+            usage = conn.execute("""SELECT COALESCE(estimated_dollars,0) + unreported_dollars + reserved_dollars AS total
+                FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day=%s AND provider=%s""",
+                (workspace, day, provider)).fetchone()
+            if (usage["total"] if usage else 0) + reserved > daily_budget:
+                raise PaidUsageLimit("The daily provider budget is used up for this workspace.", day,
+                                     reason=f"daily_{provider}_budget")
         if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
@@ -403,3 +416,45 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     if model.include_raw:
         return {"raw": raw, "parsed": parsed, "parsing_error": error}
     return parsed
+
+
+def embedding_cost_upper_bound(model, texts):
+    # A token covers at least one UTF-8 byte.
+    return sum(len(text.encode()) for text in texts) * EMBEDDING_TOKEN_RATES[model] / 1_000_000
+
+
+def invoke_embedding(model, texts, *, dimensions, step, daily_budget=None):
+    """Embed texts with one OpenAI request. Return the vectors and the recorded input cost."""
+    rate = EMBEDDING_TOKEN_RATES[model]
+    maximum_cost = embedding_cost_upper_bound(model, texts)
+    observer = provider_observer.get()
+
+    def invoke():
+        call = reserve_call("embedding", maximum_cost, daily_budget=daily_budget)
+        started = monotonic()
+        tokens = None
+        try:
+            response = OpenAI(max_retries=0, timeout=EMBEDDING_TIMEOUT).embeddings.create(
+                model=model, input=texts, dimensions=dimensions, encoding_format="base64")
+            tokens = response.usage.prompt_tokens
+        finally:
+            dollars = None if tokens is None else tokens * rate / 1_000_000
+            if call is not None:
+                record_usage(call, input_tokens=tokens or 0, estimated_dollars=dollars)
+        # Base64 float32 keeps a recorded reply exact and compact.
+        vectors = [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
+        return provider_reply(vectors, started, input_tokens=tokens, output_tokens=0, dollars=dollars)
+
+    if observer is None:
+        reply = invoke()
+    else:
+        request = {"model": model, "dimensions": dimensions, "input": texts}
+        reply = observe_provider_call("embedding", step, request, maximum_cost, invoke)
+    vectors = []
+    for encoded in reply["parsed"]:
+        vector = array("f")
+        vector.frombytes(base64.b64decode(encoded))
+        vectors.append(vector.tolist())
+    if len(vectors) != len(texts) or any(len(vector) != dimensions for vector in vectors):
+        raise ValueError("The embedding reply does not match the request")
+    return vectors, Decimal(reply["input_tokens"]) * rate / 1_000_000

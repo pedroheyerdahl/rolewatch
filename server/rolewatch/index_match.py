@@ -1,0 +1,214 @@
+"""Embed posting versions and rank open index openings against a Search Brief."""
+import os
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+
+from openai import OpenAIError
+from psycopg import sql
+
+from .config import INDEX_WORKSPACE_ID
+from .criteria import stage_brief
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, invoke_embedding
+from .store import bind_workspace, db
+from .telemetry import event, failure_reason
+
+EMBEDDING_MODEL = "text-embedding-3-small"
+EMBEDDING_DIMENSIONS = 512
+EMBEDDING_TEXT_CHARS = 2000
+EMBEDDING_BATCH = 128
+# UTF-8 byte limits bound tokens for a single input and a provider request.
+EMBEDDING_INPUT_BYTES = 8000
+EMBEDDING_REQUEST_BYTES = 280_000
+POSTING_TEXT = "{title}\n{description}"
+BRIEF_TEXT = "{title}\n{skills}"
+RANKING_ENGINE = "dense_per_title"
+ENGINES = ("dense", "dense_per_title", "fused")
+RRF_K = 60
+EMBEDDING_STEP = "index_embedding"
+QUERY_STEP = "index_match"
+
+OPEN_POSTINGS = """
+    SELECT o.id, o.current_version AS version, v.posting, v.source_id
+    FROM rolewatch_index.openings o
+    JOIN rolewatch_index.posting_versions v
+        ON (v.opening_id, v.version) = (o.id, o.current_version)
+    WHERE o.state = 'open'
+"""
+
+RANK_POOL = sql.SQL("""
+    SELECT p.id, p.posting->>'title' AS title, p.posting->>'description' AS description, e.embedding
+    FROM ({postings}) p
+    LEFT JOIN rolewatch_index.embeddings e ON e.version = p.version AND e.model = %(model)s
+    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s))
+""").format(postings=sql.SQL(OPEN_POSTINGS))
+
+
+def embedding_model():
+    return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{EMBEDDING_TEXT_CHARS}"
+
+
+def opening_text(posting, chars):
+    return POSTING_TEXT.format(title=posting["title"], description=(posting.get("description") or "")[:chars])
+
+
+def query_vectors(brief, engine):
+    brief = stage_brief(brief, "index_match")
+    titles, skills = brief.get("titles", []), "\n".join(brief.get("skills", []))
+    targets = titles if engine == "dense_per_title" and titles else ["\n".join(titles)]
+    texts = [BRIEF_TEXT.format(title=title, skills=skills).strip() for title in targets]
+    return embed(texts, step=QUERY_STEP)[0] if any(texts) else []
+
+
+def _embedding_batches(texts):
+    batch, size = [], 0
+    for text in texts:
+        encoded = text.encode()[:EMBEDDING_INPUT_BYTES]
+        if size + len(encoded) > EMBEDDING_REQUEST_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append(encoded.decode(errors="ignore"))
+        size += len(encoded)
+    if batch:
+        yield batch
+
+
+def embed(texts, *, step=EMBEDDING_STEP):
+    vectors, cost = [], Decimal(0)
+    for batch in _embedding_batches(texts):
+        embedded, amount = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=step)
+        vectors.extend(embedded)
+        cost += amount
+    return vectors, cost
+
+
+def vector_text(vector):
+    return "[" + ",".join(map(str, vector)) + "]"
+
+
+def _versions_to_embed(conn, after, model):
+    return conn.execute("""
+        WITH pending AS MATERIALIZED (
+            SELECT o.id, o.current_version AS version
+            FROM rolewatch_index.openings o
+            WHERE o.state = 'open' AND o.id > %(after)s AND NOT EXISTS (
+                SELECT FROM rolewatch_index.embeddings e WHERE e.version = o.current_version AND e.model = %(model)s
+            )
+            ORDER BY o.id LIMIT %(limit)s
+        )
+        SELECT p.id, p.version, v.posting
+        FROM pending p JOIN rolewatch_index.posting_versions v ON (v.opening_id, v.version) = (p.id, p.version)
+        ORDER BY p.id
+    """, {
+        "after": after, "model": model, "limit": EMBEDDING_BATCH,
+    }).fetchall()
+
+
+def embed_openings(check_cancelled):
+    """Fill missing current embeddings for open postings, saving each request before advancing."""
+    try:
+        daily_budget = Decimal(os.getenv("INDEX_EMBEDDING_DAILY_USD", "1.00"))
+        if not daily_budget.is_finite() or daily_budget < 0:
+            raise InvalidOperation
+    except InvalidOperation:
+        event("index_embedding_failed", level="warn", reason="invalid_daily_budget")
+        return 0
+    if not daily_budget:
+        return 0
+
+    after, total = 0, 0
+    model = embedding_model()
+    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
+        while True:
+            check_cancelled()
+            with db(control=True) as conn:
+                page = _versions_to_embed(conn, after, model)
+            if not page:
+                return total
+            rows = {row["version"]: row["posting"] for row in page}
+            versions = list(rows)
+            texts = [opening_text(posting, EMBEDDING_TEXT_CHARS) for posting in rows.values()]
+            offset = 0
+            for batch in _embedding_batches(texts):
+                check_cancelled()
+                try:
+                    vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
+                                                  step=EMBEDDING_STEP, daily_budget=daily_budget)
+                except PaidUsageLimit as exc:
+                    event("index_embedding_deferred", reason=exc.reason, embedded=total)
+                    return total
+                except OpenAIError as exc:
+                    event("index_embedding_failed", level="warn", reason=failure_reason(exc), embedded=total)
+                    return total
+                check_cancelled()
+                end = offset + len(batch)
+                with db(control=True) as conn, conn.cursor() as cur:
+                    cur.executemany("""
+                        INSERT INTO rolewatch_index.embeddings (version, model, embedding)
+                        VALUES (%s, %s, %s::halfvec)
+                        ON CONFLICT (version) DO UPDATE SET model = excluded.model, embedding = excluded.embedding
+                        WHERE rolewatch_index.embeddings.model <> excluded.model
+                    """, [(version, model, vector_text(vector))
+                          for version, vector in zip(versions[offset:end], vectors, strict=True)])
+                total += len(batch)
+                offset = end
+            after = page[-1]["id"]
+
+
+def rank_legs(engine, limit, dense, lexical):
+    if engine != "fused":
+        return dense(limit)
+
+    scores = defaultdict(float)
+    # RRF ranks are over the whole pool, so a request for a smaller page keeps the same ordering.
+    for ids in ([opening_id for opening_id, _ in dense(None)], lexical()):
+        for position, opening_id in enumerate(ids, 1):
+            scores[opening_id] += 1 / (RRF_K + position)
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
+
+
+def rank_pool(conn, pool, params, brief, engine, limit, vectors):
+    def dense(depth):
+        if not vectors:
+            return []
+        distances = sql.SQL(", ").join(sql.SQL("embedding <=> {}::halfvec").format(sql.Placeholder(f"v{i}"))
+                                       for i in range(len(vectors)))
+        rows = conn.execute(sql.SQL("""
+            SELECT id, 1 - least({distances}) AS score
+            FROM ({pool}) p WHERE embedding IS NOT NULL
+            ORDER BY score DESC, id LIMIT %(depth)s
+        """).format(distances=distances, pool=pool),
+            params | {"depth": depth} | {f"v{i}": vector_text(v) for i, v in enumerate(vectors)})
+        return [(row["id"], row["score"]) for row in rows]
+
+    def lexical():
+        terms = " ".join([*brief.get("titles", []), *brief.get("skills", [])])
+        rows = conn.execute(sql.SQL("""
+            WITH terms AS (
+                SELECT to_tsquery('simple', string_agg(quote_literal(term), ' | ')) AS query
+                FROM unnest(tsvector_to_array(to_tsvector('simple', %(terms)s))) term
+            ), documents AS (
+                SELECT id, to_tsvector('simple', title || ' ' ||
+                    left(coalesce(description, ''), %(chars)s)) AS document
+                FROM ({pool}) p
+            )
+            SELECT id FROM documents, terms
+            WHERE document @@ query
+            ORDER BY ts_rank_cd(document, query) DESC, id
+        """).format(pool=pool), params | {"terms": terms})
+        return [row["id"] for row in rows]
+
+    return rank_legs(engine, limit, dense, lexical)
+
+
+def rank(brief, limit, opening_ids=None):
+    """Return (opening ID, score) pairs from the whole open index or the given open subset."""
+    ids = None if opening_ids is None else list(opening_ids)
+    if limit <= 0 or ids == []:
+        return []
+    engine = RANKING_ENGINE
+    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
+        vectors = query_vectors(brief, engine)
+    params = {"model": embedding_model(), "ids": ids,
+              "chars": EMBEDDING_TEXT_CHARS}
+    with db(control=True, read_snapshot=True) as conn:
+        return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)

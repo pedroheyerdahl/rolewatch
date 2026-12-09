@@ -22,7 +22,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'me
            'queued_runs', 'queued_assessments', 'last_successful_search_at',
            'assessment_inputs_retired', 'sources', 'failed_sources', 'new_openings', 'new_versions', 'closed',
            'held_for_review', 'detail_reads', 'feed_leads', 'new_sources', 'dedup_checked', 'dedup_merged',
-           'dedup_model_calls', 'host', 'lane',
+           'dedup_model_calls', 'embedded', 'host', 'lane',
            'source_length_count', 'source_not_found_count', 'rewrite_length_count', 'skill_length_count',
            'skill_not_found_count', 'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
            'cache_read_tokens', 'cache_write_tokens'}

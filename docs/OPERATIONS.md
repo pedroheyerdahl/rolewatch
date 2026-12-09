@@ -325,6 +325,26 @@ environment and workspace, preview the scope, and verify the result. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
 existing records behave until then.
 
+### Job index embedding
+
+The hosted Postgres image must provide pgvector, and the database administrator
+must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
+before the first embedding migration. Deploy between the 02:00 and 14:00 São
+Paulo crawl slots once the current crawl has cleared.
+
+Each crawl saves embeddings as `halfvec` for open postings still missing an
+embedding for their current version. The worker's `INDEX_EMBEDDING_DAILY_USD`
+defaults to `1.00` and resets at midnight UTC. Set it to `0` to pause embedding.
+The cap covers reported spend and reserves an upper bound for requests without
+reported usage. Each successful batch is committed. When the cap is reached or
+OpenAI returns an error, the crawl still completes and records its coverage
+scorecard. The next crawl retries any open postings still missing embeddings.
+
+After the first crawl with embedding enabled, check the worker log for
+`index_embedding_failed` and the `embedded` count in `index_crawl_completed`.
+If rate limits repeatedly stop embedding early, add a bounded retry through
+the spend ledger so it can reserve each attempt.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds
@@ -340,7 +360,7 @@ backups older than 26 hours. Each month and before changing or removing importan
 data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
 The command requires a local Docker Unix socket and restores into an isolated,
-disposable PostgreSQL 16 container. It checks a read and write under the
+disposable PostgreSQL 16 container with pgvector installed. It checks a read and write under the
 restored workspace role. Use `--require-history` for production
 backups with known application history. For a new workspace, omit it to
 report what the backup contains even if nobody has applied yet. Record the
