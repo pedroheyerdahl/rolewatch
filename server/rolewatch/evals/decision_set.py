@@ -22,7 +22,7 @@ STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided no
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
 JOBS = f"""
 SELECT j.id, j.status, j.restore_override IS NOT NULL AS restored,
-       j.posting - 'raw' AS posting
+       j.posting AS posting
 FROM jobs j
 WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
   AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)
@@ -39,7 +39,7 @@ WHERE j.workspace_id=%(workspace)s AND a.input#>'{posting,board_employment}' IS 
 """
 # Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
 INDEXED = f"""
-SELECT DISTINCT ON (j.id) j.id, pv.posting - 'raw' AS posting
+SELECT DISTINCT ON (j.id) j.id, pv.posting AS posting
 FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
 WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
