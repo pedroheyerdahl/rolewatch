@@ -1247,11 +1247,11 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     monkeypatch.setattr(source_discovery, "run_day", discovered)
     snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
         {"sample": "user_finds", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
-         "title": "Planner", "location": ""},
+         "title": "Planner", "location": "", "found_at": "2026-11-20T00:00:00+00:00"},
         {"sample": "user_finds", "url": "https://elzinga.example/jobs/1", "employer": "Elzinga Irnsum",
          "title": "Hovenier", "location": ""}]}
     output = evaluation.run({"input": {"budget_usd": "1", "snapshot": snapshot}})
-    # An aggregator's ads are leads, not openings, and cover no reference.
+    # An aggregator's ads are leads, not openings, and cover no reference. A find from weeks ago still counts.
     assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
         "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
         "misses_covered": {"user_finds": {"references": 2, "covered": 1}}}

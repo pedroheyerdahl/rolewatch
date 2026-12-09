@@ -73,7 +73,8 @@ def run(case):
                                            (SELECT count(*) FROM rolewatch_index.crawl_steps WHERE new_openings>0)
                                                AS yielding
                                     FROM rolewatch_index.openings WHERE state='open'""").fetchone()
-            covered = [ref for ref in snapshot["references"] if lookup(conn, ref)["found"]]
+            # The index here is a day old, so a find from earlier in the bench window counts if discovery now holds it.
+            covered = [ref for ref in snapshot["references"] if lookup(conn, ref | {"found_at": None})["found"]]
     by_sample = {}
     for ref in snapshot["references"]:
         cell = by_sample.setdefault(ref["sample"], {"references": 0, "covered": 0})
