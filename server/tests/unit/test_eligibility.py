@@ -243,19 +243,36 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     ([option(None, hiring_area=["SG"])], "excluded"),
     ([option(None, hiring_area=["BR"])], "continue"),
     ([option(None, worksites=["Austin, TX"])], "continue"),
-    # A described remote option decides, and the location beside it is only one of the options.
-    ([option(None, hiring_area=["SG"]), option("remote", "description")], "continue"),
+    # A board that lists the posting only at places in known countries places a remote option no source places,
+    # whether the description or a bare Remote beside them states it. A site no country places leaves it open.
+    ([option(None, hiring_area=["SG"]), option("remote", "description")], "excluded"),
+    ([option(None, hiring_area=["SG"]), option("remote")], "excluded"),
+    ([option(None, hiring_area=["BR"]), option("remote")], "continue"),
+    ([option(None, hiring_area=["SG"]), option(None, worksites=["Austin, TX"]), option("remote")], "continue"),
+    # A place the board gives another mode stays with that mode.
+    ([option("hybrid", hiring_area=["CL"], worksites=["Santiago, Chile"]), option("remote")], "continue"),
+    # A remote option at a worksite no country places keeps it.
+    ([option(None, hiring_area=["SG"], worksites=["Singapore"]), option("remote", worksites=["Greater London"])],
+     "continue"),
     # It disputes the area another source states for the option, so neither decides alone.
     ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
-    # A source whose moded option names no place keeps a location without one apart. One that places every option
-    # lists the location as one more place the role hires in.
-    ([option(None, hiring_area=["SG"]), option("remote")], "continue"),
     ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "continue"),
 ])
 def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allowed_mode_is_described(claims, outcome):
     result = decide({"residence": "BR"}, work_options=fact(*claims))
     assert result.outcome == outcome
     assert result.criterion == ("residence" if outcome == "excluded" else None)
+
+
+def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever_its_mode():
+    claims = fact(option(None, hiring_area=["SG"]), option("hybrid", worksites=["Moon Base"]), option("remote"))
+    assert decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
+    # Nor does a remote option that states the time zones it hires in.
+    claims = fact(option(None, hiring_area=["US"]), option("remote", "description", located_utc_range=[-5, 1]))
+    assert decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
+    # Nor does a country listed beside it, as Workday's `Canada` beside `Greater London` is.
+    claims = fact(option(None, hiring_area=["CA"], worksites=["Greater London"]), option("remote"))
+    assert decide({"residence": "GB", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
 
 
 def test_a_residency_rule_quoted_with_one_option_does_not_restrict_the_others():

@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
-from ..countries import COUNTRIES, STATE_NAMES, country_code
+from ..countries import CITY_COUNTRIES, COUNTRIES, STATE_NAMES, country_code, folded, subdivision_country
 from .. import criteria
 from ..criteria import WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
@@ -132,10 +132,13 @@ def code(country):
 
 
 def country_named(name):
-    """A country given by its name. Boards write `and` where the country list writes `&`, as in Bosnia and
-    Herzegovina. A name that is also a US state, such as Georgia, names no country for certain."""
-    if name.strip().casefold() in STATE_NAMES:
-        return None
+    """A country given by its name. A name that is also a US state, such as Georgia, names no country for certain."""
+    return None if name.strip().casefold() in STATE_NAMES else nation(name)
+
+
+def nation(name):
+    """The country a name can stand for, also where it is a US state's too. Boards write `and` where the country list
+    writes `&`, as in Bosnia and Herzegovina."""
     return country_code(name, allow_iso_code=False) or country_code(name.replace(" and ", " & "), allow_iso_code=False)
 
 
@@ -282,13 +285,49 @@ def located(where, country):
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
-    # Only the last piece can name the country, and only when no other piece names another one or a state, as in
-    # `Georgia, Armenia`.
-    others = {country_named(piece) or piece.casefold() in STATE_NAMES for piece in pieces[:-1]} - {None, False}
-    reached = [country] if country else [named] if len(pieces) > 1 and (named := country_named(pieces[-1])) \
-        and others <= {named} else []
+    reached = [country] if country else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
+
+
+def place_country(pieces):
+    """The countries of a place no board field places. The pieces that name countries give them, as in `Brazil,
+    Colombia`, except a US state or Canadian province the place is in, as `Georgia` is in `Atlanta, Georgia`.
+    Otherwise the last piece after the city that names a US state, a Canadian province, or a country code decides, as
+    in `Austin, TX`, `Cambridge, MA USA`, or `São Paulo, BR`, else the most populous city of its name, as for
+    `Chicago`."""
+    # The countries with a city of this name, most populous first.
+    cities = CITY_COUNTRIES.get(folded(pieces[0]), [])
+    # A name that is also a US state, as Georgia is, says which only through a city of the place, as `Tbilisi` or
+    # `Atlanta` does. Without one the place is in no known country.
+    both = [piece for piece in pieces if nation(piece) and subdivision_country(piece)]
+    if any(not {nation(piece), subdivision_country(piece)} & {*cities} for piece in both):
+        return []
+    # A country named before a state or province is a city, as in `Lebanon, NH`.
+    qualified = any(subdivision_country(piece) and not nation(piece) for piece in pieces[1:])
+    countries = [] if qualified else [country for piece in pieces if (country := nation(piece))
+                                      and (not subdivision_country(piece) or country in cities)]
+    if countries:
+        return list(dict.fromkeys(countries))
+    for piece in reversed(pieces[1:]):
+        # A piece can hold a state and a country, so its words are read too, the last first.
+        for name in [piece, *reversed(piece.split())]:
+            # A full name or a US or Canadian state names its country. A bare country code can also be another
+            # country's state, as `MG` in `Belo Horizonte, MG` is.
+            spelled = [country for country in (nation(name), subdivision_country(name)) if country]
+            found = list(dict.fromkeys([*spelled, *([name] if name in COUNTRIES["names"] else [])]))
+            if not found:
+                continue
+            # The country that has a city of this name decides, else a qualifier that can name only one country, as
+            # `NY` in `Liverpool, NY` does, else the city's own country, as for `Recife, PE`.
+            listed = [country for country in found if country in cities]
+            if listed:
+                return [min(listed, key=cities.index)]
+            return found if found == spelled[:1] else (cities or found)[:1]
+    # A state or province named alone is in its country, even where a city shares its name, as `Ontario` does.
+    state = len(pieces) == 1 and len(pieces[0]) > 2 and not nation(pieces[0]) and subdivision_country(pieces[0])
+    return [state] if state else cities[:1]
+
 
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""

@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[]},"input_tokens":1159,"output_tokens":13,"dollars":2.583e-05,"latency_ms":1246.0870659997454,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"We're an in-office company, driven by a shared commitment to excellence and velocity.","mode":"onsite","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1159,"output_tokens":123,"dollars":8.083e-05,"latency_ms":1924.8484830000052,"parsing_error":null}
