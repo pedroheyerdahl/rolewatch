@@ -932,20 +932,48 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
 
 
 def title_options(title):
-    """The work options a title states in a part of its own, or two parts beside each other, that name a mode and only
-    countries or regions, as `Remote, Latin America` does in `Data Engineer - Remote, Latin America`. A board that lists such a posting once
-    per city states only one of its places, so the title is a source of its own beside the board's location."""
-    parts = [label_part(part.strip()) for part in _TITLE_PART.split(title or "") if part.strip()]
-    # A mode and a place in parts of their own beside each other, as in `Engineer - Remote - Latin America`, are one.
-    paired = [(modes or other, where or place) for (modes, where), (other, place) in zip(parts, parts[1:])
-              if bool(modes) != bool(other) and bool(where) != bool(place)]
-    found = []
-    for modes, where in [*parts, *paired]:
-        if not (modes and where):
+    """The work options a title's location suffix states, as `Remote, Latin America` does in `Data Engineer - Remote,
+    Latin America`. A board that lists such a posting once per city states only one of its places, so the title is a
+    source of its own beside the board's location.
+
+    The suffix is a run of adjacent parts that each name a mode, only countries or regions, or both, as in `Remote -
+    LATAM - Argentina` or `(Remote) - EMEA`. Its parts narrow one another, so its hiring area is the countries every
+    place part holds: `LATAM - Argentina` is Argentina, and places that share no country, as in `Japan - Remote (US)`,
+    state none. A title with no such run states nothing."""
+    runs, run = [], []
+    for part in _TITLE_PART.split(title or ""):
+        if not part.strip():
             continue
-        areas, site, _, _ = located(where, None)
-        if areas and not site:
-            area_ = "anywhere" if areas == ["anywhere"] else list(dict.fromkeys(areas))
-            found += [claim({"mode": mode_, "hiring_area": area_, "worksites": [], "worksite_countries": None},
-                            [("title", title)]) for mode_ in modes]
+        modes, where = label_part(part.strip())
+        area_ = title_place(where) if where else None
+        if (modes or area_) and (area_ or not where):
+            run.append((modes, area_))
+        elif run:
+            runs.append(run)
+            run = []
+    found = []
+    for modes, areas in map(title_suffix, [*runs, run]):
+        found += [claim({"mode": mode_, "hiring_area": areas, "worksites": [], "worksite_countries": None},
+                        [("title", title)]) for mode_ in modes]
     return found
+
+
+def title_place(where):
+    """The countries a title part names when it names only countries or regions. Codes count only alone, since
+    `AI/ML` is a field, not Anguilla and Mali."""
+    areas, site, _, _ = located(where, None)
+    pieces = [piece.strip() for piece in re.split(r",|/|&|\band\b", where, flags=re.I) if piece.strip()]
+    named = len(pieces) == 1 or all(piece.casefold() in criteria.REGIONS or country_named(piece) for piece in pieces)
+    return areas if areas and not site and named else None
+
+
+def title_suffix(run):
+    """The modes a run of location parts names, and the hiring area its place parts share, or no modes when it
+    states no mode or no shared place."""
+    modes = list(dict.fromkeys(mode_ for part_modes, _ in run for mode_ in part_modes))
+    places = [areas for _, areas in run if areas and areas != ["anywhere"]]
+    if not modes or not any(areas for _, areas in run):
+        return [], None
+    shared = [country for country in dict.fromkeys(places[0]) if all(country in areas for areas in places)] \
+        if places else "anywhere"
+    return (modes, shared) if shared else ([], None)

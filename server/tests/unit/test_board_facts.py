@@ -208,9 +208,11 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
 @pytest.mark.parametrize("title, area", [
     # A board that lists a posting once per city states one of its places; the title states the rest.
     ("Data Engineer (Azure) - Remote, Latin America", "BR"),
-    # A mode and a place in parts of their own beside each other are one.
+    # A suffix's parts are read together and narrow one another; places that share no country state none.
     ("Data Engineer - Remote - Latin America", "BR"),
     ("Engineer (Remote) - EMEA", "DE"),
+    ("Data Engineer - Remote - LATAM - Argentina", "AR"),
+    ("Partner Manager - Japan - Remote (US)", None),
     # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
     ("Senior Software Engineer (Backend) - AI/ML", None),
     ("Remote Sensing Engineer - Brazil", None),
@@ -221,6 +223,7 @@ def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(titl
     assert board.value.hiring_area == ["CL"]
     assert [(item.ref, item.value.mode, area in item.value.hiring_area) for item in titled] == (
         [("title", "remote", True)] if area else [])
+    assert area != "AR" or titled[0].value.hiring_area == ["AR"]
 
 
 def test_a_title_never_stands_in_for_a_board_read_that_failed():
