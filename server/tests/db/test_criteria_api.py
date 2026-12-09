@@ -346,7 +346,8 @@ def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkey
         worker.assess(task, graph.build_graph())
         return conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"]
 
-    assert (screen()["screening_criterion"], reads.call_count) == ('employment_types', 0)
+    # The description can offer another employment type, so the board's exclusion waits for it.
+    assert (screen()["screening_criterion"], reads.call_count) == ('employment_types', 1)
     for employment_types in (['part-time'], ['part-time', 'full-time']):
         assert api_client.put('/api/criteria', json={
             **profile['criteria'], 'residence': 'PT', 'employment_types': employment_types, 'skills': ['Build systems'],
