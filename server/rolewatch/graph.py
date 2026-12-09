@@ -313,6 +313,8 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
         if not sources:
             # A search that found no first-party page leaves the facts unstated, or unread when it failed.
             return (unread("research_facts", "read_failed") if problem else PostingFacts()), 0, issues
+        if wanted == {"employer_hq_country"} and (decided := employer.decided_headquarters(sources)):
+            return PostingFacts(employer_hq_country=decided), 0, issues
         facts, calls, _ = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
                                      lambda: employer.research_facts(posting, sources))
         if problem:

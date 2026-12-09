@@ -214,6 +214,35 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
     assert [source["url"] for source in sources] == [official]
 
 
+@pytest.mark.parametrize(("answer", "text", "resolved"), [
+    ({"type": "choice", "choice": "DE", "probabilities": {"DE": 0.97}}, "Contact. Our headquarters are in Germany.", "DE"),
+    ({"type": "choice", "choice": "DE", "probabilities": {"DE": 0.6}}, "Our headquarters are in Germany.", None),
+    ({"type": "choice", "choice": "DE", "probabilities": {"DE": 0.97}}, "We hire in Germany. Offices worldwide.", None),
+    ({"type": "refusal"}, "Our headquarters are in Germany.", None),
+])
+def test_headquarters_decision_stands_only_with_a_first_party_sentence(monkeypatch, answer, text, resolved):
+    url = "https://jobs.ashbyhq.com/research-fixture/123"
+    posting = {"key": "ashby:api.ashbyhq.com:research-fixture:123", "company": "Research Fixture", "title": "Engineer",
+               "url": url, "description": "Research Fixture builds pipelines."}
+
+    def search(endpoint, payload, *, step):
+        assert payload["decisions"]["questions"]["headquarters"] is employer.HEADQUARTERS_QUESTION
+        assert "Research Fixture builds pipelines." in payload["decisions"]["decisionPrompt"]
+        return {"results": [{"url": "https://researchfixture.com/contact", "text": text}],
+                "decisions": {"answers": {"headquarters": answer}}}
+
+    monkeypatch.setenv("EXA_API_KEY", "test-exa")
+    monkeypatch.setattr(employer, "HEADQUARTERS_SOURCE", "decisions")
+    monkeypatch.setattr(employer.exa_client, "post", search)
+    employer._research.cache_clear()
+    sources, _ = employer.research(posting, need_hiring_area=False, need_employer=True)
+    fact = employer.decided_headquarters(sources)
+    assert (fact.claims[0].value if fact else None) == resolved
+    if fact:
+        assert fact.claims[0].ref == "https://researchfixture.com/contact"
+        assert fact.claims[0].quote == "Our headquarters are in Germany."
+
+
 @pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "OPENAI_API_KEY"])
 def test_hacker_news_keeps_public_leads_when_web_verification_is_available(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"
