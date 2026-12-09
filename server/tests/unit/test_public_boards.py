@@ -1277,6 +1277,8 @@ def test_jsonld_validation_keeps_a_job_sitemap_when_another_part_of_the_site_fai
     (f"https://jobs.ashbyhq.com/gone/{FORM_JOB_ID}", None, b'{"data": {"jobPosting": null}}', "no_reader"),
     (f"https://jobs.ashbyhq.com/empty/{FORM_JOB_ID}", None, b'{"data": {}}', "read_failed"),
     (f"https://jobs.ashbyhq.com/nodata/{FORM_JOB_ID}", None, b'{"data": null}', "read_failed"),
+    # Ashby's shared endpoint answering 404 says nothing about the posting.
+    (f"https://jobs.ashbyhq.com/down/{FORM_JOB_ID}", 404, None, "read_failed"),
 ])
 def test_a_posting_gone_from_its_board_is_never_read(monkeypatch, url, code, reply, state):
     from urllib.error import HTTPError
@@ -1286,5 +1288,5 @@ def test_a_posting_gone_from_its_board_is_never_read(monkeypatch, url, code, rep
 
     for name in ("fetch", "fetch_json"):
         monkeypatch.setattr(application, name, gone)
-    monkeypatch.setattr(application, "read_response", lambda *_args, **_kw: reply)
+    monkeypatch.setattr(application, "read_response", lambda *args, **kw: gone() if reply is None else reply)
     assert application.read_form(url).state == state

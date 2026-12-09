@@ -190,7 +190,10 @@ def _observed_read(target, step, request_format, reply):
         try:
             form = _read(*target) if observer else _cached_read(*target, int(time()) // 86400)
         except HTTPError as error:
-            form = Form(state="no_reader" if error.code in (404, 410) else "read_failed", url=_form_url(host, slug, job_id))
+            # Greenhouse and Lever address the posting itself, so "not found" means it closed. Ashby's
+            # endpoint is shared by all postings and says a posting closed only with a null jobPosting.
+            closed = error.code in (404, 410) and host != "jobs.ashbyhq.com"
+            form = Form(state="no_reader" if closed else "read_failed", url=_form_url(host, slug, job_id))
         except (OSError, ValueError, TypeError, AttributeError):
             form = Form(state="read_failed", url=_form_url(host, slug, job_id))
         return reply(form)
