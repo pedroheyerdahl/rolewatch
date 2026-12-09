@@ -3,7 +3,7 @@ from ... import application_stats as stats
 from ...screening_facts import matching_posting_quote
 from ...resume import contains_text
 from ..scorecard import completed
-from .profile_panel import case_input, parsed_outputs, read_panel
+from ._profile_panel import case_input, parsed_outputs, read_panel
 
 STEP = "skill_analysis"
 DEFAULT_DATASET = "tests/fixtures/skill_analysis_eval.json"

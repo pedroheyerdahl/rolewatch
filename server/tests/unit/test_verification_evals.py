@@ -9,7 +9,7 @@ from psycopg.conninfo import conninfo_to_dict
 from rolewatch.evals import __main__ as cli
 from rolewatch.evals import recordings
 from rolewatch.evals.recordings import Recorder
-from rolewatch.evals.targets import page_reader, preferred_selection, verification_build
+from rolewatch.evals.targets import page_reader, preferred_selection, _verification_build as verification_build
 from rolewatch.web_postings import LivePage, PageRedirect, WebFindings
 
 

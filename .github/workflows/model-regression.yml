@@ -9,7 +9,7 @@ on:
         options: [panel, prompt-tests, record]
         default: panel
       overrides:
-        description: Space-separated module.CONSTANT=value overrides, such as preferred.SELECTION_ENGINE=jev
+        description: Space-separated module.CONSTANT=value overrides, such as preferred.OPENAI_MODEL=openai:gpt-6.1-terra
         type: string
         default: ''
       target:
@@ -17,9 +17,13 @@ on:
         type: string
         default: screening
       dataset:
-        description: Dataset path relative to server/
+        description: "Dataset path relative to server/ (for screening, use tests/fixtures/screening_eval.json)"
         type: string
         default: ''
+      repeat:
+        description: Runs per case
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -49,22 +53,24 @@ jobs:
           OVERRIDES: ${{ inputs.overrides }}
           TARGET: ${{ inputs.target }}
           DATASET: ${{ inputs.dataset }}
+          REPEAT: ${{ inputs.repeat }}
           OPENAI_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY }}
         run: |
           target="${TARGET:-screening}"
           dataset="$DATASET"
-          if [[ -z "$dataset" ]]; then
-            dataset="tests/fixtures/${target}_eval.json"
-          elif [[ ! "$dataset" =~ ^tests/fixtures/[A-Za-z0-9_/-]+\.json$ ]]; then
+          if [[ -n "$dataset" && ! "$dataset" =~ ^tests/fixtures/[A-Za-z0-9_/-]+\.json$ ]]; then
             echo "::error::Dataset must be a JSON fixture path under tests/fixtures/."
             exit 1
           fi
           results="$RUNNER_TEMP/screening-eval"
           report="$results/report.json"
-          args=()
+          args=(--repeat "$REPEAT")
+          if [[ -n "$dataset" ]]; then
+            args+=(--dataset "$dataset")
+          fi
           if [[ "$CHECK" == record ]]; then
-            args=(--record "$results")
+            args+=(--record "$results")
           fi
           override_pattern='^[a-z_]+(\.[a-z_]+)*\.[A-Z_]+=[][A-Za-z0-9_.:,-]+$'
           read -ra overrides <<< "$OVERRIDES"
@@ -76,7 +82,7 @@ jobs:
             args+=(--set "$override")
           done
           uv run --locked --python 3.12 --directory server python -m rolewatch.evals "$target" \
-            --dataset "$dataset" --max-usd 1 --out "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}"
+            --max-usd 1 --out "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}"
           if [[ "$CHECK" == record ]]; then
             bytes=$(find "$results" -type f ! -name report.json ! -name recording.json -exec wc -c {} + | awk '$2 != "total" {sum += $1} END {print sum+0}')
             if (( bytes > 2000000 )); then

@@ -3,7 +3,7 @@ from collections import defaultdict
 
 from ... import resume
 from ..scorecard import completed
-from .profile_panel import case_input, parsed_outputs, read_panel, text_key
+from ._profile_panel import case_input, parsed_outputs, read_panel, text_key
 
 STEP = "resume_extraction"
 DEFAULT_DATASET = "tests/fixtures/resume_eval.json"

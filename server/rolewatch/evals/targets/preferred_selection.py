@@ -58,7 +58,7 @@ def summary(rows):
 
 
 if __name__ == "__main__":
-    from .verification_build import build_main, preferred_selection_dataset
+    from ._verification_build import build_main, preferred_selection_dataset
 
     build_main("preferred_selection", preferred_selection_dataset, default_max_usd="2.25")
 

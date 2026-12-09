@@ -1,5 +1,7 @@
 # 3b. Screening sample and challenge set
 
+> superseded: the decisions set is the screening gate
+
 | | |
 |---|---|
 | Pull request title | Starts with `3b - ` |

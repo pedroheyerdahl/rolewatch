@@ -1,5 +1,7 @@
 # 7. The funnel
 
+> superseded: the decisions set is the screening gate
+
 | | |
 |---|---|
 | Pull request title | Starts with `7 - ` |

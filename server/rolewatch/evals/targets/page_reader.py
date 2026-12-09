@@ -131,7 +131,7 @@ def summary(rows):
 
 
 if __name__ == "__main__":
-    from .verification_build import build_main, page_reader_dataset
+    from ._verification_build import build_main, page_reader_dataset
 
     build_main("page_reader", page_reader_dataset, default_max_usd="1.25")
 

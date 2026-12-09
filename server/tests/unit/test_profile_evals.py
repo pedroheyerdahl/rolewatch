@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from rolewatch.evals import __main__ as cli, scorecard
+from rolewatch.evals import __main__ as cli
 from rolewatch.evals.recordings import Recorder
 from rolewatch.evals.targets import resume_extraction, skill_analysis
 from rolewatch.paid_usage import provider_observer
@@ -70,10 +70,19 @@ def test_resume_reserves_exact_role_matches_before_fallback_matching():
     assert score["failed_checks"] == []
 
 
-@pytest.mark.parametrize("judge", [False, True])
-def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypatch, judge):
+def test_suggestions_cli_requires_the_judge_without_replay(monkeypatch, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key" if judge else "")
+    monkeypatch.delenv("AI_GATEWAY_API_KEY", raising=False)
+    monkeypatch.setattr(Recorder, "dispatch", lambda *_: pytest.fail("The runner attempted a paid call"))
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["search_suggestions"])
+    assert "AI_GATEWAY_API_KEY" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", ["record", "cache"])
+def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
     title = "Gallery Access Attendant"
     generated = {"titles": [title, title.lower()], "work": ["Program lighting cues."]}
     probabilities = {"direction_0": 0.1, "support_0": 0.9, "direction_1": 0.9, "support_1": 0.1}
@@ -90,25 +99,24 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
     monkeypatch.setattr(Recorder, "dispatch", scripted_reply)
     recording = tmp_path / "recording"
     report, replay = recording / "report.json", tmp_path / "replay.json"
-    assert cli.main(["search_suggestions", "--record", str(recording), "--out", str(report)]) == 0
+    assert cli.main(["search_suggestions", f"--{mode}", str(recording), "--out", str(report)]) == 0
     baseline = json.loads(report.read_text())
     dataset = baseline["header"]["dataset"]
     assert dataset == "tests/fixtures/suggestions_eval.json"
     assert baseline["coverage"]["completed"] == 24
     example = next(row for row in baseline["items"] if row["id"] == "museum-access-a")
     assert example["duplicates"] == example["copied_titles"] == 1
-    assert example["off_direction"] == example["unsupported"] == (1 if judge else None)
-    assert example["failed_checks"] == ({"unsupported_suggestion": 1, "off_direction": 1} if judge else {})
+    assert example["off_direction"] == example["unsupported"] == 1
+    assert example["failed_checks"] == {"unsupported_suggestion": 1, "off_direction": 1}
+    blank_direction = next(row for row in baseline["items"] if row["id"] == "museum-access-open")
+    assert blank_direction["off_direction"] == 0
+    assert blank_direction["unsupported"] == 1
     quality = baseline["quality"]
     assert quality["secondary_errors"] == quality["duplicates"] + quality["copied_titles"] + (quality["off_direction"] or 0)
     assert baseline["cost"]["usd_per_item"] == 0.001
-    assert baseline["cost"]["estimated_spend_usd"] == (0.072 if judge else 0.024)
+    assert baseline["cost"]["estimated_spend_usd"] == 0.072
     assert baseline["latency"]["item"]["p95_ms"] == 200
-    if judge:
-        assert baseline["latency"]["by_step"]["eval_judge"]["p95_ms"] == 800
-    else:
-        assert quality["judgment_status"] == "unavailable"
-        assert scorecard.impact_verdict(quality, quality, {}, case_count=24) == "inconclusive"
+    assert baseline["latency"]["by_step"]["eval_judge"]["p95_ms"] == 800
 
     monkeypatch.delenv("OPENAI_API_KEY")
     monkeypatch.delenv("AI_GATEWAY_API_KEY")
@@ -117,6 +125,9 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
     result = json.loads(replay.read_text())
     assert result["comparison"]["changed_cases"] == []
     assert result["cost"]["live_calls"] == 0
+    if mode == "cache":
+        assert cli.main(["search_suggestions", "--replay", str(recording), "--baseline", str(replay),
+                         "--out", str(tmp_path / "second-replay.json")]) == 0
 
 
 @pytest.mark.parametrize(("quote", "source_name", "fact_id", "found", "priority", "failed"), [
