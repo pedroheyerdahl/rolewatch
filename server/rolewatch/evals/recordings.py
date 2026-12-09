@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
 RECORDING_METADATA = "recording.json"
-FORMAT_VERSION = 2
 
 
 def private_path(path):
@@ -157,12 +156,10 @@ class Recorder:
             if self.mode == "record":
                 if shared:
                     raise ValueError(f"{directory} is a shared reply cache. Record into a separate directory.")
-                self.save(manifest, {"format_version": FORMAT_VERSION,
-                                     "providers": sorted(providers), "overrides": overrides or {},
+                self.save(manifest, {"providers": sorted(providers), "overrides": overrides or {},
                                      "shared_replies": False})
             elif shared:
-                updated = metadata | {"format_version": FORMAT_VERSION,
-                                      "providers": sorted(set(providers) | set(metadata.get("providers", ()))),
+                updated = metadata | {"providers": sorted(set(providers) | set(metadata.get("providers", ()))),
                                       "shared_replies": True}
                 if updated != metadata:
                     self.save(manifest, updated)

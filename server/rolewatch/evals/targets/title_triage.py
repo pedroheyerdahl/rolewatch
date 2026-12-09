@@ -15,7 +15,6 @@ from ..scorecard import completed, index_cases, total
 
 
 DEFAULT_DATASET = "tests/fixtures/title_triage_eval.json"
-FIXTURE = Path(__file__).resolve().parents[3] / DEFAULT_DATASET
 DETAIL_READ_USD = 0.0  # Public ATS reads have no per-request charge.
 ASSESSMENT_USD = 0.0023  # Rollout measurements: about $0.84 for 364 extra forwards.
 LABELS = {"protected", "wasted"}
@@ -70,7 +69,7 @@ def build(directory, workspace):
 def cases(args):
     if args.workspace or args.current_brief:
         raise ValueError("Title triage needs frozen board titles and briefs.")
-    for case in read(args.dataset or FIXTURE)["cases"]:
+    for case in read(args.dataset)["cases"]:
         yield {**case, "steps": ("title_triage",), "providers": ("openai",)}
 
 

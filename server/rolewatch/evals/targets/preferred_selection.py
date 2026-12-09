@@ -1,6 +1,5 @@
 """Evaluate the production shortlist against references for the entire pool."""
 import json
-from pathlib import Path
 
 from ... import preferred
 from ...store import digest
@@ -11,8 +10,7 @@ DEFAULT_DATASET = "tests/fixtures/preferred_selection_eval.json"
 
 
 def cases(args):
-    path = args.dataset or Path(__file__).resolve().parents[3] / DEFAULT_DATASET
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(args.dataset.read_text(encoding="utf-8"))
     if not data["cases"]:
         raise ValueError("No preferred-employer selection pools to score.")
     panel = {"version": data["version"], "digest": digest(data["cases"])}

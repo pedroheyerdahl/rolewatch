@@ -12,7 +12,7 @@ SKILL_METRICS = ("expected", "found", "priority_supported")
 
 
 def cases(args):
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     for row in data["cases"]:
         postings = [{key: item[key] for key in ("id", "title", "description")} for item in row["postings"]]
         expected = {item["id"]: item["skills"] for item in row["postings"]}

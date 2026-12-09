@@ -2,7 +2,6 @@ import json
 from contextlib import nullcontext
 from io import StringIO
 from pathlib import Path
-from shlex import split
 from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
@@ -15,7 +14,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import config, description_facts, graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_planner, discovery_run, page_reader, preferred_selection, screening
+from rolewatch.evals.targets import discovery_run, screening
 from rolewatch.evals.targets.screening import replay_summary
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.store import posting_board_facts
@@ -543,16 +542,10 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
 def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch, capsys):
     fixtures = tmp_path / "fixtures"
     digest_file = fixtures / "ai_step_digests.json"
-    current = cli.ai_steps.digests(("screening_fit",))
-    prompt = 'Keep "remote from Brazil" roles.'
-    custom_overrides = {"graph.FIT_PROMPT": prompt}
-    with monkeypatch.context() as scoped:
-        scoped.setattr(graph, "FIT_PROMPT", prompt)
-        custom = cli.ai_steps.digests(("screening_fit",))["screening_fit"]
     recordings = (
         ("screening", "old", {}),
-        ("screening_custom", custom, custom_overrides),
-        ("screening_custom_stale", "old", custom_overrides),
+        ("screening_challenge", "current", {}),
+        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6.1-terra"}),
     )
     for name, digest, overrides in recordings:
         directory = fixtures / "recordings" / name
@@ -561,23 +554,16 @@ def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch
             "target": "screening", "dataset": f"tests/fixtures/{name}.json", "repeat": 3,
             "step_digests": {"screening_fit": digest}, "overrides": overrides,
         }}))
-    digest_file.write_text(json.dumps(current | {"unrelated": "new"}))
+    digest_file.write_text(json.dumps({"screening_fit": "current", "unrelated": "new"}))
     monkeypatch.setattr(cli.ai_steps, "DIGEST_FILE", digest_file)
     assert cli.main(["--affected"]) == 0
     out = capsys.readouterr().out
     assert "screening: screening_fit" in out
-    assert "screening_custom:" not in out
-    assert "screening_custom_stale: screening_fit" in out
-    override = split(out.splitlines()[-1])[-1].removeprefix("overrides=graph.FIT_PROMPT=")
-    assert " " not in override and json.loads(override) == prompt
+    assert "screening_challenge" not in out
+    assert "screening_custom: saved overrides require a manual check." in out
+    assert out.count("gh workflow run") == 1
     assert "gh workflow run model-regression.yml --ref main -f check=record -f target=screening" in out
     assert "-f dataset=tests/fixtures/screening.json -f repeat=3" in out
-
-
-@pytest.mark.parametrize("target", [discovery_planner, page_reader, preferred_selection])
-def test_target_loads_its_default_fixture(target):
-    fixture = Path(__file__).resolve().parents[2] / target.DEFAULT_DATASET
-    assert list(target.cases(SimpleNamespace(dataset=None))) == list(target.cases(SimpleNamespace(dataset=fixture)))
 
 
 def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeypatch):

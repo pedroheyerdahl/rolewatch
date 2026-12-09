@@ -19,12 +19,10 @@ JUDGE_INSTRUCTIONS = {
 def configure(args, recorded):
     if args.mode == "replay" and "jev" not in recorded.get("providers", ("jev",)):
         raise ValueError("This recording has no judge replies. Record it with AI_GATEWAY_API_KEY.")
-    # Older recordings include direction questions even when the direction is empty.
-    args.legacy_judge = args.mode == "replay" and recorded.get("format_version", 1) < 2
 
 
 def cases(args):
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     for row in data["cases"]:
         for direction in row["directions"]:
             variant = {**row, "id": f"{row['id']}-{direction['id']}"}
@@ -33,18 +31,14 @@ def cases(args):
                               {"judge": True})
             case["steps"] += ("eval_judge",)
             case["providers"] += ("jev",)
-            case["judge_direction"] = bool(direction["text"].strip()) or args.legacy_judge
             yield case
 
 
-def judge_suggestions(inputs, suggestions, *, judge_direction):
+def judge_suggestions(inputs, suggestions):
     questions = {
         f"{kind}_{index}": {"type": "boolean", "instructions": instructions.format(index=index)}
         for index in range(len(suggestions)) for kind, instructions in JUDGE_INSTRUCTIONS.items()
-        if kind != "direction" or judge_direction
     }
-    if not questions:
-        return {}
     answers = jev.evaluate({**inputs, "suggestions": dict(enumerate(suggestions))}, questions, config.jev_api_key(),
                            step="eval_judge")
     return {key: jev.read_probability(answers[key].get("probability")) for key in questions}
@@ -55,7 +49,7 @@ def run(case):
     with parsed_outputs(STEP) as raw:
         result = discovery.suggest_search_targets(inputs["profile"], inputs["direction"])
     suggestions = [{"kind": kind, "text": value} for kind in ("titles", "work") for value in getattr(result, kind)]
-    judgments = judge_suggestions(inputs, suggestions, judge_direction=case["judge_direction"])
+    judgments = judge_suggestions(inputs, suggestions)
     return suggestions, raw[0], judgments
 
 
@@ -65,7 +59,7 @@ def score(case, result):
     generated = sum(map(len, raw.values()))
     duplicates = sum(len(items) - len({text_key(value) for value in items}) for items in raw.values())
     for index, item in enumerate(suggestions):
-        item.update(direction_probability=judgments.get(f"direction_{index}", 1.0),
+        item.update(direction_probability=judgments[f"direction_{index}"],
                     support_probability=judgments[f"support_{index}"])
     copied = sum(item["kind"] == "titles" and text_key(item["text"]) in titles for item in suggestions)
     off_direction = sum(item["direction_probability"] < JUDGE_THRESHOLD for item in suggestions)

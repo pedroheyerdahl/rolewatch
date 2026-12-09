@@ -1,6 +1,6 @@
 # 3b. Screening sample and challenge set
 
-> superseded: the decisions set is the screening gate
+> The decisions set supersedes this block's original screening gate.
 
 | | |
 |---|---|

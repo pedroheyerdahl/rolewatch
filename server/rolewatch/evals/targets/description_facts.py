@@ -35,11 +35,11 @@ def configure(args, recorded):
 
 
 def cases(args):
-    path = Path(args.dataset) if args.dataset else None
-    if path is not None and path.is_dir():
+    path = Path(args.dataset)
+    if path.is_dir():
         yield from sample_cases(args, path)
         return
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     for row in data["cases"]:
         posting = row["posting"]
         expected = {field: [claim["value"] for claim in fact.get("claims", []) if claim["source"] == "description"]

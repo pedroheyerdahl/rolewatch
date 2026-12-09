@@ -12,7 +12,7 @@ KINDS = (*RECORDS, "responsibilities", "skills", "languages")
 
 
 def cases(args):
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     for row in data["cases"]:
         yield case_input(row, panel, STEP, {"text": row["text"]}, row["expected"])
 

@@ -22,7 +22,7 @@ def fit_case(expected):
 def cases(args):
     if args.workspace is not None or args.current_brief:
         raise ValueError("The fit step uses the panel's profiles. Omit --workspace and --current-brief.")
-    path = Path(args.dataset) if args.dataset else Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    path = Path(args.dataset)
     panel, rows = fixture_panel(path)
     for row in rows:
         if fit_case(row["expected"]):

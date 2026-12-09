@@ -108,9 +108,6 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
     assert example["duplicates"] == example["copied_titles"] == 1
     assert example["off_direction"] == example["unsupported"] == 1
     assert example["failed_checks"] == {"unsupported_suggestion": 1, "off_direction": 1}
-    blank_direction = next(row for row in baseline["items"] if row["id"] == "museum-access-open")
-    assert blank_direction["off_direction"] == 0
-    assert blank_direction["unsupported"] == 1
     quality = baseline["quality"]
     assert quality["secondary_errors"] == quality["duplicates"] + quality["copied_titles"] + (quality["off_direction"] or 0)
     assert baseline["cost"]["usd_per_item"] == 0.001
@@ -120,14 +117,15 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
 
     monkeypatch.delenv("OPENAI_API_KEY")
     monkeypatch.delenv("AI_GATEWAY_API_KEY")
-    assert cli.main(["search_suggestions", "--dataset", dataset, "--replay", str(recording),
+    assert cli.main(["search_suggestions", "--replay", str(recording),
                      "--baseline", str(report), "--out", str(replay)]) == 0
     result = json.loads(replay.read_text())
     assert result["comparison"]["changed_cases"] == []
     assert result["cost"]["live_calls"] == 0
     if mode == "cache":
-        assert cli.main(["search_suggestions", "--replay", str(recording), "--baseline", str(replay),
-                         "--out", str(tmp_path / "second-replay.json")]) == 0
+        assert cli.main(["search_suggestions", "--cache", str(recording), "--max-usd", "0",
+                         "--out", str(replay)]) == 0
+        assert json.loads(replay.read_text())["cost"]["live_calls"] == 0
 
 
 @pytest.mark.parametrize(("quote", "source_name", "fact_id", "found", "priority", "failed"), [

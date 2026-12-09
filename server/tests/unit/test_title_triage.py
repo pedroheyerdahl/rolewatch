@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import pytest
@@ -14,6 +15,7 @@ from rolewatch.evals.recordings import Recorder
 from rolewatch.evals.targets import title_triage
 from rolewatch.store import digest
 
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 BRIEF = {"titles": ["Data Engineer"], "skills": [], "avoid": []}
 
@@ -167,7 +169,7 @@ def test_drop_audit_does_not_send_native_targets_to_adapters_without_native_list
 
 
 def test_scorecard_counts_new_protected_drops_only_on_comparable_boards():
-    saved = title_triage.read(title_triage.FIXTURE.parent / "recordings/title_triage/report.json")
+    saved = title_triage.read(FIXTURES / "recordings/title_triage/report.json")
     changed, comparable = saved["items"][:2]
     before = [{**row, "protected_drops": []} for row in (changed, comparable)]
     after = [{**changed, "expected": {"labels": {"0": "protected"}}, "protected_drops": [0]},
@@ -180,7 +182,7 @@ def test_scorecard_counts_new_protected_drops_only_on_comparable_boards():
 
 
 def test_scorecard_formats_whole_and_unknown_usage_counts():
-    saved = title_triage.read(title_triage.FIXTURE.parent / "recordings/title_triage/report.json")
+    saved = title_triage.read(FIXTURES / "recordings/title_triage/report.json")
     saved["items"][0]["usage"]["input_tokens"] = None
     output_tokens = sum(row["usage"]["output_tokens"] for row in saved["items"])
 
@@ -213,7 +215,7 @@ def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_pat
     assert runner.main([*panel, "--replay", str(recording), "--baseline", str(report), "--out", str(replay)]) == 0
     saved = json.loads(replay.read_text())
     assert saved["header"]["dataset"] == "tests/fixtures/title_triage_eval.json"
-    cases = title_triage.read(title_triage.FIXTURE)["cases"]
+    cases = title_triage.read(FIXTURES / "title_triage_eval.json")["cases"]
     titles = sum(len(case["input"]["unseen_titles"]) for case in cases)
     assert saved["quality"]["labeled_titles"] == titles
     assert saved["coverage"]["comparable"] == len(cases)

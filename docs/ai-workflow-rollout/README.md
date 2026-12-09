@@ -50,9 +50,7 @@ Batches 1 to 4 made every AI step measurable and restructured the screening rout
 
 Batches 5 to 9 replace that route with the design in [the funnel](../AI_WORKFLOWS.md#33-the-funnel): one facts record per posting, fact stages from cheapest to most open-ended, and one function in code that applies the settings.
 
-- **What carries over unchanged.** The evaluation runner, recording and replay, the scorecard and impact gate, step names and digests, and every target outside screening. The screening panel, the challenge set, the 24 reviewed postings, and the sealed sample keep their value, because they are postings with expected decisions and do not depend on how the route is built.
-
-  > superseded: the decisions set is the screening gate
+- **What carries over unchanged.** The evaluation runner, recording and replay, the scorecard and impact gate, step names and digests, and every target outside screening. The screening panel, the challenge set, the 24 reviewed postings, and the sealed sample keep their value, because they are postings with expected decisions and do not depend on how the route is built. The decisions set supersedes the 24 reviewed postings as the screening gate.
 - **What is replaced.** The four screening node targets from 4a, the `screening_jev` recording, and the Jev early-exclusion route. Block 7 deletes them with the code they measure.
 - **What was missing and is added.** References at the level of a fact, application forms in the fixtures, a check that the same input gives the same decision three times, and the share of unknowns by cause as a reported measure.
 - **What the old batches 5 to 7 became.** The Jev or Luna route decision is now an engine choice per fact stage, in 8b. Jev confirmations are gone with the confirmation chain. Time zones decided in code are part of `check` in 5a. Exa Decisions and the Jev transport are 8c and 8d. Cleanup is 9.

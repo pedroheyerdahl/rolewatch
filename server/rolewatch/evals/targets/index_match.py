@@ -34,7 +34,7 @@ BOARD_ELIGIBILITY_RULES = (eligibility.work_arrangements, eligibility.residence,
 
 
 def cases(args):
-    data, panel = read_panel(args, DEFAULT_DATASET)
+    data, panel = read_panel(args)
     if data.get("private"):
         private_path(Path(args.dataset))
     for row in data["cases"]:

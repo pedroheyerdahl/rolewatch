@@ -22,7 +22,7 @@ from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
 from .recordings import (
-    FORMAT_VERSION, CaseCalls, CaseStopped, Recorder, dump_json, eval_exa_key, private_path, recording_metadata,
+    CaseCalls, CaseStopped, Recorder, dump_json, eval_exa_key, private_path, recording_metadata,
     write_atomic, write_json,
 )
 
@@ -54,11 +54,6 @@ def revision():
         return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
     except (OSError, subprocess.CalledProcessError):
         return None
-
-
-def override_refs(steps):
-    refs = {ref for step in steps for ref in ai_steps.STEPS.get(step, ()) if ref.rsplit(".", 1)[1].isupper()}
-    return refs - ai_steps.FIXED_EVAL_REFS
 
 
 def overrides_for(options, refs, stack, recorded):
@@ -170,17 +165,11 @@ def print_affected():
     for directory in sorted(path for path in recordings.iterdir() if path.is_dir()):
         path = directory / "report.json"
         header = read_json(path)["header"]
-        saved = header["step_digests"]
-        overrides = header.get("overrides", {})
-        expected = current
-        if overrides:
-            overridden = [step for step in saved if any(ref in overrides for ref in ai_steps.STEPS.get(step, ()))]
-            refs = override_refs(overridden)
-            if overrides.keys() <= refs:
-                with ExitStack() as stack:
-                    overrides_for((), refs, stack, header)
-                    expected = current | ai_steps.digests(overridden)
-        changed = sorted(step for step, previous in saved.items() if expected.get(step) != previous)
+        if header.get("overrides"):
+            print(f"{directory.name}: saved overrides require a manual check.")
+            found = True
+            continue
+        changed = sorted(step for step, previous in header["step_digests"].items() if current.get(step) != previous)
         if not changed:
             continue
         found = True
@@ -190,13 +179,6 @@ def print_affected():
             command += ["-f", f"dataset={dataset}"]
         if header.get("repeat", 1) != 1:
             command += ["-f", f"repeat={header['repeat']}"]
-        if overrides:
-            # Keep each JSON value in one word for the workflow's space-separated input.
-            pairs = []
-            for ref, value in overrides.items():
-                encoded = json.dumps(value, separators=(",", ":")).replace(" ", r"\u0020")
-                pairs.append(f"{ref}={encoded}")
-            command += ["-f", "overrides=" + " ".join(pairs)]
         print(f"{path.parent.name}: {', '.join(changed)}\n  {shell_join(command)}")
     if not found:
         print("All recording step digests match.")
@@ -240,13 +222,15 @@ def replay_settings(args):
         cache_header = read_json(report).get("header", {})
         if (cache_header.get("shared_replies", cache_header.get("mode") == "cache")
                 and cache_header.get("target") == args.target):
-            return metadata | {"format_version": cache_header.get("format_version", 1)} | {
-                key: cache_header[key] for key in ("providers", "overrides") if key in cache_header
-            }
+            return metadata | {key: cache_header[key] for key in ("providers", "overrides")
+                               if key in cache_header}
     return metadata or header
 
 
 def run(args, target, baseline, evidence):
+    dataset_name = str(args.dataset) if args.dataset is not None else getattr(target, "DEFAULT_DATASET", None)
+    if args.dataset is None and dataset_name is not None:
+        args.dataset = Path(__file__).resolve().parents[2] / dataset_name
     thresholds = scorecard.promotion_thresholds(evidence)
     recorded = replay_settings(args) if args.mode == "replay" else {}
     if configure := getattr(target, "configure", None):
@@ -292,13 +276,14 @@ def run(args, target, baseline, evidence):
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
-        overrides = overrides_for(args.set, override_refs(steps), stack, recorded)
+        refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
+        overrides = overrides_for(args.set, refs - ai_steps.FIXED_EVAL_REFS, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
             if "openai" in providers and not config.model_configured():
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")
-        if args.mode != "replay" and "jev" in providers and not config.jev_api_key():
-            raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
+            if "jev" in providers and not config.jev_api_key():
+                raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
         step_digests = ai_steps.digests(steps)
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
@@ -309,7 +294,7 @@ def run(args, target, baseline, evidence):
 
     header = {
         "target": args.target, "revision": revision(),
-        "dataset": str(args.dataset) if args.dataset else getattr(target, "DEFAULT_DATASET", None),
+        "dataset": dataset_name,
         "dataset_version": panel["version"] if panel else None,
         "dataset_digest": panel["digest"] if panel else digest(
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
@@ -324,8 +309,6 @@ def run(args, target, baseline, evidence):
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    if args.mode != "live":
-        header["format_version"] = recorded.get("format_version", 1) if args.mode == "replay" else FORMAT_VERSION
     review_workspace = cases[0]["workspace"] if traffic_sample else None
     return scorecard.build_report(header, panel, rows, recorder, target, args.baseline_report, baseline,
                                   evidence, review_workspace=review_workspace)

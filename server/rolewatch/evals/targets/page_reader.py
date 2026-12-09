@@ -1,7 +1,6 @@
 """Replay the production reader against frozen public pages."""
 import json
 import sys
-from pathlib import Path
 from statistics import mean
 
 from ... import web_postings
@@ -56,7 +55,7 @@ def valid_reference(expected):
 
 
 def cases(args):
-    path = args.dataset or Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    path = args.dataset
     data = json.loads(path.read_text(encoding="utf-8"))
     private = data.get("requires_review", False)
     rows = reviewed_cases(path, data["cases"]) if private else data["cases"]
