@@ -601,6 +601,9 @@ def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(board
         index_store.save_coverage_scorecard(conn, "user_finds", {"misses": [
             # Initech's own site publishes no job sitemap, so only a search can find its careers page.
             {"employer": "Initech", "url": "https://initech.example/jobs/1"},
+            # An ad on an aggregator's site names the aggregator, whose job sitemap holds only leads, so it still costs
+            # a search.
+            {"employer": "Elzinga Irnsum", "url": f"{AGGREGATOR}/vacature/hovenier/"},
             # Van der Zee's own site does, so reading it finds the source without a search.
             {"employer": "Van der Zee Logistiek", "url": f"{CAREERS}/vacatures/planner/"},
             # The index reads Acme's board, so its miss is a crawl failure and costs no search.
@@ -610,13 +613,15 @@ def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(board
     boards.rows["https://boards-api.greenhouse.io/v1/boards/newco/jobs"] = [listing(3)]
     source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
-    assert exa_search.queries == ["Initech careers"]
+    searched = ["Initech careers", "Elzinga Irnsum careers"]
+    assert exa_search.queries == searched
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery' ORDER BY url") == [
-        {"url": "https://boards-api.greenhouse.io/v1/boards/newco/jobs"}, {"url": f"{CAREERS}/vacature-sitemap.xml"}]
+        {"url": "https://boards-api.greenhouse.io/v1/boards/newco/jobs"},
+        {"url": f"{AGGREGATOR}/job_listing-sitemap.xml"}, {"url": f"{CAREERS}/vacature-sitemap.xml"}]
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.discovery_employers SET retry_at=now()")
     source_discovery.run_day("discovery-2026-12-10", Decimal("5"))
-    assert exa_search.queries == ["Initech careers"] * 2
+    assert exa_search.queries == searched * 2
     assert index_rows("""SELECT attempts, retry_at > now() + interval '3 days' AS doubled
                          FROM rolewatch_index.discovery_employers WHERE employer='Initech'""") == [
         {"attempts": 2, "doubled": True}]

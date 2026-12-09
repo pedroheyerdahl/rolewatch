@@ -713,6 +713,11 @@ def record_employer_lookups(conn, employers, backoff_days):
     """, [{**employer, "first": backoff_days[0], "last": backoff_days[1]} for employer in employers])
 
 
+def employer_source_urls(conn):
+    """Registered sources that publish employers' own postings. An aggregator's postings are only leads."""
+    return {row["url"] for row in conn.execute("SELECT url FROM rolewatch_index.sources WHERE NOT aggregator")}
+
+
 def record_discovery_searches(conn, searches):
     conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches (query,scope,results,candidates,new_sources)
                         VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,%(new_sources)s)""", searches)

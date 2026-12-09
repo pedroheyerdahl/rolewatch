@@ -141,9 +141,10 @@ def _own_source(url):
 
 
 def _read_by_index(sources):
-    """The URLs of the sources the index already reads: a board by its URL, a site by any job sitemap on its host."""
+    """The URLs of the sources the index already reads an employer's own postings from: a board by its URL, a site by
+    any job sitemap on its host that is not an aggregator's."""
     with db(control=True) as conn:
-        known, _ = index_store.harvest_skips(conn, "")
+        known = index_store.employer_source_urls(conn)
     hosts = {urlsplit(url).hostname for url in known}
     return {source["url"] for source in sources
             if source["url"] in known or (source["kind"] == "jsonld" and urlsplit(source["url"]).hostname in hosts)}

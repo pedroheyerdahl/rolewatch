@@ -4,9 +4,7 @@ A case is one budget over a frozen snapshot: the registry and recent rejections,
 from, and the bench references the index missed. Each case runs a day of discovery live in its own database, reads every
 source it added in one normal crawl, and scores the openings that crawl saved against the references, as the bench does."""
 import json
-from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
 
 from ... import config, index_crawl, index_store, source_discovery, store
 from ..scorecard import completed
@@ -32,28 +30,24 @@ def cases(args):
 
 
 def _seed(conn, snapshot):
-    """The registry as it was, with the feeds, all paused so the crawl reads only discovered sources, and the snapshot's
-    rejections and bench misses."""
+    """The registry as it was, its recent rejections, and the bench misses discovery starts from."""
     conn.cursor().executemany("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
                                  VALUES (%(kind)s,%(url)s,%(kind)s,'harvest') ON CONFLICT DO NOTHING""",
                               snapshot["registry"])
-    index_store.register_feeds(conn)
-    conn.execute("UPDATE rolewatch_index.sources SET state='paused'")
     conn.cursor().executemany("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl,rejected_at)
                                  VALUES (%(url)s,%(kind)s,%(reason)s,'snapshot',%(rejected_at)s)
                                  ON CONFLICT DO NOTHING""", snapshot["rejections"])
     index_store.save_coverage_scorecard(conn, "user_finds", {"misses": snapshot["misses"]})
 
 
-def _crawl():
-    """One crawl of the discovered sources through the worker's own path, so openings are counted as the index saves
-    them: deduplicated, with aggregator ads kept as leads."""
-    with store.db(control=True) as conn:
-        index_store.queue_crawl(conn, datetime.now(UTC))
-        run = index_store.claim_crawl(conn, uuid4())
-    totals = index_crawl.run_crawl(run)
-    with store.db(control=True) as conn:
-        index_store.finish_crawl(conn, run, "complete")
+def _crawl(source_ids):
+    """One crawl of the discovered sources through the worker's own path, lease renewal included, so openings are
+    counted as the index saves them: deduplicated, with aggregator ads kept as leads."""
+    if not source_ids:
+        return {}
+    run, totals = index_crawl.crawl_subset(source_ids=source_ids)
+    if totals is None:
+        raise RuntimeError(f"The crawl of the discovered sources failed (run {run['id']}).")
     return totals
 
 
@@ -63,10 +57,11 @@ def run(case):
         with store.db(control=True) as conn:
             _seed(conn, snapshot)
         report = source_discovery.run_day("discovery-eval", budget)
-        totals = _crawl()
         with store.db(control=True) as conn:
-            added = conn.execute("SELECT count(*) AS n FROM rolewatch_index.sources WHERE origin='discovery'"
-                                 ).fetchone()["n"]
+            added = [row["id"] for row in conn.execute(
+                "SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'")]
+        totals = _crawl(added)
+        with store.db(control=True) as conn:
             # Discovery's own budget, and every paid call of the arm, including the crawl's dedup and embeddings.
             spent = conn.execute("""SELECT
                     (SELECT COALESCE(sum(spent_dollars),0) FROM rolewatch_control.daily_budgets
@@ -87,7 +82,7 @@ def run(case):
         cell["covered"] += ref in covered
     return {"budget_usd": float(budget), "spent_usd": float(spent["total"]),
             "discovery_usd": float(spent["discovery"]),
-            "searches": report.get("searches", {}).get("count", 0), "sources_added": added,
+            "searches": report.get("searches", {}).get("count", 0), "sources_added": len(added),
             "sources_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
             "openings": saved["openings"], "leads": saved["leads"], "employers": saved["employers"],
             "misses_covered": by_sample, "added_by_kind": {kind: counts.get("new", 0) for kind, counts in report.items()
