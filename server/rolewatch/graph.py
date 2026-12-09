@@ -877,7 +877,8 @@ FIT_FACTS_PROMPT = f"""{FIT_PROMPT}
 The description is supplied only as description_statements, the statements quoted from it and grouped as the role's
 primary work, mandatory duties, required skills, preferred skills, and required languages. Read them as the
 description: every quote and central_duty copies one whole statement. The lists hold every requirement the description
-states, so an empty list means the description states none of that kind."""
+states, so an empty list means it states none of that kind. When no required skill, duty, or language is listed, set
+requirements_fit from the primary work statements alone."""
 
 TITLE_TRIAGE_PROMPT = (
     "Look for plausible matches to the work described in the Search Brief. "
