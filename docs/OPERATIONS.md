@@ -11,7 +11,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
-| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#511-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` turns it off, which is the rollback. Keep the Exa and OpenAI daily call limits above what the budget buys: about 10 calls per dollar. |
+| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` turns it off, which is the rollback. Keep the Exa and OpenAI daily call limits above what the budget buys: about 10 calls per dollar. |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | API, worker | Optional [Jev early exclusion](#switch-screening-engines) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -326,6 +326,26 @@ environment and workspace, preview the scope, and verify the result. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
 existing records behave until then.
 
+### Job index embedding
+
+The hosted Postgres image must provide pgvector, and the database administrator
+must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
+before the first embedding migration. Deploy between the 02:00 and 14:00 São
+Paulo crawl slots once the current crawl has cleared.
+
+Each crawl saves embeddings as `halfvec` for open postings still missing an
+embedding for their current version. The worker's `INDEX_EMBEDDING_DAILY_USD`
+defaults to `1.00` and resets at midnight UTC. Set it to `0` to pause embedding.
+The cap covers reported spend and reserves an upper bound for requests without
+reported usage. Each successful batch is committed. When the cap is reached or
+OpenAI returns an error, the crawl still completes and records its coverage
+scorecard. The next crawl retries any open postings still missing embeddings.
+
+After the first crawl with embedding enabled, check the worker log for
+`index_embedding_failed` and the `embedded` count in `index_crawl_completed`.
+If rate limits repeatedly stop embedding early, add a bounded retry through
+the spend ledger so it can reserve each attempt.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds
@@ -341,7 +361,7 @@ backups older than 26 hours. Each month and before changing or removing importan
 data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
 The command requires a local Docker Unix socket and restores into an isolated,
-disposable PostgreSQL 16 container. It checks a read and write under the
+disposable PostgreSQL 16 container with pgvector installed. It checks a read and write under the
 restored workspace role. Use `--require-history` for production
 backups with known application history. For a new workspace, omit it to
 report what the backup contains even if nobody has applied yet. Record the
@@ -400,6 +420,43 @@ To rotate the database password, run `ALTER ROLE agent_ro PASSWORD '...'` as the
 database owner and update `PGWEB_DATABASE_URL`. If the API moves to another
 database, point `PGWEB_DATABASE_URL` at it too. To remove access, delete the
 service and run `DROP ROLE agent_ro`.
+
+## Job index crawls
+
+The worker crawls every active index source at 05:00 and 17:00 UTC. Board
+sources read in lanes: each Workday proxy IP, each platform host (a host with
+at least 20 active sources, such as Greenhouse's API, read eight requests at a
+time) and one shared lane for employers' own sites. A host that answers 429 or
+503 backs off and halves its requests in flight until it recovers. Four writers
+save the reads as they finish, and a posting unchanged since its last read only
+refreshes its sighting. Change feeds read after the boards.
+
+Each `crawl_steps` row records the read time (`duration_ms`, including waits
+for request slots) and the save time (`write_ms`), so this shows where a run's
+time went:
+
+```sh
+ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_s, sum(c.write_ms)/1000 AS write_s
+  FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.sources s ON s.id=c.source_id
+  WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs) GROUP BY 1 ORDER BY 3 DESC"
+```
+
+To try a crawl change quickly, crawl a chosen subset now. It runs as its own
+run beside any scheduled crawl, saves into the index like one, skips the
+deduplication and coverage steps a full crawl ends with, and prints read and
+save time by kind:
+
+```sh
+uv run --directory server python -m rolewatch.index_crawl --kind greenhouse --limit 200
+uv run --directory server python -m rolewatch.index_crawl --host api.ashbyhq.com --source 42 --source 43
+```
+
+Filters combine, and `--limit` picks matching sources at random. Locally it
+crawls the database in `DATABASE_URL`. For production, run
+`python -m rolewatch.index_crawl ...` in the worker container through
+`railway ssh --service worker`, from a machine with Railway SSH keys. A subset
+run whose process stops is finished by a worker, like an interrupted scheduled
+crawl.
 
 ## Database maintenance
 

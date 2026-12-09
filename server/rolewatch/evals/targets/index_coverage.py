@@ -212,7 +212,7 @@ def index_metrics(conn):
     crawls = conn.execute("""
         SELECT r.id, r.slot, (r.slot AT TIME ZONE 'UTC')::date AS day, count(c.source_id) AS source_reads
         FROM rolewatch_index.crawl_runs r LEFT JOIN rolewatch_index.crawl_steps c ON c.run_id=r.id
-        WHERE r.state='complete' AND r.slot > now() - make_interval(days => %s)
+        WHERE r.state='complete' AND r.source_ids IS NULL AND r.slot > now() - make_interval(days => %s)
         GROUP BY r.id ORDER BY r.slot
     """, (SPEND_DAYS,)).fetchall()
     dollars = {row["day"]: row["dollars"] for row in conn.execute("""
