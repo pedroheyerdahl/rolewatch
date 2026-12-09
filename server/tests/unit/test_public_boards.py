@@ -1267,3 +1267,26 @@ def test_jsonld_validation_keeps_a_job_sitemap_when_another_part_of_the_site_fai
     pages[broken] = failure
     found, = jsonld.discover("werkenbij.vanderzee.nl")
     assert found["url"] == CAREERS_SITEMAP
+
+
+@pytest.mark.parametrize(("url", "code", "reply", "state"), [
+    ("https://job-boards.greenhouse.io/gone/jobs/127", 404, None, "no_reader"),
+    ("https://job-boards.greenhouse.io/gone/jobs/128", 500, None, "read_failed"),
+    (f"https://jobs.lever.co/gone/{FORM_JOB_ID}", 410, None, "no_reader"),
+    # Ashby answers a removed posting with a null jobPosting; any other shape is a failed read.
+    (f"https://jobs.ashbyhq.com/gone/{FORM_JOB_ID}", None, b'{"data": {"jobPosting": null}}', "no_reader"),
+    (f"https://jobs.ashbyhq.com/empty/{FORM_JOB_ID}", None, b'{"data": {}}', "read_failed"),
+    (f"https://jobs.ashbyhq.com/nodata/{FORM_JOB_ID}", None, b'{"data": null}', "read_failed"),
+    # Ashby's shared endpoint answering 404 says nothing about the posting.
+    (f"https://jobs.ashbyhq.com/down/{FORM_JOB_ID}", 404, None, "read_failed"),
+])
+def test_a_posting_gone_from_its_board_is_never_read(monkeypatch, url, code, reply, state):
+    from urllib.error import HTTPError
+
+    def gone(*_args, **_kwargs):
+        raise HTTPError(url, code, "gone", {}, None)
+
+    for name in ("fetch", "fetch_json"):
+        monkeypatch.setattr(application, name, gone)
+    monkeypatch.setattr(application, "read_response", lambda *args, **kw: gone() if reply is None else reply)
+    assert application.read_form(url).state == state
