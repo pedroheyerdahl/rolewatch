@@ -2211,8 +2211,8 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     from tests.search_fixtures import POSTING
 
     _, profile, _ = match_search
-    first, second, _ = index_rows("""SELECT opening_id, posting FROM rolewatch_index.posting_versions
-                                         WHERE posting->>'title' LIKE 'Engineer %%' ORDER BY posting->>'title'""")
+    first, second, third = index_rows("""SELECT opening_id, posting FROM rolewatch_index.posting_versions
+                                             WHERE posting->>'title' LIKE 'Engineer %%' ORDER BY posting->>'title'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         found = store.enqueue_run(conn, "live")
         # An application no source sights any more still gets the index's verdict on its opening.
@@ -2223,6 +2223,12 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
                         VALUES (%s,'https://example.test/repost','Engineer 1','','',%s,'99','verified',%s)""",
                      (found, Jsonb(board), applied))
+        # A copy merged into the application after its discovery round keeps that round's leads.
+        merged = store.ingest_posting(conn, third["posting"], profile, found)[0]
+        conn.execute("UPDATE jobs SET duplicate_of=%s WHERE id=%s", (applied, merged))
+        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
+                        VALUES (%s,'https://example.test/merged','Engineer 1','','',%s,'98','known',%s)""",
+                     (found, Jsonb(board), merged))
         # A web page that links Engineer 2's application shares that opening's identity keys, not its posting key.
         web = {**second["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
                "application_url": second["posting"]["url"]}
@@ -2240,8 +2246,8 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
         [applied, copied])
     assert index_rows("SELECT DISTINCT on_board FROM job_sources") == [{"on_board": False}]
-    replacement = ats_identity_key(posting_key(board["kind"], board["url"], "99"))
-    assert index_rows("SELECT %s = ANY(identity_keys) AS kept FROM jobs WHERE id=%s", replacement, applied) == [
+    replacements = [ats_identity_key(posting_key(board["kind"], board["url"], req)) for req in ("99", "98")]
+    assert index_rows("SELECT %s::text[] <@ identity_keys AS kept FROM jobs WHERE id=%s", replacements, applied) == [
         {"kept": True}]
 
 

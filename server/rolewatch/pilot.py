@@ -72,8 +72,9 @@ def remember_replacement_requisitions(conn):
     Discovery history was the only record of some replacement requisitions, and it is no longer read."""
     keys = defaultdict(set)
     for lead in conn.execute("""
-            SELECT l.job_id, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
-            WHERE j.status=ANY(%s) AND j.duplicate_of IS NULL AND l.state IN ('verified','known')
+            SELECT a.id AS job_id, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+            JOIN jobs a ON a.id=COALESCE(j.duplicate_of, j.id)  -- a merged copy's leads belong to its application
+            WHERE a.status=ANY(%s) AND a.duplicate_of IS NULL AND l.state IN ('verified','known')
               AND l.board IS NOT NULL AND l.requisition IS NOT NULL""", (list(APPLICATION_STAGES),)):
         keys[lead["job_id"]].add(ats_identity_key(posting_key(lead["board"]["kind"], lead["board"]["url"], lead["requisition"])))
     for job_id, job_keys in keys.items():
