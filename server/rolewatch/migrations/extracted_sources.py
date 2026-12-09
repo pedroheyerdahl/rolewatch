@@ -5,7 +5,7 @@ def migrate(conn, _version):
     conn.execute("""
         CREATE TABLE rolewatch_index.extractors (
             source_id bigint PRIMARY KEY REFERENCES rolewatch_index.sources(id),
-            sample_url text NOT NULL,
+            sample_urls text[] NOT NULL,
             spec jsonb,
             fixture text[] NOT NULL DEFAULT '{}',
             needs_generation boolean NOT NULL DEFAULT true,

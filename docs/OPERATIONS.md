@@ -12,7 +12,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
-| Worker | `ROLEWATCH_WORKER_IMAGE=1` at build time includes Chromium. Set `EXTRACTOR_WRITER_DAILY_USD` to enable new or replacement extractor generation. Unset or `0` disables paid generation. [Railway Dockerfile build variables](https://docs.railway.com/builds/dockerfiles#using-variables-at-build-time) |
+| Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. `ROLEWATCH_WORKER_IMAGE=1` at build time installs Chromium for a runtime that supports its Linux sandbox. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
@@ -217,10 +217,17 @@ quotes. Replay leaves application queues untouched.
 
 ### Long-tail index sources
 
-Use `python -m rolewatch.pilot migrate` from the schema 28 release before starting its API and worker. Set
-`ROLEWATCH_WORKER_IMAGE=1` on the worker service for its build. Set a positive `EXTRACTOR_WRITER_DAILY_USD` only after
-the private-site evaluation clears its acceptance gate. No assessment re-version, re-screening, or backfill is needed.
-The next scheduled crawl can queue qualifying source-discovery misses.
+Use `python -m rolewatch.pilot migrate` from the schema 28 release before starting its API and worker. Set a positive
+`EXTRACTOR_WRITER_DAILY_USD` after the private-site evaluation clears its acceptance gate. The next scheduled crawl can
+queue qualifying source-discovery misses.
+
+Use the standard Railway worker for static sites. Railway offers no supported configuration for the Linux user
+namespaces Chromium requires. JavaScript rendering fails closed whenever the sandbox cannot start.
+[Railway runtime support](https://station.railway.com/questions/chromium-sandbox-blocked-by-linux-user-n-49da4437)
+
+On a Linux container host that permits unprivileged user namespaces, build the worker with
+`ROLEWATCH_WORKER_IMAGE=1` and use a container security profile that supports Chromium's sandbox. The worker image
+runs as UID 10001 and Playwright requires sandboxed launch. [Playwright container setup for crawling](https://playwright.dev/python/docs/docker#crawling-and-scraping)
 
 Check `extractor_reads`, `extractor_drifted`, `extractor_specs_accepted` and new openings in the crawl summary. A drifted
 read retains the previous fixture and closes nothing. The next eligible crawl tries a replacement within the budget.

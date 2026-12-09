@@ -22,6 +22,7 @@ PLATFORM_HOST_SOURCES = 20
 # A read that would close more than this share of a source's open openings closes none.
 MAX_CLOSURE_SHARE = 0.5
 EXTRACTOR_QUEUE_BATCH = 30
+EXTRACTOR_SAMPLE_URLS = 5
 EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
 DEADLOCK_ATTEMPTS = 3
@@ -229,37 +230,60 @@ def queue_extractors(conn, misses):
         SELECT url FROM rolewatch_index.harvest_rejections
         WHERE kind='jsonld' AND reason='invalid' AND rejected_at>now()-%s
     """, (SITE_REJECTION_DAYS,))}
-    known = conn.execute("SELECT url,employer FROM rolewatch_index.sources").fetchall()
+    known = conn.execute("""
+        SELECT s.id,s.url,s.employer,x.sample_urls
+        FROM rolewatch_index.sources s LEFT JOIN rolewatch_index.extractors x
+          ON x.source_id=s.id AND x.spec IS NULL AND s.state='active'
+    """).fetchall()
     hosts = {host_of(row["url"]) for row in known}
     employers = {row["employer"].casefold() for row in known}
-    queued = 0
+    pending = {(host_of(row["url"]), row["employer"].casefold()): row
+               for row in known if row["sample_urls"] is not None}
+    evidence = {}
     for candidate in [*misses, *records]:
         detail, employer = public_url(candidate.get("url")), (candidate.get("employer") or "").strip()
         if not detail or not employer or ats_lead(detail):
             continue
-        host = host_of(detail)
         parts = urlsplit(detail)
-        if host not in rejected or host in hosts or employer.casefold() in employers or parts.path == "/":
+        if parts.path == "/":
+            continue
+        host, employer_key = group = host_of(detail), employer.casefold()
+        if group not in pending and (host not in rejected or host in hosts or employer_key in employers):
             continue
         root_url = parts._replace(path="/", query="").geturl()
+        _, _, urls = evidence.setdefault(group, (root_url, employer, {}))
+        urls[detail] = None
+
+    queued = 0
+    for (host, employer_key), (root_url, employer, urls) in evidence.items():
+        if source := pending.get((host, employer_key)):
+            saved = source["sample_urls"]
+            # Earlier misses can keep expired URLs. Give newly found details a turn ahead of them.
+            new = [url for url in urls if url not in saved]
+            samples = [*new, *saved][:EXTRACTOR_SAMPLE_URLS]
+            if samples != saved:
+                conn.execute("""
+                    UPDATE rolewatch_index.extractors SET sample_urls=%s WHERE source_id=%s AND spec IS NULL
+                """, (samples, source["id"]))
+            continue
+        if queued == EXTRACTOR_QUEUE_BATCH or host in hosts or employer_key in employers:
+            continue
         row = conn.execute("""
             INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
             VALUES ('extracted',%s,%s,'discovery') ON CONFLICT (url) DO NOTHING RETURNING id
         """, (root_url, employer)).fetchone()
         if row:
-            conn.execute("INSERT INTO rolewatch_index.extractors (source_id,sample_url) VALUES (%s,%s)",
-                         (row["id"], detail))
+            conn.execute("INSERT INTO rolewatch_index.extractors (source_id,sample_urls) VALUES (%s,%s)",
+                         (row["id"], list(urls)[:EXTRACTOR_SAMPLE_URLS]))
             hosts.add(host)
-            employers.add(employer.casefold())
+            employers.add(employer_key)
             queued += 1
-            if queued == EXTRACTOR_QUEUE_BATCH:
-                break
     return queued
 
 
 def extractor_state(conn, source_id):
     return conn.execute("""
-        SELECT sample_url,spec,fixture,needs_generation FROM rolewatch_index.extractors WHERE source_id=%s
+        SELECT sample_urls,spec,fixture,needs_generation FROM rolewatch_index.extractors WHERE source_id=%s
     """, (source_id,)).fetchone()
 
 

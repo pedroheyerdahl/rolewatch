@@ -418,32 +418,42 @@ def sample_pages(site, reference_urls, *, listing_url=None, render=False):
                     or any(public_url(urljoin(listing.url, link["href"])) == detail.url
                            for link in parser.select("a[href]"))):
                 return (_sample_body(listing, LISTING_INPUT_CHARS, reference=detail.url),
-                        _sample_body(detail, DETAIL_INPUT_CHARS), render)
+                        _sample_body(detail, DETAIL_INPUT_CHARS))
     return None
+
+
+def confirmed_removals(site, missing):
+    """Check the old details before allowing a listing to close them."""
+    gone = []
+    for url in sorted(missing):
+        check_worker_stopping()
+        if _available(site, url) is not None:
+            raise Drift("The listing lost a still-live fixture opening.")
+        gone.append("web:" + url)
+    return gone
 
 
 def generate(site, source):
     fixture = source["fixture"]
     old = ExtractorSpec.model_validate(source["spec"]) if source["spec"] else None
-    references = list(dict.fromkeys([source["sample_url"], *fixture]))
-    listing = old.listing_url if old else None
-    rendered = bool(old and old.render)
-    samples = sample_pages(site, references, listing_url=listing, render=rendered)
-    if not samples and not rendered:
-        samples = sample_pages(site, references, listing_url=listing, render=True)
-    if not samples:
-        raise Drift("No public listing could be sampled for this employer's detail.")
-    listing_page, detail_page, rendered = samples
-    spec = write_spec(source["name"], listing_page, detail_page, rendered=rendered)
-    postings = crawl(spec, source["name"], site.root, site.read)
-    urls = {posting["url"] for posting in postings}
-    if detail_page.url not in urls:
-        raise Drift("The candidate extractor missed the sampled opening.")
-    gone = []
-    for url in fixture:
-        if url not in urls:
-            # Absence on a new listing says nothing about whether a previously verified detail is gone.
-            if _available(site, url) is not None:
-                raise Drift("A replacement extractor lost a still-live fixture opening.")
-            gone.append("web:" + url)
-    return spec, postings, gone
+    references = list(dict.fromkeys([*fixture, *source["sample_urls"]]))
+    listing_url = old.listing_url if old else None
+    static_failure = None
+    for rendered in (True,) if old and old.render else (False, True):
+        samples = sample_pages(site, references, listing_url=listing_url, render=rendered)
+        if not samples:
+            continue
+        listing, detail = samples
+        try:
+            spec = write_spec(source["name"], listing, detail, rendered=rendered)
+            postings = crawl(spec, source["name"], site.root, site.read)
+            urls = {posting["url"] for posting in postings}
+            if detail.url not in urls:
+                raise Drift("The candidate extractor missed the sampled opening.")
+        except Drift as error:
+            if rendered:
+                raise
+            static_failure = error
+            continue
+        return spec, postings, confirmed_removals(site, set(fixture) - urls)
+    raise static_failure or Drift("No public listing could be sampled for this employer's detail.")

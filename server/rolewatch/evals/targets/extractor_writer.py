@@ -33,7 +33,7 @@ def run(case):
 
     try:
         spec, postings, _ = extracted.generate(SavedSite(), {
-            "name": data["employer"], "sample_url": data["sample_url"], "fixture": [], "spec": None,
+            "name": data["employer"], "sample_urls": [data["sample_url"]], "fixture": [], "spec": None,
         })
     except (extracted.Drift, extracted.Unavailable, HTTPError) as error:
         return {"decision": "rejected", "reason": str(error), "openings": []}

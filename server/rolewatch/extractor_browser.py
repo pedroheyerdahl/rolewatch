@@ -17,18 +17,25 @@ _slots = BoundedSemaphore(RENDER_CONCURRENCY)
 
 @contextmanager
 def browser_reader(site):
-    # The API image does not include Playwright or Chromium.
-    from playwright.sync_api import Error, sync_playwright
-
+    if os.geteuid() == 0:
+        raise extracted.Unavailable("Chromium requires a non-root user for its sandbox.")
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as error:
+        raise extracted.Unavailable("This worker image has no browser.") from error
     with _slots, sync_playwright() as playwright:
         # Every allowed request is fulfilled by PublicSite. Even traffic Chromium does not expose
         # to routes (for example DNS prefetch and WebRTC) must have no direct network access.
-        browser = playwright.chromium.launch(
-            proxy={"server": "http://127.0.0.1:1", "bypass": "<-loopback>"},
-            args=["--disable-background-networking", "--dns-prefetch-disable",
-                  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
-            env={key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ},
-        )
+        try:
+            browser = playwright.chromium.launch(
+                chromium_sandbox=True,
+                proxy={"server": "http://127.0.0.1:1", "bypass": "<-loopback>"},
+                args=["--disable-background-networking", "--dns-prefetch-disable",
+                      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+                env={key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ},
+            )
+        except Error as error:
+            raise extracted.Unavailable("Chromium could not start with its sandbox enabled.") from error
 
         def read(url):
             deadline = monotonic() + RENDER_TIMEOUT_MS / 1000

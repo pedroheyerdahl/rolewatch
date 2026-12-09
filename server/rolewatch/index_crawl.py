@@ -138,6 +138,7 @@ def read_extractor(source, outcomes):
         missing = previous - {posting["url"] for posting in postings}
         if len(missing) > index_store.MAX_CLOSURE_SHARE * len(previous):
             raise extracted.Drift("An extractor lost more openings than the maximum closure share.")
+        outcomes["gone"] = extracted.confirmed_removals(site, missing)
         return postings
 
 

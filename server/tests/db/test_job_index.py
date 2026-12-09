@@ -1473,7 +1473,10 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
 
 
-def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(disposable_database, monkeypatch):
+@pytest.mark.parametrize("lost", [1, 2])
+def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(
+    disposable_database, monkeypatch, lost,
+):
     from rolewatch import extracted
 
     root, employer = "https://acme-careers.com/", "Acme"
@@ -1521,7 +1524,8 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     index_crawl.crawl_subset(source_ids=[source_id])
     assert len(calls) == 1
 
-    pages[listing_url] = f'<ul><li><a href="{urls[0]}">Engineer 1</a></li></ul>'
+    pages[listing_url] = '<ul>' + ''.join(f'<li><a href="{url}">Engineer {i}</a></li>'
+                                         for i, url in enumerate(urls[:-lost], 1)) + '</ul>'
     _, drifted = index_crawl.crawl_subset(source_ids=[source_id])
     assert (drifted["extractor_drifted"], drifted["closed"]) == (1, 0)
     assert openings() == expected
@@ -1536,13 +1540,14 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     ]
 
     # A later read reconciles truly gone detail pages during regeneration.
-    pages.pop(urls[1])
-    pages.pop(urls[2])
+    for url in urls[-lost:]:
+        pages.pop(url)
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.extractors SET generate_after=now()")
     _, replaced = index_crawl.crawl_subset(source_ids=[source_id])
-    assert (replaced["extractor_specs_accepted"], replaced["closed"]) == (1, 2)
-    assert openings() == {"Engineer 1": "open", "Engineer 2": "closed", "Engineer 3": "closed"}
+    assert (replaced["extractor_specs_accepted"], replaced["closed"]) == (1, lost)
+    assert openings() == {title: "closed" if i >= len(urls) - lost else "open"
+                          for i, title in enumerate(expected)}
 
 
 def test_skipped_extractor_generation_does_not_supersede_the_claimed_read(disposable_database):
@@ -1569,3 +1574,18 @@ def test_skipped_extractor_generation_does_not_supersede_the_claimed_read(dispos
     assert step["new_openings"] == 1
     with store.db(control=True) as conn:
         assert root in index_store.employer_source_urls(conn)
+
+
+
+def test_pending_extractor_keeps_fresh_alternatives_to_its_expired_sample(disposable_database):
+    root = "https://careers.acme.com/"
+    expired = [root + f"jobs/{i}" for i in range(index_store.EXTRACTOR_SAMPLE_URLS)]
+    fresh = root + "jobs/new"
+    with store.db(control=True) as conn:
+        index_store.record_harvested_board(conn, "discovery", {"kind": "jsonld", "url": root.rstrip("/")},
+                                          "invalid", "discovery")
+        old_misses = [{"url": job, "employer": "Acme"} for job in expired]
+        assert index_store.queue_extractors(conn, old_misses) == 1
+        assert index_store.queue_extractors(conn, [*old_misses, {"url": fresh, "employer": "Acme"}]) == 0
+        source_id = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (root,)).fetchone()["id"]
+        assert index_store.extractor_state(conn, source_id)["sample_urls"] == [fresh, *expired[:-1]]

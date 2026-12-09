@@ -1,8 +1,11 @@
+import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
+from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import extracted
+from rolewatch import extracted, extractor_browser
 
 HOST = "https://acme.com"
 LISTING = HOST + "/careers"
@@ -85,3 +88,52 @@ def test_public_reads_check_robots_again_after_a_redirect(monkeypatch):
     with pytest.raises(extracted.Unavailable, match="robots.txt"):
         site.read(LISTING)
     assert requests == [HOST + "/robots.txt", LISTING]
+
+
+@pytest.mark.parametrize("static", ["refused", "ungrounded"])
+def test_static_listing_can_lead_to_a_javascript_detail(monkeypatch, static):
+    expired = LISTING + "/expired"
+
+    def read(url, render):
+        if url == expired:
+            raise HTTPError(url, 410, "Gone", None, None)
+        if url == LISTING:
+            return extracted.Page(url, '<li class="job"><a href="/careers/one">Data Engineer</a></li>')
+        assert url == DETAIL
+        body = detail("Data Engineer") if render else '<main id="app"></main>'
+        return extracted.Page(url, body)
+
+    calls = []
+
+    def write(_employer, _listing, _detail, *, rendered):
+        calls.append(rendered)
+        if not rendered and static == "refused":
+            raise extracted.Drift("Static detail has no usable selectors.")
+        return extracted.ExtractorSpec.model_validate(spec(render=rendered))
+
+    monkeypatch.setattr(extracted, "write_spec", write)
+    source = {"fixture": [], "spec": None, "sample_urls": [expired, DETAIL], "name": "Acme"}
+    selected, postings, _ = extracted.generate(SimpleNamespace(root=HOST, read=read), source)
+    assert calls == [False, True]
+    assert selected.render and [posting["url"] for posting in postings] == [DETAIL]
+
+
+@pytest.mark.parametrize("uid,expected_launches", [(0, []), (101, [True])])
+def test_browser_launch_requests_the_sandbox_and_fails_closed(monkeypatch, uid, expected_launches):
+    class BrowserLaunchError(Exception):
+        pass
+
+    calls = []
+
+    def launch(**kwargs):
+        calls.append(kwargs.get("chromium_sandbox", False))
+        raise BrowserLaunchError("Sandbox unavailable")
+
+    driver = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api",
+                        SimpleNamespace(Error=BrowserLaunchError, sync_playwright=lambda: nullcontext(driver)))
+    monkeypatch.setattr(extractor_browser.os, "geteuid", lambda: uid)
+    with pytest.raises(extracted.Unavailable, match="sandbox"):
+        with extractor_browser.browser_reader(SimpleNamespace(root=HOST)):
+            pytest.fail("Rendering started without a sandbox")
+    assert calls == expected_launches
