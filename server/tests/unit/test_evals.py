@@ -102,7 +102,7 @@ def test_replay_summary_compares_same_labeled_items():
     # A saved setting other than location that hides it is followed, as work the brief avoids is.
     ("country-restriction", "excluded", {"screening_criterion": "skills"}, True),
     ("missing-skills", "excluded", {"screening_criterion": "excluded_posting_languages"}, True),
-    ("missing-skills", "excluded", {}, False)])
+    ("missing-skills", "excluded", {"screening_criterion": "qualification"}, False)])
 def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_by_a_setting_it_meets(reason, current, card, right):
     case = {"label": "flag", "reason": reason, "current": current}
     assert screening.flagged({**case, "result": {"outcome": current, **card}}) is right

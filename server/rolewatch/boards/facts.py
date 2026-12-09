@@ -932,12 +932,15 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
 
 
 def title_options(title):
-    """The work options a title states in a part of its own that names a mode and only countries or regions, as
-    `Remote, Latin America` does in `Data Engineer - Remote, Latin America`. A board that lists such a posting once
+    """The work options a title states in a part of its own, or two parts beside each other, that name a mode and only
+    countries or regions, as `Remote, Latin America` does in `Data Engineer - Remote, Latin America`. A board that lists such a posting once
     per city states only one of its places, so the title is a source of its own beside the board's location."""
+    parts = [label_part(part.strip()) for part in _TITLE_PART.split(title or "") if part.strip()]
+    # A mode and a place in parts of their own beside each other, as in `Engineer - Remote - Latin America`, are one.
+    paired = [(modes or other, where or place) for (modes, where), (other, place) in zip(parts, parts[1:])
+              if bool(modes) != bool(other) and bool(where) != bool(place)]
     found = []
-    for part in _TITLE_PART.split(title or ""):
-        modes, where = label_part(part.strip())
+    for modes, where in [*parts, *paired]:
         if not (modes and where):
             continue
         areas, site, _, _ = located(where, None)

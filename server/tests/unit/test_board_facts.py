@@ -208,6 +208,9 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
 @pytest.mark.parametrize("title, area", [
     # A board that lists a posting once per city states one of its places; the title states the rest.
     ("Data Engineer (Azure) - Remote, Latin America", "BR"),
+    # A mode and a place in parts of their own beside each other are one.
+    ("Data Engineer - Remote - Latin America", "BR"),
+    ("Engineer (Remote) - EMEA", "DE"),
     # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
     ("Senior Software Engineer (Backend) - AI/ML", None),
     ("Remote Sensing Engineer - Brazil", None),

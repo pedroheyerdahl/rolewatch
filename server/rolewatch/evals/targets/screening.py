@@ -11,6 +11,7 @@ from psycopg import sql
 from ... import graph
 from ...boards.application import Form
 from ...config import exa_configured
+from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
@@ -28,6 +29,9 @@ EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requ
 # The rules that hide an opening for where it hires or how it is worked. A flag case declined for its location is
 # handled right when one of them hides it, as well as when it stays visible with a flag.
 LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
+# The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
+# judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
+SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
@@ -78,7 +82,7 @@ def flagged(row):
         criterion = card.get("screening_criterion")
         if criterion in LOCATION_CRITERIA:
             return row.get("reason") in LOCATION_REASONS
-        return bool(criterion)
+        return criterion in SETTING_CRITERIA
     return row.get("current") in VISIBLE_OUTCOMES and (
         card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
 
