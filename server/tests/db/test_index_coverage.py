@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import index_crawl, index_dedup, index_store, job_search_apis, paid_usage, source_http, store
+from rolewatch import description_facts, index_crawl, index_dedup, index_store, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals import location_bench
@@ -249,13 +249,13 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     with store.db(control=True) as conn:
-        opening = conn.execute("SELECT id, current_version FROM rolewatch_index.openings").fetchone()
+        posting = conn.execute("SELECT opening_id,posting FROM rolewatch_index.posting_versions").fetchone()
     claim = {"value": {"mode": "hybrid", "hiring_area": None, "worksites": [], "attendance": None,
                        "located_utc_range": None}, "source": "description", "ref": "description", "quote": "This is a hybrid role"}
     if use_span:
         claim["quote_span"] = [0, len(claim.pop("quote"))]
     labels = tmp_path / "labels.json"
-    case = {"id": f"prod:{opening['id']}", "posting_version": opening["current_version"], "group": "g",
+    case = {"id": f"prod:{posting['opening_id']}", "text_digest": description_facts.read_key(posting["posting"]), "group": "g",
             "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
     labels.write_text(json.dumps({"version": "v", "steps": ["description_location"], "cases": [case]}))
     monkeypatch.setattr(location_bench, "LABELS", labels)
@@ -265,9 +265,10 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         assert panel["cases"][0]["posting"]["description"] == "This is a hybrid role."
         assert panel["cases"][0]["expected_facts"]["work_options"]["claims"][0]["quote"] == "This is a hybrid role"
         assert panel["private"] is True
-        # Dedup moves a version to the surviving opening, so the label's opening id is not needed to find it.
+        # A version rekey or a moved opening leaves the pinned text intact.
+        conn.execute("UPDATE rolewatch_index.posting_versions SET version='new-version-key'")
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"id": "prod:999999"}]}))
         assert location_bench.build(conn, tmp_path / "merged.json") == 1
-        labels.write_text(json.dumps({"version": "v", "cases": [case | {"posting_version": "an older version"}]}))
-        with pytest.raises(ValueError, match="no saved posting at its labeled version"):
+        labels.write_text(json.dumps({"version": "v", "cases": [case | {"text_digest": "an older text digest"}]}))
+        with pytest.raises(ValueError, match="no saved posting with its labeled text"):
             location_bench.build(conn, tmp_path / "other.json")

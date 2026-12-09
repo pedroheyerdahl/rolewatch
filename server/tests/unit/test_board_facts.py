@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from rolewatch.boards import ADAPTERS
+from rolewatch.boards.fact_inputs import BOARD_INPUTS, board_inputs
 from rolewatch.boards.facts import MAPPINGS, board_facts
 from rolewatch.criteria import REGIONS
 from tests.citations import quotes_cited_fields, text_at
@@ -165,12 +166,15 @@ FULL = {
 def test_every_board_kind_has_a_fact_mapping():
     assert MAPPINGS.keys() == ADAPTERS.keys() | {"web", "extracted"}
     assert FULL.keys() == MAPPINGS.keys()
+    assert BOARD_INPUTS.keys() | {"workday"} == MAPPINGS.keys()
 
 
 @pytest.mark.parametrize("kind", FULL)
 def test_each_board_turns_every_field_it_publishes_into_facts(kind):
     raw, expected = FULL[kind]
-    assert summary(board_facts(kind, raw, POSTING)) == {"employer": ["Acme"], **expected}
+    facts = board_facts(kind, raw, POSTING)
+    assert summary(facts) == {"employer": ["Acme"], **expected}
+    assert board_facts(kind, board_inputs(kind, raw), POSTING) == facts
 
 
 @pytest.mark.parametrize("kind", FULL)

@@ -27,6 +27,20 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
+def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_database, monkeypatch):
+    pending = SimpleNamespace(done=lambda: False)
+    executor = SimpleNamespace(submit=Mock(return_value=pending))
+    monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+
+    with pytest.raises(CancelledError):
+        worker.worker_loop(uuid4(), executor, executor, None, False, 0)
+
+    scheduled = [call.args[1] for call in executor.submit.call_args_list]
+    assert scheduled.count(worker.maintenance_tick) == 1
+    assert scheduled.count(worker.index_store.refresh_board_facts) == 1
+
+
 def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "live")

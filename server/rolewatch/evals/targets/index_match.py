@@ -13,10 +13,10 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import eligibility, index_cascade, index_match, index_store, store
-from ...boards.facts import board_facts
+from ... import eligibility, index_cascade, index_match, index_store, index_version, store
 from ...config import admin_subject
 from ...criteria import stage_brief
+from ...posting_facts import PostingFacts
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...paid_usage import replay_provider_calls
 from ...source_http import retry_after_seconds
@@ -216,13 +216,15 @@ def _board_eligibility(conn, settings, positives):
     """Freeze the board-only eligibility check from the same snapshot as the opening texts and labels."""
     opening_ids, excluded_positives, excluded_by_rule = [], {}, Counter()
     with conn.cursor(name="index_match_board_facts") as cursor:
-        cursor.execute(sql.SQL("""
-            SELECT p.id, p.posting, s.kind FROM ({postings}) p
-            JOIN rolewatch_index.sources s ON s.id = p.source_id ORDER BY p.id
-        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)))
+        cursor.execute(f"""
+            SELECT o.id,{index_version.CURRENT_BOARD_FACTS} AS board_facts
+            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                ON (v.opening_id,v.version)=(o.id,o.current_version)
+            WHERE o.state='open' ORDER BY o.id
+        """, {"board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
-            posting = row["posting"]
-            facts = board_facts(row["kind"], posting.get("raw"), posting)
+            facts = (PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None
+                     else index_version.UNREAD_BOARD_FACTS)
             for rule in BOARD_ELIGIBILITY_RULES:
                 evidence, _ = rule(facts, settings)
                 if evidence:
@@ -372,9 +374,9 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
               AND (j.status<>'Not applied yet' OR j.restore_override IS NOT NULL)
         """)}
         has_embeddings = conn.execute("""SELECT EXISTS (
-            SELECT FROM rolewatch_index.embeddings e JOIN rolewatch_index.openings o ON o.current_version=e.version
-            WHERE o.state='open' AND e.model=%s
-        ) AS found""", (index_match.embedding_model(),)).fetchone()["found"]
+            SELECT FROM ({}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
+            WHERE e.model=%s
+        ) AS found""".format(index_match.OPEN_POSTINGS), (index_match.embedding_model(),)).fetchone()["found"]
     recorder = Recorder("replay", query_replies, shared_replies=True, private=True) if query_replies else None
 
     def run(workspace, labels):

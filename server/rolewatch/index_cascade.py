@@ -94,9 +94,7 @@ def live_run(run, title_filter):
     candidates = evidence["postings"]
     snapshot = store.screening_profile(profile)
     triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
-    versions = {
-        row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates
-    }
+    versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
         reusable = {row["version"]: row for row in conn.execute("""
             SELECT a.version,a.job_id,j.identity_keys,

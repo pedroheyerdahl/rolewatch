@@ -29,7 +29,7 @@ from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
-from .index_store import index_summary, register_workspace_board
+from .index_store import activate_board_facts_reader, index_summary, register_workspace_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
@@ -53,6 +53,7 @@ async def lifespan(app):
         validate_pilot_limits()
         workos_config()
     require_database_schema(local=local is not None)
+    activate_board_facts_reader()
     with connection_pool() as pool, stops.recording():
         app.state.connection_pool = pool
         try:

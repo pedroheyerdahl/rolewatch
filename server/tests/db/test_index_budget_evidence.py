@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import description_facts
 from rolewatch.evals import index_budget_evidence
+from rolewatch.index_version import embedding_key
 
 
 def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_database, monkeypatch):
@@ -41,9 +42,9 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
                     VALUES ('{}',%s,'Example','1') RETURNING id
                 """, (posting["title"],)).fetchone()["id"]
                 conn.execute("""
-                    INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,seen_at)
-                    VALUES (%s,'1',%s,%s,%s)
-                """, (opening, Jsonb(posting), source_id, written or at))
+                    INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,seen_at,embedding_key)
+                    VALUES (%s,'1',%s,%s,%s,%s)
+                """, (opening, Jsonb(posting), source_id, written or at, embedding_key(posting)))
 
         workday = source("workday", "workspace", start - timedelta(days=2))
         boards = source("ashby", "discovery", start)
