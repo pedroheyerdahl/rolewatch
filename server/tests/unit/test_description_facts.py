@@ -149,7 +149,9 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "We operate on a hybrid work model.\n"
            "Compensation\n"
            "Work Schedule:\nHybrid working mode, 08:00 - 17:00.\n"
-           "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.")
+           "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.\n"
+           "Where:\nFully remote in Chile. Salary: $100,000 per year.\n"
+           "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.")
 
 
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
@@ -181,6 +183,11 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     # A heading is a pay tier only when the next line is a pay line, not a sentence that also names pay.
     (option("remote", "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
             hiring_area=["Canada"]), ("remote", ["CA"])),
+    # A sentence ends before the amount, so the line states the mode, and a label above it is no pay tier unless the
+    # next line opens with the amount.
+    (option("remote", "Fully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
+    (option("remote", "Where:\nFully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
+    (option("remote", "Remote, Mexico:", hiring_area=["Mexico"]), ("remote", ["MX"])),
     # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
     (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
     # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.
