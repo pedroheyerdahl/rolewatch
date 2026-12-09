@@ -96,7 +96,9 @@ EMPLOYER_LOCATION_NAMES = COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBRE
 # The countries of each region, by the names postings use, including groups of the regions above.
 REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
                  "latam": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
-                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN")}
+                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "namer": ("NORTHERN_AMERICA",), "emea": ("EUROPE", "AFRICA", "WESTERN_ASIA"),
+                 "apac": ("ASIA", "OCEANIA")}
 REGIONS = {name.casefold(): COUNTRIES["regions"][key]
            for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
     name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
