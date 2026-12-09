@@ -5,7 +5,7 @@ import pytest
 
 from rolewatch.boards import ADAPTERS
 from rolewatch.boards.fact_inputs import BOARD_INPUTS, board_inputs
-from rolewatch.boards.facts import MAPPINGS, board_facts, title_options
+from rolewatch.boards.facts import MAPPINGS, board_facts
 from rolewatch.criteria import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
@@ -212,12 +212,15 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
 @pytest.mark.parametrize("title, area", [
     # A board that lists a posting once per city states one of its places; the title states the rest.
     ("Data Engineer (Azure) - Remote, Latin America", "BR"),
-    # A suffix's parts are read together and narrow one another; places that share no country state none.
+    # A place inside the others narrows them; places that do not nest are all stated.
     ("Data Engineer - Remote - Latin America", "BR"),
     ("Engineer (Remote) - EMEA", "DE"),
     ("Data Engineer - Remote - LATAM - Argentina", "AR"),
+    ("Partner Manager - Japan - Remote (US)", "JP"),
     ("Data Engineer - Remote - Trinidad and Tobago", "TT"),
-    ("Partner Manager - Japan - Remote (US)", None),
+    # A joining word is a whole word: Ecuador and Andorra keep theirs.
+    ("Data Engineer - Remote - Ecuador", "EC"),
+    ("Data Engineer - Remote, Andorra", "AD"),
     # A place the reader cannot resolve beside the suffix, or a bare `Global`, may change it, so it states nothing.
     ("Data Engineer - Remote - US - London", None),
     ("Data Engineer - Remote - LATAM (excluding Brazil)", None),
@@ -240,15 +243,16 @@ def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(titl
     ("Data Engineer - Hybrid, US | Remote, Brazil", {("hybrid", "US"), ("remote", "BR")}),
     ("Brazil - Remote | US - Hybrid - Data Engineer", {("remote", "BR"), ("hybrid", "US")}),
     ("Data Engineer - Mexico (Hybrid) or Brazil (Hybrid)", {("hybrid", "MX"), ("hybrid", "BR")}),
-    # Which place goes with which mode is unsure, so every mode takes every place.
-    ("Data Engineer - Remote Mexico, Hybrid (Latin America)", {("remote", "BR"), ("hybrid", "BR"), ("hybrid", "MX")}),
+    ("Data Engineer - Remote Mexico, Hybrid (Latin America)", {("remote", "MX"), ("hybrid", "BR")}),
+    ("Data Engineer - Remote Anywhere - Hybrid, US", {("remote", "anywhere"), ("hybrid", "US")}),
     # An option the reader cannot read may hold another place, so the title states nothing.
     ("Data Engineer - Remote (Mexico) | 100% Remote India", set()),
 ])
 def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, options):
-    claims = title_options(title)
-    assert {(mode, country) for mode, country in options} <= {
-        (item["value"]["mode"], country) for item in claims for country in item["value"]["hiring_area"]}
+    claims = board_facts("lever", {"workplaceType": "remote", "country": "CL", "categories": {"location": "Chile"}},
+                         {"title": title}).work_options.claims[1:]
+    assert options <= {(item.value.mode, country) for item in claims for country in (
+        [item.value.hiring_area] if item.value.hiring_area == "anywhere" else item.value.hiring_area)}
     assert bool(claims) == bool(options)
 
 

@@ -45,7 +45,7 @@ _PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 # The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
 _TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
 # A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
-_TITLE_JOINER = re.compile(r"^(?:(?:or|and|&|/|,|\+)\s*)+|(?:\s*(?:or|and|&|/|,|\+))+$", re.I)
+_TITLE_JOINER = re.compile(r"^(?:(?:\b(?:or|and)\b|[&/,+])\s*)+|(?:\s*(?:\b(?:or|and)\b|[&/,+]))+$", re.I)
 # Titles are short. The cap bounds the work on a malformed one.
 TITLE_CHARS = 300
 # Words that take places out of an area, as in `LATAM (excluding Brazil)`.
@@ -944,17 +944,20 @@ def title_options(title):
     source of its own beside the board's location.
 
     The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
-    or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A part beside the run that may be a
-    place the reader cannot resolve, such as a city or `excluding Brazil`, may narrow it, so the run states nothing
-    then. Parts with no letters, such as a requisition number, are skipped."""
+    or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A new option starts after one that names a
+    mode and a place, at a part that names a mode or follows a pipe or a joining word, as in `Mexico (Hybrid) or Brazil
+    (Remote)`. A part beside the run that may be about location but is not read, such as a city, `excluding
+    Brazil` or `100% Remote India`, may narrow the run or add an option, so the run states nothing then. Parts with
+    no letters, such as a requisition number, are skipped. The title states no worksite."""
     text = " ".join((title or "").split())[:TITLE_CHARS]
-    parts, strong, pipe = [], [], False
+    parts, joined, pipe = [], [], False
     for index, piece in enumerate(_TITLE_PART.split(text)):
         if index % 2:
             pipe = pipe or "|" in piece
         elif re.search(r"[^\W\d_]", piece):
-            strong += [pipe] if parts else []
-            parts.append(_TITLE_JOINER.sub("", piece.strip()))
+            core = _TITLE_JOINER.sub("", piece.strip())
+            joined += [pipe or core != piece.strip()] if parts else []
+            parts.append(core)
             pipe = False
     read = [title_part(part) for part in parts]
     found = []
@@ -963,10 +966,34 @@ def title_options(title):
         neighbours = parts[last:last + 1] + parts[max(first - 1, 0):first]
         if first == last or any(location_like(part) for part in neighbours):
             continue
-        for mode_, areas in title_suffix(read[first:last], strong[first:last - 1]):
-            found.append(claim({"mode": mode_, "hiring_area": areas, "worksites": [], "worksite_countries": None},
-                               [("title", title)]))
+        options = [[first]]
+        for index in range(first + 1, last):
+            whole = any(read[i][0] for i in options[-1]) and any(read[i][1] for i in options[-1])
+            options[-1:] = [options[-1], [index]] if whole and (read[index][0] or joined[index - 1]) else \
+                [options[-1] + [index]]
+        # Options are certain when a pipe or a joining word parts each, or every part names both a mode and a place,
+        # and each names a mode. Otherwise which place goes with which mode is unsure, so every mode takes them all.
+        certain = all(any(read[i][0] for i in option_) for option_ in options) and (
+            all(joined[option_[0] - 1] for option_ in options[1:]) or all(all(read[i]) for i in range(first, last)))
+        for option_ in options if certain else [list(range(first, last))]:
+            modes = list(dict.fromkeys(mode_ for i in option_ for mode_ in read[i][0]))
+            places = [read[i][1] for i in option_ if read[i][1]]
+            found += [claim({"mode": mode_, "hiring_area": area_, "worksites": [], "worksite_countries": None},
+                            [("title", title)]) for mode_ in modes
+                      if (area_ := hiring(places, sum(len(read[i][0]) for i in option_) > 1
+                                                 or not certain and len(options) > 1))]
     return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
+
+
+def hiring(places, unsure):
+    """The hiring area a title option's places state. A place inside all the others narrows them, as Argentina does
+    `LATAM` in `Remote - LATAM - Argentina`. Places that do not nest, or an option that names a mode more than once,
+    as `Hybrid - Brazil / Hybrid - LATAM` does, state them all, which keeps the job visible."""
+    if any(places_ == ["anywhere"] for places_ in places):
+        narrow = [places_ for places_ in places if places_ != ["anywhere"]]
+        return "anywhere" if unsure or not narrow else hiring(narrow, unsure)
+    inside = [] if unsure else [places_ for places_ in places if all(set(places_) <= set(other) for other in places)]
+    return list(dict.fromkeys(inside[0] if inside else [country for places_ in places for country in places_]))
 
 
 def title_part(part):
@@ -995,38 +1022,3 @@ def title_place(where):
     named = len(pieces) == 1 or country_named(where) or all(
         piece.casefold() in criteria.REGIONS or country_named(piece) for piece in pieces)
     return areas if areas and not site and named else None
-
-
-def title_suffix(run, strong):
-    """One (mode, hiring area) per work option the run names. Pipes part options, as in `Hybrid, US | Remote, Brazil`,
-    and a pipe-free stretch with no mode belongs to the stretch before it, else the one after. Within a stretch the
-    places narrow its mode: its area is the countries all of them hold, and places that share none, as in `Japan -
-    Remote (US)`, state no option. A stretch naming several modes pairs each with its own place only when every part
-    names both, as in `Hybrid, US - Remote, Brazil`. Otherwise which place goes with which mode is unsure, as in
-    `Remote Mexico, Hybrid (LATAM)`, so every mode there takes all its places. `strong[i]` says a pipe parts run[i] and run[i + 1]."""
-    groups = [[run[0]]]
-    for item, pipe in zip(run[1:], strong):
-        groups[-1:] = [groups[-1], [item]] if pipe else [groups[-1] + [item]]
-    moded = [index for index, group in enumerate(groups) if any(modes for modes, _ in group)]
-    stretches = {index: [] for index in moded}
-    for index, group in enumerate(groups):
-        if moded:
-            stretches[max([m for m in moded if m <= index], default=moded[0])] += group
-    found = []
-    for group in stretches.values():
-        seeds = [(modes, areas) for modes, areas in group if modes]
-        several = len(seeds) > 1 or len(seeds[0][0]) > 1
-        if len(seeds) > 1 and all(modes and areas for modes, areas in group):
-            found += [(mode_, areas) for modes, areas in seeds for mode_ in modes]
-            continue
-        places = [areas for _, areas in group if areas and areas != ["anywhere"]]
-        if not any(areas for _, areas in group):
-            continue
-        if several:
-            shared = "anywhere" if any(areas == ["anywhere"] for _, areas in group) else \
-                list(dict.fromkeys(country for areas in places for country in areas))
-        else:
-            shared = [country for country in dict.fromkeys(places[0]) if all(country in areas for areas in places)] \
-                if places else "anywhere"
-        found += [(mode_, shared) for mode_ in dict.fromkeys(m for modes, _ in seeds for m in modes)] if shared else []
-    return found
