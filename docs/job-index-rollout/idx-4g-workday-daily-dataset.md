@@ -41,32 +41,29 @@ On 2026-12-09 we tested the alternatives:
    - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself.
 
    Stop and report if dropped rows are mostly still open.
-1. **Feed source.** Add one dataset source that is read once a day, after each new file is published.
+1. **File reader.** Once a day, after a new file is published, read it as a complete read of each Workday site it holds. Hand each site's rows to the existing per-site save path, the same one the Workday run uses. The file is another way to read a Workday site, not a new kind of source with its own saving or closing.
    - **Reading.** Stream the file in row groups, so the worker never holds 650 MB in memory. Add one Parquet reader dependency.
    - **Rows become Workday postings.** Each row's URL is the employer's own Workday posting, so the row is that posting, read through the dataset. The dataset is not its publisher. Key the row by the same identity as the Workday adapter (host, site, requisition), so the dataset and our crawl update one opening, never two.
    - **Saving.** Store `raw` in the shape `workday_` in `boards/facts.py` reads, from Workday-origin fields only.
    - **Registration.** Register every Workday site in the file that the registry lacks, through the existing registry path.
    - **Unchanged rows.** About a million rows arrive each day, and most are unchanged. As in the crawl, an unchanged row only refreshes its sighting, written in batches.
-   - **Writes.** Writes go through `index_store`.
-2. **Closures.** A file is a complete read of each Workday site present in it.
-   - A requisition missing from the next file closes under the existing drop-threshold rule.
-   - A site absent from the whole file was not read: keep its last known state.
-   - An unchanged or missing file closes nothing.
-   - The complement crawl's one-page reads are partial, so they never close anything.
+2. **Closures.** Closures stay with the existing save path and its drop-threshold rule. A requisition missing from a site's rows in the next file closes there. A site absent from the whole file, an unchanged file, and a missing file are no read, so nothing closes. The complement crawl's one-page reads are partial reads, so they never close anything either.
 3. **Complement crawl.** Our Workday run keeps its pacing and reads only what the file lacks:
    - Sites missing from the latest file, read in full.
    - Sites in the file, read for one listing page per day, newest first. Details are fetched only for requisitions the index doesn't hold, to catch jobs posted after the snapshot.
-   - Log the requests per day and the challenge rate per IP.
+   - The existing `workday_pace` log already reports requests and challenges per IP.
 
    Leave Workday boards that users add alone.
-4. **Stops.** The feed registers with the stops register (`workday_feed_stale`) when no new file arrives for 48 hours, or when a file shrinks by more than the drop threshold. It never fails silently.
-5. **Bench.** Add a `workday_feed` eval target that anyone can rerun on a later file or a later source change. It takes a dataset file and, optionally, the next day's file, plus the latest `user_finds` Workday references. It reports:
-   - Recall, and the share of matches that carry a description.
-   - Boards covered.
-   - Churn between the two files, and the checked closure sample.
-   - Freshness: hours from a Workday posting date to first seen in the index, by path (file or complement crawl).
+4. **Stops.** The reader registers a stop (`workday_feed_stale`) in the stops register when no new file arrives for 48 hours. It never fails silently. A site whose rows shrink past the drop threshold is already caught by the save path.
+5. **Bench.** Two parts, each with one owner:
+   - **`index_coverage`** already scores recall and freshness per source kind on the index. Split its Workday figures by read path: the file or the complement crawl.
+   - **`workday_feed`** is a new eval target that judges a candidate file before it feeds the index. Rerun it on a later file, or on another Workday dataset. It takes one file, optionally the next day's file, and the latest `user_finds` Workday references. It reports:
+     - recall, and the share of matches with a description,
+     - boards covered,
+     - churn between the two files,
+     - the checked closure sample.
 
-   It needs a committed synthetic fixture for its unit test. Real files and `user_finds` stay under `data/evals/`.
+   `workday_feed` needs a committed synthetic fixture for its unit test. Real files and `user_finds` stay under `data/evals/`.
 6. **Docs.** Describe the feed, its stop, and its rollback in OPERATIONS, and add Stapply to the job index section of the architecture doc.
 
 ## Leave alone
@@ -77,7 +74,7 @@ On 2026-12-09 we tested the alternatives:
 
 - The two-file evidence from step 0 is in the pull request.
 - `workday_feed` runs on the fixture in the unit suite, and on the real files with its report attached.
-- Two consecutive `user_finds` scorecards after deploy show Workday recall, separately for the file and the complement crawl.
+- Two consecutive `user_finds` scorecards after deploy show Workday recall and freshness from `index_coverage`, separately for the file and the complement crawl.
 
 ## Owner actions
 
