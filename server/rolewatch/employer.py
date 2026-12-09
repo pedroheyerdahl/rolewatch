@@ -62,12 +62,14 @@ def _research(query, official_domain, board_url, company, _day):
         text = page.get("text")
         if not isinstance(text, str) or not (site := registrable_domain(url)):
             continue
+        # PostgreSQL text cannot hold the NUL bytes that sometimes appear in Exa results, and the pages are saved.
+        text = text.replace("\x00", "")
         site_brand = site.partition(".")[0].replace("-", "")
         same_brand = (len(brand) >= 3 and site_brand == brand) or (
             len(site_brand) >= 4 and site_brand in brand and linked_employer(text, board_url))
         if site == official_domain or (not official_domain and board_url and same_brand):
             highlights = page.get("highlights")
-            excerpts = [item for item in highlights if isinstance(item, str)][:3] if isinstance(highlights, list) else []
+            excerpts = [item.replace("\x00", "") for item in highlights if isinstance(item, str)][:3] if isinstance(highlights, list) else []
             sources.append({"url": url, "text": "\n\n".join(excerpts)[:3000] + "\n\n" + text[:RESEARCH_TEXT_CHARS]})
     return tuple(sources)
 

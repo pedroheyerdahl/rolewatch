@@ -13,7 +13,6 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 from time import perf_counter
-from unittest.mock import patch
 from uuid import UUID
 
 from .. import ai_steps, config
@@ -21,7 +20,8 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder, dump_json, private_path, recording_metadata, write_atomic, write_json
+from .recordings import (CaseCalls, CaseStopped, Recorder, dump_json, eval_exa_key, private_path, recording_metadata,
+                         write_atomic, write_json)
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 12
@@ -180,11 +180,7 @@ def run(args, target, baseline, evidence):
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
         if args.mode != "replay":
-            # Evals never spend the production Exa key. Without an eval key, Exa is not configured for the run.
-            eval_key = os.getenv("ROLEWATCH_EVAL_EXA_API_KEY", "")
-            if not eval_key:
-                print("ROLEWATCH_EVAL_EXA_API_KEY is not set, so Exa is off for this run.", file=sys.stderr)
-            stack.enter_context(patch.dict(os.environ, {"EXA_API_KEY": eval_key}))
+            stack.enter_context(eval_exa_key())
         if args.mode == "replay":
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))

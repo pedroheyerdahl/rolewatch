@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import sys
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import perf_counter
+from unittest.mock import patch
 
 
 PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
@@ -68,6 +70,16 @@ def recording_metadata(directory):
                 raise ValueError(f"Expected a JSON object in {path}.")
             return data if name == RECORDING_METADATA else data.get("header", {})
     return {}
+
+
+@contextmanager
+def eval_exa_key():
+    """Evals never spend the production Exa key. Without ROLEWATCH_EVAL_EXA_API_KEY, Exa is off for the block."""
+    key = os.getenv("ROLEWATCH_EVAL_EXA_API_KEY", "")
+    if not key:
+        print("ROLEWATCH_EVAL_EXA_API_KEY is not set, so Exa is off for this run.", file=sys.stderr)
+    with patch.dict(os.environ, {"EXA_API_KEY": key}):
+        yield
 
 
 @contextmanager
@@ -177,8 +189,9 @@ class Recorder:
             elif self.mode == "cache":
                 reply = self.cache_reply(path, dispatch)
             else:
-                # Production saves company searches, so a run pays for one search per request, not one per case.
-                reply = self.once(key, dispatch) if provider == "exa" else dispatch()
+                # Production saves the headquarters search per company, so a run pays for it once, not once per case.
+                # A budget arm must pay for its own searches, so only this step is shared across cases.
+                reply = self.once(key, dispatch) if (provider, step) == ("exa", "eligibility_research") else dispatch()
                 if path is not None:
                     self.save(path, reply)
         except CaseStopped as exc:

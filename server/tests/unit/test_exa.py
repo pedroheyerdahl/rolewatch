@@ -180,7 +180,8 @@ def test_a_saved_headquarters_search_serves_every_posting_of_the_company(monkeyp
 
     def search(endpoint, payload, *, step):
         searches.append(payload["query"])
-        return {"results": [{"url": "https://researchfixture.com/contact", "text": "Evidence"}]}
+        return {"results": [{"url": "https://researchfixture.com/contact", "text": "Evi\x00dence",
+                             "highlights": ["Head\x00quarters"]}]}
 
     monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(employer.exa_client, "post", search)
@@ -188,6 +189,7 @@ def test_a_saved_headquarters_search_serves_every_posting_of_the_company(monkeyp
         found = employer.research({**posting, "key": posting["key"].format(job), "url": url.format(job),
                                    "title": f"Engineer {job}"}, need_employer=True, need_hiring_area=True, pages=pages)
         assert [source["url"] for source in found[0]] == ["https://researchfixture.com/contact"]
+        assert all("\x00" not in source["text"] for source in found[0])
     # One headquarters search for the company, and a hiring-area search for each posting's title.
     assert [("headquarters" in query) for query in searches] == [True, False, False, False]
     assert len(saved) == len(set(claims)) == 1
