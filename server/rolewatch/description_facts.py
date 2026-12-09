@@ -418,13 +418,15 @@ def pay_context(quote, description):
     """The quote is a pay label, a few words and then an amount, or sits under a pay heading such as Compensation.
     A sentence that holds an amount beside other statements is not a pay line.
     """
-    # The quote is read on to the end of the line it starts on, so a label quoted without its amount, such as
-    # "Remote (Regardless of Location):" before a salary range, is still a pay label. Text before the quote on that
-    # line is another statement.
+    # The quote is read as its whole sentence, on to the end of the line it starts on, so a label quoted without its
+    # amount, such as "Remote (Regardless of Location):" before a salary range, is still a pay label, and a sentence
+    # quoted in part keeps its own words before the amount. An earlier sentence on that line is another statement.
     first = next(iter(quote.strip().splitlines()), "")
     start = description.find(quote) if quote in description else description.find(first)
     end = description.find("\n", start)
-    source = description[start:end if end >= 0 else None].strip() if first and start >= 0 else first
+    opening = description.rfind("\n", 0, start) + 1
+    opening += max((match.end() for match in re.finditer(r"[.!?]\s", description[opening:start])), default=0)
+    source = description[opening:end if end >= 0 else None].strip() if first and start >= 0 else first
     # A label whose next line is itself a pay line is a pay tier, as "Remote (Regardless of Location):" is above
     # "$286,200 - $326,700". A sentence on that line that also names pay is not.
     following = next((line for line in description[end + 1:].splitlines() if line.strip()), "") if end >= 0 else ""

@@ -138,6 +138,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Trabalho em home office.\n"
            "We are open to hiring a Remote Employee.\n"
            "This role is fully remote in Brazil, with annual pay of USD 100,000.\n"
+           "This role is remote in Colombia, paying USD 100,000 annually.\n"
            "Applicants may work fully remotely from any country, including Brazil.\n"
            "Hybrid work is available only to Canadian residents.\n"
            "We hire remotely throughout the Americas and Latin America.\n"
@@ -202,6 +203,8 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     # A sentence that states the mode and a pay amount is still a work option, unlike a short pay label.
     (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
      ("remote", ["BR"])),
+    # A sentence quoted in part keeps its own words before the amount.
+    (option("remote", "remote in Colombia", hiring_area=["Colombia"]), ("remote", ["CO"])),
     # An anywhere phrase beside a named country is still anywhere, and a demonym names its country.
     (option("remote", "Applicants may work fully remotely from any country, including Brazil.",
             hiring_area=["any country", "Brazil"]), ("remote", "anywhere")),
