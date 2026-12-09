@@ -171,9 +171,9 @@ board facts ─► check ─► application facts ─► check ─► descriptio
 | 2. Application facts | Requirements the application form asks about: authorization, visa, citizenship, residency, relocation, attendance | A form reader per board, then one narrow classification of the questions | A free read and one small model call |
 | 3. Description facts | Everything the prose states: work options and their hiring areas, employment and payroll terms, pay, level, duties, skills, and the work the role owns | One extraction step over the description, with every quote checked in code | One model call per posting version, shared by all users |
 | 4. Research facts | Facts the posting leaves unstated and a setting needs, such as headquarters or a remote option's hiring area | First-party retrieval | Paid, and rare |
-| 5. Fit | Whether the work is the target work, declined duties, missing skills, required languages the profile contradicts, the fit narrative, and at most one profile question | A model step that receives the facts, the brief, and the profile | The largest call, on the fewest openings |
+| 5. Fit | Whether the work is the target work, declined duties, missing skills, required languages the profile contradicts, the fit narrative, and at most one profile question | A model step that receives the description, the brief, and the profile | The largest call, on the fewest openings |
 
-Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user, and it receives facts in place of the raw description wherever the benchmark shows that holds quality.
+Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user. It reads the whole description, because the description stage keeps a duty or skill only when the posting marks it as required or preferred, and the fit step needs the rest. [8a result](ai-workflow-rollout/results/8a.md)
 
 In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. [Block 5b measures them again](ai-workflow-rollout/results/5b.md) on screenings from December 2 onward. The December 8 rerun found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
 
@@ -514,6 +514,5 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
 | Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
 | Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |
