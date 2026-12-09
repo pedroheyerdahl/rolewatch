@@ -398,10 +398,13 @@ def pay_context(quote, description):
     """The quote is a pay label, a few words and then an amount, or sits under a pay heading such as Compensation.
     A sentence that holds an amount beside other statements is not a pay line.
     """
-    # The quote's first line is read as it stands in the description, so a label quoted without its amount, such as
-    # "Remote (Regardless of Location):" before a salary range, is still a pay label.
+    # The quote is read on to the end of the line it starts on, so a label quoted without its amount, such as
+    # "Remote (Regardless of Location):" before a salary range, is still a pay label. Text before the quote on that
+    # line is another statement.
     first = next(iter(quote.strip().splitlines()), "")
-    source = next((line.strip() for line in description.splitlines() if first and first in line), first)
+    start = description.find(quote) if quote in description else description.find(first)
+    end = description.find("\n", start)
+    source = description[start:end if end >= 0 else None].strip() if first and start >= 0 else first
     for text in (quote, source):
         amount = re.search(PAY_LINE, text)
         if amount and len(text[:amount.start()].split()) <= LABEL_WORDS:
