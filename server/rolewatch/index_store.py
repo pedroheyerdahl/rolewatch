@@ -484,8 +484,8 @@ def _matching_openings(conn, source_id, posting, keys, feed):
 
 
 def upsert_posting(conn, source_id, posting, seen_at=None):
-    """Store a posting as a version of the opening its identity keys resolve to. seen_at is when it was seen, now
-    when not given. A sighting settles a closure candidate.
+    """Store a posting as a version of the opening its identity keys resolve to. seen_at is when a daily dataset saw
+    it; without it, our own read saw it now. A sighting settles a closure candidate.
 
     A feed ad and the employer posting it links to share one opening, whichever is read first. The ad stands for the
     opening until the employer's board lists it. If both already have openings, the ad's merges with the board's, so
@@ -516,11 +516,16 @@ def upsert_posting(conn, source_id, posting, seen_at=None):
             VALUES (%s,%s,%s,%s,%s) RETURNING id,identity_keys
         """, (keys, posting["title"], posting["company"], version, published)).fetchone()
     conn.execute("""INSERT INTO rolewatch_index.posting_presence AS p
-                        (source_id,posting_key,opening_id,version,last_seen)
-                    VALUES (%s,%s,%s,%s,COALESCE(%s,now())) ON CONFLICT (source_id,posting_key) DO UPDATE
+                        (source_id,posting_key,opening_id,version,last_seen,feed_first_seen,read_first_seen)
+                    VALUES (%(source)s,%(key)s,%(opening)s,%(version)s,COALESCE(%(seen)s::timestamptz,now()),
+                            %(seen)s::timestamptz,CASE WHEN %(seen)s::timestamptz IS NULL THEN now() END)
+                    ON CONFLICT (source_id,posting_key) DO UPDATE
                     SET opening_id=EXCLUDED.opening_id,present=true,last_seen=GREATEST(p.last_seen,EXCLUDED.last_seen),
-                        version=EXCLUDED.version,closed_at=NULL,feed_missing_since=NULL,check_due_at=NULL""",
-                 (source_id, posting["key"], opening["id"], version, seen_at))
+                        version=EXCLUDED.version,closed_at=NULL,feed_missing_since=NULL,check_due_at=NULL,
+                        feed_first_seen=COALESCE(p.feed_first_seen,EXCLUDED.feed_first_seen),
+                        read_first_seen=COALESCE(p.read_first_seen,EXCLUDED.read_first_seen)""",
+                 {"source": source_id, "key": posting["key"], "opening": opening["id"], "version": version,
+                  "seen": seen_at})
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
                                   VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                                (opening["id"], version, Jsonb(posting), source_id)).rowcount > 0
@@ -697,11 +702,14 @@ def _save_postings(conn, source, postings, fetched=(), seen_at=None):
 
 def _seen_again(conn, source_id, openings_by_key, seen_at=None):
     """Refresh the sightings of a source's postings already saved at their version, by key, and of their openings.
-    seen_at maps a key to when it was seen, now when absent. A sighting settles a closure candidate."""
+    seen_at maps a key to when a daily dataset saw it; a key it lacks was seen by our own read now. A sighting settles
+    a closure candidate."""
     keys = sorted(openings_by_key)
     times = [seen_at.get(key) if seen_at else None for key in keys]
     conn.execute("""UPDATE rolewatch_index.posting_presence p
-                    SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL
+                    SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL,
+                        feed_first_seen=COALESCE(p.feed_first_seen,s.at),
+                        read_first_seen=COALESCE(p.read_first_seen,CASE WHEN s.at IS NULL THEN now() END)
                     FROM unnest(%s::text[],%s::timestamptz[]) AS s(key,at)
                     WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, source_id))
     conn.execute("""UPDATE rolewatch_index.openings o SET last_seen=GREATEST(o.last_seen,COALESCE(s.at,now()))

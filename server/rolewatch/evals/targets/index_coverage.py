@@ -121,8 +121,40 @@ def lookup_all(conn, refs):
                 results.append({"found": False, "reason": "not_open_when_found"})
                 continue
         row, matched_by = found[0]
-        results.append({"found": True, "matched_by": matched_by, "index_state": row["state"]})
+        results.append({"found": True, "matched_by": matched_by, "index_state": row["state"],
+                        "openings": [row["id"] for row, _ in found]})
+    _read_paths(conn, refs, results)
     return results
+
+
+# How a Workday opening reached the index: from the daily dataset file, from our own reads, or both.
+READ_PATHS = ("file", "reads")
+
+
+def _read_paths(conn, refs, results):
+    """Tag each found Workday reference with the read paths that saw its opening by FOUND_WINDOW after the find.
+
+    A Workday posting no dataset file has seen and no read of ours saw after idx-4g counts as first seen by our reads
+    when its opening opened."""
+    wanted = {opening for ref, result in zip(refs, results) if result["found"] and ref.get("source_kind") == "workday"
+              for opening in result["openings"]}
+    seen = defaultdict(dict)
+    for row in conn.execute("""
+        SELECT p.opening_id, min(p.feed_first_seen) AS file,
+               min(COALESCE(p.read_first_seen, CASE WHEN p.feed_first_seen IS NULL THEN o.first_seen END)) AS reads
+        FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.sources s ON s.id=p.source_id AND s.kind='workday'
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id
+        WHERE p.opening_id=ANY(%s) GROUP BY p.opening_id""", (sorted(wanted),)):
+        seen[row["opening_id"]] = row
+    for ref, result in zip(refs, results):
+        openings = result.pop("openings", ())
+        if ref.get("source_kind") != "workday" or not result["found"]:
+            continue
+        until = datetime.fromisoformat(ref["found_at"]) + FOUND_WINDOW if ref.get("found_at") else None
+        result["paths"] = [path for path in READ_PATHS
+                           if any((at := seen[opening].get(path)) and (until is None or at <= until)
+                                  for opening in openings)]
 
 
 def write_miss(ref):
@@ -177,6 +209,17 @@ def _by(rows, field):
     return {value: _recall(group) for value, group in sorted(groups.items())}
 
 
+def workday_paths(rows):
+    """Workday recall split by read path, every share over the same Workday references."""
+    workday = [row for row in rows if row.get("source_kind") == "workday"]
+    paths = [set(row.get("paths", ())) for row in workday]
+    counts = {"file_only": sum(seen == {"file"} for seen in paths), "reads_only": sum(seen == {"reads"} for seen in paths),
+              "both": sum(seen == set(READ_PATHS) for seen in paths), "union": sum(bool(seen) for seen in paths)}
+    return {"references": len(workday),
+            **{name: {"found": count, "recall": count / len(workday) if workday else None}
+               for name, count in counts.items()}}
+
+
 def capture_recapture(rows):
     """Lincoln-Petersen per cell for each pair of samples that overlap there."""
     cells = defaultdict(lambda: defaultdict(list))
@@ -227,6 +270,21 @@ def index_metrics(conn):
     hours = defaultdict(list)
     for row in rows:
         hours[row["kind"]].append(max(0.0, float(row["hours"])))
+    # Workday freshness by read path: when the dataset file and our own reads each first saw the posting.
+    for row in conn.execute("""
+        SELECT DISTINCT ON (o.id) extract(epoch FROM p.feed_first_seen - o.published_at) / 3600 AS file,
+               extract(epoch FROM COALESCE(p.read_first_seen, CASE WHEN p.feed_first_seen IS NULL THEN o.first_seen END)
+                                  - o.published_at) / 3600 AS reads
+        FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
+        JOIN rolewatch_index.sources s ON s.id=p.source_id AND s.kind='workday'
+        WHERE o.published_at IS NOT NULL AND o.published_at >= s.created_at
+          AND o.first_seen > now() - make_interval(days => %s)
+        ORDER BY o.id, p.source_id
+    """, (FRESHNESS_DAYS,)):
+        for path in READ_PATHS:
+            if row[path] is not None:
+                hours[f"workday {path}"].append(max(0.0, float(row[path])))
     freshness = {kind: {"openings": len(values), "median_hours": median(values),
                         "p90_hours": _percentile(values, 0.9)} for kind, values in sorted(hours.items())}
     # A slot's boards run and Workday run count as one crawl.
@@ -251,7 +309,8 @@ def index_metrics(conn):
 def scorecard(conn, rows):
     return {"recall": _recall(rows),
             "recall_by": {field: _by(rows, field) for field in ("sample", "country", "family", "source_kind")},
-            "capture_recapture": capture_recapture(rows), **index_metrics(conn)}
+            "workday_paths": workday_paths(rows), "capture_recapture": capture_recapture(rows),
+            **index_metrics(conn)}
 
 
 def summary(rows):
@@ -278,6 +337,11 @@ def markdown_details(report, _amount, _whole):
     for field, groups in quality["recall_by"].items():
         for value, cell in groups.items():
             lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {cell['recall']:.1%} |")
+    paths = quality["workday_paths"]
+    lines.extend(["", f"Workday by read path, of {paths['references']} references", "",
+                  "| Path | Found | Recall |", "| --- | ---: | ---: |"])
+    lines.extend(f"| {name} | {cell['found']} | {cell['recall']:.1%} |" for name, cell in paths.items()
+                 if name != "references" and cell["recall"] is not None)
     lines.extend(["", "| Country | Family | Samples | Overlap | Estimated total | Index share |",
                   "| --- | --- | --- | ---: | ---: | ---: |"])
     for cell in quality["capture_recapture"]:

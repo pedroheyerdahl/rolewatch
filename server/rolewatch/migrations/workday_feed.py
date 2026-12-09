@@ -14,7 +14,9 @@ def migrate(conn, _version):
         ALTER TABLE rolewatch_index.posting_presence
             ADD COLUMN closed_at timestamptz,
             ADD COLUMN feed_missing_since timestamptz,
-            ADD COLUMN check_due_at timestamptz;
+            ADD COLUMN check_due_at timestamptz,
+            ADD COLUMN feed_first_seen timestamptz,
+            ADD COLUMN read_first_seen timestamptz;
         COMMENT ON COLUMN rolewatch_index.posting_presence.closed_at IS
             'When a read of our own found the posting gone. A dataset sighting older than this never reopens it.';
         COMMENT ON COLUMN rolewatch_index.posting_presence.feed_missing_since IS
@@ -23,6 +25,11 @@ def migrate(conn, _version):
         COMMENT ON COLUMN rolewatch_index.posting_presence.check_due_at IS
             'When a closure candidate became due an on-demand check, because it passed a workspace cut or sits in an '
             'inbox. The Workday run checks these first.';
+        COMMENT ON COLUMN rolewatch_index.posting_presence.feed_first_seen IS
+            'When a daily dataset file first saw the posting, so coverage can tell the file''s share from our reads''.';
+        COMMENT ON COLUMN rolewatch_index.posting_presence.read_first_seen IS
+            'When a read of our own first saw the posting after idx-4g. Null on a posting no dataset saw means our '
+            'reads saw it first, before these columns existed.';
         ALTER TABLE rolewatch_index.sources ADD COLUMN feed_read_at timestamptz;
         COMMENT ON COLUMN rolewatch_index.sources.feed_read_at IS
             'The snapshot of the latest daily dataset file that read this site. Our own reads go to the sites it '

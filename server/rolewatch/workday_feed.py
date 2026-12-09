@@ -59,6 +59,11 @@ def download(file, directory):
     return path
 
 
+def file_sha256(path):
+    with Path(path).open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
 def _rows(path, columns=COLUMNS):
     """The file's rows a row group at a time, so the worker never holds the whole file."""
     import pyarrow.parquet as pq  # Only the dataset reader needs Parquet.
@@ -228,7 +233,7 @@ def main(argv=None):
     parser.add_argument("path", type=Path, help="A downloaded file, pinned by its hash in the report.")
     parser.add_argument("--dry-run", action="store_true", help="Count sites and rows without writing.")
     args = parser.parse_args(argv)
-    digest = hashlib.sha256(args.path.read_bytes()).hexdigest()
+    digest = file_sha256(args.path)
     with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool):
         summary = import_file(args.path, {"sha256": digest}, dry_run=args.dry_run)
     print(json.dumps({"sha256": digest, **summary}, indent=2))
