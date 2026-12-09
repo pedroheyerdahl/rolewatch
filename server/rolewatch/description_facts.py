@@ -407,25 +407,44 @@ def opens_with_amount(text):
     return bool(amount) and not text[:amount.start()].strip(" \t:-–—")
 
 
-def pay_context(quote, description):
-    """The quote is a pay label, a few words and then an amount, or sits under a pay heading such as Compensation.
-    A sentence that holds an amount beside other statements is not a pay line.
-    """
-    amount = re.search(PAY_LINE, quote)
-    if amount and len(quote[:amount.start()].split()) <= LABEL_WORDS:
-        return True
-    # A label quoted without its amount is still one: the amount follows the quote on its line, as after
-    # "U.S. Remote:", or opens the next line, as below "Remote, Canada:". Other text between the quote and an amount,
-    # as in "Fully remote in Brazil. Salary: $100,000", makes the amount another statement's.
+def statements(text):
+    """The spans of the statements in the text: its lines, split again where a sentence ends. A period after an
+    initial, as in `U.S.`, ends no sentence."""
+    start = 0
+    for end in re.finditer(r"\n|[.!?](?=\s)", text):
+        words = text[start:end.start()].split()
+        if end[0] == "." and words and re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", words[-1]):
+            continue
+        yield start, end.end()
+        start = end.end()
+    yield start, len(text)
+
+
+def without_pay(quote, description):
+    """The quote without its pay labels. A pay label is a statement with an amount after at most a few label words,
+    or one whose amount follows it directly in the posting, as after `U.S. Remote:` or on the line below
+    `Remote, Canada:`. Other statements in the quote stay, so `Fully remote in Brazil.` keeps its mode beside
+    `Salary: $100,000 per year.` wherever the quote ends."""
+    base = description.find(quote)
+    text, base = (description, base) if base >= 0 else (quote, 0)
+    kept = []
+    for start, end in statements(quote):
+        statement = quote[start:end].strip()
+        if not statement:
+            continue
+        amount = re.search(PAY_LINE, statement)
+        line_end = text.find("\n", base + end)
+        rest = text[base + end:line_end if line_end >= 0 else None]
+        below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
+        label = statement.endswith(":") and not rest.strip() and opens_with_amount(below)
+        if not (amount and len(statement[:amount.start()].split()) <= LABEL_WORDS or opens_with_amount(rest) or label):
+            kept.append(statement)
+    return "\n".join(kept)
+
+
+def under_pay_heading(quote, description):
+    """The quote sits under a pay heading such as Compensation."""
     first = next(iter(quote.strip().splitlines()), "")
-    start = description.find(first) if first else -1
-    if start >= 0:
-        end = description.find("\n", start)
-        rest = description[start + len(first):end if end >= 0 else None]
-        following = next((line for line in description[end + 1:].splitlines() if line.strip()), "") if end >= 0 else ""
-        tier = not rest.strip(" \t:") and first.rstrip().endswith(":") and opens_with_amount(following)
-        if opens_with_amount(rest) or tier:
-            return True
     source = first.strip()
     # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
     # under it.
@@ -453,10 +472,14 @@ def zone_range(words, quote):
 
 
 def work_option(reading: WorkOptionReading, quote, description):
-    """The option when its quote states the mode in the mode table's words and is not pay. Its hiring area, sites,
+    """The option when its quote, outside pay labels and pay headings, states the mode in the mode table's words. Its hiring area, sites,
     attendance, and range stay only where the quote holds their words, and are unknown otherwise.
     """
-    if not states(MODE_WORDS[reading.mode], quote) or pay_context(quote, description):
+    if under_pay_heading(quote, description):
+        return None
+    # Pay labels in the quote say where a pay tier applies, not how the role is worked.
+    quote = without_pay(quote, description)
+    if not states(MODE_WORDS[reading.mode], quote):
         return None
     return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote), parts=True),
                       worksites=[site.strip() for site in reading.worksites if in_quote(site, quote)],

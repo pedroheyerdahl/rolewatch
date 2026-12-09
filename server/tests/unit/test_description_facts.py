@@ -153,7 +153,8 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Where:\nFully remote in Chile. Salary: $100,000 per year.\n"
            "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.\n"
            "U.S. Remote: $100,000–$120,000\n"
-           "Work from anywhere: \nEUR 70,000 - 80,000")
+           "Work from anywhere: \nEUR 70,000 - 80,000\n"
+           "Location:\nFully remote in Brazil. Salary: $100,000 per year.")
 
 
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
@@ -190,11 +191,24 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "Fully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
     (option("remote", "Where:\nFully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
     (option("remote", "Remote, Mexico:", hiring_area=["Mexico"]), ("remote", ["MX"])),
+    (option("remote", "Where:\nFully remote in Chile. Salary: $100,000 per year.", hiring_area=["Chile"]),
+     ("remote", ["CL"])),
+    (option("remote", "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.", hiring_area=["Mexico"]),
+     ("remote", ["MX"])),
     # A dotted place in the label keeps it a label, whether the quote holds the amount or stops before it.
     (option("remote", "U.S. Remote: $100,000–$120,000", hiring_area=["U.S."]), None),
     (option("remote", "U.S. Remote:", hiring_area=["U.S."]), None),
     (option("remote", "U.S. Remote", hiring_area=["U.S."]), None),
     (option("remote", "Work from anywhere:", hiring_area=["anywhere"]), None),
+    # A pay label beside a statement is left out of it, so the result holds wherever the quote ends.
+    (option("remote", "Fully remote in Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
+    (option("remote", "Fully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
+     ("remote", ["BR"])),
+    (option("remote", "Location:\nFully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
+     ("remote", ["BR"])),
+    (option("remote", "Remote (Regardless of Location): $286,200 - $326,700\nRemote, Canada:", hiring_area=["Canada"]),
+     None),
+    (option("remote", "U.S. Remote: $100,000–$120,000\nWork from anywhere:", hiring_area=["anywhere"]), None),
     # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
     (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
     # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.
