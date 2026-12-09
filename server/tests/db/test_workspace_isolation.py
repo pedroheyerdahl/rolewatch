@@ -172,6 +172,8 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.info.backend_pid == backend[0]
             assert conn.execute("SELECT current_user = session_user AS login").fetchone()['login']
             assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
+            assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
+                'idle_in_transaction_session_timeout': '10min'}
             assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
             assert conn.execute("SELECT current_setting('rolewatch.workspace_id', true) AS scope").fetchone()['scope'] == ''
             conn.execute("SET LOCAL ROLE rolewatch_workspace")

@@ -245,6 +245,13 @@ API's pre-deploy migration, so it polls for up to 180 seconds until the schema c
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
+can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
+(`LockNotAvailable`) until Postgres ends the session. The migration waits only 5 seconds for a lock, so to deploy
+sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`). Check
+that the container that opened them is gone, end them with `pg_terminate_backend(pid)` as the database owner, and
+redeploy the API.
+
 ### Changing the screening policy
 
 On Railway, pause autodeploys before merging a policy change. Stop incoming
