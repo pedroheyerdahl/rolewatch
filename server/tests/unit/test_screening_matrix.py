@@ -159,6 +159,8 @@ POSTINGS = {
     "initial-then-salary": ("greenhouse", label("New York, NY, United States"),
                             "Remote within the U.S. Salary: $150,000 per year.",
                             [remote("Remote within the U.S.", "U.S.")], "US", ["remote"], "continue"),
+    "mode-after-amount": ("greenhouse", label("Pune, India"), "$100,000; this role is remote.",
+                          [remote("this role is remote.")], "US", ["remote"], "continue"),
     "comma-salary": ("greenhouse", label("Remote - United States"), "Remote Brazil, Salary: $100,000",
                      [remote("Remote Brazil", "Brazil")], "BR", ["remote"], "continue"),
     "no-residence": ("greenhouse", label("Pune, India"), "Fully remote within India (salary INR 3,000,000).",

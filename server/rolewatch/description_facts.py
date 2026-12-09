@@ -491,12 +491,13 @@ def wraps(line, below):
 def pay_label(statement, below=""):
     """A statement that only states pay: an amount alone, an amount after a short label and its colon, as
     `Remote (U.S. only): $100,000–$120,000` is, or a short label and its colon above a line of pay, as `Remote,
-    Canada:` is. A few words may follow the amount, such as `per year`."""
+    Canada:` is. A few words that state no mode may follow the amount, such as `per year`."""
     found = amount(statement)
     if found is None:
         return statement.endswith(":") and one_label(statement[:-1]) and pay_line(below)
-    label, after = statement[:found[0]].strip(), statement[found[1]:].split()
-    return len(after) <= LABEL_WORDS and (not label or label.endswith(":") and one_label(label[:-1]))
+    label, after = statement[:found[0]].strip(), statement[found[1]:]
+    return len(after.split()) <= LABEL_WORDS and not any(states(words, after) for words in criteria.MODE_WORDS.values()) \
+        and (not label or label.endswith(":") and one_label(label[:-1]))
 
 
 def one_label(text, pay=False):
