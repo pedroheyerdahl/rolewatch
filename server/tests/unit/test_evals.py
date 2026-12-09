@@ -91,6 +91,14 @@ def test_replay_summary_compares_same_labeled_items():
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
+def test_flag_labeled_case_is_flagged_only_when_visible_and_asking_something():
+    def flagged(**card):
+        return screening.score({"label": "flag"}, {"result": {"outcome": "plausible", **card}})["flagged"]
+
+    assert flagged(outcome="needs_review") and flagged(unknowns=[{"criterion": "pay"}]) and flagged(requirements_fit="gaps")
+    assert not flagged() and not flagged(outcome="excluded", unknowns=[{"criterion": "pay"}])
+
+
 def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     posting = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",
