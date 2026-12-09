@@ -70,9 +70,8 @@ EMPLOYMENT_WORDS = {
     "volunteer": ("volunteer", "volunteers"),
 }
 PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor", "employer of record")
-# A quote under one of these headings, or that is a short label before a pay amount, is pay and offers no work option. An amount is a
-# number after a currency symbol, or one the size of a salary beside a currency code, so "EST 9-5" is no pay.
-# Headings whose lines are pay. A benefits or perks list can state how the employer works, so it is not one.
+# Headings whose lines are pay. A benefits or perks list can state how the employer works, so it is not one. An amount
+# is a number after a currency symbol, or one the size of a salary beside a currency code, so "EST 9-5" is no pay.
 PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "equity", "remuneration")
 LABEL_WORDS = 6
 _SALARY = r"(?<!\d)(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
@@ -418,7 +417,7 @@ def statements(text):
     start = 0
     for end in re.finditer(r"\n|[.!?](?=\s+[A-Z0-9$€£]|\s*$)", text):
         words = text[start:end.start()].split()
-        if end[0] == "." and words and re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", words[-1].lstrip("([{\"'“‘")):
+        if end[0] == "." and words and initial(words[-1] + "."):
             continue
         yield start, end.end()
         start = end.end()
