@@ -18,7 +18,7 @@ POSTING = {
                    "Pay: USD 90,000 - 120,000 per year.\n"
                    "Compensation: $5,000 - $7,000 per month.\n"
                    "For hires in LATAM the range is USD 60,000 - 80,000 per year.\n"
-                   "For hires in APAC the range is USD 60,000 - 80,000 per year.\n"
+                   "For hires in DACH the range is USD 60,000 - 80,000 per year.\n"
                    "Contract rate: USD 10,000 - 20,000.\n"
                    "For US-based hires the range is USD 60,000 - 80,000 per year.\n"
                    "Hires in Brazil earn USD 60,000 - 80,000 per year.\n"
@@ -141,6 +141,11 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Work from anywhere perk.")
 
 
+def test_part_of_a_region_reads_as_the_region():
+    assert description_facts.countries(["United States", "Canada", "some countries in South America"]) == [
+        "US", "CA", *description_facts.REGIONS["south america"]]
+
+
 @pytest.mark.parametrize("claim, expected", [
     # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
     (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
@@ -251,8 +256,8 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     (pay("Compensation: $5,000 - $7,000 per month.", minimum="5,000", maximum="7,000", currency="$"),
      {"minimum": Decimal(5000), "maximum": Decimal(7000), "currency": "USD", "period": None, "market": None}),
     # A market that code cannot map to countries leaves the range unverified.
-    (pay("For hires in APAC the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
-         currency="USD", market=["APAC"]),
+    (pay("For hires in DACH the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
+         currency="USD", market=["DACH"]),
      {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": None, "market": None}),
     # A model copies the market with the words around it, and code reads the place inside.
     *[(pay("For US-based hires the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",

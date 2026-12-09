@@ -45,7 +45,9 @@ STEPS = {
         "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS", "description_facts.REGIONS",
     ),
     "eligibility_research": ("employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS"),
-    "research_facts": ("employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL"),
+    "research_facts": (
+        "employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL", "employer.POSTING_CONTEXT_CHARS",
+    ),
     "discovery_planner": (
         "discovery.PROMPT", "discovery._FEEDBACK_PROMPT", "discovery.DiscoveryStep", "discovery.PLANNER_MODEL",
         "discovery.PLANNER_LEAD_LIMIT", "discovery.DISCOVERY_MAX_SEARCHES", "discovery.DISCOVERY_MAX_INSPECTIONS",

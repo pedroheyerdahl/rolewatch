@@ -807,13 +807,17 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     ]
 
 
-def test_location_backfill_queues_only_automatic_location_exclusions(workspace_database, capsys, monkeypatch, profile):
+def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill_exclusions(workspace_database, capsys, monkeypatch, profile):
     from rolewatch import pilot
 
     results = {
         "eligibility": {"outcome": "excluded", "screening_stage": "eligibility"},
         "assessment": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "excluded"},
+        "skill": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
+                  "preference_conflict": {"kind": "missing_skill"}},
         "kept": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "eligible"},
+        "duty": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
+                 "preference_conflict": {"kind": "required_duty"}},
         "declined": {"outcome": "excluded", "screening_stage": "eligibility", "reviewed_by_user": True},
     }
     postings = {key: {**POSTING, "key": f"fixture:backfill-{key}", "url": f"https://example.test/{key}"}
@@ -829,14 +833,14 @@ def test_location_backfill_queues_only_automatic_location_exclusions(workspace_d
         store.record_presence(conn, "fixture", [store.posting_id(posting) for posting in postings.values()])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
 
-    pilot.rescreen_location_exclusions(apply=False)
+    pilot.rescreen_old_exclusions(apply=False)
     assert capsys.readouterr().out.splitlines() == [
-        f"{LOCAL_WORKSPACE_ID}: 2 jobs", "2 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
+        f"{LOCAL_WORKSPACE_ID}: 3 jobs", "3 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
     with store.db() as conn:
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 1
 
-    pilot.rescreen_location_exclusions(apply=True)
+    pilot.rescreen_old_exclusions(apply=True)
     with store.db() as conn:
         queued = conn.execute("""SELECT j.url FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
                                  WHERE r.kind='rescreen' AND a.state='queued' ORDER BY j.url""").fetchall()
-    assert [row["url"] for row in queued] == [postings["assessment"]["url"], postings["eligibility"]["url"]]
+    assert [row["url"] for row in queued] == [postings[key]["url"] for key in ("assessment", "eligibility", "skill")]
