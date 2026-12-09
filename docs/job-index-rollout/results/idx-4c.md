@@ -1,6 +1,6 @@
 # idx-4c validation
 
-The rollout will use the 6c work-options group with `gpt-6-luna` at medium effort through OpenAI Batch. The deploy proposal is `INDEX_FACTS_DAILY_USD=15`. Screening will reuse the location read and save the remaining description facts on first use. The shared-budget and screening-funnel integrations are pending #368 and #371.
+The rollout will use the 6c work-options group with `gpt-6-luna` at medium effort through OpenAI Batch. The deploy proposal is `INDEX_FACTS_DAILY_USD=15`. Screening will reuse the location read and save the remaining description facts on first use. The screening funnel from #371 is on main. The Batch integration still waits for the shared budget in #368.
 
 ## Reader benchmark
 
