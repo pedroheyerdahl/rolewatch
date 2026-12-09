@@ -106,11 +106,13 @@ def test_five_failed_reads_pause_a_source(boards):
 def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     boards.rows[OTHER_BOARD] = [listing(2, absolute_url="https://job-boards.greenhouse.io/globex/jobs/2")]
-    saved = index_store.record_source_read
+    saved, writes = index_store.record_source_read, []
 
     def stop_after_first(*args, **kwargs):
-        saved(*args, **kwargs)
-        raise SystemExit("worker stopped")
+        writes.append(args)
+        if len(writes) > 1:  # Sources save in parallel, so the worker stops at whichever saves second.
+            raise SystemExit("worker stopped")
+        return saved(*args, **kwargs)
 
     monkeypatch.setattr(index_store, "record_source_read", stop_after_first)
     with pytest.raises(SystemExit):
@@ -128,12 +130,22 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
-def test_crawl_takes_each_host_in_turn_so_one_host_cannot_fill_every_slot(boards):
-    lever = "https://api.lever.co/v0/postings/initech"
+def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1)]
+    acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
+    monkeypatch.setattr(index_store, "PLATFORM_HOST_SOURCES", 2)  # Acme and Globex share Greenhouse's host.
+    run, totals = index_crawl.crawl_subset(source_ids=[acme["id"]])
+    assert boards.reads == [BOARD] and totals["new_openings"] == 1
+    report, = index_rows("SELECT state,write_ms FROM rolewatch_index.crawl_steps WHERE run_id=%s", run["id"])
+    assert report["state"] == "complete" and report["write_ms"] is not None
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "lever", lever, "Initech", "workspace")
-        order = [source["url"] for source in index_store.crawl_sources(conn, 0)]
-    assert order == [BOARD, lever, OTHER_BOARD]
+        assert index_store.index_summary(conn)["new_on_last_crawl"] == 0
+        # A subset of one paces its reads as the full crawl does.
+        assert [source["platform"] for source in index_store.crawl_sources(conn, {"id": 0, "source_ids": None})] == [
+            True, True]
+    boards.reads.clear()
+    crawl()
+    assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
 
 
 def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
@@ -292,6 +304,7 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
         return upsert(conn, source_id, posting)
 
     monkeypatch.setattr(index_store, "upsert_posting", upsert_while_renewing)
+    monkeypatch.setattr(index_crawl, "INDEX_WRITERS", 1)  # So no other source's commit holds the row at the check.
     crawl()
     assert locked == [0]
     assert openings() == {"Engineer 1": "open"}

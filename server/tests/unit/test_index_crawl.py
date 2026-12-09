@@ -7,9 +7,9 @@ import pytest
 from rolewatch import index_crawl, source_http
 
 
-def tenants(count, kind="workday"):
-    return [{"id": number, "kind": kind, "url": f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs"}
-            for number in range(count)]
+def tenants(count, kind="workday", platform=False):
+    return [{"id": number, "kind": kind, "url": f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs",
+             "platform": platform} for number in range(count)]
 
 
 @pytest.fixture
@@ -47,6 +47,19 @@ def test_a_stalled_workday_proxy_lane_holds_up_no_other_lane(proxies, monkeypatc
     monkeypatch.setattr(index_crawl, "read_source", read)
     assert len(read_all(sources)) == len(sources)
     assert waited == [True]
+
+
+def test_platform_hosts_and_workday_proxy_ips_read_in_lanes_of_their_own(proxies):
+    greenhouse = {"id": 1, "kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/a/jobs",
+                  "platform": True}
+    employer = {"id": 2, "kind": "teamtailor", "url": "https://acme.teamtailor.com/jobs", "platform": False}
+    workday = tenants(4)
+    by_ip = {ip: [source for source in workday if proxies(source) == ip] for ip in (0, 1)}
+    assert index_crawl.lanes([greenhouse, employer, *workday]) == {
+        ("host", "boards-api.greenhouse.io", index_crawl.PLATFORM_HOST_CONCURRENCY): [greenhouse],
+        ("shared", None, index_crawl.CRAWL_CONCURRENCY): [employer],
+        **{("workday", ip, index_crawl.WORKDAY_LANE_CONCURRENCY): sources for ip, sources in by_ip.items() if sources},
+    }
 
 
 def test_a_failing_consumer_stops_every_lane(proxies, monkeypatch):

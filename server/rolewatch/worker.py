@@ -38,7 +38,8 @@ from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_conne
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-WORKER_POOL_SIZE = 12
+# Workspace runs and assessments, plus the crawl's writers and known-posting reads (index_crawl).
+WORKER_POOL_SIZE = 20
 SCHEDULE_CHECK_SECONDS = 5
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32

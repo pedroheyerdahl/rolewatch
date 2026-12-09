@@ -1,67 +1,98 @@
-"""Read every active index source at the crawl slots with the existing board adapters."""
+"""Read every active index source at the crawl slots with the existing board adapters, or a chosen subset on demand."""
+import argparse
 from collections import Counter, defaultdict
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timezone
 from queue import Full, Queue
-from threading import BoundedSemaphore, Event, Lock
-from time import monotonic, sleep
+from threading import BoundedSemaphore, Condition, Event, Thread
+from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from weakref import WeakValueDictionary
+from uuid import uuid4
 from zlib import crc32
 
 from . import index_dedup, index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
-from .store import db
+from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
-# Sources read at once. Most sources are on hosts of their own, and host_slot keeps each host at its own cap.
+# Sources read at once outside the platform and Workday lanes. Each of their hosts lists only a few sources.
 CRAWL_CONCURRENCY = 32
-WORKDAY_LANE_CONCURRENCY = 4
+# Requests in flight on a host that lists only a few sources: an employer's own site.
 CRAWL_HOST_CONCURRENCY = 2
+# Requests in flight on a platform host (index_store.PLATFORM_HOST_SOURCES): a shared ATS API, such as Greenhouse's,
+# that serves every tenant from one endpoint. At two, a platform's thousands of boards read two at a time.
+PLATFORM_HOST_CONCURRENCY = 8
+WORKDAY_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
 # Each crawl reads the details of new requisitions, and rereads each known one once per this many crawls.
 KNOWN_DETAIL_REFRESH_CRAWLS = 10
+# Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
+INDEX_WRITERS = 4
+# How often a subset crawl renews its run's lease. A worker renews it on every tick.
+LEASE_RENEW_SECONDS = 10
 
 # Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
 _known_reads = BoundedSemaphore(4)
-# A host's slot lives only while a request holds it, and its backoff only until it ends, so neither table grows
-# with every site the crawl or harvest has ever read.
-_host_slots = WeakValueDictionary()
-_host_ready_at = {}
-_hosts = Lock()
 
 
-@contextmanager
-def host_slot(url):
-    """Cap crawl requests per host and back off a host that answers 429 or 503."""
-    host = urlsplit(url).hostname
-    with _hosts:
-        slot = _host_slots.get(host)
-        if slot is None:
-            slot = _host_slots[host] = BoundedSemaphore(CRAWL_HOST_CONCURRENCY)
-    with slot:
-        # Another request can extend the backoff while this one waits.
-        while (wait := _host_ready_at.get(host, 0) - monotonic()) > 0:
-            sleep(wait)
+class HostSlots:
+    """Cap requests per host, and narrow a host's cap while it answers 429 or 503.
+
+    A throttled host waits out its backoff and then takes half as many requests at once, widening again by one after
+    as many successes as its cap. So a platform host read eight at a time settles at what it allows. A host's state
+    lives only while it has requests in flight, a backoff or a narrowed cap, so the table does not grow with every site
+    the crawl or harvest has ever read."""
+
+    def __init__(self, caps=None):
+        self.caps = caps or {}
+        self._hosts = {}
+        self._changed = Condition()
+
+    @contextmanager
+    def __call__(self, url):
+        host = urlsplit(url).hostname
+        cap = self.caps.get(host, CRAWL_HOST_CONCURRENCY)
+        with self._changed:
+            # Another request can extend the backoff or narrow the cap while this one waits.
+            while True:
+                state = self._hosts.setdefault(host, {"limit": cap, "in_flight": 0, "ready_at": 0.0, "successes": 0})
+                full, wait = state["in_flight"] >= state["limit"], state["ready_at"] - monotonic()
+                if not full and wait <= 0:
+                    break
+                self._changed.wait(None if full else wait)
+            state["in_flight"] += 1
         try:
             yield
         except HTTPError as error:
             if error.code in (429, 503):
                 delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
                 delay = min(max(delay, CRAWL_HOST_BACKOFF_SECONDS), CRAWL_HOST_BACKOFF_MAX_SECONDS)
-                with _hosts:
-                    now = monotonic()
-                    for ended in [other for other, ready in _host_ready_at.items() if ready <= now]:
-                        del _host_ready_at[ended]
-                    _host_ready_at[host] = max(_host_ready_at.get(host, 0), now + delay)
+                with self._changed:
+                    state["ready_at"] = max(state["ready_at"], monotonic() + delay)
+                    state["limit"], state["successes"] = max(1, state["limit"] // 2), 0
             raise
+        else:
+            with self._changed:
+                state["successes"] += 1
+                if state["limit"] < cap and state["successes"] >= cap:
+                    state["limit"], state["successes"] = state["limit"] + 1, 0
+        finally:
+            with self._changed:
+                state["in_flight"] -= 1
+                if not state["in_flight"] and state["limit"] == cap and state["ready_at"] <= monotonic():
+                    del self._hosts[host]
+                self._changed.notify_all()
+
+
+# The harvest's slots. Each crawl makes its own, with its platform hosts' caps.
+host_slot = HostSlots()
 
 
 def refresh_due(key, slot):
@@ -75,7 +106,6 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
 
     In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share, and
     outcomes collects the pages it found without a posting and the detail reads it made."""
-    source_http.request_slot.set(host_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
@@ -99,18 +129,28 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
     return postings
 
 
-def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
-    """Read every source, yielding results as they finish.
+def lanes(sources):
+    """Group a crawl's board sources by what paces their reads, with the reads each group runs at once.
 
-    Workday throttles per egress IP and per tenant, and a read can take minutes. Each proxy IP reads its own tenants
-    in a lane of its own, so a slow or throttled tenant holds up only its IP, and the other sources never wait for it.
-    """
+    Workday throttles per egress IP and per tenant, and a read can take minutes, so each proxy IP reads its tenants in
+    a lane of its own. A platform host reads its many tenants in a lane as wide as its request cap. Every other host
+    lists only a few sources, so they share one lane. No lane's waits hold up another's reads."""
     groups = defaultdict(list)
     for source in sources:
-        lane = source_http.egress_lane(source["url"]) if source["kind"] == "workday" else None
-        groups[lane, source["kind"] == "workday"].append(
-            (source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}))
-    # Bounded, so lanes never read far ahead of the writer, and a deploy rereads only a few finished reads.
+        if source["kind"] == "workday":
+            lane = "workday", source_http.egress_lane(source["url"]), WORKDAY_LANE_CONCURRENCY
+        elif source["platform"]:
+            lane = "host", urlsplit(source["url"]).hostname, PLATFORM_HOST_CONCURRENCY
+        else:
+            lane = "shared", None, CRAWL_CONCURRENCY
+        groups[lane].append(source)
+    return groups
+
+
+def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
+    """Read every board source in its lane, yielding results as they finish."""
+    groups = lanes(sources)
+    # Bounded, so lanes never read far ahead of the writers, and a deploy rereads only a few finished reads.
     results, stopped = Queue(maxsize=2 * len(groups)), Event()
 
     def cancelled():
@@ -126,7 +166,8 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
                 if stopped.is_set():
                     raise CancelledError
 
-    def produce(checks, concurrency):
+    def produce(sources, concurrency):
+        checks = [(source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources]
         try:
             for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency):
                 put(result)
@@ -136,9 +177,8 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
                 put(error)
 
     with ThreadPoolExecutor(max_workers=len(groups) or 1) as pool:
-        for (_, is_workday), checks in groups.items():
-            # A proxy IP serves one Workday request at a time, so its lane needs only a few reads in flight.
-            pool.submit(copy_context().run, produce, checks, WORKDAY_LANE_CONCURRENCY if is_workday else CRAWL_CONCURRENCY)
+        for (_, _, concurrency), lane_sources in groups.items():
+            pool.submit(copy_context().run, produce, lane_sources, concurrency)
         try:
             for _ in range(len(groups)):
                 while (result := results.get()) is not None:
@@ -149,9 +189,31 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
             stopped.set()
 
 
+def save_read(run, source, duration_ms, postings, failure, pages):
+    """Save one board read and its step."""
+    error = None
+    if failure is not None:
+        error = _error_detail(failure)
+        if not isinstance(failure, PartialBoardRead):
+            postings = ()
+    try:
+        step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
+                                              duration_ms=duration_ms, gone=pages.get("gone", ()),
+                                              without_posting=pages.get("without_posting", ()))
+    except CancelledError:
+        raise
+    except Exception as exc:
+        step = index_store.record_source_read(run, source, (), complete=False, error=_error_detail(exc),
+                                              duration_ms=duration_ms)
+        failure = exc
+    if failure is not None:
+        event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
+    # Details read for postings this crawl saved, which is every detail request but the failed ones.
+    return {**step, "detail_reads": pages.get("detail_reads", 0)}
+
+
 def read_changes(run, source):
     """Read a change feed from where its last read ended, saving each batch as it arrives, and record its step."""
-    slot_token = source_http.request_slot.set(host_slot)
     started, error = monotonic(), None
     totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, feed_leads=0, new_sources=0)
     read = {}
@@ -166,8 +228,6 @@ def read_changes(run, source):
     except Exception as exc:
         error = _error_detail(exc)
         event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
-    finally:
-        source_http.request_slot.reset(slot_token)
     # Overlapping windows can carry an ad twice, so count each opening the read saved once.
     totals["seen"] = len(read.get("saved", ()))
     totals["feed_leads"] = len(read.get("feed_leads", ()))
@@ -176,43 +236,43 @@ def read_changes(run, source):
 
 
 def run_crawl(run):
+    """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
+
+    Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save."""
     def check_cancelled():
         with db(control=True) as conn:
             index_store.check_crawl_claim(conn, run)
 
     with db(control=True) as conn:
         index_store.register_feeds(conn)
-        sources = index_store.crawl_sources(conn, run["id"])
+        sources = index_store.crawl_sources(conn, run)
     feeds = [source for source in sources if ADAPTERS[source["kind"]].read_changes]
     boards = [source for source in sources if not ADAPTERS[source["kind"]].read_changes]
-    outcomes = {source["id"]: {} for source in sources}
+    platforms = {urlsplit(source["url"]).hostname for source in boards if source["platform"]}
+    # Every thread the crawl starts copies this context, so all its requests share these slots.
+    slots = source_http.request_slot.set(HostSlots(dict.fromkeys(platforms, PLATFORM_HOST_CONCURRENCY)))
+    outcomes = {source["id"]: {} for source in boards}
     totals = defaultdict(int)
-    for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled):
-        error = None
-        if failure is not None:
-            error = _error_detail(failure)
-            if not isinstance(failure, PartialBoardRead):
-                postings = ()
-        pages = outcomes.pop(source["id"])
-        # Details read for postings this crawl saved, which is every detail request but the failed ones.
-        totals["detail_reads"] += pages.get("detail_reads", 0)
-        try:
-            step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
-                                                  duration_ms=duration_ms, gone=pages.get("gone", ()),
-                                                  without_posting=pages.get("without_posting", ()))
-        except CancelledError:
-            raise
-        except Exception as exc:
-            step = index_store.record_source_read(run, source, (), complete=False,
-                                                  error=_error_detail(exc),
-                                                  duration_ms=duration_ms)
-            failure = exc
-        if failure is not None:
-            event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
-        _add_step(totals, step)
-    for source in feeds:
-        check_cancelled()
-        _add_step(totals, read_changes(run, source))
+    try:
+        with ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers:
+            writing = set()
+            for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled):
+                if len(writing) >= INDEX_WRITERS:
+                    # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
+                    done, writing = wait(writing, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        _add_step(totals, future.result())
+                writing.add(writers.submit(copy_context().run, save_read, run, source, duration_ms, postings, failure,
+                                           outcomes.pop(source["id"])))
+            for future in writing:
+                _add_step(totals, future.result())
+        for source in feeds:
+            check_cancelled()
+            _add_step(totals, read_changes(run, source))
+    finally:
+        source_http.request_slot.reset(slots)
+    if run["source_ids"] is not None:
+        return dict(totals)  # A chosen subset leaves deduplication to the next full crawl.
     return dict(totals) | index_dedup.dedup_new_openings(check_cancelled)
 
 
@@ -223,8 +283,9 @@ def _error_detail(exc):
 def _add_step(totals, step):
     totals["sources"] += 1
     totals["failed_sources"] += step["state"] != "complete"
-    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources"):
-        totals[field] += step[field]
+    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources",
+                  "write_ms", "detail_reads"):
+        totals[field] += step.get(field, 0)
 
 
 def crawl_tick(worker_id, *, now=None):
@@ -233,13 +294,17 @@ def crawl_tick(worker_id, *, now=None):
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now))
         run = index_store.claim_crawl(conn, worker_id)
-    if run is None:
-        return
+    if run is not None:
+        finish(run)
+
+
+def finish(run):
+    """Run a claimed crawl to its end and report it. Returns its totals, or None when it failed or was taken over."""
     started = monotonic()
     try:
         totals = run_crawl(run)
     except CancelledError:
-        return
+        return None
     except Exception as exc:
         event("index_crawl_failed", level="error", reason=failure_reason(exc))
         totals = None
@@ -247,10 +312,67 @@ def crawl_tick(worker_id, *, now=None):
         with db(control=True) as conn:
             index_store.finish_crawl(conn, run, "failed" if totals is None else "complete")
     except CancelledError:
-        return
-    if totals is not None:
-        event("index_crawl_completed", duration_ms=round((monotonic() - started) * 1000), **totals)
+        return None
+    if totals is None:
+        return None
+    totals["duration_ms"] = round((monotonic() - started) * 1000)
+    event("index_crawl_completed", **totals)
+    if run["source_ids"] is None:
         try:
             index_coverage.after_crawl(run["id"])
         except Exception as exc:
             event("index_coverage_failed", level="warn", reason=failure_reason(exc))
+    return totals
+
+
+def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
+    """Crawl the chosen active sources now, in this process, as a run of their own. Returns the run and its totals.
+
+    The run reads and saves like a scheduled crawl, and another worker resumes it if this process stops."""
+    worker_id = uuid4()
+    with db(control=True) as conn:
+        run = index_store.start_crawl(conn, worker_id, kinds=kinds, hosts=hosts, source_ids=source_ids, limit=limit)
+    if run is None:
+        return None, None
+    renewed = Event()
+
+    def renew():
+        while not renewed.wait(LEASE_RENEW_SECONDS):
+            with db(control=True) as conn:
+                index_store.renew_crawl_lease(conn, worker_id)
+
+    Thread(target=renew, daemon=True).start()
+    try:
+        return run, finish(run)
+    finally:
+        renewed.set()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Crawl a chosen subset of the index's active sources now and "
+                                                 "report where the time went.")
+    parser.add_argument("--kind", action="append", default=[], help="A source kind, such as greenhouse. Repeatable.")
+    parser.add_argument("--host", action="append", default=[], help="A source host, such as api.ashbyhq.com. "
+                                                                     "Repeatable.")
+    parser.add_argument("--source", action="append", type=int, default=[], help="A source ID. Repeatable.")
+    parser.add_argument("--limit", type=int, help="Crawl at most this many of the matching sources, chosen at random.")
+    args = parser.parse_args(argv)
+    if not (args.kind or args.host or args.source or args.limit):
+        parser.error("choose sources with --kind, --host, --source or --limit")
+    with connection_pool(max_size=INDEX_WRITERS + 8) as pool, bind_connection_pool(pool):
+        run, totals = crawl_subset(kinds=args.kind, hosts=args.host, source_ids=args.source, limit=args.limit)
+    if run is None:
+        raise SystemExit("No active source matches.")
+    if totals is None:
+        raise SystemExit(f"Crawl run {run['id']} failed or was taken over. See the index_crawl events.")
+    with db(control=True) as conn:
+        report = index_store.crawl_report(conn, run["id"])
+    columns = ("sources", "failed", "postings", "new", "read_s", "slowest_read_s", "write_s")
+    print(f"Crawl run {run['id']}: {len(run['source_ids'])} sources in {totals['duration_ms'] / 1000:.1f} s")
+    print(f"{'kind':<16}" + "".join(f"{column:>16}" for column in columns))
+    for row in report:
+        print(f"{row['kind']:<16}" + "".join(f"{row[column]:>16}" for column in columns))
+
+
+if __name__ == "__main__":
+    main()
