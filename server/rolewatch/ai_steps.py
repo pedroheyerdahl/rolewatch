@@ -99,6 +99,13 @@ STEPS = {
         "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
         "index_dedup.SHINGLE_CHARS",
     ),
+    "source_discovery_planner": (
+        "source_discovery.PROMPT", "source_discovery.SourcePlan", "source_discovery.PLANNER_MODEL",
+        "source_discovery.PLAN_HISTORY", "source_discovery.PLAN_HISTORY_DAYS",
+    ),
+    "source_discovery_search": (
+        "source_discovery.RESULTS_PER_QUERY", "source_discovery.EMPLOYER_RESULTS", "source_discovery.EXCLUDED_DOMAINS",
+    ),
 }
 
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"

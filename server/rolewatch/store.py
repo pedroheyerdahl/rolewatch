@@ -27,7 +27,7 @@ from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARC
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from .migrations import (consolidate, coverage_bench, crawl_subsets, enterprise_sites, first_matches_email, index_dedup,
                          index_match, job_index, jsonld_sites, posting_click, product_feedback, registry_harvest,
-                         run_steps, saved_facts, screening_funnel, work_leases)
+                         run_steps, saved_facts, screening_funnel, source_discovery, work_leases)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -41,7 +41,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
-              (25, screening_funnel.migrate))
+              (25, screening_funnel.migrate), (26, source_discovery.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931

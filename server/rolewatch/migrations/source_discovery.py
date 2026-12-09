@@ -1,0 +1,38 @@
+"""Daily dollar budgets for global work, and the searches and employer lookups of source discovery."""
+
+
+def migrate(conn, _version):
+    conn.execute("""
+        CREATE TABLE rolewatch_control.daily_budgets (
+            workspace_id uuid NOT NULL REFERENCES rolewatch_control.workspaces(id),
+            day date NOT NULL,
+            budget text NOT NULL,
+            reserved_dollars numeric NOT NULL DEFAULT 0 CHECK (reserved_dollars >= 0),
+            spent_dollars numeric NOT NULL DEFAULT 0,
+            PRIMARY KEY (workspace_id, day, budget)
+        );
+        GRANT SELECT, INSERT, UPDATE ON rolewatch_control.daily_budgets TO rolewatch_workspace;
+        ALTER TABLE rolewatch_control.daily_budgets ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY workspace_budget ON rolewatch_control.daily_budgets TO rolewatch_workspace
+            USING (workspace_id = current_setting('rolewatch.workspace_id')::uuid)
+            WITH CHECK (workspace_id = current_setting('rolewatch.workspace_id')::uuid);
+
+        CREATE TABLE rolewatch_index.discovery_searches (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            query text NOT NULL,
+            scope text NOT NULL CHECK (scope IN ('ats','web','employer')),
+            results integer NOT NULL,
+            candidates integer NOT NULL,
+            new_sources integer NOT NULL,
+            searched_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX discovery_searches_time ON rolewatch_index.discovery_searches (searched_at);
+
+        CREATE TABLE rolewatch_index.discovery_employers (
+            employer_key text PRIMARY KEY,
+            employer text NOT NULL,
+            evidence text NOT NULL,
+            attempts integer NOT NULL DEFAULT 1,
+            retry_at timestamptz NOT NULL
+        );
+    """)
