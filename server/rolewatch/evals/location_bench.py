@@ -16,16 +16,15 @@ LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_
 
 def build(conn, destination):
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
-    # Each label names the posting version it was written against, so a rebuild never scores changed text.
-    postings = {(row["id"], row["version"]): row for row in conn.execute("""
-        SELECT v.opening_id AS id, v.version, v.posting->>'title' AS title, v.posting->>'description' AS description
-        FROM unnest(%s::bigint[], %s::text[]) AS w(id, version)
-        JOIN rolewatch_index.posting_versions v ON v.opening_id=w.id AND v.version=w.version""",
-        ([int(case["id"].partition(":")[2]) for case in labels["cases"]],
-         [case["posting_version"] for case in labels["cases"]]))}
+    # A label names the posting version it was written against. The version is the text's digest, so it is found
+    # wherever dedup has moved it.
+    postings = {row["version"]: row for row in conn.execute("""
+        SELECT DISTINCT ON (version) version, posting->>'title' AS title, posting->>'description' AS description
+        FROM rolewatch_index.posting_versions WHERE version=ANY(%s) ORDER BY version, opening_id""",
+        ([case["posting_version"] for case in labels["cases"]],))}
     cases = []
     for case in labels["cases"]:
-        posting = postings.get((int(case["id"].partition(":")[2]), case["posting_version"]))
+        posting = postings.get(case["posting_version"])
         if posting is None:
             raise ValueError(f"{case['id']} has no saved posting at its labeled version. "
                              "Build the panel on the production index or a restore.")

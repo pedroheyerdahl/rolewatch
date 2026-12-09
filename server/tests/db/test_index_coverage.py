@@ -261,6 +261,9 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         panel = json.loads((tmp_path / "panel.json").read_text())
         assert panel["cases"][0]["posting"]["description"] == "This is a hybrid role."
         assert panel["private"] is True
+        # Dedup moves a version to the surviving opening, so the label's opening id is not needed to find it.
+        labels.write_text(json.dumps({"version": "v", "cases": [case | {"id": "prod:999999"}]}))
+        assert location_bench.build(conn, tmp_path / "merged.json") == 1
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"posting_version": "an older version"}]}))
         with pytest.raises(ValueError, match="no saved posting at its labeled version"):
             location_bench.build(conn, tmp_path / "other.json")
