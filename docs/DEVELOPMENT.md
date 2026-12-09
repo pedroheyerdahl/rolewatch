@@ -78,8 +78,9 @@ scores `check` alone on the incident set's expected facts, with no provider call
 
 `description_facts` also runs the location benchmark: 259 production and enriched
 postings with corrected work-option labels, read by the location step alone. The
-labels are committed (`tests/fixtures/location_bench_labels.json`). The posting
-text is production data, so build the panel from the index into `data/evals/`
+labels are committed (`tests/fixtures/location_bench_labels.json`). Use
+`quote_span` character offsets into the labeled version to cite private
+posting evidence. Build the panel from the index into `data/evals/`
 on a machine with a restore or the production index, then run it live after a
 change to the location prompt, model, or grounding. The runner treats the panel as
 private, so it needs `--max-usd` and keeps the report, recordings, and cache under

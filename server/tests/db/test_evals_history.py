@@ -231,3 +231,18 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
     assert data["counts"]["traffic"]["by_route"] == {"unknown": 2, "no_model_call": len(traffic) - 2}
     assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]
+
+
+def test_decision_set_reads_the_latest_skip_of_a_job(conn):
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+    from rolewatch.evals import decision_set
+
+    conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting,status) "
+                 "VALUES ('reskipped','Job','Acme','','v',%s,'Decided not to apply')", (Jsonb({}),))
+    for reason in ("country-restriction", "country-restriction"):
+        conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence)
+                        VALUES ('reskipped','v','skip','user',%s,'[]')""", (reason,))
+    latest = conn.execute("SELECT max(id) FROM decision_feedback WHERE job_id='reskipped'").fetchone()["max"]
+    query = decision_set.REASONS.replace("%(workspace)s", f"'{store.current_workspace_id()}'")
+    assert [row["decision"] for row in conn.execute(query) if row["id"] == "reskipped"] == [latest]

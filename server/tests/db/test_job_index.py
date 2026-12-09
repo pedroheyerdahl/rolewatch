@@ -10,8 +10,9 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 from uuid import uuid4
 
+import httpx
 import pytest
-from openai import OpenAIError
+from openai import APIStatusError, OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
@@ -19,7 +20,8 @@ from rolewatch import (description_facts, index_cascade, index_crawl, index_dedu
                        index_match, index_store, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.collector import collect
+from rolewatch.boards import workday
+from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets.index_match import backtest, shadow_report
@@ -61,7 +63,7 @@ def boards(disposable_database, monkeypatch):
 
 
 def crawl(hours=0):
-    index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
+    index_crawl.crawl_tick(uuid4(), "boards", now=SLOT + timedelta(hours=hours))
 
 
 def index_rows(sql, *args):
@@ -295,6 +297,53 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
+def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_slot(boards, monkeypatch):
+    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(3)]
+    with store.db(control=True) as conn:
+        for number, url in enumerate(sites):
+            index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
+        # Site 1 was never read in full, site 2 was read before site 0.
+        conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
+                            WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
+    ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    due, reads, hand_over_after = [SLOT], [], [1]
+    boards.rows[BOARD] = [listing(1)]
+    fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
+
+    def read(source, *, crawl_slot=None, outcomes=None):
+        outcomes.setdefault("started", datetime.now(UTC))
+        reads.append(source["url"])
+        if sum(url in sites for url in reads) == hand_over_after[0]:
+            due[0] += timedelta(hours=12)  # The next slot comes during this read, which keeps what it fetched.
+            raise PartialBoardRead(fetched, workday.WorkdayStopped(source["url"]))
+        return []
+
+    monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
+    monkeypatch.setattr(index_crawl, "read_source", read)
+    monkeypatch.setattr(index_crawl, "WORKDAY_LANE_CONCURRENCY", 1)
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # One lane, so the reads go in queue order.
+
+    index_crawl.crawl_tick(uuid4(), "workday")
+    assert reads == [sites[1]]
+    run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
+    assert run["state"] == "complete" and (run["summary"]["left_unread"], run["summary"]["failed_sources"]) == (2, 0)
+    assert index_rows("SELECT source_id,state FROM rolewatch_index.crawl_steps") == [
+        {"source_id": ids[sites[1]], "state": "partial"}]
+    assert openings() == {"Engineer 1": "open"}
+    assert index_rows("SELECT consecutive_failures FROM rolewatch_index.sources WHERE id=%s", ids[sites[1]]) == [
+        {"consecutive_failures": 0}]
+    # The boards run reads every other board.
+    reads.clear()
+    index_crawl.crawl_tick(uuid4(), "boards")
+    assert sorted(reads) == sorted([BOARD, OTHER_BOARD])
+    # The next slot's Workday run reads the least recently read in full first: the site the handover cut short, then
+    # the ones the last run left.
+    reads.clear()
+    hand_over_after[0] = None
+    index_crawl.crawl_tick(uuid4(), "workday")
+    assert reads == [sites[1], sites[2], sites[0]]
+
+
 def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
@@ -306,8 +355,8 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     with store.db(control=True) as conn:
         assert index_store.index_summary(conn)["new_on_last_crawl"] == 0
         # A subset of one paces its reads as the full crawl does.
-        assert [source["platform"] for source in index_store.crawl_sources(conn, {"id": 0, "source_ids": None})] == [
-            True, True]
+        run = {"id": 0, "source_ids": None, "scope": "boards"}
+        assert [source["platform"] for source in index_store.crawl_sources(conn, run)] == [True, True]
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
@@ -431,7 +480,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
 
 
-def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_database, monkeypatch):
+def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_ago(disposable_database, monkeypatch):
     listed, detail_reads = ["1", "2"], []
 
     def fetch(url, **_):
@@ -444,7 +493,6 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
     crawl()
@@ -455,6 +503,15 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
     crawl(hours=12)
     assert detail_reads == ["3"]
     assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "open"}
+
+    # Known details are reread by their age, whichever slots read the site, and the reread restarts their age.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                        WHERE posting_key LIKE '%%:1'""", (index_crawl.KNOWN_DETAIL_REFRESH_AGE,))
+    for hours in (36, 48):
+        detail_reads.clear()
+        crawl(hours=hours)
+        assert detail_reads == (["1"] if hours == 36 else [])
 
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
@@ -1057,8 +1114,8 @@ LINKS = """SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.p
 
 def claim(slot):
     with store.db(control=True) as conn:
-        index_store.queue_crawl(conn, slot)
-        return index_store.claim_crawl(conn, uuid4())
+        index_store.queue_crawl(conn, slot, "boards")
+        return index_store.claim_crawl(conn, uuid4(), "boards")
 
 
 def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
@@ -1188,7 +1245,6 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     planner = f"{CAREERS}/vacatures/planner/"
     sites.pages[planner] = sites.pages[planner].replace('"title": "Planner"',
                                                         '"title": "Planner", "validThrough": "2027-01-31"')
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
                                     "harvest")
@@ -1219,7 +1275,7 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
     gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
     sites.pages[gone_ad] = 410
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: True)
+    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
     crawl(24)
     assert openings()["Heftruckchauffeur"] == "open"
     assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
@@ -1311,14 +1367,25 @@ def location_batch(monkeypatch):
         on_submit = None
         silent = set()
         requests = ()
+        response_details = {"cached_tokens": 20, "cache_write_tokens": 30}
 
         def __enter__(self):
             self.files = SimpleNamespace(create=self.upload, content=self.outputs)
+            self.responses = SimpleNamespace(input_tokens=SimpleNamespace(count=self.count_input))
             self.batches = SimpleNamespace(create=self.submit, retrieve=self.retrieve, list=lambda **_: [self.submitted])
             return self
 
         def __exit__(self, *_):
             pass
+
+        def with_options(self, *, max_retries):
+            assert max_retries == 3
+            return self
+
+        def count_input(self, **body):
+            assert set(body) == {"model", "input", "text", "reasoning", "truncation"}
+            assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+            return SimpleNamespace(input_tokens=100)
 
         def upload(self, *, file, purpose, expires_after):
             assert purpose == "batch"
@@ -1327,7 +1394,7 @@ def location_batch(monkeypatch):
 
         def submit(self, *, input_file_id, endpoint, completion_window, **kwargs):
             assert input_file_id == "file-input"
-            assert endpoint == "/v1/chat/completions" and completion_window == "24h"
+            assert endpoint == "/v1/responses" and completion_window == "24h"
             self.submitted = SimpleNamespace(id="batch-1", input_file_id=input_file_id)
             if self.on_submit:
                 self.on_submit()
@@ -1343,13 +1410,21 @@ def location_batch(monkeypatch):
             rows = []
             for item in reversed(self.requests):
                 body = item["body"]
-                posting = json.loads(body["messages"][1]["content"])
+                posting = json.loads(body.get("input", body.get("messages"))[1]["content"])
                 options = [] if posting["title"] in self.silent or "remote" not in posting["description"].lower() else [
                     {"mode": "remote", "hiring_area": ["United States", "Brazil"], "worksites": [],
                      "attendance": None, "zone_words": None, "quote": posting["description"]}]
-                completion = {"model": body["model"], "usage": {"prompt_tokens": 100, "completion_tokens": 200},
-                              "choices": [{"finish_reason": "stop", "message": {
-                                  "content": json.dumps({"work_options": options})}}]}
+                text = json.dumps({"work_options": options})
+                completion = {"model": body["model"]}
+                if item["url"] == index_facts_batch.CHAT_ENDPOINT:
+                    completion.update(usage={"prompt_tokens": 100, "completion_tokens": 200},
+                                      choices=[{"finish_reason": "stop", "message": {"content": text}}])
+                else:
+                    completion.update(status="completed",
+                                      usage={"input_tokens": 100, "output_tokens": 200,
+                                             "input_tokens_details": self.response_details},
+                                      output=[{"type": "message",
+                                               "content": [{"type": "output_text", "text": text}]}])
                 rows.append(json.dumps({"custom_id": item["custom_id"], "response": {"body": completion}}))
             return SimpleNamespace(text="\n".join(rows))
 
@@ -1408,7 +1483,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
 
     location_batch.silent = {"Engineer 5"}
     index_crawl.run_index_facts(Decimal(1), announce=lambda _: None)
-    assert [json.loads(item["body"]["messages"][1]["content"])["title"] for item in location_batch.requests] == [
+    assert [json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests] == [
         "Engineer 2", "Engineer 1", "Engineer 5", "Engineer 4", "Engineer 3"]
     location_batch.terminal = True
     summary = index_crawl.run_index_facts(Decimal(1))
@@ -1435,9 +1510,8 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert row["summary"]["description_facts"]["unread"] == 1
     scan = index_crawl.scan_index_facts
     monkeypatch.setattr(index_crawl, "scan_index_facts", lambda *_: pytest.fail("Scanned without room for a read"))
-    # The gate prices a whole request, digest key included, so a budget a few tokens short of one read never scans.
-    short = index_facts_batch.request("", {"title": "", "description": ""})[1]
-    assert short < index_facts_batch.minimum_cost()
+    # A budget below the output cap's cost alone cannot buy a read.
+    short = index_facts_batch.minimum_cost() - Decimal("0.000001")
     assert not index_crawl.poll_index_facts(short, select=True)
     # A read another process saves after the unlocked scan is not submitted again.
     def scan_then_read_elsewhere(conn, step_digest):
@@ -1494,10 +1568,17 @@ def test_index_location_batch_leaves_screening_call_capacity(facts_boards, locat
         assert reached.value.reason == "shared_openai"
 
 
-def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch):
-    facts_boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Board-tagged.",
+@pytest.mark.parametrize("settlement,spend", [
+    ("responses", Decimal("0.000054475")),
+    ("missing_write_usage", Decimal("0.0000551")),
+    ("legacy_chat", Decimal("0.000055")),
+])
+def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch, settlement, spend):
+    old_endpoint = settlement == "legacy_chat"
+    first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
+    facts_boards.rows[BOARD] = [listing(1, content=first), listing(2, content="Board-tagged.",
                                                                       location={"name": "Remote - Canada"})]
-    budget = Decimal("0.0013")
+    budget = Decimal("0.0006")
     with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("source_discovery", Decimal(3)):
         prior = paid_usage.reserve_call("openai", Decimal(2))
         paid_usage.record_usage(prior, estimated_dollars=Decimal(2))
@@ -1509,12 +1590,16 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
         with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_facts", budget):
             # A different transaction sees the outstanding hold before the provider returns.
             with pytest.raises(paid_usage.PaidUsageLimit, match="daily index_facts budget"):
-                paid_usage.reserve_call("openai", Decimal("0.0012"))
+                paid_usage.reserve_call("openai", Decimal("0.0003"))
 
     location_batch.on_submit = on_submit
+    if settlement == "missing_write_usage":
+        location_batch.response_details = {"cached_tokens": 20}
     crawl_with_facts(budget=budget)
     assert len(location_batch.requests) == 1
-    batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
+    batch, = index_rows("SELECT hold_dollars,endpoint FROM rolewatch_index.description_batches")
+    # 100 counted input tokens at the cache-write rate and the complete 1,280 output cap.
+    assert batch == {"hold_dollars": Decimal("0.00032625"), "endpoint": "/v1/responses"}
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": 0, "reserved_dollars": batch["hold_dollars"]}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
@@ -1522,17 +1607,56 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     # Simulate a worker losing the successful create response before it records the provider ID.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.description_batches SET batch_id=NULL")
+        if old_endpoint:
+            conn.execute("UPDATE rolewatch_index.description_batches SET endpoint=DEFAULT,step_digest=%s", ("0" * 64,))
+            for item in location_batch.requests:
+                item["url"] = index_facts_batch.CHAT_ENDPOINT
+                item["body"]["messages"] = item["body"].pop("input")
     index_crawl.run_index_facts(Decimal(0))
     assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
     # Allow collection while paid submission is disabled, such as after a worker restart.
     location_batch.terminal = True
     index_crawl.run_index_facts(Decimal(0))
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
-    assert ledger == {"spent_dollars": Decimal("0.000055"), "reserved_dollars": 0}
+    assert ledger == {"spent_dollars": spend, "reserved_dollars": 0}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
-    assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
-    assert row["summary"]["description_facts"]["silent_share"] == 1
+    if old_endpoint:
+        saved, = index_rows("SELECT step_digest,facts FROM rolewatch_index.saved_facts")
+        assert saved["step_digest"] == "0" * 64
+        assert saved["facts"]["work_options"]["claims"][0]["value"]["mode"] == "remote"
+        assert row["summary"]["description_facts"]["unread_share"] == 1
+    else:
+        assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
+        assert row["summary"]["description_facts"]["silent_share"] == 1
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+
+@pytest.mark.parametrize("rejected_title", [None, "Engineer 2", ""], ids=["budget", "one_posting", "shared_request"])
+def test_batch_counts_other_reads_when_one_is_too_large_or_invalid(
+        facts_boards, location_batch, monkeypatch, caplog, rejected_title):
+    facts_boards.rows[BOARD] = [
+        listing(1, content="First job."), listing(2, content="Expensive job."), listing(3, content="Third job."),
+    ]
+
+    def count_input(**body):
+        posting = json.loads(body["input"][1]["content"])
+        if posting["title"] == rejected_title:
+            response = httpx.Response(400, request=httpx.Request("POST", "https://api.openai.com"))
+            raise APIStatusError("Input count failed", response=response, body=None)
+        return SimpleNamespace(input_tokens=50_000 if posting["title"] == "Engineer 2" else 100)
+
+    monkeypatch.setattr(location_batch, "count_input", count_input)
+    crawl_with_facts(budget=Decimal("0.0007"))
+    if rejected_title == "":
+        assert not location_batch.requests
+        assert "index_facts_failed" in caplog.messages
+        return
+    titles = {json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests}
+    assert titles == {"Engineer 1", "Engineer 3"}
+    if rejected_title:
+        assert "index_location_count_rejected" in caplog.messages
+    batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
+    assert batch["hold_dollars"] == Decimal("0.0006525")
 
 
 def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(
@@ -1587,7 +1711,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     original_detail = pages[urls[0]]
     pages[urls[0]] = original_detail.replace("<h1>", '<div role="heading">').replace("</h1>", "</div>")
     with monkeypatch.context() as refresh:
-        refresh.setattr(index_crawl, "refresh_due", lambda _key, _slot: True)
+        refresh.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
         _, changed_detail = index_crawl.crawl_subset(source_ids=[source_id])
     assert (changed_detail["extractor_drifted"], changed_detail["closed"]) == (1, 0)
     assert openings() == expected
