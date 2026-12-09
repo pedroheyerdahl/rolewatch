@@ -1456,6 +1456,12 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert not index_crawl.poll_index_facts(Decimal(1), select=True)
     assert len(location_batch.requests) == 1
     assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
+    # A crawl that ends while the batch runs still gets its coverage report, and nothing else is submitted.
+    location_batch.upload = lambda **_: pytest.fail("Submitted while a batch runs")
+    crawl(12)
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
+    row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs ORDER BY id DESC LIMIT 1")
+    assert row["summary"]["description_facts"]["unread"] == 1
 
 
 def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):

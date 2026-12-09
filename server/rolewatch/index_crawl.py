@@ -303,26 +303,30 @@ def run_index_facts(budget, *, announce=None, select=False):
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
             paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
-        with db(control=True) as conn:
-            # A zero-budget backlog report makes no paid call, so it leaves a pending batch to the worker.
-            job = index_facts_batch.pending(conn) if client and not (announce and budget <= 0) else None
-        settled = None
-        if job:
+        job = settled = None
+        # A zero-budget backlog report makes no paid call, so it leaves a pending batch to the worker.
+        if client and not (announce and budget <= 0):
             with description_facts_claim() as claim_id:
-                settled = claim_id and index_facts_batch.collect(client, job, claim_id)
-            if announce and claim_id is None:
-                announce(BUSY)
-            if not (settled or announce):
-                return  # Still running, or another process is collecting it.
+                if claim_id is None:
+                    if announce:
+                        announce(BUSY)
+                    else:
+                        return  # Another process is collecting or submitting.
+                else:
+                    # Read the batch under the lease, so a collector never settles a batch another process replaced.
+                    with db(control=True) as conn:
+                        job = index_facts_batch.pending(conn)
+                    settled = job and index_facts_batch.collect(client, job, claim_id)
+        in_flight = bool(job) and not settled
         if not (select or settled or announce):
             return
         with db(control=True) as conn:
-            room = budget > 0 and client is not None and paid_usage.remaining_index_budget(conn) >= \
-                index_facts_batch.minimum_cost()
-            # Even with no budget to read, each new crawl gets the coverage report.
+            room = not in_flight and budget > 0 and client is not None and \
+                paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
+            # Even with no budget to read, or a batch in flight, each new crawl gets the coverage report.
             report_due = index_store.crawl_facts_due(conn)
         if not (room or settled or announce or report_due):
-            if budget > 0 and client is not None:
+            if not in_flight and budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
             return
         with db(control=True) as conn:
