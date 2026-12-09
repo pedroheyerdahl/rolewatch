@@ -220,7 +220,8 @@ def test_the_gate_reads_the_latest_scorecard_and_names_what_failed(disposable_da
 
     assert latest()["failures"] == ["no scorecard"]
     # Workday's 40 references are under the kind minimum, so they do not fail the scorecard.
-    assert (latest(weak, good)["holds"], latest(weak, good)["failures"]) == (True, [])
+    result = latest(weak, good)
+    assert (result["holds"], result["failures"]) == (True, [])
     assert latest(good, weak)["failures"] == ["workday 50.0% of 60"]
     assert index_coverage.failures(gate_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
 

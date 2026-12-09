@@ -1191,7 +1191,7 @@ def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
 
 
 def last_coverage_scorecard(conn, sample):
-    return conn.execute("""SELECT created_at,scorecard FROM rolewatch_index.coverage_scorecards WHERE sample=%s
+    return conn.execute("""SELECT created_at FROM rolewatch_index.coverage_scorecards WHERE sample=%s
                            ORDER BY created_at DESC LIMIT 1""", (sample,)).fetchone()
 
 

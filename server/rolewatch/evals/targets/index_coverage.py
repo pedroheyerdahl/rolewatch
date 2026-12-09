@@ -483,7 +483,8 @@ def failures(scorecard):
 
 def gate(conn):
     """The latest user_finds scorecard and what fails the bar in it."""
-    latest = index_store.last_coverage_scorecard(conn, "user_finds")
+    latest = conn.execute("""SELECT created_at,scorecard FROM rolewatch_index.coverage_scorecards
+                             WHERE sample='user_finds' ORDER BY created_at DESC LIMIT 1""").fetchone()
     if latest is None:
         return {"holds": False, "scored_at": None, "failures": ["no scorecard"]}
     failed = failures(latest["scorecard"])
