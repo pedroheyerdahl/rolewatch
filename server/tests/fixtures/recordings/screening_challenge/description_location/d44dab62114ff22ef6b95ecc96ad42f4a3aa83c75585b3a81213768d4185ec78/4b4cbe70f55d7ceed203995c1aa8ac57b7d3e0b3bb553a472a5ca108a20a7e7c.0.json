@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"This position is offered remotely.","mode":"remote","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1119,"output_tokens":76,"dollars":5.333e-05,"latency_ms":5210.727915000007,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"This position is offered remotely.","mode":"remote","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1119,"output_tokens":76,"dollars":5.333e-05,"latency_ms":4847.515848000001,"parsing_error":null}

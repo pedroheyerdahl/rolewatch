@@ -278,7 +278,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               duration_ms=duration_ms, started=pages["started"],
                                               gone=pages.get("gone", ()) if failure is None else (),
                                               without_posting=pages.get("without_posting", ()),
-                                              fetched=pages.get("fetched", ()),
+                                              fetched=pages.get("fetched"),
                                               extractor_spec=pages.get("extractor_spec"), extractor_drift=drift,
                                               extractor_revision=revision,
                                               generation_deferred=isinstance(

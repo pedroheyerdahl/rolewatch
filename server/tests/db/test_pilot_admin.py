@@ -901,7 +901,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     ]
 
 
-def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill_exclusions(
+def test_old_exclusion_backfill_queues_only_automatic_location_research_and_missing_skill_exclusions(
         workspace_database, capsys, monkeypatch, profile):
     """Exclusions saved under an earlier policy are screened again, and stay in effect until the new result."""
     from rolewatch import pilot
@@ -915,6 +915,8 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
         "funnel-skill": {"outcome": "excluded", "screening_stage": "fit", "screening_criterion": "missing_skills"},
         "funnel-location": {"outcome": "excluded", "screening_stage": "description_facts",
                             "screening_criterion": "residence", "location_scope": "excluded"},
+        "funnel-research": {"outcome": "excluded", "screening_stage": "research_facts",
+                            "screening_criterion": "employer_locations", "location_scope": "unknown"},
         "funnel-pay": {"outcome": "excluded", "screening_stage": "board_facts", "screening_criterion": "salary_minimum",
                        "location_scope": "unknown"},
         "kept": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "eligible"},
@@ -949,13 +951,13 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
 
     pilot.rescreen_old_exclusions(apply=False)
     assert capsys.readouterr().out.splitlines() == [
-        f"{LOCAL_WORKSPACE_ID}: 5 jobs", "5 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
+        f"{LOCAL_WORKSPACE_ID}: 6 jobs", "6 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
     with store.db() as conn:
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 1
 
     pilot.rescreen_old_exclusions(apply=True)
-    assert capsys.readouterr().out.splitlines()[0] == f"{LOCAL_WORKSPACE_ID}: 5 jobs queued"
-    expected = ("assessment", "eligibility", "funnel-location", "funnel-skill", "skill")
+    assert capsys.readouterr().out.splitlines()[0] == f"{LOCAL_WORKSPACE_ID}: 6 jobs queued"
+    expected = ("assessment", "eligibility", "funnel-location", "funnel-research", "funnel-skill", "skill")
     with store.db() as conn:
         queued = conn.execute("""SELECT j.url FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
                                  WHERE r.kind='rescreen' AND a.state='queued' ORDER BY j.url""").fetchall()

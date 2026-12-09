@@ -141,7 +141,7 @@ def test_sync_location_reserves_the_count_and_records_each_attempt(monkeypatch, 
 def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
     reading = empty_reading(
         work_options=[option("remote", "fully remote within  brazil or mexico.", hiring_area=["Brazil", "Mexico"]),
-                      option("onsite", "Work from our Austin office.", hiring_area=None, worksites=["Austin"])],
+                      option("onsite", "Work from our\x00 Austin office.", hiring_area=None, worksites=["Austin"])],
         application_requirements=[requirement("work_authorization", "the United States",
                                               "authorized to work in the United States")],
         primary_work=[{"quote": "You own our batch pipelines and the warehouse."}],
@@ -149,9 +149,11 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
 
     facts, dropped = description_facts.ground(reading, POSTING["description"])
 
-    # The onsite option's quote is not in the description, so it is kept only as uncertain.
+    # The onsite option's quote is not in the description, so it is kept only as uncertain, without the NUL that
+    # PostgreSQL cannot store.
     remote, onsite = facts.work_options.claims
     assert (onsite.value.mode, onsite.value.uncertain, onsite.value.worksites) == ("onsite", True, [])
+    assert onsite.quote == "Work from our Austin office."
     assert remote.value.hiring_area == ["BR", "MX"]
     assert remote.quote == "Fully remote within Brazil or Mexico."
     assert (remote.source, remote.ref) == ("description", "description")

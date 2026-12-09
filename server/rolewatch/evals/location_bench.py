@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from .. import store
+from ..index_store import FULL_FACT_READ_DIGEST
 from .recordings import private_path, write_json
 
 LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_bench_labels.json"
@@ -16,21 +17,21 @@ LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_
 
 def build(conn, destination):
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
-    # A label names the posting version it was written against. The version is the text's digest, so it is found
-    # wherever dedup has moved it.
-    postings = {row["version"]: row for row in conn.execute("""
-        SELECT DISTINCT ON (version) version, posting->>'title' AS title, posting->>'description' AS description
-        FROM rolewatch_index.posting_versions WHERE version=ANY(%s) ORDER BY version, opening_id""",
-        ([case["posting_version"] for case in labels["cases"]],))}
+    postings = {row["text_digest"]: row for row in conn.execute(f"""
+        SELECT DISTINCT ON (text_digest) {FULL_FACT_READ_DIGEST} AS text_digest,
+               v.posting->>'title' AS title, v.posting->>'description' AS description
+        FROM rolewatch_index.posting_versions v
+        WHERE {FULL_FACT_READ_DIGEST}=ANY(%s) ORDER BY text_digest, v.opening_id""",
+        ([case["text_digest"] for case in labels["cases"]],))}
     cases = []
     for case in labels["cases"]:
-        posting = postings.get(case["posting_version"])
+        posting = postings.get(case["text_digest"])
         if posting is None:
-            raise ValueError(f"{case['id']} has no saved posting at its labeled version. "
+            raise ValueError(f"{case['id']} has no saved posting with its labeled text. "
                              "Build the panel on the production index or a restore.")
         description = posting["description"]
         for claim in case["expected_facts"]["work_options"]["claims"]:
-            # A span keeps the evidence in the private, version-pinned posting.
+            # A span keeps the evidence in the private posting text.
             if (span := claim.pop("quote_span", None)) is not None:
                 start, end = span
                 if not 0 <= start < end <= len(description) or not description[start:end].strip():
