@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
 from itertools import batched
-from time import monotonic
 from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -45,7 +44,6 @@ CONCURRENT_RUNS = 6
 WORKER_POOL_SIZE = 20 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
-FACTS_SCAN_SECONDS = 3600
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
@@ -607,7 +605,7 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
     facts = pending_facts_crawl = None
-    last_tick = last_facts_poll = last_facts_scan = None
+    last_tick = last_facts_poll = None
     while True:
         for active in (active_runs, active_assessments):
             for future in tuple(active):
@@ -633,11 +631,7 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
             if (pending_facts_crawl is not None or facts_poll != last_facts_poll) and (facts is None or facts.done()):
                 if facts is not None:
                     pending_facts_crawl = pending_facts_crawl or facts.result()
-                scan = last_facts_scan is None or monotonic() - last_facts_scan >= FACTS_SCAN_SECONDS
-                if scan:
-                    last_facts_scan = monotonic()
-                facts = runs.submit(copy_context().run, index_crawl.record_index_facts, pending_facts_crawl,
-                                    facts_budget, scan)
+                facts = runs.submit(copy_context().run, index_crawl.record_index_facts, pending_facts_crawl, facts_budget)
                 pending_facts_crawl = None
                 last_facts_poll = facts_poll
             if harvest is None or harvest.done():
