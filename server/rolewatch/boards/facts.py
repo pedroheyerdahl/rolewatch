@@ -30,6 +30,7 @@ _MODE_TERMS = {
 _MODE_WORD = r"(?:fully[\s-]+)?remote|remot[oa]|hybrid|on[\s-]?site"
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
+_MODE_ANY = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
@@ -263,7 +264,9 @@ def located(where, country):
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
-    reached = [country] if country else place_country(pieces)
+    # A place that still holds a mode word, as `Bogota (Remote Friendly)` does, may say how as well as where, so only
+    # a board's country places it.
+    reached = [country] if country else [] if _MODE_ANY.search(where) else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 

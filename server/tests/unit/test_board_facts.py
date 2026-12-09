@@ -228,6 +228,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
+    # A place that still holds a mode word the label does not read takes no country from its city.
+    ("Lisbon (Remote friendly)", [(None, None, ["Lisbon (Remote friendly)"])]),
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
     ("Athens, Georgia, USA", [(None, ["US"], ["Athens, Georgia, USA"])]),
     ("Tbilisi, Georgia", [(None, ["GE"], ["Tbilisi, Georgia"])]),
