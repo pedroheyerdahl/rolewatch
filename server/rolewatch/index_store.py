@@ -1102,13 +1102,6 @@ def match_postings(conn, refs, *, lock=False):
                                               "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
 
 
-def unranked_openings(conn, ranked_or_excluded):
-    return [row["id"] for row in conn.execute("""
-        SELECT id FROM rolewatch_index.openings
-        WHERE state='open' AND id NOT IN (SELECT unnest(%s::bigint[])) ORDER BY id
-    """, (ranked_or_excluded,))]
-
-
 def match_facts(conn, opening_ids, step_digests):
     rows = conn.execute(f"""
         SELECT o.id,v.version,{index_version.CURRENT_BOARD_FACTS} AS board_facts,reads.facts
@@ -1133,13 +1126,16 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def index_facts_rows(conn, step_digest):
-    """Stream current versions and matching reads, loading board facts only for the description backlog."""
+def index_facts_rows(conn, step_digest, keys_revision):
+    """Stream current versions and matching reads, loading board facts only for the description backlog and for read
+    versions whose location keys are missing or stale."""
     with conn.cursor("index_facts_rows") as cursor:
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
         cursor.execute(f"""
-            SELECT v.opening_id,v.version,s.kind,CASE WHEN f.facts IS NULL THEN {index_version.CURRENT_BOARD_FACTS} END AS board_facts,
-                   content.read_digest,f.facts
+            SELECT v.opening_id,v.version,s.kind,content.read_digest,f.facts,
+                   k.opening_id IS NULL AS keys_due,
+                   CASE WHEN f.facts IS NULL OR k.opening_id IS NULL THEN {index_version.CURRENT_BOARD_FACTS} END
+                       AS board_facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.sources s ON s.id=v.source_id
@@ -1148,9 +1144,12 @@ def index_facts_rows(conn, step_digest):
                 SELECT facts FROM rolewatch_index.saved_facts
                 WHERE step_digest=%(step)s AND read_digest=content.read_digest LIMIT 1
             ) f ON true
+            LEFT JOIN rolewatch_index.location_keys k
+                ON (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
+               AND k.board_read=(v.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
             WHERE o.state='open'
             ORDER BY v.seen_at DESC,v.opening_id DESC
-        """, {"step": step_digest, "board_revision": index_version.BOARD_FACTS_REVISION})
+        """, {"step": step_digest, "keys_revision": keys_revision, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             try:
                 description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
@@ -1158,6 +1157,25 @@ def index_facts_rows(conn, step_digest):
                 description = None
             board = PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
             yield row, board, description
+
+
+def save_location_keys(conn, rows, revision):
+    """Save (opening ID, version, board read, keys) rows under the keys revision."""
+    with conn.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,keys)
+            VALUES (%s,%s,%s,%s,%s)
+            ON CONFLICT (opening_id,version) DO UPDATE
+                SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,keys=EXCLUDED.keys
+        """, [(opening_id, version, revision, board_read, keys) for opening_id, version, board_read, keys in rows])
+
+
+def prune_location_keys(conn):
+    """Drop the keys of versions that are no longer an open opening's current version."""
+    return conn.execute("""
+        DELETE FROM rolewatch_index.location_keys k WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.openings o WHERE (o.id,o.current_version)=(k.opening_id,k.version) AND o.state='open'
+        )""").rowcount
 
 
 def saved_reads(conn, step_digest, read_digests):

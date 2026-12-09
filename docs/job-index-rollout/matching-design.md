@@ -27,7 +27,7 @@ So the per-user process is a second, narrower search followed by detailed screen
 crawl ─► dedup ─► board facts ─► description facts where mode or hiring area is undetermined ─► embedding ─► index
                                                                                                   │
           per workspace on every run; only new candidates reach screening                         │
-brief ─► relevance ranking ─► check on saved facts, in pages ─► cut to the screening budget ─► screening funnel ─► inbox
+brief ─► location keys ─► relevance ranking ─► check on saved facts, in pages ─► cut to the screening budget ─► screening funnel ─► inbox
 ```
 
 ## Stages and their contracts
@@ -40,6 +40,7 @@ Every stage before screening is free at query time. The order inside that free p
 | Dedup | Each new opening | Openings | One opening per job | Rare model call | idx-3d |
 | Board facts | When needed | A version's saved `raw` | `PostingFacts` from fields | Free | AI 6a |
 | Description facts | Hourly and as each batch completes, for open versions without a current read | Title and description | `PostingFacts` from prose, quotes checked in code | One Batch location read per distinct input, shared | AI 6c, called by idx-4c |
+| Location keys | Each facts scan, for read versions without current keys | Board facts and the location read | The searches `check`'s location rules keep the version for | Free | idx-6 follow-up |
 | Embedding | Each new version | Title and description start | One vector | Fractions of a cent, shared | idx-3a |
 | Relevance ranking | Each run | Brief and the pool | Openings ordered by similarity | One brief embedding | idx-3a, idx-5 |
 | Check | Each run, in ranked pages | Saved facts and settings | Excluded with evidence, or continue with unknowns | Free | AI 5a, called by idx-5 |
@@ -50,7 +51,7 @@ Three choices in that table carry the design.
 
 **Description facts are read on their own hourly schedule, not after crawls.** Versions with missing board facts go first, followed by versions with board tags the description could contradict. The index and screening share the saved location read for the same description input and location-step digest. Screening reads the other description facts under a separate step digest. A daily budget caps reads, newest first within each priority group. A version past the cap or still awaiting a Batch result stays `unread`. A read can leave a work mode or hiring area `unstated` when the posting omits it.
 
-**`check` runs in code on ranked pages, not as SQL before the ranking.** Filtering first and ranking the survivors returns the same openings as ranking first and checking pages until enough pass, because the filter never depends on the rank. The second form keeps one implementation of the rules in `check` and lets the match step use every fact `check` uses, including pay, language, and employment type, with no SQL copy of the policy. The draft's SQL columns for remote-only and applicant countries re-derived screening's rules and are dropped. A SQL prefilter comes back only if the measured match latency needs it, and then only on stored keys that a test proves never exclude an opening `check` keeps.
+**Location keys leave out ruled-out openings before the ranking, and `check` still runs in code on ranked pages.** The first production shadow ranked the whole open index and checked pages until the cut was full. With location facts unread for most openings, `check` kept nearly every ranked opening, so the cut filled with relevant jobs in other countries. Once those facts are read, `check` excludes about nine of every ten ranked openings for a remote-only search, so filling the cut means ranking and checking ten times the candidates on every run. So the index's facts scan saves, once per posting version, the searches its location facts keep it for: one key per set of allowed work modes and residence, computed by running `check` itself, with one key standing for every country the facts never name. Matching leaves out an opening only when its current keys hold none of the search's keys, before computing any similarity. A version with no read, or with keys from an older board reader, location read, or rule set, has no current keys and is always kept, and `check` stays the authority on every page. A unit test proves the keys keep exactly the searches the location rules keep. The keys read the board and the location read only. Screening's later read of application requirements reaches the page `check`, not the keys.
 
 **The cut is the same on every run, and only new candidates cost money.** The cut keeps the `MATCH_CANDIDATES` best-ranked openings that `check` lets continue, over the whole open index, on the first run and on every run after it. Candidates the workspace already screened keep their assessment, so a repeat run screens only the openings that entered the set since: new postings that outrank older ones, and older ones that rose after a brief change. Ranking only a delta with a top-N would screen whatever arrived that day, relevant or not, and a saved score floor would break as soon as a rank-based fusion such as RRF is adopted, because a fused score depends on the pool it was computed over. Re-running the free stages costs only database time, which the latency gate watches. Openings the workspace has already decided never return.
 
@@ -117,8 +118,7 @@ A weekly schedule pays the first-run cost once and cents after it, against \$0.6
 
 | Item | Comes back when |
 |---|---|
-| SQL prefilter on stored keys | p95 match latency on a restored database exceeds `MATCH_P95_SECONDS` |
 | Extraction gated by workspace interest, not by unread facts | Index facts spend reaches `INDEX_FACTS_DAILY_USD` on most days, so the backlog grows |
 | Application facts at index time | idx-5 shows positives dropped at screening by an authorization question the form states |
 | Learned re-ranking | Labeled applies and dismissals reach 500 from at least 10 workspaces |
-| Matching only new openings, percolated against every saved query as they land | Re-running each workspace's free stages over the whole index exceeds `MATCH_P95_SECONDS` even with the SQL prefilter |
+| Matching only new openings, percolated against every saved query as they land | Re-running each workspace's free stages over the whole index exceeds `MATCH_P95_SECONDS` even with the location keys |

@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_match
+from rolewatch.eligibility import Settings, check
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
 
 
@@ -55,3 +57,31 @@ def test_summary_reads_a_saved_report_that_predates_the_small_depths():
 
     assert set(quality["engines"]["dense"]["depths"]) == {"300", "600", "1000", "2000", "5000"}
     assert quality["recall_floor_passed"]
+
+
+def option(**value):
+    return Claim(value=WorkOption(**value), source="description", ref="description", quote="Location")
+
+
+@pytest.mark.parametrize("options", [
+    [option(mode="remote", hiring_area=["US"])],
+    [option(mode="onsite", worksites=["Munich"], worksite_countries=["DE"], hiring_area=["DE"])],
+    [option(worksites=["Bengaluru"], worksite_countries=["IN"], hiring_area=["IN"])],
+    [option(mode="remote", located_utc_range=(-3, 1))],
+    [option(mode="remote", hiring_area=["BR", "MX"]), option(mode="hybrid", worksites=["Austin"],
+                                                              worksite_countries=["US"], hiring_area=["US"])],
+    [option(mode="remote", hiring_area="anywhere")],
+    [option(mode="hybrid", hiring_area=["BR"], uncertain=True)],
+    [],
+])
+def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
+    facts = PostingFacts(work_options=Fact(claims=options),
+                         application_requirements=Fact(unread_cause="deferred"))
+    keys = index_match.location_keys(facts)
+    for modes in index_match.MODE_SETS:
+        for residence in (None, "BR", "US", "DE", "IN", "MX", "PT", "JP", "NZ"):
+            settings = Settings(work_arrangements=list(modes), residence=residence)
+            result = check(facts, settings)
+            excluded = result.outcome == "excluded" and result.criterion in index_match.LOCATION_RULES
+            matched = keys is None or bool(set(keys) & set(index_match.search_keys(settings)))
+            assert matched != excluded, (modes, residence)

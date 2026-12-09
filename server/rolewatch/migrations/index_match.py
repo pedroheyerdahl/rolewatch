@@ -12,3 +12,19 @@ def migrate(conn, _version):
         );
         GRANT SELECT ON rolewatch_index.embeddings TO rolewatch_workspace;
     """)
+
+
+def location_keys(conn, _version):
+    conn.execute("""
+        -- The searches a posting version's location facts leave it in, computed once by the index's facts scan.
+        CREATE TABLE rolewatch_index.location_keys (
+            opening_id bigint NOT NULL,
+            version text NOT NULL,
+            revision text NOT NULL,
+            board_read boolean NOT NULL,
+            -- NULL when every search keeps the version.
+            keys text[],
+            PRIMARY KEY (opening_id, version)
+        );
+        GRANT SELECT ON rolewatch_index.location_keys TO rolewatch_workspace;
+    """)

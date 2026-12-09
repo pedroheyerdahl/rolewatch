@@ -120,7 +120,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         vectors = index_match.query_vectors(brief, index_match.RANKING_ENGINE)
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, vectors) == [(opening["id"], 1.0)]
+        assert index_match.rank(conn, brief, vectors, Settings()) == [(opening["id"], 1.0)]
 
     boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
     crawl(12)
@@ -134,8 +134,8 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     crawl(24)
     crawl(36)
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
-        assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"] + 1]) == []
+        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
+        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"] + 1]) == []
     assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
     assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
@@ -262,8 +262,8 @@ def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatc
     ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     brief = {"titles": ["Airflow"], "skills": []}
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, [[1, 0]]) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
-        assert index_match.rank(conn, brief, [[1, 0]], opening_ids=[ids["Shop Manager"]]) == []
+        assert index_match.rank(conn, brief, [[1, 0]], Settings()) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
+        assert index_match.rank(conn, brief, [[1, 0]], Settings(), opening_ids=[ids["Shop Manager"]]) == []
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
@@ -532,14 +532,14 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 
 def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 35])
         store.migrate()
     text = "Build data pipelines."
     posting = index_posting(1, raw={"location": {"name": "Pune, India"}}, description=text)
     archived = {**posting, "raw": {}, "description": "Maintain data pipelines."}
     old_display = {**posting, "workplace": "onsite"}
     batch_display = {**posting, "workplace": "hybrid"}
-    model, location = index_match.embedding_model(), index_match._fact_steps()[0]
+    model, location = index_match.embedding_model(), index_match.fact_steps()[0]
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
         source = conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE url=%s", (BOARD,)).fetchone()
@@ -562,7 +562,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
                      (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
-    assert store.migrate() == 1
+    assert store.migrate() == store.MIGRATIONS[-1][0] - 34
     index_store.activate_board_facts_reader()
     assert index_store.refresh_board_facts() == 0
     assert index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE version='old-display'") == []
@@ -581,7 +581,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         assert version != "current" and location in saved
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
         assert board.work_options.state == "unread"
-        assert index_match.rank(conn, {}, [[1, 0]]) == [(opening, 1.0)]
+        assert index_match.rank(conn, {}, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
         items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
         archive_ref, duplicate_ref = tuple(items["input"][:2]), tuple(items["duplicate"][:2])
@@ -1615,7 +1615,8 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     titles = {row["id"]: row["title"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     with store.db(control=True) as conn:
         for row, board, saved in index_store.index_facts_rows(
-            conn, index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
+            conn, index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP],
+            index_match.location_keys_revision(),
         ):
             assert board is None  # Read versions skip loading their postings.
             assert check(merge(boards[titles[row["opening_id"]]], saved), settings).outcome == "continue"
@@ -1637,10 +1638,10 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert not index_crawl.poll_index_facts(short, select=True)
     # A read another process saves after the unlocked scan is not submitted again.
     def scan_then_read_elsewhere(conn, step_digest):
-        counts, backlogs = scan(conn, step_digest)
+        counts, backlogs, keys = scan(conn, step_digest)
         for key in chain.from_iterable(backlogs):
             store.save_posting_facts(step_digest, key, PostingFacts())
-        return counts, backlogs
+        return counts, backlogs, keys
 
     monkeypatch.setattr(index_crawl, "scan_index_facts", scan_then_read_elsewhere)
     assert not index_crawl.poll_index_facts(Decimal(1), select=True)
@@ -1963,6 +1964,33 @@ def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(b
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
+
+def test_facts_scan_saves_location_keys_that_leave_ruled_out_openings_before_ranking(boards, monkeypatch):
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    text = "Applicants must live in the United States."
+    us_only = index_posting(1, title="Engineer 1", description=text)
+    quoted = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
+                   ref="description", quote=text)
+    step = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    with store.db(control=True) as conn:
+        us_id = list_posting(conn, BOARD, us_only)
+        unread_id = list_posting(conn, BOARD, index_posting(2, title="Engineer 2"))
+        store.save_posting_facts(step, description_facts.read_key(us_only),
+                                 PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
+        # Before the scan saves keys, the check on ranked pages is what leaves the opening out.
+        assert index_match.unranked(conn, settings, []) == [us_id, unread_id]
+        _, _, keys = index_crawl.scan_index_facts(conn, step)
+        index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
+        assert conn.execute("SELECT opening_id FROM rolewatch_index.location_keys").fetchall() == [
+            {"opening_id": us_id}]
+        assert index_match.unranked(conn, settings, []) == [unread_id]
+        assert index_match.unranked(conn, Settings(residence="US", work_arrangements=["remote"]), []) == [
+            us_id, unread_id]
+    # Keys from older rules or facts are ignored until the next scan recomputes them.
+    monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
+    with store.db(control=True) as conn:
+        assert index_match.unranked(conn, settings, []) == [us_id, unread_id]
+
 
 @pytest.fixture
 def match_search(boards, monkeypatch):
