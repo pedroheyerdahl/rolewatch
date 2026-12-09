@@ -518,13 +518,13 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     upsert, locked = index_store.upsert_posting, []
 
-    def upsert_while_renewing(conn, source_id, posting):
+    def upsert_while_renewing(conn, source_id, posting, seen_at=None):
         with store.db(control=True) as other:
             other.execute("SET LOCAL lock_timeout = '1s'")
             locked.append(other.execute("""SELECT count(*) AS n FROM rolewatch_index.crawl_runs
                                            WHERE id NOT IN (SELECT id FROM rolewatch_index.crawl_runs
                                                             FOR UPDATE SKIP LOCKED)""").fetchone()["n"])
-        return upsert(conn, source_id, posting)
+        return upsert(conn, source_id, posting, seen_at)
 
     monkeypatch.setattr(index_store, "upsert_posting", upsert_while_renewing)
     monkeypatch.setattr(index_crawl, "INDEX_WRITERS", 1)  # So no other source's commit holds the row at the check.
