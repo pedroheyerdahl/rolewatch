@@ -10,7 +10,7 @@ from ...eligibility import check
 from .screening import FIT_STEPS, decision_evidence, fixture_panel, fixture_score
 
 DEFAULT_DATASET = "tests/fixtures/screening_eval.json"
-FIT_CRITERIA = {"skills", "missing_skills", "avoid_required_duties", "languages", "qualification"}
+FIT_CRITERIA = {"skills", "avoid_required_duties", "languages", "qualification"}
 FIT_FIELDS = ("outcome", "primary_work", "requirements_fit", "screening_criterion", "evidence")
 
 
