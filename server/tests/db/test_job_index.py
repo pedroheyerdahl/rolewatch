@@ -459,13 +459,13 @@ def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     upsert, locked = index_store.upsert_posting, []
 
-    def upsert_while_renewing(conn, source_id, posting, *, version=None):
+    def upsert_while_renewing(conn, source_id, posting):
         with store.db(control=True) as other:
             other.execute("SET LOCAL lock_timeout = '1s'")
             locked.append(other.execute("""SELECT count(*) AS n FROM rolewatch_index.crawl_runs
                                            WHERE id NOT IN (SELECT id FROM rolewatch_index.crawl_runs
                                                             FOR UPDATE SKIP LOCKED)""").fetchone()["n"])
-        return upsert(conn, source_id, posting, version=version)
+        return upsert(conn, source_id, posting)
 
     monkeypatch.setattr(index_store, "upsert_posting", upsert_while_renewing)
     monkeypatch.setattr(index_crawl, "INDEX_WRITERS", 1)  # So no other source's commit holds the row at the check.
@@ -1845,34 +1845,6 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
         assert links[owned] == prior["job_id"]
         store.record_status(conn, links[owned], "Submitted")
         assert index_store.decided_openings(conn) == [owned]
-
-
-
-def test_crawl_versions_board_facts_without_rewriting_unchanged_legacy_postings(index_conn):
-    url = "https://api.ashbyhq.com/posting-api/job-board/acme"
-    index_store.register_source(index_conn, "ashby", url, "Acme", "workspace")
-    source = index_conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE url=%s", (url,)).fetchone()
-    posting = index_posting(1, key="ashby:acme:1", raw={"employmentType": "Contract"})
-    opening = list_posting(index_conn, url, posting)
-    legacy = store.digest({key: value for key, value in posting.items() if key != "raw"})
-    index_conn.execute("UPDATE rolewatch_index.posting_versions SET version=%s WHERE opening_id=%s", (legacy, opening))
-    index_conn.execute("UPDATE rolewatch_index.posting_presence SET version=%s WHERE source_id=%s", (legacy, source["id"]))
-    index_conn.execute("UPDATE rolewatch_index.openings SET current_version=%s WHERE id=%s", (legacy, opening))
-
-    _, _, _, unchanged = index_store._save_postings(index_conn, source, [posting])
-    assert unchanged["new_versions"] == 0
-    assert index_conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
-                              (opening,)).fetchone()["current_version"] == legacy
-    changed = {**posting, "raw": {"employmentType": "FullTime"}}
-    _, touched, _, counts = index_store._save_postings(index_conn, source, [posting, changed])
-    assert counts["new_versions"] == 1
-    index_store._refresh_openings(index_conn, sorted(touched))
-    _, _, _, clean = index_store._save_postings(index_conn, source, [changed])
-    assert clean["new_versions"] == 0
-    assert index_conn.execute("""SELECT v.posting->'raw'->>'employmentType' AS employment
-        FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-        ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.id=%s""",
-        (opening,)).fetchone()["employment"] == "FullTime"
 
 
 

@@ -13,7 +13,7 @@ from .boards.facts import board_facts
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
-from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, digest, identity_keys, screening_posting
+from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, digest, identity_keys
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
 PLATFORM_HOST_SOURCES = 20
@@ -334,8 +334,8 @@ def _published_by_employers(conn, opening_ids):
 
 
 def _version(posting):
-    # Keep material board facts while ignoring display markup and fetch metadata.
-    return digest(screening_posting(posting))
+    # The raw payload carries display markup and fetch metadata, so it does not define a version.
+    return digest({key: value for key, value in posting.items() if key != "raw"})
 
 
 def _matching_openings(conn, source_id, posting, keys, feed):
@@ -376,7 +376,7 @@ def _matching_openings(conn, source_id, posting, keys, feed):
     return matches
 
 
-def upsert_posting(conn, source_id, posting, *, version=None):
+def upsert_posting(conn, source_id, posting):
     """Store a posting as a version of the opening its identity keys resolve to.
 
     A feed ad and the employer posting it links to share one opening, whichever is read first. The ad stands for the
@@ -384,7 +384,7 @@ def upsert_posting(conn, source_id, posting, *, version=None):
     the link stays reversible like any merge. An ad whose opening an employer posting already holds stays there."""
     keys = sorted(_posting_keys(posting))
     feed = posting["key"].partition(":")[0] in FEEDS
-    version = version or _version(posting)
+    version = _version(posting)
     matches = _matching_openings(conn, source_id, posting, keys, feed)
     if not matches:
         # Two writers can both find no opening for one job and each open one. Matching an existing opening locks its
@@ -409,8 +409,7 @@ def upsert_posting(conn, source_id, posting, *, version=None):
         """, (keys, posting["title"], posting["company"], version, published)).fetchone()
     conn.execute("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
                     VALUES (%s,%s,%s,%s) ON CONFLICT (source_id,posting_key) DO UPDATE
-                    SET opening_id=EXCLUDED.opening_id,present=true,last_seen=now(),version=EXCLUDED.version,
-                        material_version=NULL""",
+                    SET opening_id=EXCLUDED.opening_id,present=true,last_seen=now(),version=EXCLUDED.version""",
                  (source_id, posting["key"], opening["id"], version))
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id)
                                   VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
@@ -533,27 +532,14 @@ def _save_postings(conn, source, postings):
     A feed ad that links a supported board registers that board. The openings an employer's board already publishes
     for the feed's ads are its leads."""
     counts, feed = Counter(new_openings=0, new_versions=0, new_sources=0), source.get("kind") in FEEDS
-    postings = {posting["key"]: posting for posting in postings}.values()
     versions = {posting["key"]: _version(posting) for posting in postings}
-    # Compare pre-migration rows using their saved payload once. An unchanged posting keeps its frozen
-    # version and embedding, so the first crawl does not duplicate the index.
-    seen_again = {}
-    for row in conn.execute("""
-        SELECT p.posting_key,p.opening_id,p.version,p.material_version,v.posting FROM rolewatch_index.posting_presence p
-        JOIN unnest(%s::text[],%s::text[]) wanted(key,version) ON wanted.key=p.posting_key
+    seen_again = {row["posting_key"]: row["opening_id"] for row in conn.execute("""
+        SELECT p.posting_key,p.opening_id,p.version FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-        LEFT JOIN rolewatch_index.posting_versions v ON p.material_version IS NULL AND p.version<>wanted.version
-          AND (v.opening_id,v.version)=(p.opening_id,p.version)
-        WHERE p.source_id=%s AND p.present""", (list(versions), list(versions.values()), source["id"])):
-        key = row["posting_key"]
-        material = row["material_version"] or (_version(row["posting"]) if row["posting"] else row["version"])
-        if material == versions[key]:
-            seen_again[key] = row["opening_id"]
-    conn.execute("""UPDATE rolewatch_index.posting_presence p SET last_seen=now(),
-                           material_version=NULLIF(wanted.version,p.version)
-                    FROM unnest(%s::text[],%s::text[]) wanted(key,version)
-                    WHERE p.source_id=%s AND p.posting_key=wanted.key""",
-                 (list(seen_again), [versions[key] for key in seen_again], source["id"]))
+        WHERE p.source_id=%s AND p.present AND p.posting_key=ANY(%s)""", (source["id"], list(versions)))
+        if row["version"] == versions[row["posting_key"]]}
+    conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now()
+                    WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], list(seen_again)))
     conn.execute("UPDATE rolewatch_index.openings SET last_seen=now() WHERE id=ANY(%s)",
                  (sorted(set(seen_again.values())),))
     saved = set()
@@ -565,7 +551,7 @@ def _save_postings(conn, source, postings):
             counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
         if posting["key"] in seen_again:
             continue
-        opening_id, opened, versioned = upsert_posting(conn, source["id"], posting, version=versions[posting["key"]])
+        opening_id, opened, versioned = upsert_posting(conn, source["id"], posting)
         saved.add(opening_id)
         counts["new_openings"] += opened
         counts["new_versions"] += versioned

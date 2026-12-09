@@ -21,7 +21,6 @@ def migrate(conn, _version):
         CREATE INDEX index_matches_pending ON index_matches (created_at)
             WHERE report IS NULL OR report->>'state'='pending_screening';
         ALTER TABLE rolewatch_control.daily_budgets ADD COLUMN stopped boolean NOT NULL DEFAULT false;
-        ALTER TABLE rolewatch_index.posting_presence ADD COLUMN material_version text;
         CREATE INDEX posting_presence_key ON rolewatch_index.posting_presence (posting_key);
         GRANT SELECT (posting_key, opening_id) ON rolewatch_index.posting_presence TO rolewatch_workspace;
         CREATE INDEX index_matches_daily ON index_matches (workspace_id,screening_day);
