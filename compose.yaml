@@ -59,11 +59,7 @@ services:
       timeout: 3s
       retries: 30
   worker:
-    image: rolewatch-worker:local
-    build:
-      context: ./server
-      args:
-        ROLEWATCH_WORKER_IMAGE: "1"
+    image: rolewatch-server:local
     restart: unless-stopped
     pull_policy: never
     command: ["python", "-m", "rolewatch.worker"]

@@ -25,20 +25,21 @@ def run(case):
     class SavedSite:
         root = data["root"]
 
-        def read(self, url, render=False):
-            content = pages.get(url, {}).get("rendered" if render else "body")
+        def read(self, url):
+            content = pages.get(url, {}).get("body")
             if content is None:
                 raise HTTPError(url, 404, "Absent from the saved site", None, None)
             return extracted.PageSample(url=url, body=content)
 
     try:
-        spec, postings, _ = extracted.generate(SavedSite(), {
-            "name": data["employer"], "sample_urls": [data["sample_url"]], "fixture": [], "spec": None,
-        })
+        _, postings = extracted.generate(SavedSite(), {
+            "name": data["employer"], "sample_urls": [data["sample_url"]], "spec": None,
+        }, {}, {})
+    except extracted.NeedsRendering as error:
+        return {"decision": "needs_rendering", "reason": str(error), "openings": []}
     except (extracted.Drift, extracted.Unavailable, HTTPError) as error:
         return {"decision": "rejected", "reason": str(error), "openings": []}
-    return {"decision": "accepted", "openings": sorted([post["url"], post["title"]] for post in postings),
-            "rendered": spec.render}
+    return {"decision": "accepted", "openings": sorted([post["url"], post["title"]] for post in postings)}
 
 
 def score(case, result):

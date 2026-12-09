@@ -161,9 +161,15 @@ def open_response(request, timeout):
 
 def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
     with open_response(request, timeout) as response:
-        body = response.read(max_bytes + 1)
+        return read_body(response, max_bytes)
+
+
+def read_body(response, max_bytes):
+    body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ResponseTooLarge("ATS response exceeded the size limit")
+    if getattr(response, "length", None):
+        raise EOFError("HTTP response ended before its declared length")
     return body
 
 

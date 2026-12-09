@@ -1,11 +1,11 @@
-import sys
 from contextlib import nullcontext
+from http.client import HTTPResponse
+from io import BytesIO
 from types import SimpleNamespace
-from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import extracted, extractor_browser
+from rolewatch import extracted, source_http
 
 HOST = "https://acme.com"
 LISTING = HOST + "/careers"
@@ -15,11 +15,11 @@ SECOND = LISTING + "/two"
 
 def spec(**changes):
     return {
-        "listing_url": LISTING, "render": False,
+        "listing_url": LISTING,
         "listing": {"format": "html", "script": None, "rows": "li.job", "url": "a",
                     "title": "a", "next": "a.next"},
         "detail": {"format": "html", "script": None, "title": "h1", "employer": "header",
-                   "location": ".where", "description": "article", "duty": "article p", "apply": "a.apply"},
+                   "location": ".where", "description": "article", "apply": "a.apply"},
     } | changes
 
 
@@ -29,23 +29,19 @@ def detail(title):
 
 
 def reader(pages):
-    return lambda url, _render: SimpleNamespace(url=url, body=pages[url])
+    return lambda url: SimpleNamespace(url=url, body=pages[url])
 
 
-@pytest.mark.parametrize(("change", "message"), [
-    ("wrong title", "did not substantiate"),
-    ("off-site link", "leaves the employer's site"),
-    ("pagination cycle", "Pagination repeated"),
-])
-def test_an_unverified_read_cannot_be_complete(change, message):
-    url = "https://other.com/careers/one" if change == "off-site link" else DETAIL
-    listing = f'<li class="job"><a href="{url}">Data Engineer</a></li>'
-    if change == "pagination cycle":
-        listing += f'<a class="next" href="{LISTING}">Next</a>'
-    page = detail("News" if change == "wrong title" else "Data Engineer")
-    with pytest.raises(extracted.Drift, match=message):
-        extracted.crawl(extracted.ExtractorSpec.model_validate(spec()), "Acme", LISTING,
-                        reader({LISTING: listing, DETAIL: page}))
+def test_repeated_next_link_and_a_detail_without_opening_evidence():
+    listing = (f'<li class="job"><a href="{DETAIL}">Data Engineer</a></li>'
+               f'<li class="job"><a href="{SECOND}">Analytics Engineer</a></li>'
+               f'<a class="next" href="{LISTING}">Next</a>')
+    page = detail("Data Engineer").replace('<a class="apply" href="/application">Apply</a>',
+                                           '<button class="apply">Share</button>')
+    postings = extracted.crawl(extracted.ExtractorSpec.model_validate(spec()), "Acme", LISTING,
+                              reader({LISTING: listing, DETAIL: page, SECOND: detail("News")}))
+    posting, = postings
+    assert posting["url"] == DETAIL and posting["application_url"] is None
 
 
 @pytest.mark.parametrize(("target", "error", "message"), [
@@ -70,53 +66,13 @@ def test_public_reads_recheck_the_policy_after_a_redirect(monkeypatch, target, e
     assert requests == [HOST + "/robots.txt", LISTING]
 
 
-@pytest.mark.parametrize("static", ["refused", "ungrounded"])
-def test_static_listing_can_lead_to_a_javascript_detail(monkeypatch, static):
-    expired = LISTING + "/expired"
-
-    def read(url, render):
-        if url == expired:
-            raise HTTPError(url, 410, "Gone", None, None)
-        if url == LISTING:
-            return extracted.PageSample(url=url, body='<li class="job"><a href="/careers/one">Data Engineer</a></li>')
-        assert url == DETAIL
-        body = detail("Data Engineer") if render else '<main id="app"></main>'
-        return extracted.PageSample(url=url, body=body)
-
-    calls = []
-
-    def write(_employer, _listing, _detail, *, rendered):
-        calls.append(rendered)
-        if not rendered and static == "refused":
-            raise extracted.Drift("Static detail has no usable selectors.")
-        return extracted.ExtractorSpec.model_validate(spec(render=rendered))
-
-    monkeypatch.setattr(extracted, "write_spec", write)
-    source = {"fixture": [], "spec": None, "sample_urls": [expired, DETAIL], "name": "Acme"}
-    selected, postings, _ = extracted.generate(SimpleNamespace(root=HOST, read=read), source)
-    assert calls == [False, True]
-    assert selected.render and [posting["url"] for posting in postings] == [DETAIL]
-
-
-@pytest.mark.parametrize("uid,expected_launches", [(0, []), (101, [True])])
-def test_browser_launch_requests_the_sandbox_and_fails_closed(monkeypatch, uid, expected_launches):
-    class BrowserLaunchError(Exception):
-        pass
-
-    calls = []
-
-    def launch(**kwargs):
-        calls.append(kwargs.get("chromium_sandbox", False))
-        raise BrowserLaunchError("Sandbox unavailable")
-
-    driver = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
-    monkeypatch.setitem(sys.modules, "playwright.sync_api",
-                        SimpleNamespace(Error=BrowserLaunchError, sync_playwright=lambda: nullcontext(driver)))
-    monkeypatch.setattr(extractor_browser.os, "geteuid", lambda: uid)
-    with pytest.raises(extracted.Unavailable, match="sandbox"):
-        with extractor_browser.browser_reader(SimpleNamespace(root=HOST)):
-            pytest.fail("Rendering started without a sandbox")
-    assert calls == expected_launches
+def test_incomplete_http_body_cannot_be_used_as_a_listing(monkeypatch):
+    wire = BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n<main></main>")
+    response = HTTPResponse(SimpleNamespace(makefile=lambda _mode: wire))
+    response.begin()
+    monkeypatch.setattr(source_http, "open_response", lambda *_: nullcontext(response))
+    with pytest.raises(EOFError, match="declared length"):
+        extracted.PublicSite(HOST)._fetch(LISTING)
 
 
 def test_site_name_metadata_can_ground_the_employer(monkeypatch):
@@ -126,12 +82,12 @@ def test_site_name_metadata_can_ground_the_employer(monkeypatch):
     policy = spec()
     policy["detail"]["employer"] = 'meta[property="og:site_name"]'
 
-    def write(_employer, _listing, sample, *, rendered):
-        assert not rendered and 'property="og:site_name"' in sample.body and 'content="Acme"' in sample.body
+    def write(_employer, _listing, sample):
+        assert 'property="og:site_name"' in sample.body and 'content="Acme"' in sample.body
         return extracted.ExtractorSpec.model_validate(policy)
 
     monkeypatch.setattr(extracted, "write_spec", write)
     site = SimpleNamespace(root=HOST, read=reader({LISTING: listing, DETAIL: page}))
-    source = {"name": "Acme", "fixture": [], "spec": None, "sample_urls": [DETAIL]}
-    _, postings, _ = extracted.generate(site, source)
+    source = {"name": "Acme", "spec": None, "sample_urls": [DETAIL]}
+    _, postings = extracted.generate(site, source, {}, {})
     assert [posting["company"] for posting in postings] == ["Acme"]

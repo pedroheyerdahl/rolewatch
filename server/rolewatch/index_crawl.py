@@ -34,7 +34,7 @@ CRAWL_HOST_CONCURRENCY = 2
 # that serves every tenant from one endpoint. At two, a platform's thousands of boards read two at a time.
 PLATFORM_HOST_CONCURRENCY = 8
 WORKDAY_LANE_CONCURRENCY = 4
-# Browser waits and large employer DOMs must not use the shared board readers.
+# Employer site reads and generation have their own bounded lane.
 EXTRACTOR_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
@@ -111,37 +111,41 @@ def refresh_due(key, slot):
     return crc32(key.encode()) % KNOWN_DETAIL_REFRESH_CRAWLS == turn % KNOWN_DETAIL_REFRESH_CRAWLS
 
 
-def read_extractor(source, outcomes):
-    # The source may have waited behind other reads while a subset crawl refreshed its spec.
-    with db(control=True) as conn:
+def read_extractor(source, outcomes, crawl_slot):
+    # A crawl can wait behind another run that just changed this source and its known postings.
+    with _known_reads, db(control=True) as conn:
         source = source | index_store.extractor_state(conn, source["id"])
-    with extracted.PublicSite(source["url"]) as site:
-        if source["needs_generation"]:
-            outcomes["generation_attempt"] = True
-            budget = extractor_writer_daily_usd()
-            if not budget or not model_configured():
-                raise extracted.Unavailable("Extractor generation is disabled.")
-            with db(control=True) as conn:
-                if not index_store.claim_extractor_generation(conn, source["id"]):
-                    raise extracted.Unavailable("Extractor generation is already claimed.")
-            with (store.bind_workspace(INDEX_WORKSPACE_ID),
-                  paid_usage.daily_budget(extracted.WRITER_BUDGET, budget)):
-                spec, postings, outcomes["gone"] = extracted.generate(site, source)
-            outcomes["extractor_spec"] = spec.model_dump(mode="json")
-            return postings
+        known = index_store.known_postings(conn, source)
+    outcomes["extractor_revision"] = source["read_started_at"]
+    site = extracted.PublicSite(source["url"])
+    if source["spec"]:
         spec = extracted.ExtractorSpec.model_validate(source["spec"])
+
+        def refresh(key):
+            return crawl_slot is None or refresh_due(key, crawl_slot)
+
         try:
-            postings = extracted.crawl(spec, source["name"], source["url"], site.read)
-        except HTTPError as error:
-            if error.code in (404, 410):
-                raise extracted.Drift("An extractor page no longer exists.") from error
-            raise
-        previous = set(source["fixture"])
-        missing = previous - {posting["url"] for posting in postings}
-        if len(missing) > index_store.MAX_CLOSURE_SHARE * len(previous):
-            raise extracted.Drift("An extractor lost more openings than the maximum closure share.")
-        outcomes["gone"] = extracted.confirmed_removals(site, missing)
-        return postings
+            return extracted.crawl(spec, source["name"], source["url"], site.read,
+                                   known=known, refresh=refresh, outcomes=outcomes)
+        except (extracted.Drift, HTTPError) as error:
+            if isinstance(error, HTTPError) and error.code not in (404, 410):
+                raise
+            if not source["needs_generation"]:
+                if isinstance(error, HTTPError):
+                    raise extracted.Drift("An extractor listing no longer exists.") from error
+                raise
+    budget = extractor_writer_daily_usd()
+    if not budget or not model_configured():
+        raise extracted.GenerationDeferred("Extractor generation is disabled.")
+    with db(control=True) as conn:
+        if not index_store.claim_extractor_generation(conn, source["id"], source["read_started_at"]):
+            raise extracted.GenerationDeferred("Extractor generation is already claimed or the source changed.")
+    outcomes["generation_attempt"] = True
+    with (store.bind_workspace(INDEX_WORKSPACE_ID),
+          paid_usage.daily_budget(extracted.WRITER_BUDGET, budget)):
+        spec, postings = extracted.generate(site, source, known, outcomes)
+    outcomes["extractor_spec"] = spec.model_dump(mode="json")
+    return postings
 
 
 def read_source(source, *, crawl_slot=None, outcomes=None):
@@ -153,7 +157,7 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
         # A throttled board is read again later, and keeps the start of its first read.
         outcomes.setdefault("started", datetime.now(timezone.utc))
     if source["kind"] == "extracted":
-        return read_extractor(source, outcomes if outcomes is not None else {})
+        return read_extractor(source, outcomes if outcomes is not None else {}, crawl_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if crawl_slot is None or source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
@@ -182,7 +186,7 @@ def lanes(sources):
 
     Workday throttles per egress IP and per tenant, and a read can take minutes, so each proxy IP reads its tenants in
     a lane of its own. A platform host reads its tenants in a lane as wide as its request cap. Extractor sites take a
-    separate lane so that waiting for a browser leaves the other boards free to read."""
+    separate lane so employer reads and generation leave other boards free to read."""
     groups = defaultdict(list)
     for source in sources:
         if source["kind"] == "workday":
@@ -246,26 +250,33 @@ def save_read(run, source, duration_ms, postings, failure, pages):
         error = _error_detail(failure)
         if not isinstance(failure, PartialBoardRead):
             postings = ()
-    drift = source["kind"] == "extracted" and isinstance(failure, extracted.Drift)
     generation = pages.get("generation_attempt", False)
+    drift = isinstance(failure, extracted.Drift) and not generation
+    terminal = isinstance(failure, extracted.Unsupported)
+    revision = pages.get("extractor_revision")
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
                                               duration_ms=duration_ms, started=pages["started"],
-                                              gone=pages.get("gone", ()),
+                                              gone=pages.get("gone", ()) if failure is None else (),
                                               without_posting=pages.get("without_posting", ()),
                                               extractor_spec=pages.get("extractor_spec"), extractor_drift=drift,
-                                              generation_deferred=generation)
+                                              extractor_revision=revision,
+                                              generation_deferred=isinstance(
+                                                  failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
+                                              extractor_terminal=terminal)
     except CancelledError:
         raise
     except Exception as exc:
         step = index_store.record_source_read(run, source, (), complete=False, error=_error_detail(exc),
-                                              duration_ms=duration_ms, started=pages["started"])
+                                              duration_ms=duration_ms, started=pages["started"],
+                                              extractor_revision=revision)
         failure = exc
     if failure is not None:
         event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
     return {**step, "detail_reads": pages.get("detail_reads", 0),
-            "extractor_reads": source["kind"] == "extracted", "extractor_drifted": drift and not generation}
+            "extractor_reads": source["kind"] == "extracted", "extractor_drifted": drift,
+            "extractor_empty_shells": isinstance(failure, extracted.NeedsRendering)}
 
 
 def read_changes(run, source):
@@ -411,7 +422,7 @@ def run_crawl(run):
     outcomes = {source["id"]: {} for source in boards}
     totals = defaultdict(int)
     try:
-        with (paid_usage.bind_provider_claim_check(check_cancelled),
+        with (paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)),
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
             writing = set()
             for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled):
@@ -451,7 +462,8 @@ def _add_step(totals, step):
     totals["sources"] += 1
     totals["failed_sources"] += step["state"] != "complete"
     for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources",
-                  "write_ms", "detail_reads", "extractor_reads", "extractor_drifted", "extractor_specs_accepted"):
+                  "write_ms", "detail_reads", "extractor_reads", "extractor_drifted", "extractor_specs_accepted",
+                  "extractor_empty_shells"):
         totals[field] += step.get(field, 0)
 
 

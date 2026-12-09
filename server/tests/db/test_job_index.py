@@ -1474,9 +1474,8 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
 
 
-@pytest.mark.parametrize("lost", [1, 2])
 def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(
-    disposable_database, monkeypatch, lost,
+    disposable_database, monkeypatch,
 ):
     from rolewatch import extracted
 
@@ -1489,16 +1488,22 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
                                 for i, url in enumerate(urls, 1)) + '</ul>'
     pages[listing_url] = original
     spec = extracted.ExtractorSpec.model_validate({
-        "listing_url": listing_url, "render": False,
+        "listing_url": listing_url,
         "listing": {"format": "html", "script": None, "rows": "li", "url": "a", "title": "a", "next": None},
         "detail": {"format": "html", "script": None, "title": "h1", "employer": "header", "location": None,
-                   "description": "p", "duty": "p", "apply": ".apply"},
+                   "description": "p", "apply": ".apply"},
     })
-    write_spec = Mock(return_value=spec)
+    def invoke_writer(*_args):
+        call = paid_usage.reserve_call("openai", Decimal("0.0001"))
+        paid_usage.record_usage(call, estimated_dollars=Decimal("0.00001"))
+        return spec
 
-    def read_page(_site, url, _render=False):
+    write_spec = Mock(side_effect=invoke_writer)
+
+    def read_page(_site, url):
         if url in pages:
-            return extracted.PageSample(url=url, body=pages[url])
+            page = pages[url]
+            return page if isinstance(page, extracted.PageSample) else extracted.PageSample(url=url, body=page)
         raise HTTPError(url, 404, "Gone", None, None)
 
     monkeypatch.setattr(extracted.PublicSite, "read", read_page)
@@ -1522,7 +1527,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     assert write_spec.call_count == 1
 
     pages[listing_url] = '<ul>' + ''.join(f'<li><a href="{url}">Engineer {i}</a></li>'
-                                         for i, url in enumerate(urls[:-lost], 1)) + '</ul>'
+                                         for i, url in enumerate(urls[:1], 1)) + '</ul>'
     _, drifted = index_crawl.crawl_subset(source_ids=[source_id])
     assert (drifted["extractor_drifted"], drifted["closed"]) == (1, 0)
     assert openings() == expected
@@ -1532,22 +1537,37 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     _, rejected = index_crawl.crawl_subset(source_ids=[source_id])
     assert (rejected["extractor_specs_accepted"], rejected["closed"], write_spec.call_count) == (0, 0, 2)
     assert openings() == expected
-    assert index_rows("SELECT spec,fixture,needs_generation FROM rolewatch_index.extractors") == [
-        {"spec": spec.model_dump(), "fixture": urls, "needs_generation": True}
+    assert index_rows("SELECT spec,needs_generation FROM rolewatch_index.extractors") == [
+        {"spec": spec.model_dump(), "needs_generation": True}
     ]
 
-    # A later read reconciles truly gone detail pages during regeneration.
-    for url in urls[-lost:]:
-        pages.pop(url)
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.extractors SET generate_after=now()")
-    _, replaced = index_crawl.crawl_subset(source_ids=[source_id])
-    assert (replaced["extractor_specs_accepted"], replaced["closed"]) == (1, lost)
-    assert openings() == {title: "closed" if i >= len(urls) - lost else "open"
-                          for i, title in enumerate(expected)}
+    assert index_rows("SELECT consecutive_failures FROM rolewatch_index.sources WHERE kind='extracted'") == [
+        {"consecutive_failures": 1},
+    ]
+
+    # The next read sees a normal empty listing, one gone page, one filled notice and one redirect.
+    pages[listing_url] = "<main>No open roles</main>"
+    del pages[urls[0]]
+    pages[urls[1]] = "<header>Acme</header><h1>This role has been filled</h1>"
+    pages[urls[2]] = extracted.PageSample(url=listing_url, body=pages[listing_url])
+    _, settled = index_crawl.crawl_subset(source_ids=[source_id])
+    assert (settled["extractor_specs_accepted"], settled["closed"], write_spec.call_count) == (0, 3, 2)
+    assert openings() == dict.fromkeys(expected, "closed")
+    pages[listing_url] = original
+    pages[urls[0]] = "<header>Acme</header><h1>Engineer 1</h1><p>Build data tools.</p>"
+    _, reopened = index_crawl.crawl_subset(source_ids=[source_id])
+    assert reopened["seen"] == 1
+    assert openings() == {"Engineer 1": "open", "Engineer 2": "closed", "Engineer 3": "closed"}
+
+    # A static shell pauses this source and preserves the last known posting.
+    pages[listing_url] = '<main id="root"></main><script src="/jobs.js"></script>'
+    _, shell = index_crawl.crawl_subset(source_ids=[source_id])
+    assert (shell["extractor_empty_shells"], shell["closed"], write_spec.call_count) == (1, 0, 2)
+    assert index_rows("SELECT state FROM rolewatch_index.sources WHERE kind='extracted'") == [{"state": "paused"}]
+    assert openings()["Engineer 1"] == "open"
 
 
-def test_skipped_extractor_generation_does_not_supersede_the_claimed_read(disposable_database):
+def test_extractor_writes_reject_an_outdated_snapshot_and_ignore_skipped_generation(disposable_database):
     root = "https://careers.acme.com/"
     job_url = root + "jobs/1"
     older, newer = datetime.now(UTC) - timedelta(seconds=1), datetime.now(UTC)
@@ -1560,18 +1580,23 @@ def test_skipped_extractor_generation_does_not_supersede_the_claimed_read(dispos
         first = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
     with store.db(control=True) as conn:
         second = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
-        assert index_store.claim_extractor_generation(conn, source["id"])
-        assert not index_store.claim_extractor_generation(conn, source["id"])
+        assert index_store.claim_extractor_generation(conn, source["id"], None)
+        assert not index_store.claim_extractor_generation(conn, source["id"], None)
 
     index_store.record_source_read(second, source, [], complete=False, started=newer, generation_deferred=True)
+    with store.db(control=True) as conn:
+        stale = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
     posting = {"key": "web:" + job_url, "url": job_url, "title": "Engineer", "company": "Acme",
                "description": "Build data tools.", "raw": {}}
     step = index_store.record_source_read(first, source, [posting], complete=True, started=older,
                                           extractor_spec={"listing_url": root})
     assert step["new_openings"] == 1
+    superseded = index_store.record_source_read(stale, source, [], complete=True, started=newer, gone=[posting["key"]])
+    assert superseded["closed"] == 0
+    assert openings() == {"Engineer": "open"}
     with store.db(control=True) as conn:
+        assert index_store.extractor_state(conn, source["id"])["read_started_at"] == older
         assert root in index_store.employer_source_urls(conn)
-
 
 
 def test_pending_extractor_keeps_fresh_alternatives_to_its_expired_sample(disposable_database):

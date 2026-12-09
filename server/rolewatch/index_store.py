@@ -233,7 +233,7 @@ def queue_extractors(conn, misses):
     known = conn.execute("""
         SELECT s.id,s.url,s.employer,x.sample_urls,x.generate_after<=now() AS generation_due
         FROM rolewatch_index.sources s LEFT JOIN rolewatch_index.extractors x
-          ON x.source_id=s.id AND x.spec IS NULL AND s.state='active'
+          ON x.source_id=s.id AND x.needs_generation AND s.state='active'
     """).fetchall()
     hosts = {host_of(row["url"]) for row in known}
     employers = {row["employer"].casefold() for row in known}
@@ -268,7 +268,7 @@ def queue_extractors(conn, misses):
             if samples != saved:
                 conn.execute("""
                     UPDATE rolewatch_index.extractors SET sample_urls=%s
-                    WHERE source_id=%s AND spec IS NULL AND generate_after<=now()
+                    WHERE source_id=%s AND needs_generation AND generate_after<=now()
                 """, (samples, source["id"]))
             continue
         if queued == EXTRACTOR_QUEUE_BATCH or host in hosts or employer_key in employers:
@@ -288,18 +288,20 @@ def queue_extractors(conn, misses):
 
 def extractor_state(conn, source_id):
     return conn.execute("""
-        SELECT sample_urls,spec,fixture,needs_generation FROM rolewatch_index.extractors WHERE source_id=%s
+        SELECT x.sample_urls,x.spec,x.needs_generation,s.read_started_at
+        FROM rolewatch_index.extractors x JOIN rolewatch_index.sources s ON s.id=x.source_id WHERE s.id=%s
     """, (source_id,)).fetchone()
 
 
-def claim_extractor_generation(conn, source_id):
+def claim_extractor_generation(conn, source_id, revision):
     """Only one scheduled or subset crawl may pay to generate a given site's extractor at once."""
     return conn.execute("""
         UPDATE rolewatch_index.extractors SET generate_after=now()+%s
         WHERE source_id=%s AND needs_generation AND generate_after<=now() AND EXISTS (
-            SELECT FROM rolewatch_index.sources s WHERE s.id=source_id AND s.state='active')
+            SELECT FROM rolewatch_index.sources s WHERE s.id=source_id AND s.state='active'
+              AND s.read_started_at IS NOT DISTINCT FROM %s)
         RETURNING source_id
-    """, (EXTRACTOR_RETRY, source_id)).fetchone() is not None
+    """, (EXTRACTOR_RETRY, source_id, revision)).fetchone() is not None
 
 
 def crawl_sources(conn, run, *, generate_extractors=False):
@@ -313,10 +315,10 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
                a.host_sources>=%s AS platform
         FROM active a LEFT JOIN rolewatch_index.extractors x ON x.source_id=a.id
-        WHERE (a.kind<>'extracted' OR NOT x.needs_generation OR (%s AND x.generate_after<=now()))
+        WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%s AND x.generate_after<=now()))
           AND (%s::bigint[] IS NULL OR a.id=ANY(%s)) AND NOT EXISTS (
             SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=a.id)
-        ORDER BY a.id
+        ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST, a.id
     """, (PLATFORM_HOST_SOURCES, generate_extractors, run["source_ids"], run["source_ids"], run["id"])).fetchall()
 
 
@@ -692,7 +694,8 @@ def _write(save):
 
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
-                       without_posting=(), extractor_spec=None, extractor_drift=False, generation_deferred=False):
+                       without_posting=(), extractor_spec=None, extractor_drift=False, extractor_revision=None,
+                       generation_deferred=False, extractor_terminal=False):
     """Save one source read of a crawl and its step in one transaction.
 
     started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
@@ -712,10 +715,12 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             _record_step(conn, run, source, step, error, duration_ms, 0, count_failure=False)
             return {**step, "held_for_review": False}
         if not conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
-                               WHERE id=%(id)s AND (kind<>'extracted' OR state='active')
+                               WHERE id=%(id)s AND (kind<>'extracted' OR (
+                                 state='active' AND read_started_at IS NOT DISTINCT FROM %(revision)s))
                                  AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
-                               RETURNING 1""", {"started": started, "id": source["id"]}).fetchone():
+                               RETURNING 1""", {"started": started, "id": source["id"],
+                                                 "revision": extractor_revision}).fetchone():
             step = {"state": "complete", **empty}
             _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
                          round((monotonic() - write_started) * 1000))
@@ -727,10 +732,11 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                              (source["id"],))
             elif complete:
                 conn.execute("""
-                    UPDATE rolewatch_index.extractors SET spec=COALESCE(%s,spec),fixture=%s,needs_generation=false
+                    UPDATE rolewatch_index.extractors SET spec=COALESCE(%s,spec),needs_generation=false
                     WHERE source_id=%s
-                """, (Jsonb(extractor_spec) if extractor_spec else None,
-                      [posting["url"] for posting in postings], source["id"]))
+                """, (Jsonb(extractor_spec) if extractor_spec else None, source["id"]))
+            elif extractor_terminal:
+                _pause(conn, source["id"])
         if source.get("aggregator"):
             save_leads(conn, source["id"], postings, gone)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
@@ -750,7 +756,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                     count_failure=not extractor_drift)
+                     count_failure=not (extractor_drift or extractor_terminal))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
 
     step, write_ms = _write(save)
