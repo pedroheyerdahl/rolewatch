@@ -2,8 +2,7 @@
 
 Applied and restored openings must stay visible. Openings the user declined must be screened out.
 The build reads production through ops/prod-sql.sh. Running it again adds new decisions and
-updates labels, so a decision is never dropped once frozen. Tracker imports have no posting text
-and are counted but not frozen.
+updates labels, so a decision is never dropped once frozen. A decision with no posting text, in the job or the job index, is counted but not frozen.
 """
 import argparse
 import json
@@ -23,7 +22,7 @@ STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided no
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
 JOBS = f"""
 SELECT j.id, j.status, j.restore_override IS NOT NULL AS restored,
-       (j.posting @> '{{"tracker_import":true}}') AS tracker_import, j.posting - 'raw' AS posting
+       j.posting - 'raw' AS posting
 FROM jobs j
 WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
   AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)
@@ -37,6 +36,17 @@ EMPLOYMENT = """
 SELECT j.id, a.input#>'{posting,board_employment}' AS board_employment
 FROM jobs j JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version
 WHERE j.workspace_id=%(workspace)s AND a.input#>'{posting,board_employment}' IS NOT NULL
+"""
+# Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
+INDEXED = f"""
+SELECT DISTINCT ON (j.id) j.id, pv.posting - 'raw' AS posting
+FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
+JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
+WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
+  AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)
+  AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
+  AND NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
+ORDER BY j.id, o.last_seen DESC
 """
 PROFILE = "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile WHERE workspace_id=%(workspace)s"
 
@@ -74,16 +84,18 @@ def refresh(path, workspace):
     profile = prod_rows(PROFILE, workspace)[0]["data"]
     jobs = prod_rows(JOBS, workspace)
     reasons = {row["id"]: row["reason"] for row in prod_rows(REASONS, workspace)}
+    indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
     employment = {row["id"]: row["board_employment"] for row in prod_rows(EMPLOYMENT, workspace)}
     missing_text = 0
     for job in jobs:
         label, reason = labeled(job, reasons.get(job["id"]))
         case = frozen.get(job["id"])
         if case is None:
-            if job["tracker_import"] or not (job["posting"].get("description") or "").strip():
+            posting = job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"])
+            if posting is None:
                 missing_text += 1
                 continue
-            posting = {**job["posting"], **({"board_employment": employment[job["id"]]} if job["id"] in employment else {})}
+            posting = {**posting, **({"board_employment": employment[job["id"]]} if job["id"] in employment else {})}
             case = frozen[job["id"]] = {"id": job["id"], "posting": posting}
         case.update(label=label, reason=reason, status=job["status"])
     cases = sorted(frozen.values(), key=lambda case: case["id"])

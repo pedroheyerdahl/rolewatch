@@ -74,21 +74,25 @@ def test_replay_summary_compares_same_labeled_items():
 def test_decision_set_freezes_decisions_and_reports_good_kept_and_bad_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     posting = {"title": "Engineer", "company": "Acme", "description": "Build things."}
-    job = {"restored": False, "tracker_import": False, "posting": posting}
+    job = {"restored": False, "posting": posting}
+    bare = {"title": "Engineer", "company": "Acme"}
     jobs = [{**job, "id": "applied", "status": "Submitted"},
             {**job, "id": "declined", "status": "Decided not to apply"},
-            {**job, "id": "imported", "status": "Submitted", "tracker_import": True}]
+            {**job, "id": "imported", "status": "Submitted", "posting": bare},
+            {**job, "id": "gone", "status": "Submitted", "posting": bare}]
     answers = {decision_set.JOBS: jobs, decision_set.REASONS: [{"id": "declined", "reason": "local-employer"}],
-               decision_set.EMPLOYMENT: [], decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
+               decision_set.EMPLOYMENT: [], decision_set.INDEXED: [{"id": "imported", "posting": posting}],
+               decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
     workspace = UUID(int=1)
 
+    # An import with no text is recovered from the job index. One found nowhere is counted.
     assert decision_set.refresh(tmp_path, workspace)["missing_text"] == 1
     # A later refresh keeps frozen cases when production no longer lists them and updates labels.
     answers[decision_set.JOBS] = [{**jobs[1], "status": "Interviewing"}]
     data = decision_set.refresh(tmp_path, workspace)
     labels = {case["id"]: (case["label"], case["reason"]) for case in data["cases"]}
-    assert labels == {"applied": ("consider", None), "declined": ("consider", None)}
+    assert labels == {"applied": ("consider", None), "declined": ("consider", None), "imported": ("consider", None)}
 
     rows = [{**row, "original_queue": row["stratum"], "current": current} for row, current in zip(decision_set.decision_rows(tmp_path), ("strong", "excluded"))]
     rows[1].update(label="skip", reason="local-employer")
