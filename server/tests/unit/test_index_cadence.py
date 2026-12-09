@@ -1,8 +1,9 @@
 from datetime import UTC, datetime
 from urllib.error import HTTPError
 
-from rolewatch import index_cadence, source_http
-from rolewatch.index_cadence import estimate_cost, replay
+from rolewatch import source_http
+from rolewatch.evals import index_cadence
+from rolewatch.evals.index_cadence import estimate_cost, replay
 
 
 def test_replay_counts_short_lived_openings_and_detection_delay():
@@ -19,7 +20,7 @@ def test_replay_counts_reopenings_separately():
 
 
 def test_slower_detail_crawl_keeps_detail_work_from_skipped_hours():
-    rows = [{"kind": "smartrecruiters", "requests": count, "read_s": count}
+    rows = [{"kind": "smartrecruiters", "jobs": {}, "requests": count, "read_s": count}
             for count in (1, 3, 1, 4)]
     assert estimate_cost(rows, {3}, {"requests": 1, "read_s": 1}) == {"requests": 6, "read_s": 6}
     assert estimate_cost(rows, {1, 3}, {"requests": 1, "read_s": 1}) == {"requests": 7, "read_s": 7}
@@ -62,7 +63,15 @@ def test_report_scores_continuous_holdout_at_the_same_request_count():
     kind = index_cadence.report(rows)["kinds"]["greenhouse"]
     assert kind["sampled"] == 3
     assert kind["complete"] == 2
-    assert kind["change_rates"] == {"fast": 1, "slow": 0}
+    assert kind["scored"] == 3
+    assert kind["holdout_source_hours_missing"] == 1
+    assert kind["change_rates"] == {"fast": 1, "gap": 0, "slow": 0}
     assert len(kind["baseline_by_day"]) == 2
-    assert kind["adaptive"]["requests"] == kind["cadences"]["2"]["requests"] == 8
-    assert kind["adaptive"]["marginal_source"] == "fast"
+    assert kind["adaptive"]["requests"] == kind["cadences"]["2"]["requests"] == 11
+    assert kind["adaptive"]["higher_schedule"]["fast"] == 4
+
+
+
+def test_a_gap_censors_an_unseen_opening_instead_of_counting_a_closure():
+    result = replay([set(), {"before"}, None, {"after"}, set()], {2, 4})
+    assert result == {"opened": 1, "closed": 1, "missed": 0, "delays": [], "censored": 1}

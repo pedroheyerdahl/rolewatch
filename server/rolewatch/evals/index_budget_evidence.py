@@ -10,11 +10,11 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from . import ai_steps, description_facts, paid_usage
-from .config import INDEX_WORKSPACE_ID
-from .index_store import FULL_FACT_READ_DIGEST
+from .. import ai_steps, description_facts, index_facts_batch
+from ..config import INDEX_WORKSPACE_ID
+from ..index_store import FULL_FACT_READ_DIGEST
 
-SQL_GATEWAY = Path(__file__).resolve().parents[2] / "ops/prod-sql.sh"
+SQL_GATEWAY = Path(__file__).resolve().parents[3] / "ops/prod-sql.sh"
 
 
 def sql(query):
@@ -54,31 +54,32 @@ def crawl_sample(start, end):
 
 
 def demand(step, start, end):
-    # Board saves stamp the step and posting versions with the same transaction timestamp.
-    # The change feed commits pages separately. Its steps' elapsed time bounds those writes.
+    # A read can commit several transactions or be resumed. Its run bounds all retained versions.
     return sql(f"""
         WITH reads AS MATERIALIZED (
-            SELECT r.slot,r.scope,c.source_id,c.finished_at,c.duration_ms,s.kind,s.origin,s.created_at
+            SELECT r.slot,r.scope,c.source_id,r.started_at,r.finished_at,s.kind,s.origin,s.created_at
             FROM rolewatch_index.crawl_runs r
             JOIN rolewatch_index.crawl_steps c ON c.run_id=r.id
             JOIN rolewatch_index.sources s ON s.id=c.source_id
             WHERE r.slot >= '{start}' AND r.slot < '{end}' AND r.state='complete' AND r.source_ids IS NULL
-        ), first_reads AS (
-            SELECT source_id,min(finished_at) AS first_read
+        ), first_complete_reads AS (
+            SELECT source_id,min(finished_at) AS first_complete
             FROM rolewatch_index.crawl_steps
-            WHERE (state='complete' OR seen>0)
-              AND error IS DISTINCT FROM 'Superseded by a newer read of this source'
+            WHERE state='complete' AND error IS NULL
             GROUP BY source_id
         ), inputs AS MATERIALIZED (
-            SELECT {FULL_FACT_READ_DIGEST} AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,r.created_at,
-                   CASE WHEN first_read < r.finished_at THEN 'known_source'
+            SELECT {FULL_FACT_READ_DIGEST} AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,
+                   CASE WHEN first_complete < r.started_at THEN 'known_source'
+                   WHEN first_complete IS NULL AND r.kind='jobtech' THEN 'incomplete_change_feed'
+                   WHEN first_complete IS NULL THEN 'never_completed_source'
                    WHEN r.origin='discovery' THEN 'new_discovery_source'
-                   ELSE 'initial_or_bulk_source' END AS cohort
+                   ELSE 'initial_or_bulk_source' END AS cohort,
+                   CASE WHEN r.origin='discovery' AND (first_complete IS NULL OR first_complete >= r.started_at)
+                        THEN (r.created_at AT TIME ZONE 'UTC')::date END AS discovery_cohort_day
             FROM reads r
-            LEFT JOIN first_reads f ON f.source_id=r.source_id
-            JOIN rolewatch_index.posting_versions v ON v.source_id=r.source_id AND (
-                v.seen_at=r.finished_at OR (r.kind='jobtech' AND
-                    v.seen_at BETWEEN r.finished_at-r.duration_ms * interval '1 millisecond' AND r.finished_at))
+            LEFT JOIN first_complete_reads f ON f.source_id=r.source_id
+            JOIN rolewatch_index.posting_versions v
+              ON v.source_id=r.source_id AND v.seen_at BETWEEN r.started_at AND r.finished_at
         ), first_in_sample AS (
             SELECT DISTINCT ON (read_digest) * FROM inputs ORDER BY read_digest,seen_at,source_id
         ), earlier_keys AS MATERIALIZED (
@@ -87,8 +88,7 @@ def demand(step, start, end):
             WHERE v.seen_at < '{start}'
         )
         SELECT (i.slot AT TIME ZONE 'UTC')::date AS day,i.scope,i.kind,i.cohort,
-               CASE WHEN i.cohort='new_discovery_source' THEN (i.created_at AT TIME ZONE 'UTC')::date
-                    END AS discovery_cohort_day,
+               i.discovery_cohort_day,
                count(*) AS distinct_inputs,
                count(*) FILTER (WHERE a.saved_at <= i.seen_at) AS already_cached,
                count(*) FILTER (WHERE e.read_digest IS NOT NULL AND
@@ -141,24 +141,23 @@ def discovery(start, end):
 def batch_usage(rows):
     usage = Counter()
     total = Decimal(0)
+    seen = set()
     for row in rows:
-        body = (row.get("response") or {}).get("body") or {}
-        if not (raw := body.get("usage")):
-            usage["without_usage"] += 1
+        key = row["custom_id"]
+        if key in seen:
             continue
-        tokens = paid_usage.response_usage(raw)
-        cached = tokens["input_token_details"]["cache_read"]
-        written = tokens["input_token_details"]["cache_creation"]
-        amount = paid_usage.openai_batch_cost(body["model"], tokens["input_tokens"], tokens["output_tokens"],
-                                              cached=cached, written=written)
-        if amount is None:
-            raise ValueError(f"No Batch price for {body['model']}")
-        total += amount
-        usage.update({"paid_reads": 1, "cache_hit_reads": bool(cached), "cached_tokens": cached,
-                      "written_tokens": written, "input_tokens": tokens["input_tokens"],
-                      "output_tokens": tokens["output_tokens"]})
-    return dict(usage) | {"usage_dollars": str(total),
-                          "dollars_per_paid_read": str(total / usage["paid_reads"]) if usage["paid_reads"] else None}
+        result = index_facts_batch.result_usage(row)
+        if result is None:
+            continue
+        seen.add(key)
+        usage.update({"paid_reads": result.reported, "cache_hit_reads": result.cached_tokens > 0,
+                      "cached_tokens": result.cached_tokens, "written_tokens": result.written_tokens,
+                      "input_tokens": result.input_tokens, "output_tokens": result.output_tokens})
+        if result.cost is None:
+            usage["unpriced"] += 1
+        else:
+            total += result.cost
+    return dict(usage) | {"accounted_requests": len(seen), "usage_dollars": str(total)}
 
 
 def batch_evidence(client, batch_id):
@@ -176,8 +175,14 @@ def batch_evidence(client, batch_id):
                         if line:
                             yield json.loads(line)
 
-    return batch_usage(rows()) | {"id": batch_id, "requested": batch.request_counts.total,
-                                  "completed": batch.request_counts.completed, "failed": batch.request_counts.failed}
+    usage = batch_usage(rows())
+    requested = batch.request_counts.total
+    missing = requested - usage["accounted_requests"]
+    paid = usage.get("paid_reads", 0)
+    per_read = Decimal(usage["usage_dollars"]) / paid if paid and missing == 0 and not usage.get("unpriced") else None
+    return usage | {"id": batch_id, "requested": requested, "completed": batch.request_counts.completed,
+                    "failed": batch.request_counts.failed, "missing_usage": missing,
+                    "dollars_per_paid_read": str(per_read) if per_read is not None else None}
 
 
 def utc_day(value):

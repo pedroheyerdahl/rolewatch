@@ -29,8 +29,8 @@ requires settled Batch throughput, reservation turnover and daily arrivals.
 [Idx-4d benchmark](idx-4d.md#deployment-and-reservations)
 
 The completed Workday run for the 05:00 UTC slot attempted four sources, read
-three in full and left **5,611** queued. It produced **34** newly uncached
-inputs and **2** older inputs still due. The boards run for that slot had
+three in full and left **5,611** queued. The historical replay attributes
+**30** newly uncached inputs to this initial load. The boards run for that slot had
 attempted 15,351 sources when checked at 14:54 São Paulo time. It was still
 running. Treat the daily need as unmeasured until the weekday sample closes.
 [Workday challenge evidence](idx-4g.md#2-what-the-429s-are)
@@ -49,7 +49,7 @@ seven searches for $0.50 and left its budget curve pending. [Idx-4a PR](https://
 
 Run the tools from the checkout root with the server environment. Keep the
 roster, per-source observations, provider output and benchmark snapshots under
-ignored `data/`. Publish aggregate results.
+ignored `data/`. Publish aggregate results. Keep both evaluation tools for later cadence and spend retuning.
 
 ### Cadence
 
@@ -59,8 +59,9 @@ kind with fewer than eight. The December 9 draw named 142 sources across 23
 kinds. Eight sampled Workday endpoints are recorded as blocked without making
 requests to them. The pilot captured 27 complete source observations on
 455 HTTP requests. Forem returned HTTP 429, so the roster records it as
-blocked. JobTech returned a transport error on the pilot read. The measured run starts at 16:00 São Paulo time on
-December 9 and its 72-hour window ends at 16:00 on December 12.
+blocked. JobTech returned a transport error on the pilot read. The local
+sampler runs with idle sleep inhibited. Its window starts at 16:00 São Paulo
+time on December 9 and ends at 16:00 on December 12.
 
 ```sh
 mkdir -p data/idx-7
@@ -72,18 +73,21 @@ WITH roster AS (
 )
 SELECT id,kind,name,url,population FROM roster WHERE draw<=8 ORDER BY draw,kind
 SQL
-server/.venv/bin/python -m rolewatch.index_cadence sample data/idx-7/roster.csv data/idx-7/hourly.jsonl
-server/.venv/bin/python -m rolewatch.index_cadence report data/idx-7/hourly.jsonl
+server/.venv/bin/python -m rolewatch.evals.index_cadence sample data/idx-7/roster.csv data/idx-7/hourly.jsonl
+server/.venv/bin/python -m rolewatch.evals.index_cadence report data/idx-7/hourly.jsonl
 ```
 
 The sampler reads separately from production with the existing adapters.
 It serializes requests per host, leaves a second between requests and stops
 requests to a host after a 429, managed challenge or 503. Keep a pilot stop in
-the roster's optional `blocked_reason` field if restarting. The first day
+the roster's optional `blocked_reason` field if restarting. Restart into a
+new file and concatenate the observations from the same roster before
+reporting. The first day
 warms detail lookups and estimates each source's hourly chance of a job
 opening or closing. The report separately shows the hourly share of reads with
-a membership or title and description change. It requires a continuous holdout and flags
-reads that still have detail pages deferred. The remaining days replay 1, 2, 4 and 6 daily
+a membership or title and description change. It flags reads that deferred
+detail pages and counts missing source-hours. A gap skips any slot at that
+hour and censors openings whose fate crossed it. The remaining days replay 1, 2, 4 and 6 daily
 slots anchored at 05:00 UTC, and compare the change-rate schedule at the same
 expected request count. The latter blends the two schedules bracketing the
 observed request budget without using misses to choose the blend.
@@ -104,36 +108,46 @@ change feed, charge for elapsed windows and one overlap per read.
 ### Daily facts demand and backlog
 
 ```sh
-server/.venv/bin/python -m rolewatch.index_budget_evidence sample 2026-12-10 2026-12-12
-server/.venv/bin/python -m rolewatch.index_budget_evidence demand 2026-12-10 2026-12-12
-server/.venv/bin/python -m rolewatch.index_budget_evidence backlog --previous-step \
+server/.venv/bin/python -m rolewatch.evals.index_budget_evidence sample 2026-12-10 2026-12-12
+server/.venv/bin/python -m rolewatch.evals.index_budget_evidence demand 2026-12-10 2026-12-12
+server/.venv/bin/python -m rolewatch.evals.index_budget_evidence backlog --previous-step \
   7d5d0889e3cb317b91158d8ff61a78987d3faf25a926187b7be796206794c038
-server/.venv/bin/python -m rolewatch.index_budget_evidence batch BATCH_ID
+server/.venv/bin/python -m rolewatch.evals.index_budget_evidence batch BATCH_ID
 ```
 
 Dates are UTC and the end is exclusive. Use the crawl sample to check that the
 two days have both runs per scope and to disclose partial coverage. The demand
 query attributes retained posting versions to completed scheduled crawls,
-including Workday. It hashes the exact title and description using the index's
+including Workday, using the run timestamps and the sources the run read.
+It hashes the exact title and description using the index's
 cache expression and counts each new uncached input once across sources and
 days. Attribute the work to its scheduled slot's UTC day, including writes
 after midnight. Separate first reads by discovery cohort day from reads on
-known sources. Count older keys due again and first reads of bulk additions in the
+sources with a prior complete read. Show sources that have never completed
+as separate cohorts, including a separate row for the unfinished JobTech
+feed. Count older keys due again and first reads of bulk additions in the
 backlog. Keep lost, superseded and not-yet-attempted coverage in view. The
 database has version history and saved facts, with no historical snapshot of
 exactly which version was current at every worker scan.
 
+The December 8 production replay finds **4,630** recurring uncached inputs
+after the attribution fix, down from the original query's **31,941**. It
+assigns **30,962** distinct new inputs to the incomplete JobTech feed and
+**26,755** to other sources without a complete read. These slots predate
+the measurement window for the budget decision.
+
 Use Responses batch IDs observed on the production worker at the active digest.
-The batch command reads aggregate usage and cache hits from the provider's
-completed output. Reconcile its totals against the worker's settled spend.
-Use the ledger's held dollars, completed reads and timestamps to account for
-time spent waiting with a reservation. Publish the count of requests with
-missing usage alongside the mean cost per billed read.
+Use the worker's `index_location_batch_finished` event for settled spend,
+paid reads, cache hits, and the number of requests priced at their hold. For
+batches from before those fields shipped, the batch command summarizes
+provider output through the worker's usage parser. It reports missing and
+unpriced usage and only gives a mean when all costs are accounted for.
+Use the ledger's holds and timestamps to measure reservation turnover.
 
 ### Discovery
 
 ```sh
-server/.venv/bin/python -m rolewatch.index_budget_evidence discovery 2026-12-09 2026-12-12
+server/.venv/bin/python -m rolewatch.evals.index_budget_evidence discovery 2026-12-09 2026-12-12
 ```
 
 Use idx-4a's frozen registry and benchmark references for the live

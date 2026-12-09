@@ -4,7 +4,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from rolewatch import description_facts, index_budget_evidence
+from rolewatch import description_facts
+from rolewatch.evals import index_budget_evidence
 
 
 def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_database, monkeypatch):
@@ -24,15 +25,15 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
                 VALUES (%s,%s,'Example',%s,%s) RETURNING id
             """, (kind, f"https://{kind}.example", origin, created)).fetchone()["id"]
 
-        def reads(source_id, scope, at, postings, *, written=None):
+        def reads(source_id, scope, at, postings, *, written=None, state="complete", step_end=None):
             run = conn.execute("""
-                INSERT INTO rolewatch_index.crawl_runs (slot,state,scope)
-                VALUES (%s,'complete',%s) RETURNING id
-            """, (at, scope)).fetchone()["id"]
+                INSERT INTO rolewatch_index.crawl_runs (slot,state,scope,started_at,finished_at)
+                VALUES (%s,'complete',%s,%s,%s) RETURNING id
+            """, (at, scope, at, step_end or written or at)).fetchone()["id"]
             conn.execute("""
-                INSERT INTO rolewatch_index.crawl_steps (run_id,source_id,state,seen,finished_at)
-                VALUES (%s,%s,'complete',%s,%s)
-            """, (run, source_id, len(postings), written or at))
+                INSERT INTO rolewatch_index.crawl_steps (run_id,source_id,state,seen,finished_at,duration_ms)
+                VALUES (%s,%s,%s,%s,%s,1000)
+            """, (run, source_id, state, len(postings), step_end or written or at))
             for posting in postings:
                 opening = conn.execute("""
                     INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
@@ -48,13 +49,29 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
         reads(workday, "workday", start - timedelta(days=1), [unchanged])
         reads(workday, "workday", start + timedelta(hours=5), [unchanged | {"metadata": True}, recurring, cached])
         reads(boards, "boards", start + timedelta(days=1, hours=17), [recurring, discovered], written=end)
+        feed = source("jobtech", "feed", start)
+        feed_posting = {"title": "Feed engineer", "description": "Build the feed."}
+        reads(feed, "boards", start + timedelta(hours=5), [feed_posting], state="partial",
+              written=start + timedelta(hours=6), step_end=start + timedelta(hours=8))
+        reads(feed, "boards", start + timedelta(days=1, hours=5), [feed_posting | {"metadata": True}], state="partial")
+        incomplete = source("oracle", "harvest", start - timedelta(days=2))
+        reads(incomplete, "boards", start - timedelta(days=1), [unchanged], state="partial")
+        reads(incomplete, "boards", start + timedelta(hours=10),
+              [{"title": "Imported engineer", "description": "Build the import."}], state="partial")
         conn.execute("""
             INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_at)
             VALUES (%s,%s,'{}',%s)
         """, (step, description_facts.read_key(cached), start))
 
         rows = index_budget_evidence.demand(step, start, end)
-        recurring_row, new_source_row = rows
+        by_kind = {row["kind"]: row for row in rows}
+        assert set(by_kind) == {"jobtech", "oracle", "workday", "ashby"}
+        feed_row = by_kind["jobtech"]
+        assert feed_row["day"] == start.date()
+        assert (feed_row["cohort"], feed_row["newly_uncached"]) == ("incomplete_change_feed", 1)
+        oracle_row = by_kind["oracle"]
+        assert (oracle_row["cohort"], oracle_row["newly_uncached"]) == ("never_completed_source", 1)
+        recurring_row, new_source_row = by_kind["workday"], by_kind["ashby"]
         assert recurring_row["day"] == start.date()
         assert recurring_row["scope"] == "workday"
         assert recurring_row["cohort"] == "known_source"

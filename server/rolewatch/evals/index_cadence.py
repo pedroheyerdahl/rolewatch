@@ -13,9 +13,9 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from . import description_facts, source_http, store
-from .boards import ADAPTERS
-from .collector import PartialBoardRead, collect, collect_changes
+from .. import description_facts, source_http, store
+from ..boards import ADAPTERS
+from ..collector import PartialBoardRead, collect, collect_changes
 
 HOUR = timedelta(hours=1)
 CADENCES = (1, 2, 4, 6)
@@ -121,9 +121,16 @@ def sample(roster, hours, output):
 
 def replay(frames, slots):
     """Score intervals beginning inside the window. Hours are measured from first hourly detection."""
-    active = {key: (None, None) for key in frames[0]}
+    active = None
     result = {"opened": 0, "closed": 0, "missed": 0, "delays": [], "censored": 0}
-    for hour, present in enumerate(frames[1:], 1):
+    for hour, present in enumerate(frames):
+        if present is None:
+            result["censored"] += sum(start is not None and seen is None for start, seen in (active or {}).values())
+            active = None
+            continue
+        if active is None:
+            active = dict.fromkeys(present, (None, None))
+            continue
         for key in active.keys() - present:
             start, seen = active.pop(key)
             result["closed"] += 1
@@ -137,13 +144,13 @@ def replay(frames, slots):
                 if start is not None and seen is None:
                     active[key] = start, hour
                     result["delays"].append(hour - start)
-    result["censored"] = sum(start is not None and seen is None for start, seen in active.values())
+    result["censored"] += sum(start is not None and seen is None for start, seen in (active or {}).values())
     return result
 
 
 def schedule(rows, slots_per_day):
     return {hour for hour, row in enumerate(rows)
-            if (datetime.fromisoformat(row["hour"]).hour - 5) % (24 // slots_per_day) == 0}
+            if row["jobs"] is not None and (datetime.fromisoformat(row["hour"]).hour - 5) % (24 // slots_per_day) == 0}
 
 
 def estimate_cost(rows, slots, floor):
@@ -156,7 +163,7 @@ def estimate_cost(rows, slots, floor):
         return Counter({metric: sum(rows[slot][metric] for slot in slots) for metric in ("requests", "read_s")})
     stop = max(slots)
     return Counter({metric: len(slots) * floor[metric] + sum(max(0, row[metric] - floor[metric])
-                                                            for row in rows[1:stop + 1])
+                                                            for row in rows[1:stop + 1] if row["jobs"] is not None)
                     for metric in ("requests", "read_s")})
 
 
@@ -164,11 +171,11 @@ def score(panel, cadence, floors):
     totals, delays = Counter(), []
     for source, rows in panel.items():
         slots = schedule(rows, cadence[source])
-        result = replay([set(row["jobs"]) for row in rows], slots)
+        result = replay([None if row["jobs"] is None else set(row["jobs"]) for row in rows], slots)
         delays.extend(result.pop("delays"))
         totals.update(result)
         totals.update(estimate_cost(rows, slots - {0}, floors[source]))
-    return dict(totals) | {"detected": len(delays), "total_delay_h": sum(delays),
+    return {"requests": 0, "read_s": 0} | dict(totals) | {"detected": len(delays), "total_delay_h": sum(delays),
                            "median_delay_h": median(delays) if delays else None,
                            "p90_delay_h": sorted(delays)[(9 * len(delays) - 1) // 10] if delays else None}
 
@@ -204,17 +211,22 @@ def report(rows):
     output = {"start": start.isoformat(), "end": end.isoformat(), "hours": hours, "kinds": {}}
     for kind, sources in sorted(by_kind.items()):
         errors = Counter(row["error"] for series in sources.values() for row in series.values() if row["error"])
-        item = output["kinds"][kind] = {"sampled": len(sources), "complete": 0, "errors": dict(errors)}
+        item = output["kinds"][kind] = {"sampled": len(sources), "complete": 0, "scored": 0,
+                                         "holdout_source_hours_missing": 0, "errors": dict(errors)}
         if hours < 72:
             continue
         test, floors, rates, content_rates = {}, {}, {}, {}
         for source, series in sources.items():
-            timeline = [series.get(start + hour * HOUR) for hour in range(hours + 1)]
+            timestamps = (start + hour * HOUR for hour in range(hours + 1))
+            timeline = [series.get(hour, {"kind": kind, "hour": hour.isoformat(), "jobs": None}) for hour in timestamps]
             train, held_out = timeline[:25], timeline[24:]
-            pairs = [(a, b) for a, b in zip(train, train[1:]) if a and a["jobs"] is not None
-                     and b and b["jobs"] is not None]
-            if not pairs or any(row is None or row["jobs"] is None for row in held_out):
+            gaps = sum(row["jobs"] is None for row in held_out)
+            item["holdout_source_hours_missing"] += gaps
+            pairs = [(a, b) for a, b in zip(train, train[1:]) if a["jobs"] is not None and b["jobs"] is not None]
+            if not pairs or not any(a["jobs"] is not None and b["jobs"] is not None
+                                    for a, b in zip(held_out, held_out[1:])):
                 continue
+            item["complete"] += not gaps
             test[source] = held_out
             rates[source] = mean(a["jobs"].keys() != b["jobs"].keys() for a, b in pairs)
             content_rates[source] = mean(a["jobs"] != b["jobs"] for a, b in pairs)
@@ -223,7 +235,7 @@ def report(rows):
                 # The stream rereads an overlap on each poll and then covers the elapsed hourly windows.
                 floors[source]["read_s"] /= max(1, floors[source]["requests"])
                 floors[source]["requests"] = 1
-        item["complete"] = len(test)
+        item["scored"] = len(test)
         if not test:
             continue
         item["change_rates"] = rates
