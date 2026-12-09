@@ -72,7 +72,8 @@ EMPLOYMENT_WORDS = {
 PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor", "employer of record")
 # A quote under one of these headings, or that is a short label before a pay amount, is pay and offers no work option. An amount is a
 # number after a currency symbol, or one the size of a salary beside a currency code, so "EST 9-5" is no pay.
-PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "benefits", "perks", "equity", "remuneration")
+# Headings whose lines are pay. A benefits or perks list can state how the employer works, so it is not one.
+PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "equity", "remuneration")
 LABEL_WORDS = 6
 _SALARY = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
 PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b[A-Z]{{3}}\b\s*{_SALARY}|{_SALARY}\s*\b[A-Z]{{3}}\b"
@@ -191,16 +192,16 @@ class Group(NamedTuple):
 
 GROUPS = {
     "work_options": Group("""Each way this role can be worked, one entry per mode it offers: remote, hybrid, or
-onsite. Require a statement that applies to this role, such as a role location field or an explicit description
-of how the person in this role will work. Skip company-wide policies, perks, and other teams, even when written
-in the same posting. "We offer hybrid work options" and "Roles can be remote, hybrid, or office" offer no mode
-for this role. A role introduction can name an office and praise the employer's flexible or hybrid model in the
-same sentence. That states a worksite and a company policy. Report hybrid only when the quote assigns this hire
-a hybrid arrangement, such as a schedule or permission to work away from that office. Occasional remote-work
-benefits and temporary on-site onboarding offer no separate mode. A posting that names worksites and never
-offers remote work has no remote option.
+onsite. Require a statement that applies to this role: a role location field, an explicit description of how
+the person in this role will work, or a statement of how the employer works, such as "We operate on a hybrid work
+model" or "We are a fully remote company". An employer's working model is this role's mode wherever the posting
+states it, also in a benefits list or beside an office, unless the posting gives this role another mode. Skip
+other teams, lists of arrangements that do not say which one this role has, such as "Roles can be remote,
+hybrid, or office", and occasional perks such as a remote-work stipend or a day a week from home, which offer no
+separate mode. Temporary on-site onboarding offers no separate mode either. A posting that names worksites and
+never offers remote work has no remote option.
 The quote must state the mode in words such as remote, hybrid, or on-site, and must never be a pay line, a pay
-tier, a benefit, or the title. Give hiring_area, the countries or world regions it can be worked from, each
+tier, or the title. Give hiring_area, the countries or world regions it can be worked from, each
 copied exactly from your quote, or the one phrase such as "worldwide" or "anywhere in the world" that your quote
 uses when it says so, or null when your quote names none. An office,
 a worksite, travel, a pay market, or a working-hours overlap is not a hiring area. A country that only names
@@ -400,7 +401,9 @@ def pay_context(quote, description):
     amount = re.search(PAY_LINE, quote)
     if amount and len(quote[:amount.start()].split()) <= LABEL_WORDS:
         return True
-    for line in reversed(description[:description.find(quote)].splitlines()):
+    # The nearest heading decides. A quote that opens with its own heading, such as "Work Schedule:", sits under it.
+    own = [line for line in quote.splitlines()[:1] if line.strip().endswith(":")]
+    for line in reversed(description[:description.find(quote)].splitlines() + own):
         line = line.strip()
         # A heading is a short line without sentence punctuation.
         if line and len(line.split()) <= LABEL_WORDS and line[0] not in "-•*" and line[-1] not in ".!?,;":

@@ -144,7 +144,9 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Compensation\n"
            "Remote (Regardless of Location): $286,200 - $326,700\n"
            "Benefits\n"
-           "Work from anywhere perk.")
+           "We operate on a hybrid work model.\n"
+           "Compensation\n"
+           "Work Schedule:\nHybrid working mode, 08:00 - 17:00.")
 
 
 def test_part_of_a_region_reads_as_the_region():
@@ -155,7 +157,10 @@ def test_part_of_a_region_reads_as_the_region():
 @pytest.mark.parametrize("claim, expected", [
     # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
     (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
-    (option("remote", "Work from anywhere perk."), None),
+    # A benefits list is no pay heading: the employer's working model stated there is this role's mode. A quote that
+    # opens with its own heading sits under it, not under the pay heading above.
+    (option("hybrid", "We operate on a hybrid work model."), ("hybrid", None)),
+    (option("hybrid", "Work Schedule:\nHybrid working mode, 08:00 - 17:00."), ("hybrid", None)),
     # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
     (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
     # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.

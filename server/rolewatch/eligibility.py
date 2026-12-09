@@ -175,17 +175,19 @@ def work_arrangements(facts, settings):
         if remote_only and facts.application_requirements.unread_cause in FORM_UNREAD:
             return [], [gap("work_arrangements", "application_requirements", facts.application_requirements)]
         return CLEAR
-    # A location whose mode no source states may be worked on-site or hybrid, but it never says the posting has no
-    # remote option: that needs a stated incompatible mode or an attendance requirement.
+    # A location whose mode no source states may be worked on-site or hybrid.
     unmoded = [claim for claim in options if not claim.value.mode]
     if unmoded and not remote_only:
         if {"hybrid", "onsite"} <= set(allowed):
             return CLEAR
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
-    if len(unmoded) < len(options) or remote_only and attendance:
+    # A posting that names worksites and never offers remote work has no remote option. That needs worksites in
+    # known countries: a bare country says where, not how, and a label no place reads may be a mode in other words.
+    open_ = [claim for claim in unmoded if not (claim.value.worksites and claim.value.hiring_area)]
+    if len(open_) < len(options) or remote_only and attendance:
         return options + (attendance if "remote" in allowed else []), []
-    if unmoded:
-        return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
+    if open_:
+        return [], [inconclusive("work_arrangements", "work_options", facts.work_options, open_)]
     return [], [gap("work_arrangements", "work_options", facts.work_options)]
 
 
@@ -237,9 +239,9 @@ def locations(facts, settings) -> list[Location]:
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     # A location whose source states no mode can dispute the hiring area another source states for an option, as a
     # board's `Latin America` does beside a description's "USA Contractor / 100% Remote". It never decides that area
-    # alone, and a source that states the mode of its other locations keeps it apart, as a board's bare Remote beside
-    # `Germany` does.
-    moded = {claim.source for claim in options if claim.value.mode}
+    # alone. A source whose moded option names no place keeps it apart, as a board's bare Remote beside `Germany`
+    # does, while one that places every option lists it as one more place, as in `United States | São Paulo, BR`.
+    moded = {claim.source for claim in options if claim.value.mode and not claim.value.hiring_area}
     disputing = [claim for claim in unmoded if claim.value.hiring_area and claim.source not in moded]
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []

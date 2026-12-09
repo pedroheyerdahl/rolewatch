@@ -41,7 +41,7 @@ SCHEMA_JOB = schema_job(
     baseSalary={"currency": "USD", "value": {"minValue": 90000, "maxValue": 120000, "unitText": "YEAR"}},
 )
 SCHEMA_FACTS = {
-    "work_options": [("remote", ["BR", "MX"], []), (None, None, ["São Paulo, BR", "London, UK"])],
+    "work_options": [("remote", ["BR", "MX"], []), (None, ["BR", "GB"], ["São Paulo, BR", "London, UK"])],
     "employment_types": ["full-time", "contract"],
     "pay": [(Decimal(90000), Decimal(120000), "USD", "annual", None)],
 }
@@ -85,7 +85,7 @@ FULL = {
         "additionalLocations": ["Remote - Canada", "Denver, CO"], "timeType": "Full time",
     }}, {
         # The remote type describes only the primary location. Denver states no mode.
-        "work_options": [("hybrid", None, ["Austin, TX, US"]), ("remote", ["CA"], []), (None, None, ["Denver, CO"])],
+        "work_options": [("hybrid", ["US"], ["Austin, TX, US"]), ("remote", ["CA"], []), (None, None, ["Denver, CO"])],
         "employment_types": ["full-time"],
     }),
     "breezy": ({"locations": [{"name": "Bogotá", "country": {"name": "Colombia", "id": "CO"}, "is_remote": True}]},
@@ -97,7 +97,7 @@ FULL = {
         "customField": [{"fieldLabel": "Role Type", "valueLabel": "Office"}],
         "typeOfEmployment": {"label": "Part-time"}, "language": {"code": "es"},
     }, {
-        "work_options": [("onsite", None, ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
+        "work_options": [("onsite", ["ES"], ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
     }),
     **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims", "jsonld")},
     # The employment services' labels are Swedish and French, so only their places are board facts.
@@ -106,7 +106,7 @@ FULL = {
                 {"work_options": [(None, None, ["Järfälla, Stockholms län, Sverige"])]}),
     "forem": ({"lieuxtravaillocalite": ["Namur", "NAMUR"], "lieuxtravailregion": ["Province de Namur"],
                "lieuxtravailregionnuts": ["BE", "BE35"], "typecontrat": "CDI"},
-              {"work_options": [(None, None, ["Namur, BE"])]}),
+              {"work_options": [(None, ["BE"], ["Namur, BE"])]}),
     "recruitee": ({
         "remote": False, "hybrid": True, "on_site": False, "employment_type_code": "fulltime_permanent",
         "locations": [{"name": "Utrecht", "country": "Netherlands", "country_code": "NL"},
@@ -137,7 +137,7 @@ FULL = {
         "atsLocation": {"city": "Boston", "state": "Massachusetts", "country": "United States"},
     }, {
         # The older remote flag disagrees with the location type, and both are the board's own fields.
-        "work_options": [("onsite", None, ["Boston, Massachusetts, United States"]),
+        "work_options": [("onsite", ["US"], ["Boston, Massachusetts, United States"]),
                          ("remote", ["US"], ["Boston, Massachusetts, United States"])],
         "employment_types": ["full-time"],
     }),
@@ -154,7 +154,7 @@ FULL = {
     "oracle": ({"requisition": {
         "WorkplaceType": "On-site", "PrimaryLocation": "Dublin", "PrimaryLocationCountry": "IE",
         "secondaryLocations": [{"Name": "Cork", "CountryCode": "IE"}], "JobSchedule": "Full time",
-    }}, {"work_options": [("onsite", None, ["Dublin, IE", "Cork, IE"])], "employment_types": ["full-time"]}),
+    }}, {"work_options": [("onsite", ["IE"], ["Dublin, IE", "Cork, IE"])], "employment_types": ["full-time"]}),
     "taleo": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
     "successfactors": ({"description": "Role"}, {}),
     "web": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
@@ -230,6 +230,13 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),
     # A region beside a city is a worksite, not a hiring area.
     ("LATAM, São Paulo", [(None, None, ["LATAM, São Paulo"])]),
+    # An option listed only at places in known countries hires there, whatever its mode.
+    ("Pune, India", [(None, ["IN"], ["Pune, India"])]),
+    ("United States | São Paulo, Brazil", [(None, ["US", "BR"], ["São Paulo, Brazil"])]),
+    # Three or more countries are a list of them, and a trailing Only restates the place.
+    ("Germany, France, Spain", [(None, ["DE", "FR", "ES"], [])]),
+    ("Remote - United States Only", [("remote", ["US"], [])]),
+    ("Remoto - Mexico", [("remote", ["MX"], [])]),
 ])
 def test_a_location_label_with_a_mode_states_the_option_it_describes(label, options):
     facts = board_facts("greenhouse", {"location": {"name": label}}, {})
@@ -296,22 +303,22 @@ TUCSON = {"jobLocationType": "TELECOMMUTE",
 
 @pytest.mark.parametrize("job, options", [
     # Google defines TELECOMMUTE with a worksite country and no applicant requirement as remote in that country.
-    (TUCSON, [("remote", ["US"], []), (None, None, ["Tucson, AZ, US"])]),
+    (TUCSON, [("remote", ["US"], []), (None, ["US"], ["Tucson, AZ, US"])]),
     ({**TUCSON, "applicantLocationRequirements": {"@type": "Country", "name": "Canada"}},
-     [("remote", ["CA"], []), (None, None, ["Tucson, AZ, US"])]),
+     [("remote", ["CA"], []), (None, ["US"], ["Tucson, AZ, US"])]),
     # An applicant requirement that names no country takes precedence and states no hiring area.
     ({**TUCSON, "applicantLocationRequirements": {"@type": "AdministrativeArea", "name": "Latin America"}},
-     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+     [("remote", None, []), (None, ["US"], ["Tucson, AZ, US"])]),
     # A requirement that identifies its place only by @id, here Wikidata's Canada, is explicit and states no hiring
     # area, whether it stands alone or beside a named country. The US office never stands in for it.
     ({**TUCSON, "applicantLocationRequirements": {"@type": "Country", "@id": "https://www.wikidata.org/wiki/Q16"}},
-     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+     [("remote", None, []), (None, ["US"], ["Tucson, AZ, US"])]),
     ({**TUCSON, "applicantLocationRequirements": [{"@type": "Country", "name": "Brazil"},
                                                   {"@type": "Country", "@id": "https://www.wikidata.org/wiki/Q16"}]},
-     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+     [("remote", None, []), (None, ["US"], ["Tucson, AZ, US"])]),
     # An entry that names no place and has no @id is explicit and unresolved too, and it is not cited.
     ({**TUCSON, "applicantLocationRequirements": {"@type": "Country"}},
-     [("remote", None, []), (None, None, ["Tucson, AZ, US"])]),
+     [("remote", None, []), (None, ["US"], ["Tucson, AZ, US"])]),
     # With no work mode to cite, the entry leaves nothing to cite, so only the work options fail to read.
     ({"applicantLocationRequirements": {"@type": "Country"}}, "read_failed"),
     ({"applicantLocationRequirements": [{"@type": "Country", "name": "  "}], "employmentType": "FULL_TIME"},
@@ -493,3 +500,14 @@ def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_t
 ])
 def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_states_them(raw, options):
     assert summary(board_facts("lever", raw, {}))["work_options"] == options
+
+
+@pytest.mark.parametrize("kind, raw, options", [
+    # Workday postings saved before the adapter kept the payload hold only their labels and workplace.
+    ("workday", {"place_labels": ["Singapore"], "workplaceType": "Hybrid"}, [("hybrid", ["SG"], [])]),
+    # A SmartRecruiters location that is neither hybrid nor remote is on-site.
+    ("smartrecruiters", {"location": {"city": "Pune", "country": "in", "remote": False, "hybrid": False}},
+     [("onsite", ["IN"], ["Pune, in"])]),
+])
+def test_a_board_that_states_where_and_how_through_saved_fields_keeps_both(kind, raw, options):
+    assert summary(board_facts(kind, raw, {}))["work_options"] == options

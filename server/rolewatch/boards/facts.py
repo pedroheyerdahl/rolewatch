@@ -20,18 +20,20 @@ from .common import employment_terms, plain
 MODE_FIELDS = frozenset({"workplace type", "role type", "work arrangement", "location type"})
 EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contract type", "type of contract"})
 _MODE_TERMS = {
-    "remote": "remote", "fullyremote": "remote", "home": "remote", "telecommute": "remote",
+    "remote": "remote", "fullyremote": "remote", "home": "remote", "telecommute": "remote", "remoto": "remote",
+    "remota": "remote",
     "hybrid": "hybrid", "partiallyremote": "hybrid",
     "onsite": "onsite", "office": "onsite", "inoffice": "onsite",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
 # and has one way to match, so a long label from a board costs linear time.
-_MODE_WORD = r"(?:fully[\s-]+)?remote|hybrid|on[\s-]?site"
+_MODE_WORD = r"(?:fully[\s-]+)?remote|remot[oa]|hybrid|on[\s-]?site"
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
+_ONLY = re.compile(r"\W+only\Z", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
@@ -243,6 +245,8 @@ def located(where, country):
     names another country than the board's is a worksite, such as `Georgia` in the United States. A region, or a list
     of countries and regions such as `LATAM, US` or `US/Canada`, is a hiring area of all their countries. The last value tells
     whether the board's country shaped the answer."""
+    # `Only` restates the place, as in `Remote - United States Only`.
+    where = _ONLY.sub("", where) or where
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
@@ -251,7 +255,9 @@ def located(where, country):
     # Every piece must be a region or a country. A comma list of countries can be a place, as `Georgia, US` is, so
     # it reads as an area only beside a region or with another separator; a region beside a city, as in
     # `LATAM, São Paulo`, is a worksite.
-    if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or len(listed) > len(pieces)):
+    # A place names at most a region and its country, so three or more countries are a list of them.
+    if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or len(listed) > len(pieces)
+                       or len(listed) > 2):
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
@@ -297,9 +303,9 @@ def entries(location, labelled):
 def option(mode, entries_, cites=(), areas=None):
     hiring = [area for entry in entries_ for area in entry.areas] + list(areas or ())
     reached = [country for entry in entries_ for country in entry.reached]
-    # An option that states a hiring area is hirable in every country it names a worksite in, too. A remote option
-    # listed only at places in known countries, such as `Remote - Mexico City`, hires in those countries.
-    if hiring or mode == "remote" and reached and not any(entry.bare or entry.unplaced for entry in entries_):
+    # An option that states a hiring area is hirable in every country it names a worksite in, too. An option listed
+    # only at places in known countries, such as `Remote - Mexico City` or `Pune, India`, hires in those countries.
+    if hiring or reached and not any(entry.bare or entry.unplaced for entry in entries_):
         hiring += reached
     sites = [site for entry in entries_ for site in entry.sites]
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
@@ -510,6 +516,9 @@ def workable(raw):
 
 
 def workday_(raw):
+    if "jobPostingInfo" not in raw and "place_labels" in raw:
+        # Postings collected before the adapter kept Workday's payload hold only its saved labels and workplace.
+        return labels(raw)
     info = lambda: child(raw, "jobPostingInfo")
 
     def options():
@@ -544,7 +553,9 @@ def breezy(raw):
 
 
 def labels(raw):
-    return {"work_options": lambda: work_options(place(path, label) for path, label in records(raw, "place_labels", str))}
+    """The place labels and workplace an adapter saved with the posting."""
+    return {"work_options": lambda: work_options([place(path, label) for path, label in records(raw, "place_labels", str)],
+                                                 [mode("workplaceType", raw.get("workplaceType"))])}
 
 
 def smartrecruiters(raw):
@@ -555,7 +566,9 @@ def smartrecruiters(raw):
                     # An employer-entered field wins over the generic flags.
                     return [found]
         location = child(raw, "location")
-        return [flagged(location, "hybrid", "hybrid", "location.") or flagged(location, "remote", "remote", "location.")]
+        # As the adapter reads them: a location that is neither hybrid nor remote is on-site.
+        return [flagged(location, "hybrid", "hybrid", "location.") or flagged(location, "remote", "remote", "location.")
+                or (Mode("onsite", "location.remote", "false") if location.get("remote") is False else None)]
 
     def location():
         details = child(raw, "location")
