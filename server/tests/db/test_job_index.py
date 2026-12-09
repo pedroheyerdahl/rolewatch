@@ -19,7 +19,8 @@ from rolewatch import (description_facts, index_cascade, index_crawl, index_dedu
                        index_match, index_store, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.collector import collect
+from rolewatch.boards import workday
+from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets.index_match import backtest, shadow_report
@@ -61,7 +62,7 @@ def boards(disposable_database, monkeypatch):
 
 
 def crawl(hours=0):
-    index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
+    index_crawl.crawl_tick(uuid4(), "boards", now=SLOT + timedelta(hours=hours))
 
 
 def index_rows(sql, *args):
@@ -295,6 +296,53 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
+def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_slot(boards, monkeypatch):
+    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(3)]
+    with store.db(control=True) as conn:
+        for number, url in enumerate(sites):
+            index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
+        # Site 1 was never read in full, site 2 was read before site 0.
+        conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
+                            WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
+    ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    due, reads, hand_over_after = [SLOT], [], [1]
+    boards.rows[BOARD] = [listing(1)]
+    fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
+
+    def read(source, *, crawl_slot=None, outcomes=None):
+        outcomes.setdefault("started", datetime.now(UTC))
+        reads.append(source["url"])
+        if sum(url in sites for url in reads) == hand_over_after[0]:
+            due[0] += timedelta(hours=12)  # The next slot comes during this read, which keeps what it fetched.
+            raise PartialBoardRead(fetched, workday.WorkdayStopped(source["url"]))
+        return []
+
+    monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
+    monkeypatch.setattr(index_crawl, "read_source", read)
+    monkeypatch.setattr(index_crawl, "WORKDAY_LANE_CONCURRENCY", 1)
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # One lane, so the reads go in queue order.
+
+    index_crawl.crawl_tick(uuid4(), "workday")
+    assert reads == [sites[1]]
+    run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
+    assert run["state"] == "complete" and (run["summary"]["left_unread"], run["summary"]["failed_sources"]) == (2, 0)
+    assert index_rows("SELECT source_id,state FROM rolewatch_index.crawl_steps") == [
+        {"source_id": ids[sites[1]], "state": "partial"}]
+    assert openings() == {"Engineer 1": "open"}
+    assert index_rows("SELECT consecutive_failures FROM rolewatch_index.sources WHERE id=%s", ids[sites[1]]) == [
+        {"consecutive_failures": 0}]
+    # The boards run reads every other board.
+    reads.clear()
+    index_crawl.crawl_tick(uuid4(), "boards")
+    assert sorted(reads) == sorted([BOARD, OTHER_BOARD])
+    # The next slot's Workday run reads the least recently read in full first: the site the handover cut short, then
+    # the ones the last run left.
+    reads.clear()
+    hand_over_after[0] = None
+    index_crawl.crawl_tick(uuid4(), "workday")
+    assert reads == [sites[1], sites[2], sites[0]]
+
+
 def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
@@ -306,8 +354,8 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     with store.db(control=True) as conn:
         assert index_store.index_summary(conn)["new_on_last_crawl"] == 0
         # A subset of one paces its reads as the full crawl does.
-        assert [source["platform"] for source in index_store.crawl_sources(conn, {"id": 0, "source_ids": None})] == [
-            True, True]
+        run = {"id": 0, "source_ids": None, "scope": "boards"}
+        assert [source["platform"] for source in index_store.crawl_sources(conn, run)] == [True, True]
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
@@ -431,7 +479,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
 
 
-def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_database, monkeypatch):
+def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_ago(disposable_database, monkeypatch):
     listed, detail_reads = ["1", "2"], []
 
     def fetch(url, **_):
@@ -444,7 +492,6 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
     crawl()
@@ -455,6 +502,15 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
     crawl(hours=12)
     assert detail_reads == ["3"]
     assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "open"}
+
+    # Known details are reread by their age, whichever slots read the site, and the reread restarts their age.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                        WHERE posting_key LIKE '%%:1'""", (index_crawl.KNOWN_DETAIL_REFRESH_AGE,))
+    for hours in (36, 48):
+        detail_reads.clear()
+        crawl(hours=hours)
+        assert detail_reads == (["1"] if hours == 36 else [])
 
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
@@ -1057,8 +1113,8 @@ LINKS = """SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.p
 
 def claim(slot):
     with store.db(control=True) as conn:
-        index_store.queue_crawl(conn, slot)
-        return index_store.claim_crawl(conn, uuid4())
+        index_store.queue_crawl(conn, slot, "boards")
+        return index_store.claim_crawl(conn, uuid4(), "boards")
 
 
 def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
@@ -1188,7 +1244,6 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     planner = f"{CAREERS}/vacatures/planner/"
     sites.pages[planner] = sites.pages[planner].replace('"title": "Planner"',
                                                         '"title": "Planner", "validThrough": "2027-01-31"')
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
                                     "harvest")
@@ -1219,7 +1274,7 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
     gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
     sites.pages[gone_ad] = 410
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: True)
+    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
     crawl(24)
     assert openings()["Heftruckchauffeur"] == "open"
     assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
@@ -1587,7 +1642,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     original_detail = pages[urls[0]]
     pages[urls[0]] = original_detail.replace("<h1>", '<div role="heading">').replace("</h1>", "</div>")
     with monkeypatch.context() as refresh:
-        refresh.setattr(index_crawl, "refresh_due", lambda _key, _slot: True)
+        refresh.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
         _, changed_detail = index_crawl.crawl_subset(source_ids=[source_id])
     assert (changed_detail["extractor_drifted"], changed_detail["closed"]) == (1, 0)
     assert openings() == expected
