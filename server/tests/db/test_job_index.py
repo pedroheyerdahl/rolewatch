@@ -17,6 +17,7 @@ from openai import APIStatusError, OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
+from rolewatch.migrations import workday_feed as workday_feed_migration
 from rolewatch import (api, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
@@ -1381,7 +1382,7 @@ def test_workday_postings_join_only_by_requisition_and_a_collapsed_opening_split
     index_conn.execute("DELETE FROM rolewatch_index.openings WHERE id=%s", (therapist,))
     index_conn.execute("UPDATE rolewatch_index.openings SET identity_keys=identity_keys||%s WHERE id=%s",
                        ([alias], nurse))
-    (split,) = index_store.split_collapsed_openings(index_conn, "workday")[nurse]
+    (split,) = workday_feed_migration.split_collapsed_openings(index_conn)[nurse]
     assert index_state(index_conn, nurse)["postings"] == [workday_posting("JR26-51933", "Nurse")["key"]]
     assert alias not in index_state(index_conn, nurse)["identity_keys"]
     assert index_state(index_conn, split) | {"identity_keys": None} == {
@@ -1389,7 +1390,7 @@ def test_workday_postings_join_only_by_requisition_and_a_collapsed_opening_split
         "postings": [workday_posting("JR26-33311", "Therapist")["key"]], "sources": [WVU_SITES[0]]}
     assert list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist")) == split
     # The opening that holds one requisition on two sites is left whole.
-    assert index_store.split_collapsed_openings(index_conn, "workday") == {}
+    assert workday_feed_migration.split_collapsed_openings(index_conn) == {}
 
 
 def feed_row(requisition, title, seen, *, url_requisition=None, site="WVUH", listed=True):

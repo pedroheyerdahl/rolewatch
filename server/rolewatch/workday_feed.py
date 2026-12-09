@@ -44,7 +44,7 @@ def latest_file():
     """The dataset's current Workday file, as the manifest describes it. The manifest overwrites one URL daily."""
     manifest = source_http.fetch_json(MANIFEST_URL)
     entry = manifest["by_ats"]["workday"]
-    return {"url": entry["parquet"], "sha256": entry["parquet_sha256"], "size": entry["parquet_size_bytes"],
+    return {"url": entry["parquet"], "sha256": entry["parquet_sha256"],
             "published": datetime.fromisoformat(manifest["generated_at"]).date()}
 
 
@@ -66,7 +66,7 @@ def file_sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def _rows(path, columns=COLUMNS):
+def file_rows(path, columns=COLUMNS):
     """The file's rows a row group at a time, so the worker never holds the whole file."""
     import pyarrow.parquet as pq  # Only the dataset reader needs Parquet.
 
@@ -83,7 +83,7 @@ def _json(value, kind):
     return parsed if isinstance(parsed, kind) else kind()
 
 
-def _site(row):
+def row_site(row):
     """The site board a row's posting is on, its requisition as our detail read keys it, and when it was seen."""
     lead = ats_lead(row.get("url") or "")
     if not lead or lead[0]["kind"] != "workday":
@@ -139,9 +139,9 @@ def import_file(path, file, *, dry_run=False):
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
     counts what the import would add without writing."""
     listed, snapshot, employers = defaultdict(set), {}, {}
-    for rows in _rows(path, ("url", "requisition_id", "fetched_at", "company")):
+    for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "company")):
         for row in rows:
-            if (site := _site(row)) is None:
+            if (site := row_site(row)) is None:
                 continue
             board, requisition, seen = site
             listed[board["url"]].update((posting_key("workday", board["url"], requisition.lower()),
@@ -173,11 +173,11 @@ def import_file(path, file, *, dry_run=False):
         return counts
 
     with ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers:
-        for rows in _rows(path):
+        for rows in file_rows(path):
             store.check_worker_stopping()
             by_tenant = defaultdict(dict)
             for row in rows:
-                if (site := _site(row)) is None or not row.get("title") or not row.get("description"):
+                if (site := row_site(row)) is None or not row.get("title") or not row.get("description"):
                     totals["unusable_rows"] += site is not None
                     continue
                 board, requisition, seen = site

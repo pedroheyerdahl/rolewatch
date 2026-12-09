@@ -53,6 +53,81 @@ def migrate(conn, _version):
         COMMENT ON TABLE rolewatch_index.feed_files IS
             'Each daily dataset file the index imported, pinned by its hash, with what it added and left out.';
     """)
-    from ..index_store import split_collapsed_openings  # The index writer imports the store, which runs migrations.
+    split_collapsed_openings(conn)
 
-    split_collapsed_openings(conn, "workday")
+
+def split_collapsed_openings(conn):
+    """Give each Workday posting its own opening again where an alias identity_keys no longer derives had joined
+    several. Until 2026-12 Workday URL IDs were cut short, so requisitions such as JR26-51933 and JR26-33311
+    shared one alias and hundreds of a tenant's jobs collapsed into one opening without a merge record.
+
+    Each opening's Workday postings are grouped by the keys their saved versions now derive. The group holding the
+    current version keeps the opening, with postings merged in by a recorded merge, and every other group moves with its
+    versions to a new opening. Workspace links follow the posting they were made for. Returns the new opening IDs
+    by the opening each came from."""
+    # The index writer imports the store, which runs migrations.
+    from ..index_store import _posting_keys, _published_at, _refresh_openings, repair_split_links
+    from ..telemetry import event
+
+    split = {}
+    for row in conn.execute("""
+        SELECT p.opening_id FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state<>'merged'
+        WHERE p.posting_key LIKE %s GROUP BY 1 HAVING count(DISTINCT p.posting_key)>1 ORDER BY 1
+    """, ("workday:%",)).fetchall():
+        opening_id = row["opening_id"]
+        opening = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s FOR UPDATE",
+                               (opening_id,)).fetchone()
+        merged = {key for merge in conn.execute("""
+            SELECT posting_keys FROM rolewatch_index.opening_merges WHERE into_id=%s AND reversed_at IS NULL""",
+            (opening_id,)) for key in merge["posting_keys"]}
+        versions = conn.execute("""SELECT version,posting,seen_at FROM rolewatch_index.posting_versions
+                                   WHERE opening_id=%s""", (opening_id,)).fetchall()
+        groups = {}  # posting key -> the identity keys its versions derive
+        for version in versions:
+            key = version["posting"]["key"]
+            if key.startswith("workday:") and key not in merged:
+                groups.setdefault(key, set()).update(_posting_keys(version["posting"]))
+        components = []
+        for key, keys in groups.items():
+            joined = [component for component in components if component["keys"] & keys]
+            component = {"postings": {key}, "keys": set(keys)}
+            for other in joined:
+                components.remove(other)
+                component["postings"] |= other["postings"]
+                component["keys"] |= other["keys"]
+            components.append(component)
+        if len(components) < 2:
+            continue
+        current = next((version["posting"]["key"] for version in versions
+                        if version["version"] == opening["current_version"]), None)
+        components.sort(key=lambda component: (current not in component["postings"], min(component["postings"])))
+        for component in components[1:]:
+            held = [version for version in versions if version["posting"]["key"] in component["postings"]]
+            latest = max(held, key=lambda version: version["seen_at"])
+            published = min(filter(None, (_published_at(version["posting"].get("raw") or {}) for version in held)),
+                            default=None)
+            new_id = conn.execute("""
+                INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at,
+                                                      first_seen)
+                VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+                (sorted(component["keys"]), latest["posting"]["title"], latest["posting"]["company"], latest["version"],
+                 published,
+                 min(version["seen_at"] for version in held))).fetchone()["id"]
+            moved = sorted(component["postings"])
+            conn.execute("""UPDATE rolewatch_index.posting_versions SET opening_id=%s
+                            WHERE opening_id=%s AND posting->>'key'=ANY(%s)""", (new_id, opening_id, moved))
+            conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
+                            WHERE opening_id=%s AND posting_key=ANY(%s)""", (new_id, opening_id, moved))
+            split.setdefault(opening_id, []).append(new_id)
+        # The opening keeps only the keys its remaining postings derive, which drops the shortened alias.
+        kept = sorted({key for version in conn.execute(
+            "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (opening_id,))
+            for key in _posting_keys(version["posting"])})
+        conn.execute("UPDATE rolewatch_index.openings SET identity_keys=%s WHERE id=%s", (kept, opening_id))
+        _refresh_openings(conn, [opening_id, *split[opening_id]])
+    if split:
+        opening_ids = [opening_id for old, new in split.items() for opening_id in (old, *new)]
+        repair_split_links(conn, opening_ids, [])
+        event("index_openings_split", kind="workday", openings=len(split), new_openings=len(opening_ids) - len(split))
+    return split

@@ -19,7 +19,7 @@ from pathlib import Path
 from ... import store
 from ...boards import ats_lead, posting_key, url_identity_key, workday
 from ...boards.common import opening_path, url_parts
-from ...workday_feed import _rows, _site, file_sha256
+from ...workday_feed import file_rows, file_sha256, row_site
 from ..recordings import write_json
 from ..scorecard import completed
 from .index_coverage import FOUND_WINDOW, user_finds_references
@@ -52,9 +52,9 @@ def load(directory):
         if file_sha256(path) != pinned["sha256"]:
             raise ValueError(f"{path} does not match its pinned hash.")
         by_key, sites, postings = defaultdict(list), defaultdict(set), set()
-        for rows in _rows(path, ("url", "requisition_id", "fetched_at", "description")):
+        for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "description")):
             for row in rows:
-                if (site := _site(row)) is None:
+                if (site := row_site(row)) is None:
                     continue
                 board, requisition, seen = site
                 key = posting_key("workday", board["url"], requisition.lower())
