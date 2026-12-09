@@ -16,6 +16,14 @@ from ..index_store import FULL_FACT_READ_DIGEST
 
 SQL_GATEWAY = Path(__file__).resolve().parents[3] / "ops/prod-sql.sh"
 
+# Versions have no writer ID, and manual feeds can save before they record a step.
+MANUAL_OVERLAP = """EXISTS (
+    SELECT 1 FROM rolewatch_index.crawl_runs manual
+    WHERE c.source_id=ANY(manual.source_ids)
+      AND manual.started_at <= r.finished_at
+      AND COALESCE(manual.finished_at,manual.lease_expires_at) >= r.started_at
+)"""
+
 
 def sql(query):
     # Queries only return aggregates. Keep posting text and per-posting identifiers inside PostgreSQL.
@@ -44,6 +52,7 @@ def crawl_sample(start, end):
         SELECT r.slot, r.scope, r.state, count(c.source_id) AS attempted_sources,
                count(*) FILTER (WHERE c.state='complete' AND c.error IS NULL) AS complete_reads,
                count(*) FILTER (WHERE c.state='partial') AS partial_reads,
+               count(*) FILTER (WHERE r.state='complete' AND {MANUAL_OVERLAP}) AS manual_overlap_sources,
                r.summary->>'left_unread' AS left_unread,
                min(c.finished_at) AS first_write, max(c.finished_at) AS last_write
         FROM rolewatch_index.crawl_runs r
@@ -62,6 +71,7 @@ def demand(step, start, end):
             JOIN rolewatch_index.crawl_steps c ON c.run_id=r.id
             JOIN rolewatch_index.sources s ON s.id=c.source_id
             WHERE r.slot >= '{start}' AND r.slot < '{end}' AND r.state='complete' AND r.source_ids IS NULL
+              AND NOT {MANUAL_OVERLAP}
         ), first_complete_reads AS (
             SELECT source_id,min(finished_at) AS first_complete
             FROM rolewatch_index.crawl_steps
