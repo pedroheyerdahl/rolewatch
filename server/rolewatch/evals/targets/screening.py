@@ -304,7 +304,14 @@ def fixture_attempt(posting):
 
 def run(case):
     envelope = case["input"]
-    attempt = fixture_attempt(envelope["posting"]) if case.get("fixture") else graph.ScreeningAttempt()
+    posting = envelope["posting"]
+    if case.get("fixture"):
+        attempt = fixture_attempt(posting)
+    elif application := posting.get("application"):
+        # The decision set froze the form, so both sides of a comparison read the same one.
+        attempt = graph.ScreeningAttempt(read_form=lambda _url: stored_form(application))
+    else:
+        attempt = graph.ScreeningAttempt()
     return case["compiled"].invoke({"input": envelope}, context=attempt)
 
 

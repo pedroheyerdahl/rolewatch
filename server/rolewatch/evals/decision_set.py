@@ -3,18 +3,21 @@
 Applied and restored openings must stay visible. Openings the user declined must be screened out, except the ones
 the screening rules keep visible with a flag: a missing skill, and a location or eligibility the posting left unclear.
 The build reads production through ops/prod-sql.sh. Running it again follows the decisions as they stand: it adds new
-ones, updates labels, and drops withdrawn ones, while a frozen case keeps its posting. A decision with no posting text,
-in the job or the job index, is counted but not frozen.
+ones, updates labels, and drops withdrawn ones, while a frozen case keeps its posting, its application form and,
+while its decision stands, its label. A decision with no posting text, in the job or the job index, is counted but
+not frozen.
 """
 import argparse
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
 from .. import queues
 from ..store import APPLIED_STATUSES, PROFILE_DATA, screening_profile, with_board_facts
+from .posting_facts_sample import read_form
 from .recordings import Recorder, private_path
 
 DECISIONS_VERSION = "screening-decisions-v1"
@@ -25,6 +28,7 @@ GOOD, BAD, FLAG = "consider", "skip", "flag"
 FLAG_REASONS = {"missing-skills"}
 LOCATION_REASONS = {"country-restriction", "not-remote"}
 JSON_COLUMNS = {"posting", "data"}
+FORM_READERS = 8
 
 STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
 DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
@@ -74,6 +78,13 @@ def labeled(status, reason, scope):
     return (FLAG if unclear else BAD), reason
 
 
+def frozen_form(posting, saved):
+    """The application form, read once so every run sees the same one. A form that failed to load is read again."""
+    if saved is not None and saved.get("cause") != "read_failed":
+        return saved
+    return read_form(posting.get("application_url") or posting["url"])
+
+
 def refresh(path, workspace):
     """Return the set at `path` rebuilt from production, keeping the postings already frozen."""
     path = private_path(path)
@@ -83,7 +94,7 @@ def refresh(path, workspace):
         data = json.loads(saved.read_text(encoding="utf-8"))
         if data.get("version") != DECISIONS_VERSION or data["workspace"] != str(workspace):
             raise ValueError("The saved decision set is for another workspace or version.")
-        frozen = {case["id"]: case["posting"] for case in data["cases"]}
+        frozen = {case["id"]: case for case in data["cases"]}
     profile = prod_rows(PROFILE, workspace)[0]["data"]
     jobs = prod_rows(JOBS, workspace)
     reasons = {row["id"]: row["reason"] for row in prod_rows(REASONS, workspace)}
@@ -91,13 +102,23 @@ def refresh(path, workspace):
     indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
     cases, missing_text = [], 0
     for job in jobs:
-        posting = frozen.get(job["id"]) or (
+        kept = frozen.get(job["id"], {})
+        posting = kept.get("posting") or (
             job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"]))
         if posting is None:
             missing_text += 1
             continue
         label, reason = labeled(job["status"], reasons.get(job["id"]), scopes.get(job["id"]))
-        cases.append({"id": job["id"], "posting": posting, "label": label, "reason": reason})
+        # The scope behind a location flag comes from the current screening, which later screening changes move.
+        # A decision that stands keeps the label it was frozen with, so a rebuilt set still pairs with older reports.
+        if (kept.get("status"), kept.get("reason")) == (job["status"], reason):
+            label = kept["label"]
+        cases.append({"id": job["id"], "status": job["status"], "posting": posting, "label": label, "reason": reason,
+                      "application": kept.get("application")})
+    with ThreadPoolExecutor(max_workers=FORM_READERS) as pool:
+        forms = pool.map(lambda case: frozen_form(case["posting"], case["application"]), cases)
+        for case, form in zip(cases, forms):
+            case["application"] = form
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
             "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
             "profile": screening_profile(profile), "cases": cases}
@@ -113,6 +134,9 @@ def decision_rows(path):
     for case in data["cases"]:
         # As versioning saves a posting: current code reads the facts its board payload states.
         posting = with_board_facts({key: value for key, value in case["posting"].items() if key != "raw"}, case["posting"])
+        if case.get("application") is not None:
+            # Screening reads this saved form instead of the live one.
+            posting["application"] = case["application"]
         rows.append({"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": None,
                      "private": True, "group": posting.get("company") or case["id"],
                      "input": {"posting": posting, "profile": data["profile"]}})
