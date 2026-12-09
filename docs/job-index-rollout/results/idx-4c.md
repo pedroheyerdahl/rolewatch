@@ -1,8 +1,24 @@
 # idx-4c validation
 
-This change uses the existing 6c reader under `INDEX_FACTS_DAILY_USD`, with a proposed $5 a day. A full reread of the restored index projects to $82.23 at the sampled rate, above the $35 available in one week. The separate reader benchmark covers cost and extraction quality. [Rollout criteria](../idx-4c-index-facts.md)
+The rollout will use the 6c work-options group with `gpt-6-luna` at medium effort through OpenAI Batch. The deploy proposal is `INDEX_FACTS_DAILY_USD=15`. Screening will reuse the location read and save the remaining description facts on first use. The shared-budget and screening-funnel integrations are pending #368 and #371.
 
-## Cost and coverage
+## Reader benchmark
+
+The benchmark covered 314 postings. It used 55 cases with human references, 200 random production openings for cost, and 59 openings enriched for location and time-zone evidence. The table excludes screening's later read for other facts.
+
+| Reader | Cost per job | Missed / unsupported modes (of 109) | Missed or wrong / unsupported hiring areas (of 42) | Missed time-zone ranges (of 7) |
+| --- | ---: | ---: | ---: | ---: |
+| Full 6c, Luna medium, standard pricing | $0.001128 | 9 / 18 | 7 / 4 | 4 |
+| Location only, Luna medium, Batch pricing | $0.000128 | 10 / 14 | 7 / 5 | 4 |
+| Location only, Luna low, Batch pricing | $0.000116 | 13 / 21 | 11 / 5 | 5 |
+| Location only, Luna without reasoning, Batch pricing | $0.000100 | 8 / 39 | 3 / 7 | 5 |
+| Jev only | $0.000174 | 11 / 43 | 28 / 1 | 7 |
+
+At 100,000 jobs a day, the selected read costs about $13 at the sampled rate. The benchmark ran the half-price flex tier and used equivalent Batch pricing. Flex returned capacity-related 429s. The selected design uses Batch and counts queued postings as unread until grounded results are saved. The maximum reservation covers uncached input and the completion cap, including reasoning. The realized daily throughput also depends on how quickly batches settle and release the unused hold. [OpenAI Batch guide](https://developers.openai.com/api/docs/guides/batch)
+
+The local integration asks for named time-zone endpoints and code converts the quoted names to offsets. It also requires a role-specific offer of a work mode and retains the distinction between offices and hiring areas. Country normalization now recognizes Brasil. Keep the unquoted worldwide wording, `#LI-Remote`, and the other missed posting phrases as recall cases.
+
+## Full-reader baseline and restored coverage
 
 The restored copy held 79,836 open openings and 69,677 distinct reads. A seeded random sample of 100 distinct inputs ran the unchanged 6c single-call step with `openai:gpt-6-luna`. All 100 completed and cost $0.11801, or $0.001180 per read. Of that spend, $0.10280 paid for output tokens. Holding outputs constant, even removing all input charges would leave a $71.63 restored reread.
 
@@ -28,8 +44,6 @@ All 79,836 openings were unread before the sample. The 100 distinct reads covere
 ### 6c follow-up
 
 The sample returned 36 work options. Manual review found three unsupported options above the stop threshold of two in 100 reads. One was a remote option inferred from two work-from-home days and a temporary work-from-anywhere benefit. Two were separate onsite options inferred from temporary onsite onboarding before the roles became hybrid. A fourth posting returned a remote option from general language about where hybrid staff can work. Keep these cases in the reader benchmark.
-
-The separate benchmark compares lower-effort Luna with batch pricing, a short location read split out of 6c, and Jev. The target is about $0.0001 to $0.0002 per job at 100,000 new jobs a day. The chosen reader must preserve the location and remote-work facts.
 
 ## Input comparison
 
