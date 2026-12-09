@@ -38,7 +38,7 @@ On 2026-12-09 we tested the alternatives:
 
 ## Build
 
-0. **Evidence before code.** Pin each file you use by its hash.
+0. **Evidence before code.** Done on 2026-12-09, apart from the gap sample, which runs from the proxy IPs during the build ([step 0 results](results/idx-4g.md#step-0-results)). Pin each file you use by its hash.
    - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself.
    - **Dry-run import.** Run the full file through normal identity resolution without writing. Count:
      - new source presences, openings and versions,
@@ -54,7 +54,7 @@ On 2026-12-09 we tested the alternatives:
    - **Saving.** A file read only adds and refreshes. Save new postings, new versions and sightings through `index_store`. Unchanged rows only refresh their sighting, written in batches. Store `raw` in the shape `workday_` reads, from Workday-origin fields only.
    - **Registration.** Register sites the registry lacks only within the scope the owner set in step 0.
 2. **Closures stay authoritative.** A file never closes anything.
-   - A requisition that drops out of the next file becomes a closure candidate.
+   - A present posting on a site in today's file, whose requisition the file lacks, becomes a closure candidate. Our own index holds the previous state, so no copy of yesterday's file is kept.
    - Our Workday reads check candidates through the existing detail read and `confirmed_closures`. An alternate live URL for the same requisition keeps it open.
    - **Checks happen on demand (owner, 2026-12-09).** Our measured capacity, about 9,100 successful Workday requests a day, can't check every drop. Each day about 17k to 27k jobs drop, and settling them per site only halves that. So a candidate is checked when it matters:
      - first, when it passes a workspace's cut;

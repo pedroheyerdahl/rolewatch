@@ -112,7 +112,7 @@ Measured on 2026-12-09, read-only, with nothing spent.
 
 ### Files
 
-- **Only the latest file is hosted.** Dated paths return 404, so a day-to-day diff needs our own copy. Keep each day's file until the next one has been read.
+- **Only the latest file is hosted.** Dated paths return 404. idx-4g compares each file with what our index holds, so it never needs an older file.
 - **The Dec 9 file.** sha256 `de59cbd4713ce9e8c17985b5060e3542c9196a5350c61d83ea86a8f7af6f0609`, 662,692,211 bytes, 1,085,324 rows. Of those, 1,085,029 parse as Workday postings under `ats_lead`.
 
 ### Dry-run identity matching
