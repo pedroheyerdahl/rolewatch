@@ -27,5 +27,5 @@ def country_code(value, *, allow_iso_code=True):
         return value
     return {"us": "US", "usa": "US", "uk": "GB"}.get(
         value.casefold().replace(".", ""),
-        COUNTRY_CODES_BY_NAME.get(value.casefold()) or COUNTRY_CODES_BY_FOLDED_NAME.get(folded(value)),
+        COUNTRY_CODES_BY_FOLDED_NAME.get(folded(value)),
     )

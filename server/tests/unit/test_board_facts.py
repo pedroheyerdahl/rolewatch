@@ -229,6 +229,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # city is the state when the city is there.
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
+    ("Athens, Georgia, USA", [(None, ["US"], ["Athens, Georgia, USA"])]),
+    ("Tbilisi, Georgia", [(None, ["GE"], ["Tbilisi, Georgia"])]),
     # A code that is both a state and a country, as `PE` and `NL` are, is the one that has the city.
     ("Lima, PE", [(None, ["PE"], ["Lima, PE"])]),
     ("Amsterdam, NL", [(None, ["NL"], ["Amsterdam, NL"])]),

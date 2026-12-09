@@ -8,10 +8,10 @@ Most offers come from partner boards and agencies, named in the source field, an
 posting. Le Forem's own offer page is then the opening.
 """
 import re
-import unicodedata
 from datetime import datetime, timezone
 
 from .. import source_http
+from ..countries import folded
 from ..telemetry import event
 from .common import Adapter, format_description
 
@@ -48,8 +48,7 @@ def localities(raw):
     towns = {}
     for town in raw.get("lieuxtravaillocalite") or []:
         if isinstance(town, str) and town.strip():
-            folded = unicodedata.normalize("NFKD", town.strip().casefold())
-            towns.setdefault("".join(char for char in folded if not unicodedata.combining(char)), town.strip())
+            towns.setdefault(folded(town.strip()), town.strip())
     return list(towns.values())
 
 
