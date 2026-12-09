@@ -210,11 +210,13 @@ def claim_posting_facts(step_digest: str, read_digest: str):
 
 
 def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, *, conn=None) -> None:
-    """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
+    """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one.
+    The index's location keys computed without this read are dropped, so matching never excludes on them."""
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
                         ON CONFLICT (step_digest, read_digest) DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
+        conn.execute("DELETE FROM rolewatch_index.location_keys WHERE read_digests @> ARRAY[%s]", (read_digest,))
 
 
 def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:

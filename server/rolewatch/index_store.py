@@ -1104,14 +1104,16 @@ def match_postings(conn, refs, *, lock=False):
 
 def match_facts(conn, opening_ids, step_digests):
     rows = conn.execute(f"""
-        SELECT o.id,v.version,{index_version.CURRENT_BOARD_FACTS} AS board_facts,reads.facts
+        SELECT o.id,v.version,{index_version.CURRENT_BOARD_FACTS} AS board_facts,reads.facts,reads.saved_at,
+               array_remove(ARRAY[digests.full,digests.screened],NULL) AS read_digests
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        CROSS JOIN LATERAL (SELECT {FULL_FACT_READ_DIGEST} AS full,{SCREENED_FACT_READ_DIGEST} AS screened) digests
         LEFT JOIN LATERAL (
-            SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest={SCREENED_FACT_READ_DIGEST}) AS facts
+            SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest=digests.screened) AS facts,max(saved_at) AS saved_at
             FROM rolewatch_index.saved_facts
-            WHERE read_digest IN ({FULL_FACT_READ_DIGEST},{SCREENED_FACT_READ_DIGEST}) AND step_digest=ANY(%(steps)s)
+            WHERE read_digest IN (digests.full,digests.screened) AND step_digest=ANY(%(steps)s)
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
@@ -1128,7 +1130,7 @@ def match_facts(conn, opening_ids, step_digests):
 
 def index_facts_rows(conn, step_digest, detail_digest, keys_revision):
     """Stream current versions and matching reads, loading board facts only for the description backlog. Flag the
-    read versions whose location keys are missing or no longer match their board, rules, or detail read."""
+    read versions whose location keys are missing or no longer match their board, rules, or saved reads."""
     with conn.cursor("index_facts_rows") as cursor:
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
         cursor.execute(f"""
@@ -1143,14 +1145,14 @@ def index_facts_rows(conn, step_digest, detail_digest, keys_revision):
                 WHERE step_digest=%(step)s AND read_digest=content.read_digest LIMIT 1
             ) f ON true
             LEFT JOIN LATERAL (
-                SELECT true AS found FROM rolewatch_index.saved_facts
-                WHERE f.facts IS NOT NULL AND step_digest=%(detail)s
-                  AND read_digest IN (content.read_digest,{SCREENED_FACT_READ_DIGEST}) LIMIT 1
-            ) detail ON true
+                SELECT max(saved_at) AS saved_at FROM rolewatch_index.saved_facts
+                WHERE f.facts IS NOT NULL AND step_digest IN (%(step)s,%(detail)s)
+                  AND read_digest IN (content.read_digest,{SCREENED_FACT_READ_DIGEST})
+            ) reads ON true
             LEFT JOIN rolewatch_index.location_keys k
                 ON (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
                AND k.board_read=(v.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
-               AND k.detail_read=(detail.found IS NOT NULL)
+               AND k.reads_saved_at IS NOT DISTINCT FROM reads.saved_at
             WHERE o.state='open'
             ORDER BY v.seen_at DESC,v.opening_id DESC
         """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
@@ -1164,16 +1166,22 @@ def index_facts_rows(conn, step_digest, detail_digest, keys_revision):
             yield row, board, description
 
 
-def save_location_keys(conn, rows, revision):
-    """Save (opening ID, version, board read, detail read, keys) rows under the keys revision, in key order so
-    concurrent facts scans lock rows in the same order."""
+def save_location_keys(conn, rows, revision, steps):
+    """Save (opening ID, version, board read, read digests, reads saved at, keys) rows under the keys revision, in
+    key order so concurrent facts scans lock rows in the same order. A row whose reads were saved again since its keys
+    were computed is skipped: that save already dropped the keys, and the next scan computes them again."""
     with conn.cursor() as cursor:
         cursor.executemany("""
-            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,detail_read,keys)
-            VALUES (%s,%s,%s,%s,%s,%s)
+            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,read_digests,reads_saved_at,keys)
+            SELECT %(opening_id)s,%(version)s,%(revision)s,%(board_read)s,%(read_digests)s,%(saved_at)s,%(keys)s
+            WHERE NOT EXISTS (SELECT FROM rolewatch_index.saved_facts
+                              WHERE step_digest=ANY(%(steps)s) AND read_digest=ANY(%(read_digests)s)
+                                AND saved_at > %(saved_at)s)
             ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,
-                detail_read=EXCLUDED.detail_read,keys=EXCLUDED.keys
-        """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in sorted(rows, key=lambda row: row[:2])])
+                read_digests=EXCLUDED.read_digests,reads_saved_at=EXCLUDED.reads_saved_at,keys=EXCLUDED.keys
+        """, [{"opening_id": opening_id, "version": version, "revision": revision, "steps": list(steps), "board_read": board_read,
+               "read_digests": read_digests, "saved_at": saved_at, "keys": keys}
+              for opening_id, version, board_read, read_digests, saved_at, keys in sorted(rows, key=lambda row: row[:2])])
 
 
 def prune_location_keys(conn):

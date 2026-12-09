@@ -560,7 +560,8 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
                         (input_file_id,hold_day,hold_dollars,step_digest,items)
                         VALUES ('file',current_date,1,%s,%s)""",
                      (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
-        store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
+                     (location, description_facts.read_key(posting), Jsonb(PostingFacts().model_dump(mode="json"))))
 
     assert store.migrate() == store.MIGRATIONS[-1][0] - 34
     index_store.activate_board_facts_reader()
@@ -1964,12 +1965,22 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules
-    # or facts are ignored until a scan recomputes them.
+    # are ignored, and a newer saved read drops them, until a scan recomputes them.
+    revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
         _, _, keys = index_crawl.scan_index_facts(conn, digests([step])[step])
-        index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
+        index_store.save_location_keys(conn, keys, revision, index_match.fact_steps())
         assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
+        brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description",
+                       ref="description", quote=text)
+        store.save_posting_facts(index_match.fact_steps()[1], description_facts.read_key(excluded),
+                                 PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        # Keys computed before that read are not saved back.
+        index_store.save_location_keys(conn, keys, revision, index_match.fact_steps())
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
 
 @pytest.fixture
@@ -2041,15 +2052,25 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE job_id=%s""", (weak,))
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
+    # A read limits the restored positive to the US, and the location keys leave it out before ranking. It still
+    # counts against recall, through the audit's check.
+    us_only = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description",
+                    quote="US only")
+    with store.db(control=True) as conn:
+        store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
+                                 PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
+        _, _, keys = index_crawl.scan_index_facts(conn, index_match.fact_steps()[0])
+        index_store.save_location_keys(conn, keys, index_match.location_keys_revision(), index_match.fact_steps())
 
     run_id = run("shadow")
     index_cascade.shadow_tick()
     report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id)
     assert report["report"]["positive"] == [row["id"] for row in postings[:2]]
-    assert report["report"]["eligible_openings"] == [row["id"] for row in postings]
+    assert report["report"]["eligible_openings"] == [postings[0]["id"], postings[2]["id"]]
     score = shadow_report(1, {})
-    assert score["strong_positives"] == 2
-    assert score["cuts"]["1000"]["recall"]["hits"] == 2
+    assert score["strong_positives"] == score["positives_with_ranking"] == 2
+    assert score["cuts"]["1000"]["recall"]["hits"] == 1
+    assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [postings[1]["id"]]
     assert index_rows("SELECT count(*) AS n FROM run_postings WHERE run_id=%s", run_id) == [{"n": 0}]
     assert index_rows("SELECT workspace_id,provider,calls FROM rolewatch_control.provider_usage") == [
         {"workspace_id": INDEX_WORKSPACE_ID, "provider": "embedding", "calls": 1},

@@ -306,7 +306,7 @@ def score_audits(records, hand_labels):
         latencies.append(report["latency_ms"])
         eligible = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}
         present = (set(report["ranked_openings"]) | set(report["ranked_labels"]) | eligible.keys()
-                   | {int(opening) for opening in report["check_drops"]})
+                   | set(report.get("unpooled_labels", ())) | {int(opening) for opening in report["check_drops"]})
         for opening in (positive | dismissed) & present:
             positions.setdefault((workspace, opening), eligible.get(opening))
 

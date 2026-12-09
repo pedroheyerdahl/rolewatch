@@ -416,7 +416,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         with db(control=True) as conn:
             counts, backlogs, keys = scan_index_facts(conn, step_digest)
         with db(control=True) as conn:
-            index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
+            index_store.save_location_keys(conn, keys, index_match.location_keys_revision(), index_match.fact_steps())
             index_store.prune_location_keys(conn)
         report = {
             **description_coverage(sum(counts.values(), Counter())),

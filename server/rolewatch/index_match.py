@@ -261,10 +261,10 @@ def index_facts(board, saved, location, detail):
 
 
 def location_key_rows(conn, opening_ids):
-    """(opening ID, version, board read, detail read, keys) for the openings' current versions, from the same facts
-    the check on ranked pages reads."""
+    """(opening ID, version, board read, read digests, reads saved at, keys) for the openings' current versions, from
+    the same facts the check on ranked pages reads."""
     location, detail = fact_steps()
-    return [(row["id"], row["version"], row["board_facts"] is not None, detail in saved,
+    return [(row["id"], row["version"], row["board_facts"] is not None, row["read_digests"], row["saved_at"],
              location_keys(index_facts(board, saved, location, detail)))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))]
@@ -279,20 +279,23 @@ def fact_steps():
     return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
 
-def _label_drops(conn, openings, settings, location, detail):
-    drops = {}
+def _label_checks(conn, openings, settings, location, detail):
+    """The check's drops among the open labeled openings, and the open ones it keeps."""
+    drops, kept = {}, set()
     for page in batched(sorted(openings), MATCH_PAGE):
         for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
             result = _check_posting(board, saved, location, detail, settings)
             if result.outcome == "excluded":
                 drops[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
-    return drops
+            else:
+                kept.add(row["id"])
+    return drops, kept
 
 
 def check_labels(openings, settings):
     """Audit known postings even when replay data cannot support ranking."""
     with db(control=True, read_snapshot=True) as conn:
-        return _label_drops(conn, openings, settings, *fact_steps())
+        return _label_checks(conn, openings, settings, *fact_steps())[0]
 
 
 def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
@@ -313,7 +316,7 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
         # An embedding backlog must not hide verified openings.
         embedded = len(ranked)
         ranked.extend(unranked(conn, settings, [*excluded, *ranked]))
-        pending = watched.intersection(ranked) if audit else set()
+        pending = set(watched) if audit else set()
         checked = 0
         for page in batched(ranked, MATCH_PAGE):
             for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
@@ -332,10 +335,13 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
             if len(candidates) == limit:
                 break
         if audit:
-            # Audit every labeled opening, including those ranked below the last cut.
-            rejected.update(_label_drops(conn, pending, settings, location, detail))
+            # Audit every labeled opening, including those ranked below the last cut and those the location keys
+            # left out of the pool, so each open label counts toward recall.
+            drops, kept = _label_checks(conn, pending, settings, location, detail)
+            rejected.update(drops)
             evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
                             ranked_labels=sorted(watched.intersection(ranked)),
+                            unpooled_labels=sorted(kept.difference(ranked)),
                             pool_size=len(ranked), embedded_pool=embedded, check_drops=rejected)
         elif evidence is not None:
             evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
