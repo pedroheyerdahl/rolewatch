@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from ..countries import COUNTRIES, country_code
-from ..criteria import WORK_ARRANGEMENTS
+from ..criteria import REGIONS, WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
 from . import bamboohr, feeds, forem, pinpoint, workday
 from .common import employment_terms, plain
@@ -228,17 +228,21 @@ def label_part(part):
 def located(where, country):
     """What a place says: its hiring area when it is country-level, else its worksite and the countries that
     worksite is in. A label that is only the board's own country, even as a code, is the country, and a label that
-    names another country than the board's is a worksite, such as `Georgia` in the United States. The last value
-    tells whether the board's country shaped the answer."""
+    names another country than the board's is a worksite, such as `Georgia` in the United States. A region, or a list
+    of countries and regions such as `LATAM, US`, is a hiring area of all their countries. The last value tells
+    whether the board's country shaped the answer."""
     if where.casefold() in _ANYWHERE:
-        return "anywhere", None, [], False
+        return ["anywhere"], None, [], False
+    pieces = [piece.strip() for piece in where.split(",")]
+    areas = [REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in pieces]
+    if all(areas) and any(piece.casefold() in REGIONS for piece in pieces):
+        return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
-        return named, None, [], bool(country)
-    pieces = {code(piece.strip()) for piece in where.split(",")}
-    reached = [country] if country else [named for piece in where.split(",") if (named := country_named(piece.strip()))]
-    return None, where if not country or country in pieces else f"{where}, {country}", reached, bool(country)
-
+        return [named], None, [], bool(country)
+    reached = [country] if country else [named for piece in pieces if (named := country_named(piece))]
+    return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
+        bool(country)
 
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""
@@ -264,11 +268,11 @@ def entries(location, labelled):
             found.append(Entry(shared, [], cite))
     for entry in found:
         for where in entry.where:
-            area, site, reached, grounded = located(where, location.country)
-            entry.areas += [area] if area else []
+            areas, site, reached, grounded = located(where, location.country)
+            entry.areas += areas
             entry.sites += [site] if site else []
             entry.reached += reached
-            entry.unplaced = entry.unplaced or not (area or reached)
+            entry.unplaced = entry.unplaced or not (areas or reached)
             if grounded:
                 entry.cites = [*entry.cites, location.country_field]
     return found

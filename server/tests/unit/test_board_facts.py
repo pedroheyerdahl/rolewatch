@@ -5,6 +5,7 @@ import pytest
 
 from rolewatch.boards import ADAPTERS
 from rolewatch.boards.facts import MAPPINGS, board_facts
+from rolewatch.criteria import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
@@ -184,6 +185,16 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     assert summary(board_facts("breezy", raw, POSTING))["work_options"] == [("remote", None, ["Toronto, CA"])]
 
 
+@pytest.mark.parametrize("kind, raw", [
+    ("lever", {"workplaceType": "remote", "categories": {"location": "LATAM, US", "allLocations": ["LATAM", "US"]}}),
+    ("ashby", {"workplaceType": "Remote", "location": "Americas", "secondaryLocations": [{"location": "United States"}]}),
+])
+def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw):
+    """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""
+    [option] = board_facts(kind, raw, POSTING).work_options.claims
+    assert {"BR", "US"} <= set(option.value.hiring_area)
+
+
 def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
     facts = board_facts("rippling", {"locations": [], "workLocations": ["Austin, Texas"]}, POSTING)
     assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
@@ -206,7 +217,7 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Hybrid", [("hybrid", None, [])]),
     ("US Remote", [("remote", ["US"], [])]),
     ("Remote - Worldwide", [("remote", "anywhere", [])]),
-    ("Remote - LATAM", [("remote", None, ["LATAM"])]),
+    ("Remote - LATAM", [("remote", REGIONS["latam"], [])]),
     ("Austin, TX; Denver, CO", [(None, None, ["Austin, TX", "Denver, CO"])]),
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.

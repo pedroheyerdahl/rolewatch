@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, create_model
 
 from .config import OPENAI_MODEL
 from .countries import COUNTRIES, COUNTRY_CODES_BY_NAME, country_code
-from .criteria import EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, EmploymentType, WorkArrangement
+from .criteria import REGIONS, EmploymentType, WorkArrangement
 from .paid_usage import invoke_openai, structured_model
 from .posting_facts import ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement, WorkOption
 from .screening_facts import currency_code, matching_posting_quote, quoted_amount, quoted_pay_terms
@@ -26,13 +26,6 @@ STEP = "description_facts"
 Quote = Annotated[str, Field(min_length=1, max_length=800)]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
-# Names postings use for groups of the regions above.
-REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
-                 "latam": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
-                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN")}
-REGIONS = {name.casefold(): COUNTRIES["regions"][key]
-           for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
-    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
 PERIODS = {"year": "annual", "month": "monthly"}
 RequirementKind = ApplicationRequirement.model_fields["kind"].annotation
 
