@@ -29,7 +29,7 @@ from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
-from .index_store import index_summary, register_workspace_board
+from .index_store import activate_board_facts_reader, index_summary, register_workspace_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
@@ -53,6 +53,7 @@ async def lifespan(app):
         validate_pilot_limits()
         workos_config()
     require_database_schema(local=local is not None)
+    activate_board_facts_reader()
     with connection_pool() as pool, stops.recording():
         app.state.connection_pool = pool
         try:
@@ -295,6 +296,7 @@ FIT_RANK = f"""ARRAY[
     CASE WHEN {TARGET_LEVEL_MATCH} THEN 1 ELSE 0 END
 ]"""
 
+# A JSON null records that screening rejected the posting's options. A missing key still allows board labels.
 WORK_LOCATION_JOIN = """
     CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding) saved
     CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
@@ -302,7 +304,7 @@ WORK_LOCATION_JOIN = """
                    ELSE j.posting->>'workplace' END)
         WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
     CROSS JOIN LATERAL (SELECT
-        CASE WHEN cardinality(geo.names)=0 THEN ARRAY(
+        CASE WHEN saved.finding IS DISTINCT FROM 'null'::jsonb AND cardinality(geo.names)=0 THEN ARRAY(
             SELECT trim(place) FROM unnest(string_to_array(translate(j.posting->>'location', ';', '|'), '|')) AS place
             WHERE lower(trim(place)) NOT IN
                 ('', 'not disclosed', 'undisclosed', 'unknown', 'location unclear', 'remote', 'hybrid', 'on-site', 'onsite')
@@ -319,7 +321,9 @@ WORK_LOCATION_JOIN = """
                    FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY['Location unclear'] ELSE geo.names END) AS place) END AS places,
         CASE WHEN cardinality(posted.names)>0 THEN j.url
              ELSE saved.finding#>>ARRAY['evidence','source_url'] END AS source_url,
-        CASE WHEN cardinality(posted.names)=0 THEN saved.finding#>>ARRAY['evidence','quote'] END AS evidence
+        CASE WHEN saved.finding IS DISTINCT FROM 'null'::jsonb THEN
+            COALESCE(CASE WHEN cardinality(posted.names)=0 THEN saved.finding#>>ARRAY['evidence','quote'] END,
+                     j.posting->>'location_evidence', j.posting->>'location') END AS evidence
     ) work_location
 """
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
@@ -567,7 +571,7 @@ def job_detail(conn, job_id):
                            HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
-                   COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
+                   work_location.evidence AS location_evidence,
                    {TARGET_LEVEL_MATCH} AS matches_target_level,
                    CASE WHEN {REVIEW_PENDING} THEN current_assessment.result->>'review_question'
                         ELSE a.result->>'review_question' END AS review_question,

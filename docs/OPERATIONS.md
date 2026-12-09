@@ -250,10 +250,13 @@ Migration 33 replaces the crawl runs' unique slot with a unique slot and scope. 
 between crawls when it commits fails its next crawl queueing and exits, which logs `worker_pass_failed`. The new
 worker carries on, so that alert during the deploy needs no action.
 
-Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
-can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
-(`LockNotAvailable`) until Postgres ends the session. The migration waits only 5 seconds for a lock, so to deploy
-sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`). Check
+Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
+is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
+left idle in its transaction. The second ends one left streaming rows to the dead container (`state='active'`,
+`wait_event='ClientWrite'`) within about a minute. Until Postgres ends such a session, it blocks the crawl and the
+next deploy's migration (`LockNotAvailable`). The migration waits only 5 seconds for a lock, so to deploy
+sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`, or
+`state='active'` with `wait_event='ClientWrite'` from a client address no container uses). Check
 that the container that opened them is gone, end them with `pg_terminate_backend(pid)` as the database owner, and
 redeploy the API.
 
@@ -284,15 +287,15 @@ outside the crawl windows, run `VACUUM FULL assessments` once as the database ow
 (it locks the table for a few minutes) to give the space back.
 
 A release that changes screening rules bumps the screening policy. After it is live,
-re-screen the open jobs that automatic screening excluded under an earlier policy on
-location, by the old route or the funnel, or on a skill the user lacks, which the funnel
-only flags. Each gets a new assessment even when its posting and profile are unchanged,
-and its saved exclusion stays in effect until that assessment finishes. Count them first,
+re-screen the open jobs that automatic screening showed in the inbox under an earlier
+policy, or excluded on location, by the old route or the funnel, on what employer research read (such as its
+headquarters), or on a skill the user lacks, which the funnel only flags. Each gets a new assessment even when its posting and profile are unchanged,
+and its saved result stays in effect until that assessment finishes. Count them first,
 then queue them:
 
 ```sh
-python -m rolewatch.pilot rescreen-old-exclusions
-python -m rolewatch.pilot rescreen-old-exclusions --apply
+python -m rolewatch.pilot rescreen-old-policy
+python -m rolewatch.pilot rescreen-old-policy --apply
 ```
 
 Each usually costs an application form read and a description read, both shared
@@ -444,6 +447,33 @@ objects containing `workspace` and `opening_id`.
 The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
+
+### Versioned index board facts
+
+Run migration 35 outside crawl windows with index writers stopped. Complete it
+before starting the new services so the default 120-second Railway pre-deploy
+timeout does not interrupt the migration. It rekeys
+posting history and pending location batch items. It keeps description facts by
+their existing text digest and moves saved vectors to keys for the text embedded.
+It deletes duplicate history rows only when the new version key matches a kept
+row and no opening, posting presence, or pending batch references the duplicate.
+The migration logs the deleted row count and posting bytes. PostgreSQL can reuse
+that space after vacuuming.
+Board facts on existing versions stay unread until the crawler reads each posting
+in full. Reused details and failed reads keep the last verified state. The location
+backlog runs under the existing daily index facts budget.
+
+The index version uses the publisher fields declared in `boards/fact_inputs.py`.
+The API and worker activate the reader revision at startup. The worker refreshes
+older verified facts in background batches from saved posting payloads, starting
+with the current versions of open postings. Stale facts stay unread until the
+batch refreshes them. This uses no source requests or paid reads.
+Check the share of open postings with current board facts and the number of new
+posting versions during the first few crawls after deploy.
+
+Verify the migration on a restored backup before deploying. A release that expects
+an older schema refuses to start on this database. Roll back with a forward fix
+that retains migration 35.
 
 ## Backups and recovery
 

@@ -1,6 +1,7 @@
 """Submit and settle the index's asynchronous location reads."""
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from decimal import Decimal
 from itertools import batched, chain, islice
 
@@ -135,6 +136,38 @@ def dispatch(client, job, claim_id):
         conn.execute("UPDATE rolewatch_index.description_batches SET batch_id=%s WHERE singleton", (batch.id,))
 
 
+@dataclass(frozen=True)
+class ResultUsage:
+    cost: Decimal | None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    written_tokens: int = 0
+    reported: bool = False
+
+
+def result_usage(row, *, chat=False):
+    """Price the provider's usage. Leave an unknown amount for settlement to price at its hold."""
+    body = (row.get("response") or {}).get("body") or {}
+    raw = body.get("usage")
+    if not raw:
+        if (row.get("error") or {}).get("code") in {"batch_expired", "batch_cancelled"}:
+            return ResultUsage(Decimal(0))
+        return None
+
+    if chat:
+        details = raw.get("prompt_tokens_details") or {}
+        input_tokens, output_tokens = raw["prompt_tokens"], raw["completion_tokens"]
+        cached, written = details.get("cached_tokens") or 0, details.get("cache_write_tokens") or 0
+    else:
+        tokens = paid_usage.response_usage(raw)
+        details = tokens["input_token_details"]
+        input_tokens, output_tokens = tokens["input_tokens"], tokens["output_tokens"]
+        cached, written = details["cache_read"], details["cache_creation"]
+    cost = paid_usage.openai_batch_cost(body["model"], input_tokens, output_tokens, cached=cached, written=written)
+    return ResultUsage(cost, input_tokens, output_tokens, cached, written, reported=True)
+
+
 def collect(client, job, claim_id):
     if job["batch_id"] is None:
         dispatch(client, job, claim_id)
@@ -163,24 +196,8 @@ def collect(client, job, claim_id):
             if key not in items or key in usage:
                 continue
             body = (row.get("response") or {}).get("body") or {}
-            if raw_usage := body.get("usage"):
-                if chat:
-                    details = raw_usage.get("prompt_tokens_details") or {}
-                    tokens = {
-                        "input_tokens": raw_usage["prompt_tokens"],
-                        "output_tokens": raw_usage["completion_tokens"],
-                        "input_token_details": {"cache_read": details.get("cached_tokens") or 0,
-                                                "cache_creation": details.get("cache_write_tokens") or 0},
-                    }
-                else:
-                    tokens = paid_usage.response_usage(raw_usage)
-                details = tokens["input_token_details"]
-                cost = paid_usage.openai_batch_cost(body["model"], tokens["input_tokens"], tokens["output_tokens"],
-                                                   cached=details["cache_read"], written=details["cache_creation"])
-                usage[key] = (cost if cost is not None else Decimal(items[key][2]),
-                              tokens["input_tokens"], tokens["output_tokens"])
-            elif (row.get("error") or {}).get("code") in {"batch_expired", "batch_cancelled"}:
-                usage[key] = (Decimal(0), 0, 0)
+            if result := result_usage(row, chat=chat):
+                usage[key] = result
             posting = postings.get(tuple(items[key][:2]))
             if posting is None or description_facts.read_key(posting) != key:
                 continue
@@ -195,11 +212,21 @@ def collect(client, job, claim_id):
                 except ValidationError:
                     continue
                 facts[key], _ = description_facts.ground(reading, posting["description"])
-    # Validation failure runs zero requests. Else assume the hold for any missing usage on a terminal batch.
-    total = sum((usage[key][0] if key in usage else Decimal(0) if batch.status == "failed" else Decimal(ref[2])
-                 for key, ref in items.items()), Decimal(0))
-    finish(job, claim_id, facts, total, sum(item[1] for item in usage.values()), sum(item[2] for item in usage.values()))
-    event("index_location_batch_finished", status=batch.status, seen=len(facts), cost_usd=float(total))
+    # Validation failure runs zero requests. Else assume the hold for missing or unpriced usage.
+    total = Decimal(0)
+    assumed_reads = 0
+    for key, ref in items.items():
+        priced = usage[key].cost if key in usage else Decimal(0) if batch.status == "failed" else None
+        if priced is None:
+            assumed_reads += 1
+            priced = Decimal(ref[2])
+        total += priced
+    finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
+           sum(item.output_tokens for item in usage.values()))
+    event("index_location_batch_finished", status=batch.status, endpoint=job["endpoint"], seen=len(facts),
+          reads=len(items), paid_reads=sum(item.reported for item in usage.values()),
+          cache_hit_reads=sum(item.cached_tokens > 0 for item in usage.values()), assumed_reads=assumed_reads,
+          cost_usd=float(total))
     return batch.status
 
 

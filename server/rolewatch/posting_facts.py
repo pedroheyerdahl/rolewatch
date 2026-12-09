@@ -46,8 +46,8 @@ class WorkOption(BaseModel):
     worksites: list[str] = Field(default_factory=list)
     # The countries the worksites are in, when every worksite states its own; None when any does not.
     worksite_countries: list[Country] | None = None
-    # A mode stated only in a sentence that also names an amount, which may be a pay tier: it keeps a posting whose
-    # search it fits and is otherwise left out, so it never rules a posting out.
+    # A mode stated only in a sentence that also names an amount, which may be a pay tier, or read from a job title:
+    # it keeps a posting whose search it fits and is otherwise left out, so it never rules a posting out.
     uncertain: bool = False
     attendance: str | None = None
     # Hours from UTC, inclusive, when the role requires living inside the range.

@@ -711,6 +711,20 @@ def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs)
         assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
 
 
+def test_browse_and_detail_do_not_restore_a_discarded_board_location(api_client, conn, preset_jobs):
+    job_id = digest("fixture:preset:review")[:24]
+    conn.execute("UPDATE jobs SET posting=posting || %s WHERE id=%s",
+                 (Jsonb({"location": "Remote, Brazil"}), job_id))
+    conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
+                 (Jsonb({"location_scope": "unknown", "work_location": None}), job_id))
+
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert (detail["location"], detail["location_source"], detail["location_evidence"]) == (
+        "Location unclear", None, None)
+    browse = api_client.get("/api/jobs/browse", params={"place": "Location unclear"}).json()
+    assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: "Location unclear"}
+
+
 def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individually(api_client, conn, preset_jobs):
     from psycopg.types.json import Jsonb
 

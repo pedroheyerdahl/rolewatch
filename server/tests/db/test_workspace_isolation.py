@@ -174,6 +174,7 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
             assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
                 'idle_in_transaction_session_timeout': '10min'}
+            assert conn.execute("SHOW tcp_user_timeout").fetchone() == {'tcp_user_timeout': '60000'}
             assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
             assert conn.execute("SELECT current_setting('rolewatch.workspace_id', true) AS scope").fetchone()['scope'] == ''
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
@@ -713,7 +714,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         final, = screening_runs.claim_assessments(conn, second_worker)
         assert final["workspace_id"] == busy
         assert final["attempts"] == screening_runs.MAX_ATTEMPTS - 1
-        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == 5
+        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == screening_runs.CONCURRENT_ASSESSMENTS + 1
     with store.bind_workspace(busy), store.db() as conn:
         assert screening_runs.start_final_attempt(conn, final)
 

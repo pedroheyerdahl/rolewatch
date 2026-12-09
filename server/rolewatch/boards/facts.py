@@ -30,6 +30,7 @@ _MODE_TERMS = {
 _MODE_WORD = "|".join(sorted({re.escape(word).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
                                for words in [*criteria.MODE_WORDS.values(), ("virtual", "distributed")]
                                for word in words}, key=len, reverse=True))
+_MODE_ANYWHERE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
@@ -39,6 +40,16 @@ _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
+_PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+# The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
+_TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
+# A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
+_TITLE_JOINER = re.compile(r"^(?:(?:\b(?:or|and)\b|[&/,+])\s*)+|(?:\s*(?:\b(?:or|and)\b|[&/,+]))+$", re.I)
+# Titles are short. The cap bounds the work on a malformed one.
+TITLE_CHARS = 300
+# Words that take places out of an area, as in `LATAM (excluding Brazil)`.
+_EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", re.I)
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
 _AREA_LIST = re.compile(r"/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
@@ -285,6 +296,8 @@ def located(where, country):
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
+    # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
+    pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
     reached = [country] if country else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
@@ -354,6 +367,7 @@ def entries(location, labelled):
     # A place is in a known country only when it reads cleanly: no mode word left inside it and no mode field that no
     # term reads. A board's one country field, as Lever's, cannot say which place it is for, so a place that names
     # another country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
+    # A region that holds that country, as `Latam` with `AR`, agrees with it and keeps its area.
     unread = location.mode is not None and location.mode.mode is None
     for entry in found:
         for where in entry.where:
@@ -363,7 +377,7 @@ def entries(location, labelled):
                 continue
             if location.country:
                 own, _, own_reached, _ = located(where, None)
-                if {*own, *own_reached} - {"anywhere", location.country}:
+                if {*own, *own_reached} - {"anywhere", location.country} and location.country not in own:
                     entry.sites.append(where)
                     entry.disputed = True
                     continue
@@ -917,4 +931,104 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {"unread_cause": "read_failed"}
         except Unattributed:
             facts[name] = {}
+    # A board read that failed may list the residence, so a title never stands in for it.
+    options = facts.setdefault("work_options", {})
+    if "unread_cause" not in options:
+        options["claims"] = [*options.get("claims", []), *title_options(plain(posting.get("title")))]
     return PostingFacts.model_validate(facts)
+
+
+def title_options(title):
+    """The work options a title's location suffix states, as `Remote, Latin America` does in `Data Engineer - Remote,
+    Latin America`. A board that lists such a posting once per city states only one of its places, so the title is a
+    source of its own beside the board's location. A title is short and loosely written, so its options are uncertain:
+    one that fits the search keeps the job visible with a flag where the board would hide it, but none ever hides or
+    clears a job.
+
+    The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
+    or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A new option starts after one that names a
+    mode and a place, at a part that names a mode or follows a pipe or a joining word, as in `Mexico (Hybrid) or Brazil
+    (Remote)`. A part beside the run that may be about location but is not read, such as a city, `excluding
+    Brazil` or `100% Remote India`, may narrow the run or add an option, so the run states nothing then. Parts with
+    no letters, such as a requisition number, are skipped. The title states no worksite."""
+    text = " ".join((title or "").split())[:TITLE_CHARS]
+    parts, joined, listed, pipe = [], [], [], False
+    for index, piece in enumerate(_TITLE_PART.split(text)):
+        if index % 2:
+            pipe = pipe or "|" in piece
+        elif re.search(r"[^\W\d_]", piece):
+            core = _TITLE_JOINER.sub("", piece.strip())
+            if parts:
+                joined.append(pipe or core != piece.strip())
+                listed.append(core != piece.strip())
+            parts.append(core)
+            pipe = False
+    read = [title_part(part) for part in parts]
+    found = []
+    for first, last in [(0, next((i for i, item in enumerate(read) if item is None), len(read))),
+                        (next((i + 1 for i in reversed(range(len(read))) if read[i] is None), 0), len(read))]:
+        # A part the reader cannot place beside the run may be another option, as `UAE` is in `Remote (UAE) | Remote
+        # (Saudi Arabia)`: so is one a joining word ties to the run, or one beyond which another part is about
+        # location. A run that starts and ends with a bare mode, as `Remote (Japan) | Remote` before `(Korea)`, leaves
+        # one mode's place outside it.
+        if first == last or any(location_like(part) for part in parts[:first] + parts[last:]) or (
+                listed[first - 1] if first else last < len(parts) and listed[last - 1]) or (
+                last - first > 1 and not read[first][1] and not read[last - 1][1]):
+            continue
+        options = [[first]]
+        for index in range(first + 1, last):
+            whole = any(read[i][0] for i in options[-1]) and any(read[i][1] for i in options[-1])
+            options[-1:] = [options[-1], [index]] if whole and (read[index][0] or joined[index - 1]) else \
+                [options[-1] + [index]]
+        # Options are certain when a pipe or a joining word parts each, or every part names both a mode and a place,
+        # and each names a mode. Otherwise which place goes with which mode is unsure, so every mode takes them all.
+        certain = all(any(read[i][0] for i in option_) for option_ in options) and (
+            all(joined[option_[0] - 1] for option_ in options[1:]) or all(all(read[i]) for i in range(first, last)))
+        for option_ in options if certain else [list(range(first, last))]:
+            modes = list(dict.fromkeys(mode_ for i in option_ for mode_ in read[i][0]))
+            places = [read[i][1] for i in option_ if read[i][1]]
+            # Places a pipe or a joining word parts, or that a mode named more than once separates, are alternatives.
+            unsure = sum(len(read[i][0]) for i in option_) > 1 or any(joined[i - 1] for i in option_[1:]) or (
+                not certain and len(options) > 1)
+            found += [claim({"mode": mode_, "hiring_area": hiring(places, unsure), "worksites": [],
+                             "worksite_countries": None, "uncertain": True}, [("title", title)])
+                      for mode_ in modes if places]
+    return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
+
+
+def hiring(places, unsure):
+    """The hiring area a title option's places state. A place inside all the others narrows them, as Argentina does
+    `LATAM` in `Remote - LATAM - Argentina`. Alternatives, places that do not nest, and a worldwide place state them
+    all, which keeps the job visible."""
+    if ["anywhere"] in places:
+        return "anywhere"
+    inside = [] if unsure else [places_ for places_ in places if all(set(places_) <= set(other) for other in places)]
+    return list(dict.fromkeys(inside[0] if inside else [country for places_ in places for country in places_]))
+
+
+def title_part(part):
+    """The modes and the countries a title part names, or None for a part that is not only about location. A bare
+    `Global` or `Worldwide` describes the role's scope, so it states an area only beside a mode, as `Remote Anywhere`."""
+    modes, where = label_part(part)
+    area_ = title_place(where) if where else None
+    if area_ == ["anywhere"] and not modes:
+        area_ = None
+    return (modes, area_) if (modes or area_) and (area_ or not where) else None
+
+
+def location_like(part):
+    """Whether a part may be about location: a mode word, a city or country the reader resolves, or an exclusion. A
+    part such as `100% Remote India` reads as neither, but may be another option."""
+    _, where = label_part(part)
+    areas, _, reached, _ = located(where, None) if where else ([], None, [], False)
+    return bool(areas or reached or _EXCLUSION.search(part) or _MODE_ANYWHERE.search(part))
+
+
+def title_place(where):
+    """The countries a title part names when it names only countries or regions. Codes count only alone, since
+    `AI/ML` is a field, not Anguilla and Mali. A country whose name holds `and`, such as Trinidad and Tobago, is one."""
+    areas, site, _, _ = located(where, None)
+    pieces = [piece.strip() for piece in re.split(r",|/|&|\band\b", where, flags=re.I) if piece.strip()]
+    named = len(pieces) == 1 or country_named(where) or all(
+        piece.casefold() in criteria.REGIONS or country_named(piece) for piece in pieces)
+    return areas if areas and not site and named else None

@@ -27,6 +27,20 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
+def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_database, monkeypatch):
+    pending = SimpleNamespace(done=lambda: False)
+    executor = SimpleNamespace(submit=Mock(return_value=pending))
+    monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+
+    with pytest.raises(CancelledError):
+        worker.worker_loop(uuid4(), executor, executor, None, False, 0)
+
+    scheduled = [call.args[1] for call in executor.submit.call_args_list]
+    assert scheduled.count(worker.maintenance_tick) == 1
+    assert scheduled.count(worker.index_store.refresh_board_facts) == 1
+
+
 def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
@@ -602,7 +616,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
 def test_search_limits_rechecks_without_delaying_new_postings(workspace_database, monkeypatch):
     sample = next(job for job in screening_postings() if job["key"] == "agent")
     postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}", "description": f"{sample['description']} Team {i}."}
-                for i in range(6)]
+                for i in range(screening_runs.CONCURRENT_ASSESSMENTS + 2)]
     with screening_replay(monkeypatch, postings) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         while process_next(pool):
@@ -635,7 +649,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert not process_next(pool)  # Even the rechecks outside the claimed batch were deferred.
         assert len(screened) == 2
         run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
-        assert run["screening_budget_deferred"] == 4 and run["screening_budget_reasons"] == ["run_rechecks"]
+        assert run["screening_budget_deferred"] == screening_runs.CONCURRENT_ASSESSMENTS and run["screening_budget_reasons"] == ["run_rechecks"]
         summary = client.get("/api/runs/latest?include_onboarding=true").json()
         assert not summary["search_running"]
         assert summary["search_in_progress"]

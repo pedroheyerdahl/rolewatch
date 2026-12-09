@@ -11,6 +11,7 @@ from psycopg import sql
 from ... import graph
 from ...boards.application import Form
 from ...config import exa_configured
+from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
@@ -24,10 +25,16 @@ OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
                    "primary_work", "screening_criterion", "screening_stage", "unknowns"}
-EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
+EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence",
+                   "missing_skills"}
+# The saved missing skills a card flags, read back from the flag the fit step writes.
+MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
 LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
+# The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
+# judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
+SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
@@ -68,12 +75,17 @@ def decision_evidence(decision, *, include_profile_question=False):
 
 
 def flagged(row):
-    """Whether a flag case was handled right: kept visible with something to ask the user, or, when it was declined for
-    its location, hidden by a location rule. Scored from the saved card, so a baseline report is judged by the same
-    rule as the run it is compared with."""
+    """Whether a flag case was handled right: kept visible with something to ask the user, hidden by another saved
+    setting, such as work the brief avoids or a posting language, or, when it was declined for its location, hidden by
+    a location rule. A location hide of a case declined for another reason counts against, since the decision does
+    not confirm the place. Scored from the saved card, so a baseline report is judged by the same rule as the run it
+    is compared with."""
     card = row.get("result") or {}
     if row.get("current") == "excluded":
-        return row.get("reason") in LOCATION_REASONS and card.get("screening_criterion") in LOCATION_CRITERIA
+        criterion = card.get("screening_criterion")
+        if criterion in LOCATION_CRITERIA:
+            return row.get("reason") in LOCATION_REASONS
+        return criterion in SETTING_CRITERIA
     return row.get("current") in VISIBLE_OUTCOMES and (
         card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
 
@@ -132,7 +144,8 @@ def legacy_rows(case, profiles):
     expected = case.get("expected")
     if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
             or expected.keys() - EXPECTED_FIELDS
-            or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
+            or not all(isinstance(value, str) for field, value in expected.items() if field not in ("evidence", "missing_skills"))
+            or not all(isinstance(skill, str) for skill in expected.get("missing_skills", []))):
         raise ValueError(f"Case {case['id']} needs supported expectation fields and an outcome of visible or excluded.")
     evidence = expected.get("evidence", [])
     if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
@@ -189,7 +202,8 @@ def fixture_score(item):
         return None
     actual = item.get("result") or {}
     screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
-    actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
+    actual = {**actual, "outcome": "excluded" if screened_out else "visible",
+              "missing_skills": [match[1] for flag in actual.get("uncertainties", ()) if (match := MISSING_SKILL.fullmatch(flag))]}
     expected = item["expected"]
     mismatches = {field: actual.get(field) for field, value in expected.items()
                   if field not in ("evidence", "unknowns") and actual.get(field) != value}
@@ -227,13 +241,13 @@ def rows_with_board_facts(workspace, rows):
         return rows
     with bind_workspace(workspace), db() as conn:
         jobs = {row["version"]: row["posting"] for row in conn.execute(BOARD_POSTINGS, (missing,))}
-    for row in rows:
-        if row["version"] not in missing:
-            continue
-        if job := jobs.get(row["version"]):
-            row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], job)}
-        else:
-            row["replayable"] = False
+        for row in rows:
+            if row["version"] not in missing:
+                continue
+            if job := jobs.get(row["version"]):
+                row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], job, conn=conn)}
+            else:
+                row["replayable"] = False
     return rows
 
 
@@ -442,12 +456,14 @@ def markdown_details(report, _amount, _whole):
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
-            located = sum(row["current"] == "excluded" and flagged(row) for row in flag)
-            hidden = sum(row["current"] == "excluded" for row in flag) - located
+            settled = [row for row in flag if row["current"] == "excluded" and flagged(row)]
+            located = sum((row.get("result") or {}).get("screening_criterion") in LOCATION_CRITERIA for row in settled)
+            hidden = sum(row["current"] == "excluded" for row in flag) - len(settled)
             right = sum(map(flagged, flag))
             unavailable = sum(row["current"] == "unavailable" for row in flag)
             lines.extend(["", f"**Flagged correctly {right} of {len(flag)}** (hidden by a location rule for a "
-                          f"location decline {located}) · shown without a flag "
+                          f"location decline {located}, by another setting {len(settled) - located}) · "
+                          f"shown without a flag "
                           f"{len(flag) - right - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
         by_reason = {}
         for row in report["items"]:

@@ -20,8 +20,8 @@ from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_E
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
-# Assessments wait on the model, so a few run at once.
-CONCURRENT_ASSESSMENTS = 4
+# Assessments wait on the model, so several run at once.
+CONCURRENT_ASSESSMENTS = 8
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
@@ -568,11 +568,15 @@ def prepare_assessment(conn, task):
     if conn.execute(f"""SELECT 1 FROM jobs j JOIN assessments a ON a.job_id=j.id
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
         snapshot = task["input"]
-        if snapshot.get("policy") == store.POLICY:
+        same_policy = snapshot.get("policy") == store.POLICY
+        job = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
+        posting = store.with_board_facts(snapshot["posting"], job, reread=not same_policy, conn=conn)
+        profile = snapshot["profile"]
+        version = (task["version"] if same_policy and posting is snapshot["posting"] else
+                   store.assessment_version(posting, profile, store.POLICY))
+        if same_policy and version == task["version"]:
+            snapshot["posting"] = posting
             return True
-        job = conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
-        posting, profile = store.with_board_facts(snapshot["posting"], job, reread=True), snapshot["profile"]
-        version = store.assessment_version(posting, profile, store.POLICY)
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")
         # Keep the frozen input but restart screening under the executing policy.

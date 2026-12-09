@@ -1,5 +1,6 @@
 import pytest
 
+from rolewatch.criteria import REGIONS
 from rolewatch.eligibility import Settings, check
 from rolewatch.posting_facts import Fact, PostingFacts, merge
 
@@ -143,6 +144,16 @@ def test_an_unknown_names_its_state_and_cause(unread_cause, needed):
     assert result.needs == ({"employment_types": ["employment_types"]} if needed else {})
 
 
+def test_an_uncertain_option_keeps_a_posting_flagged_and_still_waits_for_the_form():
+    result = decide({"residence": "US", "work_arrangements": ["remote"]},
+                    work_options=fact(option(None, hiring_area=["CA"], worksite_countries=["CA"]),
+                                      option("remote", "description", hiring_area=["US"], uncertain=True)),
+                    application_requirements=fact(unread_cause="not_run"))
+    assert (result.outcome, result.work_options[0].value.hiring_area) == ("continue", ["CA"])
+    assert len(result.work_options) == 1
+    assert result.needs["work_arrangements"] == ["application_requirements"]
+
+
 def test_sources_that_disagree_keep_the_posting_with_the_disagreement():
     result = decide({"excluded_posting_languages": ["pt"]},
                     language=fact(claim("en"), claim("pt", "description")))
@@ -152,7 +163,8 @@ def test_sources_that_disagree_keep_the_posting_with_the_disagreement():
 
 
 def test_empty_settings_add_no_restriction():
-    assert decide({}, work_options=fact(option("onsite", hiring_area=["US"]))) == decide({})
+    unrestricted = decide({}, work_options=fact(option("onsite", hiring_area=["US"])))
+    assert unrestricted.model_dump(exclude={"work_options"}) == decide({}).model_dump(exclude={"work_options"})
     assert decide({}).unknowns == []
 
 
@@ -250,6 +262,18 @@ def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allo
     result = decide({"residence": "BR"}, work_options=fact(*claims))
     assert result.outcome == outcome
     assert result.criterion == ("residence" if outcome == "excluded" else None)
+
+
+@pytest.mark.parametrize("area, utc_range, outcome", [(["BR"], [1, 2], "continue"), (["IN"], [-4, -2], "continue"),
+                                                      (REGIONS["latam"], [1, 2], "continue"),
+                                                      (["US", "BR"], [-8, -7], "excluded")])
+def test_a_time_zone_range_narrows_an_area_it_overlaps_and_disputes_one_it_misses(area, utc_range, outcome):
+    """`Brazil` beside "within the CET zone", or `India` beside UTC-4 to UTC-2, disagree, so the posting stays with a
+    flag. Pacific hours narrow the Americas, so they still rule Brazil out."""
+    claims = fact(option("remote", hiring_area=area), option("remote", "description", located_utc_range=utc_range))
+    result = decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims)
+    assert (result.outcome, [unknown.disagreement for unknown in result.unknowns]) == (
+        outcome, [True] if outcome == "continue" else [])
 
 
 def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever_its_mode():

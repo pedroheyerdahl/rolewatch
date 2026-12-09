@@ -45,6 +45,8 @@ class Check(BaseModel):
     evidence: list[Claim] = Field(default_factory=list)
     needs: dict[str, list[str]] = Field(default_factory=dict)
     unknowns: list[Unknown] = Field(default_factory=list)
+    # The options that survive screening: no uncertain option, and no remote option that required attendance removes.
+    work_options: list[Claim] = Field(default_factory=list)
 
 
 # A rule returns the claims that exclude the posting, or the unknowns that leave its setting unresolved.
@@ -54,27 +56,37 @@ CLEAR = ((), ())
 def check(facts: PostingFacts, settings: Settings,
           unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
     """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
-    the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job."""
-    facts = fitting_uncertain(facts, settings)
+    the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job.
+
+    Rules read only certain work options. An exclusion that uncertain options fitting the search would overturn is an
+    unknown, so they keep the posting visible with a flag but never clear or label it."""
+    facts, fitting = without_uncertain(facts, settings)
+    options, _ = described_options(facts)
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
+        if evidence and fitting:
+            overturned, widened = rule(with_options(facts, [*facts.work_options.claims, *fitting]), settings)
+            if not overturned:
+                # The rule as the uncertain options leave it decides the flag and what a later stage still has to read.
+                evidence, unresolved = [], list(widened) or [
+                    inconclusive(rule.__name__, "work_options", facts.work_options, fitting)]
         if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
             unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
             continue
         if evidence:
-            return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence)
+            return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence, work_options=options)
         if unresolved:
             unknowns += unresolved
             if pending := [name for name in RULE_FACTS[rule.__name__]
                            if getattr(facts, name).unread_cause in PENDING_CAUSES]:
                 needs[rule.__name__] = pending
-    return Check(outcome="continue", needs=needs, unknowns=unknowns)
+    return Check(outcome="continue", needs=needs, unknowns=unknowns, work_options=options)
 
 
-def fitting_uncertain(facts, settings):
-    """The facts with an uncertain option kept only when it could fit the search: its mode is allowed and its hiring
-    area, when stated, holds the residence or no residence is saved. So it can keep a posting but never rule one out."""
+def without_uncertain(facts, settings):
+    """The facts without uncertain options, and the uncertain options that could fit the search: the mode is allowed
+    and the hiring area, when stated, holds the residence or no residence is saved."""
     allowed = allowed_modes(settings)
 
     def fits(option):
@@ -82,9 +94,12 @@ def fitting_uncertain(facts, settings):
         return option.mode in allowed and (area in (None, "anywhere") or not settings.residence
                                            or settings.residence in area)
 
-    claims = [claim for claim in facts.work_options.claims if not claim.value.uncertain or fits(claim.value)]
-    if len(claims) == len(facts.work_options.claims):
-        return facts
+    claims = facts.work_options.claims
+    certain = [claim for claim in claims if not claim.value.uncertain]
+    return with_options(facts, certain), [claim for claim in claims if claim.value.uncertain and fits(claim.value)]
+
+
+def with_options(facts, claims):
     return facts.model_copy(update={"work_options": facts.work_options.model_copy(update={"claims": claims})})
 
 
@@ -170,9 +185,9 @@ def allowed_modes(settings):
 
 def described_options(facts):
     """Option claims, and the requirements that remove the remote option."""
-    # Office days quoted from the passage that offers a hybrid or on-site option, such as "or hybrid from our NYC office,
-    # 3 days a week", belong to that option and leave a remote option beside it. A form question is its own source.
-    offices = [claim for claim in facts.work_options.claims if claim.value.mode in ("hybrid", "onsite")]
+    # Only a stated office option can scope its own attendance. A form question is its own source.
+    offices = [claim for claim in facts.work_options.claims
+               if claim.value.mode in ("hybrid", "onsite") and not claim.value.uncertain]
     attendance = [claim for claim in facts.application_requirements.claims
                   if claim.value.kind == "onsite_attendance"
                   and not any(claim.source == office.source and (claim.quote in office.quote or office.quote in claim.quote)
@@ -224,11 +239,16 @@ class Location:
     out_areas: list[Claim]
     out_ranges: list[Claim]
     out_implied: list[Claim]
+    # The areas and ranges that admit the residence and share no place with any claim of the other kind.
+    contradicted: list[Claim]
 
     @property
     def stated_out(self):
-        # Sources that state different areas or ranges rule the option out only when all of them do.
-        return (0 < len(self.out_areas) == len(self.areas)) or (0 < len(self.out_ranges) == len(self.ranges))
+        # Sources that state different areas or ranges rule the option out only when all of them do. A range narrows
+        # an area it overlaps, as Pacific hours narrow `Americas`, but contradicts one it misses entirely: "based in
+        # Brazil" beside "within the CET zone", or `India` beside UTC-4 to UTC-2, disagree, so neither rules it out.
+        stated = (0 < len(self.out_areas) == len(self.areas)) or (0 < len(self.out_ranges) == len(self.ranges))
+        return stated and not self.contradicted
 
     @property
     def disputed(self):
@@ -293,8 +313,25 @@ def locations(facts, settings) -> list[Location]:
             out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
             out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
             out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
+            contradicted=contradicted(home, areas, ranges),
         ))
     return result
+
+
+def contradicted(home, areas, ranges):
+    """The claims that admit the residence and share no place with any claim of the other kind. `anywhere` overlaps
+    every range, and so does an area none of whose countries has known zones. Countries with no zones, such as Bouvet
+    Island in `LATAM`, are left out, or every region would overlap every range."""
+    def overlap(area, utc_range):
+        known = [] if area == "anywhere" else [country for country in area if country in UTC_OFFSETS]
+        return not known or any(inside(country, utc_range) for country in known)
+
+    if not (areas and ranges):
+        return []
+    return [*(claim for claim, area in areas if area != "anywhere" and home in area
+              and not any(overlap(area, range_.value.located_utc_range) for range_ in ranges)),
+            *(range_ for range_ in ranges if inside(home, range_.value.located_utc_range)
+              and not any(overlap(area, range_.value.located_utc_range) for _, area in areas))]
 
 
 def unique(claims):
