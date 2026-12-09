@@ -697,15 +697,17 @@ def main():
         raise SystemExit("Set RESEND_API_KEY, ROLEWATCH_INVITE_FROM_EMAIL, ROLEWATCH_AUTH_CALLBACK_URL and "
                          "ROLEWATCH_ADMIN_SUBJECT on the hosted worker, which emails the admin about stops.")
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
-    try:
-        with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
-              ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
-              stop_worker_work_on_exit(), stops.recording()):
-            worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
-    except Exception as exc:
-        event("worker_pass_failed", level="error", reason=failure_reason(exc))
-        raise
+    # Recording outlives the loop, so the failure that ends the worker is a stop too.
+    with stops.recording():
+        try:
+            with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
+                  ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
+                  ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
+                  stop_worker_work_on_exit()):
+                worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
+        except Exception as exc:
+            event("worker_pass_failed", level="error", reason=failure_reason(exc))
+            raise
 
 
 if __name__ == "__main__":
