@@ -484,6 +484,8 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
 
 
 def maintenance_tick():
+    # Catch postings saved by an older crawler while the new worker was starting.
+    index_store.refresh_board_facts()
     with db(control=True) as conn:
         recovered = screening_runs.requeue_expired_runs(conn)
         interrupted = conn.execute("""

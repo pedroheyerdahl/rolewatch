@@ -1,5 +1,7 @@
 """Publisher fields that define an index version, independent of what the reader can infer from them."""
 
+POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "description")
+
 
 def fields(names, **nested):
     return dict.fromkeys(names.split()) | nested

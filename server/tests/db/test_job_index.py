@@ -143,21 +143,29 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with store.db(control=True) as conn:
         row, _, _ = next(index_store.match_facts(conn, [opening_id], ()))
         ref = {index_version.INDEX_BOARD_VERSION: row["version"]}
+    old_revision = index_version.BOARD_FACTS_REVISION
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     replacement = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field",
                                                             ref="company", quote="Acme")]))
     reader = Mock(return_value=replacement)
     monkeypatch.setattr(index_version, "board_facts", reader)
+    reads_before = list(boards.reads)
+    store.require_database_schema(local=False)
+    assert boards.reads == reads_before and reader.call_count == 3
+    with monkeypatch.context() as older_worker:
+        older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
+        assert index_store.refresh_board_facts() == 0
+    with store.db(control=True) as conn:
+        newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        assert newer["version"] == row["version"] and board == replacement
+        assert store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
     collect_posts = index_crawl.collect
     monkeypatch.setattr(index_crawl, "collect",
                         lambda source: [{**posting, "workplace": "onsite"} for posting in collect_posts(source)])
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.", updated_at="2026-12-04T00:00:00Z")]
-    with store.db(control=True) as conn:
-        assert next(index_store.match_facts(conn, [opening_id], ()))[1].employer.state == "unread"
-        assert store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "unread"
     crawl(48)
     crawl(60)
-    reader.assert_called_once()
+    assert reader.call_count == 3
     with store.db(control=True) as conn:
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement
@@ -519,6 +527,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
     posting = index_posting(1, raw={"location": {"name": "Pune, India"}}, description=text)
     archived = {**posting, "raw": {}, "description": "Maintain data pipelines."}
     old_display = {**posting, "workplace": "onsite"}
+    batch_display = {**posting, "workplace": "hybrid"}
     model, location = index_match.embedding_model(), index_match._fact_steps()[0]
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
@@ -531,16 +540,21 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
                                 VALUES (%s,%s,%s,%s)""",
                              [(opening, "current", Jsonb(posting), source["id"]),
                               (opening, "old-display", Jsonb(old_display), source["id"]),
+                              (opening, "batch-display", Jsonb(batch_display), source["id"]),
                               (opening, "archived", Jsonb(archived), source["id"])])
         conn.execute("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
                         VALUES (%s,%s,%s,'current')""", (source["id"], posting["key"], opening))
-        conn.execute("INSERT INTO rolewatch_index.embeddings VALUES ('current',%s,'[1,0]'::halfvec)", (model,))
+        conn.execute("INSERT INTO rolewatch_index.embeddings VALUES ('old-display',%s,'[1,0]'::halfvec)", (model,))
         conn.execute("""INSERT INTO rolewatch_index.description_batches
                         (input_file_id,hold_day,hold_dollars,step_digest,items)
-                        VALUES ('file',current_date,1,%s,%s)""", (location, Jsonb({"input": [opening, "archived", "1"]})))
+                        VALUES ('file',current_date,1,%s,%s)""",
+                     (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
     assert store.migrate() == 1
+    assert index_store.refresh_board_facts(activate=True) == 0
+    assert index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE version='old-display'") == []
+
     def read(hours, postings, *, complete=True, fetched=None):
         run = claim(SLOT + timedelta(hours=hours))
         index_store.record_source_read(run, source, postings, complete=complete, fetched=fetched)
@@ -556,8 +570,13 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
         assert board.work_options.state == "unread"
         assert index_match.rank(conn, {}, [[1, 0]]) == [(opening, 1.0)]
-        ref = conn.execute("SELECT items->'input' AS ref FROM rolewatch_index.description_batches").fetchone()["ref"]
-        assert index_store.postings_for_facts(conn, [tuple(ref[:2])]) == {tuple(ref[:2]): archived}
+        assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
+        items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
+        archive_ref, duplicate_ref = tuple(items["input"][:2]), tuple(items["duplicate"][:2])
+        assert duplicate_ref == (opening, "batch-display")
+        assert index_store.postings_for_facts(conn, [archive_ref, duplicate_ref]) == {
+            archive_ref: archived, duplicate_ref: batch_display,
+        }
 
     read(24, [posting], fetched={posting["key"]})
     with store.db(control=True) as conn:
@@ -2023,10 +2042,13 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
     assert result["cuts"]["1000"]["recall"]["recall"] is None
 
 
-def test_live_match_requeues_assessments_when_their_board_facts_become_unread(match_search, monkeypatch):
+def test_live_match_requeues_assessments_when_their_board_facts_change(match_search, monkeypatch):
     run, _, screen = match_search
     run("live")
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
+    revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
+    monkeypatch.setattr(index_version, "board_facts", lambda *_: revised)
+    store.require_database_schema(local=True)
     assert len(screen()) == 3
     assert index_rows("SELECT state,count(*) AS n FROM assessments GROUP BY state ORDER BY state") == [
         {"state": "queued", "n": 3}, {"state": "superseded", "n": 3},

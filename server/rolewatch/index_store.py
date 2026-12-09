@@ -28,6 +28,7 @@ EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
 DEADLOCK_ATTEMPTS = 3
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
+BOARD_FACTS_REFRESH_LOCK = 111943
 CRAWL_SLOTS = ("05:00", "17:00")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
@@ -516,7 +517,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts):
     if not new_version:
         conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts=%(facts)s,board_facts_revision=%(revision)s
                         WHERE (opening_id,version)=(%(opening)s,%(version)s)
-                          AND board_facts_revision IS DISTINCT FROM %(revision)s""",
+                          AND board_facts_revision IS NULL""",
                      {"facts": Jsonb(facts), "revision": index_version.BOARD_FACTS_REVISION,
                       "opening": opening["id"], "version": version})
     if not new_opening:
@@ -643,9 +644,56 @@ def _listed_keys(conn, source_id):
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
 
 
+def _write_board_facts(conn, facts_by_version, *, first_read=False):
+    opening_ids, versions = map(list, zip(*facts_by_version))
+    # Merges lock openings before moving their versions.
+    conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
+    return conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET board_facts=read.facts,board_facts_revision=%(revision)s
+        FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[]) AS read(opening_id,version,facts)
+        WHERE (v.opening_id,v.version)=(read.opening_id,read.version)
+          AND CASE WHEN %(first_read)s THEN v.board_facts_revision IS NULL
+                   ELSE v.board_facts_revision IS DISTINCT FROM %(revision)s END
+        RETURNING v.opening_id,v.version
+    """, {"ids": opening_ids, "versions": versions, "facts": [Jsonb(facts) for facts in facts_by_version.values()],
+           "first_read": first_read,
+           "revision": index_version.BOARD_FACTS_REVISION}).fetchall()
+
+
+def refresh_board_facts(*, activate=False):
+    """Apply the current reader to verified versions using only their saved payloads."""
+    refreshed = 0
+    while True:
+        check_worker_stopping()
+        with db(control=True) as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (BOARD_FACTS_REFRESH_LOCK,))
+            if activate:
+                conn.execute("""INSERT INTO rolewatch_index.board_facts_reader (revision) VALUES (%s)
+                                ON CONFLICT (singleton) DO UPDATE SET revision=EXCLUDED.revision""",
+                             (index_version.BOARD_FACTS_REVISION,))
+                activate = False
+            rows = conn.execute("""
+                SELECT v.opening_id,v.version,v.posting,s.kind
+                FROM rolewatch_index.posting_versions v JOIN rolewatch_index.sources s ON s.id=v.source_id
+                WHERE EXISTS (SELECT FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s)
+                  AND v.board_facts_revision=COALESCE(
+                    (SELECT board_facts_revision FROM rolewatch_index.posting_versions
+                     WHERE board_facts_revision<%(revision)s ORDER BY board_facts_revision DESC LIMIT 1),
+                    (SELECT board_facts_revision FROM rolewatch_index.posting_versions
+                     WHERE board_facts_revision>%(revision)s ORDER BY board_facts_revision LIMIT 1))
+                LIMIT 1000
+            """, {"revision": index_version.BOARD_FACTS_REVISION}).fetchall()
+            if not rows:
+                return refreshed
+            refreshed += len(_write_board_facts(conn, {
+                (row["opening_id"], row["version"]): index_version.read_board_facts(row["kind"], row["posting"])
+                for row in rows
+            }))
+
+
 def _seen_versions(conn, source, postings, versions):
     """Reuse listed versions, filling only the facts column when migrated content reads the same."""
-    seen, needs_facts = {}, []
+    seen, needs_facts, pending_keys = {}, {}, {}
     for row in conn.execute("""
         SELECT p.posting_key,p.opening_id,p.version,v.board_facts_revision
         FROM rolewatch_index.posting_presence p
@@ -656,24 +704,15 @@ def _seen_versions(conn, source, postings, versions):
         if key not in versions:
             seen[key] = row["opening_id"]
         elif row["version"] == versions[key]:
-            if row["board_facts_revision"] == index_version.BOARD_FACTS_REVISION:
+            if row["board_facts_revision"] is not None:
                 seen[key] = row["opening_id"]
             else:
-                facts = index_version.read_board_facts(source["kind"], postings[key])
-                needs_facts.append((row["opening_id"], row["version"], key, Jsonb(facts)))
+                ref = row["opening_id"], row["version"]
+                needs_facts[ref] = index_version.read_board_facts(source["kind"], postings[key])
+                pending_keys[ref] = key
     if needs_facts:
-        opening_ids, digests, keys, facts = map(list, zip(*needs_facts))
-        # Merges lock openings before moving their versions. If one already moved, the normal upsert finds it.
-        conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
-        seen.update((row["key"], row["opening_id"]) for row in conn.execute("""
-            UPDATE rolewatch_index.posting_versions v SET board_facts=read.facts,board_facts_revision=%(revision)s
-            FROM unnest(%(ids)s::bigint[],%(digests)s::text[],%(keys)s::text[],%(facts)s::jsonb[])
-                AS read(opening_id,version,key,facts)
-            WHERE (v.opening_id,v.version)=(read.opening_id,read.version)
-              AND v.board_facts_revision IS DISTINCT FROM %(revision)s
-            RETURNING read.key,v.opening_id
-        """, {"ids": opening_ids, "digests": digests, "keys": keys, "facts": facts,
-               "revision": index_version.BOARD_FACTS_REVISION}))
+        seen.update((pending_keys[row["opening_id"], row["version"]], row["opening_id"])
+                    for row in _write_board_facts(conn, needs_facts, first_read=True))
     return seen
 
 

@@ -2,7 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 
-from .boards.fact_inputs import board_inputs
+from .boards.fact_inputs import POSTING_VERSION_FIELDS, board_inputs
 from .boards.facts import MAPPINGS, board_facts
 from .posting_facts import Fact, PostingFacts
 
@@ -40,7 +40,7 @@ def posting_version(kind, posting):
     from .store import digest
 
     # Display fields such as workplace and salary can change when an adapter interprets the same source fields.
-    material = {key: posting.get(key) for key in ("key", "title", "company", "url", "application_url", "description")}
+    material = {key: posting.get(key) for key in POSTING_VERSION_FIELDS}
     return digest([material, board_inputs(kind, posting.get("raw"))])
 
 

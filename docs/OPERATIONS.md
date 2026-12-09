@@ -446,18 +446,25 @@ Keep reports and input files under `data/evals/`.
 
 ### Versioned index board facts
 
-Run migration 35 outside crawl windows with index writers stopped. It rekeys
+Run migration 35 outside crawl windows with index writers stopped. Complete it
+before starting the new services so the default 120-second Railway pre-deploy
+timeout does not interrupt the migration. It rekeys
 posting history and pending location batch items. It keeps description facts by
 their existing text digest and moves saved vectors to keys for the text embedded.
+It deletes duplicate history rows only when the new version key matches a kept
+row and no opening, posting presence, or pending batch references the duplicate.
+The migration logs the deleted row count and posting bytes. PostgreSQL can reuse
+that space after vacuuming.
 Board facts on existing versions stay unread until the crawler reads each posting
 in full. Reused details and failed reads keep the last verified state. The location
 backlog runs under the existing daily index facts budget.
 
 The index version uses the publisher fields declared in `boards/fact_inputs.py`.
-Parser changes invalidate the cached facts without creating versions. Matching
-and screening treat an older revision as unread while full crawl reads refresh
-it in place. Check the share of open postings with current board facts and the
-number of new posting versions during the first few crawls after deploy.
+At startup, the API and worker refresh older verified facts in batches from the
+saved posting payloads before serving. The worker also refreshes any versions
+an older crawler saved during rollout. This uses no source requests or paid reads.
+Check the share of open postings with current board facts and the number of new
+posting versions during the first few crawls after deploy.
 
 Verify the migration on a restored backup before deploying. A release that expects
 an older schema refuses to start on this database. Roll back with a forward fix
