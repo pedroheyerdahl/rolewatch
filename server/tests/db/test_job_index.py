@@ -1344,6 +1344,46 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
         {"feed_read_at": snapshot}]
 
 
+def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(boards, monkeypatch):
+    from rolewatch import api
+
+    snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        source = conn.execute("SELECT id FROM rolewatch_index.sources").fetchall()[-1]["id"]
+        nurse, _, _ = index_store.upsert_posting(conn, source, workday_posting("JR26-51933", "Nurse"))
+        index_store.upsert_posting(conn, source, workday_posting("JR26-33311", "Therapist"))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s", (snapshot,))
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}')""")
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('nurse',%s)", (nurse,))
+        assert api.job_detail(conn, "nurse")["may_be_closed"]
+    pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
+        "JR26-33311", "Therapist")["url"], "description": "Care for patients.", "jobPostingInfo": {}}}
+    checked = []
+
+    def read_page(_source, path):
+        checked.append(title := path.rsplit("/", 1)[1].split("_")[0])
+        return pages[title]
+
+    monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(fetch_detail=read_page)})
+    # The inbox job's candidate is due a check. The other waits for capacity the run has left.
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
+        "checked_live": 0, "checked_closed": 1}
+    assert checked == ["Nurse"]
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=False) == {
+        "checked_live": 1, "checked_closed": 0}
+    assert openings() == {"Nurse": "closed", "Therapist": "open"}
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"
+                      ) == [{"n": 0}]
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert not api.job_detail(conn, "nurse")["may_be_closed"]
+
+
 CAREERS = "https://werkenbij.vanderzee.nl"
 AGGREGATOR = "https://dewolffwerkt.nl"
 

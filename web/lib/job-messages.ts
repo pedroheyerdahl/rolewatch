@@ -349,6 +349,11 @@ export const jobMessages = {
       'Este é o resultado da triagem anterior. Ele pode refletir preferências de busca ou detalhes anteriores da vaga.',
       'Este es el resultado de la selección anterior. Puede reflejar preferencias de búsqueda o detalles anteriores de la oferta.',
     ],
+  "This posting may be closed: the employer's daily job listing no longer shows it. Rolewatch is checking.":
+    [
+      'Esta vaga pode ter sido encerrada: a lista diária de vagas do empregador não a mostra mais. O Rolewatch está verificando.',
+      'Esta oferta puede estar cerrada: la lista diaria de empleos del empleador ya no la muestra. Rolewatch lo está comprobando.',
+    ],
   'Restored from your history. The current availability of this posting is unconfirmed.': [
     'Restaurada do seu histórico. A disponibilidade atual desta vaga não foi confirmada.',
     'Restaurado de tu historial. La disponibilidad actual de esta oferta no está confirmada.',

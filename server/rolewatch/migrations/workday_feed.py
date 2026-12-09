@@ -27,6 +27,8 @@ def migrate(conn, _version):
         COMMENT ON COLUMN rolewatch_index.sources.feed_read_at IS
             'The snapshot of the latest daily dataset file that read this site. Our own reads go to the sites it '
             'does not cover first.';
+        -- A job card shows "may be closed" while every live copy of its opening is a candidate.
+        GRANT SELECT (present, feed_missing_since) ON rolewatch_index.posting_presence TO rolewatch_workspace;
         CREATE INDEX posting_presence_feed_candidates ON rolewatch_index.posting_presence (source_id)
             WHERE present AND feed_missing_since IS NOT NULL;
         CREATE TABLE rolewatch_index.feed_files (

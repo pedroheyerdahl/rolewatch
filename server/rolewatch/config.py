@@ -70,6 +70,14 @@ def extractor_writer_daily_usd() -> Decimal:
     return budget
 
 
+def workday_feed_enabled() -> bool:
+    """Whether the worker imports the daily Workday dataset (idx-4g). Off until the owner turns it on."""
+    value = os.getenv("ROLEWATCH_WORKDAY_FEED", "off")
+    if value not in ("on", "off"):
+        raise RuntimeError("ROLEWATCH_WORKDAY_FEED must be on or off")
+    return value == "on"
+
+
 def jev_api_key():
     return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 

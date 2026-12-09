@@ -11,7 +11,6 @@ Workday reads check when a workspace needs it (see index_crawl.check_closure_can
 import argparse
 import hashlib
 import json
-import os
 import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +23,7 @@ from . import index_store, source_http, store
 from .boards import ats_lead, posting_key, url_identity_key, workday
 from .boards.common import opening_path, url_parts
 from .collector import _normalize
+from .config import workday_feed_enabled
 from .index_crawl import INDEX_WRITERS
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
@@ -36,13 +36,6 @@ CHECK_EVERY = timedelta(hours=1)
 STALE_AFTER = timedelta(hours=48)
 FEED_LOCK = 111941
 BATCH = 500
-
-
-def enabled():
-    value = os.getenv("ROLEWATCH_WORKDAY_FEED", "off")
-    if value not in ("on", "off"):
-        raise RuntimeError("ROLEWATCH_WORKDAY_FEED must be on or off")
-    return value == "on"
 
 
 def latest_file():
@@ -194,7 +187,7 @@ def import_file(path, file, *, dry_run=False):
 def feed_tick(*, now=None):
     """Import the dataset's file once a day when it is new, under a lock so one worker imports it."""
     now = now or datetime.now(timezone.utc)
-    if not enabled():
+    if not workday_feed_enabled():
         return None
     with db(control=True) as conn:
         latest = conn.execute("""SELECT max(started_at) AS at FROM rolewatch_index.feed_files

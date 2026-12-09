@@ -38,6 +38,8 @@ SITE_REJECTION_DAYS = timedelta(days=180)
 LISTED_LEAD_WINDOW = timedelta(days=7)
 # Leads unseen this long are deleted. idx-4a reads the current ones.
 LEAD_RETENTION = timedelta(days=30)
+# A daily dataset file covers a site it read for this long, so our own reads go to the sites it left out first.
+FEED_COVERS = timedelta(days=2)
 # A listed page without a posting is checked again on its refresh turn. One unchecked this long is no longer listed.
 PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
@@ -330,9 +332,11 @@ def crawl_sources(conn, run, *, generate_extractors=False):
                    ELSE a.id=ANY(%(ids)s) END
           AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
         ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
+                 -- The daily dataset reads a covered Workday site, so the sites it leaves out go first.
+                 coalesce(a.feed_read_at>now()-%(covered)s,false),
                  a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
-          "scope": run["scope"], "run": run["id"]}).fetchall()
+          "scope": run["scope"], "run": run["id"], "covered": FEED_COVERS}).fetchall()
 
 
 def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=None):
@@ -758,6 +762,48 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at):
                     WHERE source_id=%s AND posting_key=ANY(%s)""", (snapshot_at, source_id, new))
     conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=%s WHERE id=%s", (snapshot_at, source_id))
     return len(new)
+
+
+def request_closure_checks(conn, opening_ids=None):
+    """Make the closure candidates of these openings due an on-demand check, or, when none are given, those of the
+    openings in an inbox. Returns how many became due."""
+    inbox = ("SELECT x.opening_id FROM index_job_openings x JOIN jobs j ON (j.workspace_id,j.id)=(x.workspace_id,x.job_id)"
+             " WHERE j.status='Not applied yet' AND j.duplicate_of IS NULL")
+    return conn.execute(f"""
+        UPDATE rolewatch_index.posting_presence SET check_due_at=now()
+        WHERE present AND feed_missing_since IS NOT NULL AND check_due_at IS NULL
+          AND opening_id IN ({inbox if opening_ids is None else "SELECT unnest(%(ids)s::bigint[])"})
+    """, {"ids": list(opening_ids or ())}).rowcount
+
+
+def closure_candidates(conn, *, due, limit):
+    """Present postings a dataset file left out, with their source and saved URL: the ones due an on-demand check,
+    longest due first, or the others, those left out most recently first."""
+    return conn.execute(f"""
+        SELECT s.id AS source_id,s.kind,s.url AS source_url,s.employer AS name,p.posting_key,
+               v.posting->>'url' AS url
+        FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.sources s ON s.id=p.source_id
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        WHERE p.present AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS {"NOT " if due else ""}NULL
+        ORDER BY {"p.check_due_at" if due else "p.feed_missing_since DESC,p.last_seen DESC"}, p.posting_key
+        LIMIT %s""", (limit,)).fetchall()
+
+
+def record_closure_checks(source, live, gone):
+    """Save what a check of a source's closure candidates found: live maps each candidate key to the posting its page
+    still holds, and gone lists the candidates whose page is gone, which close."""
+    def save(conn):
+        present, changed, _, _ = _save_postings(conn, source, list(live.values()))
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,
+                            check_due_at=NULL
+                        WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], list(live)))
+        closed, _ = close_absent(conn, source["id"], [], present, [posting["key"] for posting in live.values()],
+                                 gone_keys=gone)
+        _refresh_openings(conn, sorted(changed))
+        return {"checked_live": len(live), "checked_closed": closed}
+
+    return _write(save)[0]
 
 
 def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True):

@@ -19,11 +19,12 @@ from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs,
-               source_discovery, stops)
+               source_discovery, stops, workday_feed)
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
-                     model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits)
+                     model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
+                     workday_feed_enabled)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -43,7 +44,7 @@ from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, f
 
 CONCURRENT_RUNS = 6
 # Maintenance, email delivery, the boards crawl, the Workday crawl, the harvest, source discovery and the facts poll.
-BACKGROUND_TASKS = 7
+BACKGROUND_TASKS = 8
 # Workspace runs and assessments, plus the boards and Workday crawls' writers and known-posting reads (index_crawl),
 # plus one connection per assessment that holds its fact-read claim.
 WORKER_POOL_SIZE = 24 + screening_runs.CONCURRENT_ASSESSMENTS
@@ -642,7 +643,7 @@ def deliver_emails(admin):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = crawl = workday_crawl = harvest = discovery = final_attempt = None
+    maintenance = email_delivery = crawl = workday_crawl = workday_file = harvest = discovery = final_attempt = None
     facts = shadow = None
     retry_reads = False
     last_tick = last_facts_poll = last_reads_selection = None
@@ -682,6 +683,10 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
                 facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget,
                                     select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
+            if workday_file is None or workday_file.done():
+                if workday_file is not None:
+                    workday_file.result()
+                workday_file = runs.submit(copy_context().run, workday_feed.feed_tick)
             if harvest is None or harvest.done():
                 if harvest is not None:
                     harvest.result()
@@ -726,6 +731,7 @@ def main():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     source_discovery_daily_usd()
     extractor_writer_daily_usd()
+    workday_feed_enabled()
     mode = index_cascade.match_mode()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
