@@ -148,10 +148,10 @@ Measured on 2026-12-09, read-only, with nothing spent.
 ### Identity collisions in the Dec 9 file and production
 
 1. **URL aliases shared by several native IDs.** 189 aliases on 67 hosts cover 11,451 rows. Examples are WVU's `jr26` (2,236 native IDs), Aspen Dental's `r2026` (1,618), and 36 aliases at Papa John's. The rule never uses an ambiguous alias, so these jobs stay separate.
-2. **One native ID on several rows.** 449 native IDs cover 902 rows. In every case the rows sit on different career sites of the same tenant, never on the same site. 444 of them show different title slugs in their URLs. The rule treats each as one opening. This is a judgement call: the file has no title column to confirm it.
+2. **One native ID on several rows.** 449 native IDs cover 902 rows. In every case the rows sit on different career sites of the same tenant, never on the same site. By the file's own title column, 426 of these groups have the same title after trimming and case folding, and 23 differ. The rule treats each group as one opening, because different wording alone doesn't show they are different jobs.
 3. **One exact URL with several native IDs:** none.
 4. **One native ID under several tenants:** 85,885 native IDs repeat across tenants, for example `r016813`. The key includes host and tenant, so they stay separate. No tenant appears on more than one host.
-5. **Production openings already collapsed.** Five openings hold several native IDs: one holds 294 keys, another 37. idx-4g repairs them before the first import. The rule never matches into them by alias.
+5. **Production openings already collapsed.** Five openings hold several native IDs, with 294, 37, 31, 3 and 2 keys. The largest have no merge record, so `unmerge_opening` can't split them. idx-4g fixes the shared write path, then rebuilds them from their saved postings, and keeps them isolated until then. The rule never matches into them by alias.
 6. **Rows matching nothing.** 16,696 rows have no native ID and match nothing, so they become new openings. Their URL is their only identity, so a URL change later creates a new opening.
 
 ### Closure-candidate proxy
