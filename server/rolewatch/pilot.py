@@ -1,13 +1,16 @@
 """Rolewatch database migration, invitation, and one-time backfill commands."""
 import argparse
+from collections import defaultdict
 from decimal import Decimal
 
 from .auth import local_workspace_id
+from .boards import ats_identity_key, posting_key
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
                      LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, OPEN, TO_REVIEW)
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .index_store import WORKSPACE_OPENINGS
-from .store import APPLICATION_STAGES, POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
+from .store import (APPLICATION_STAGES, POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate,
+                    profile_data, remember_identities, version_posting)
 
 # Open jobs that automatic screening excluded, under an earlier policy, on a rule that has since changed: on
 # location, by the old route or the funnel, on what employer research read, or on a skill the user lacks, which
@@ -63,6 +66,20 @@ UNTRACKED_SIGHTING = """s.on_board AND NOT EXISTS (
 HANDOVER_EXAMPLES = 3
 
 
+def remember_replacement_requisitions(conn):
+    """Copy the requisitions discovery verified for each application into its identity keys.
+
+    Discovery history was the only record of some replacement requisitions, and it is no longer read."""
+    keys = defaultdict(set)
+    for lead in conn.execute("""
+            SELECT l.job_id, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+            WHERE j.status=ANY(%s) AND j.duplicate_of IS NULL AND l.state IN ('verified','known')
+              AND l.board IS NOT NULL AND l.requisition IS NOT NULL""", (list(APPLICATION_STAGES),)):
+        keys[lead["job_id"]].add(ats_identity_key(posting_key(lead["board"]["kind"], lead["board"]["url"], lead["requisition"])))
+    for job_id, job_keys in keys.items():
+        remember_identities(conn, job_id, sorted(job_keys))
+
+
 def hand_over_postings(apply):
     """Give the index the posting state of jobs only per-user discovery kept, and report what that changes.
 
@@ -75,6 +92,7 @@ def hand_over_postings(apply):
     examples = {reason: [] for reason in ("closed_in_index", "not_linked")}
     for workspace in workspaces:
         with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
+            remember_replacement_requisitions(conn)
             jobs = conn.execute(f"""
                 WITH workspace_jobs AS (
                     SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key,

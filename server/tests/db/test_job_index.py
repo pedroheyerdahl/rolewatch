@@ -21,7 +21,7 @@ from rolewatch import (api, description_facts, index_crawl, index_dedup, index_f
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.boards import workday
+from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
@@ -2218,6 +2218,11 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
         # An application no source sights any more still gets the index's verdict on its opening.
         applied = store.ingest_posting(conn, first["posting"], profile, found)[0]
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (applied,))
+        # Discovery history alone knew the application's replacement requisition on the same board.
+        board, _ = ats_lead(first["posting"]["url"])
+        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
+                        VALUES (%s,'https://example.test/repost','Engineer 1','','',%s,'99','verified',%s)""",
+                     (found, Jsonb(board), applied))
         # A web page that links Engineer 2's application shares that opening's identity keys, not its posting key.
         web = {**second["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
                "application_url": second["posting"]["url"]}
@@ -2235,6 +2240,9 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
         [applied, copied])
     assert index_rows("SELECT DISTINCT on_board FROM job_sources") == [{"on_board": False}]
+    replacement = ats_identity_key(posting_key(board["kind"], board["url"], "99"))
+    assert index_rows("SELECT %s = ANY(identity_keys) AS kept FROM jobs WHERE id=%s", replacement, applied) == [
+        {"kept": True}]
 
 
 def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_search):
