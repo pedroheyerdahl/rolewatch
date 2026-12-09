@@ -116,7 +116,7 @@ latency include recorded production calls at their saved values. The report
 lists evaluation spend separately and shows judge calls in the per-step
 measurements. JSON `null` indicates an unavailable measurement. A fixture
 scorecard gives a component verdict. Screening promotion also needs the
-[traffic and adjudication evidence](ai-workflow-rollout/7-funnel.md)
+[traffic and adjudication evidence](AI_WORKFLOWS.md#76-impact-gate)
 supplied as JSON through `--promotion-evidence`. Include the predeclared
 `thresholds`, the `adjudicated_quality` counts (`case_count`, `primary_before`,
 `primary_after`, `secondary_before`, `secondary_after`), and the full-traffic

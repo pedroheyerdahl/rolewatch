@@ -13,7 +13,6 @@ Run hosted application commands inside the Railway environment.
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
-| Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -165,8 +164,8 @@ Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
 since metering began. Worker usage events include input tokens, output tokens,
 and estimated OpenAI cost by run when rate and usage metadata are available.
-Jev calls made in a workspace use the provider ledger. Evaluation panels use
-separate evaluation keys and their own spending caps.
+Only the evaluation judge for search suggestions calls Jev, and it uses the provider
+ledger. Evaluation panels use separate evaluation keys and their own spending caps.
 
 ### How screening spends calls
 
@@ -185,36 +184,6 @@ stage that cannot be read after the worker's last attempt, publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
 confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
 after restoring credit.
-
-### Review Jev shadow comparisons
-
-Set `ROLEWATCH_JEV_SHADOW=1` on the worker or in the local Compose `.env` to
-capture samples from live title screening. Once the run finishes collecting,
-export `AI_GATEWAY_API_KEY` in the shell that runs the replay. Title replay
-sends the saved Search Brief and sampled titles to Vercel AI Gateway and can
-include job descriptions with `--title-details`. Full screening replay with
-`--postings` requires `OPENAI_API_KEY` as well. It sends up to eight saved
-postings to Vercel AI Gateway with screening criteria, declared languages and
-missing skills, and negative answers to Rolewatch experience questions that
-match the posting passages sent to Jev. Both `--postings` replay and opt-in
-Jev screening send posting evidence and relevant screening context to OpenAI
-when confirming conflicts. Luna can also research unresolved eligibility in
-live screening.
-
-Run the first command locally with Compose or the second in the hosted worker
-environment. When the database has exactly one workspace, Jev selects it automatically.
-
-```sh
-docker compose run --rm --no-deps -e AI_GATEWAY_API_KEY worker python -m rolewatch.jev RUN_ID
-python -m rolewatch.jev RUN_ID --workspace WORKSPACE_ID
-```
-
-For each board in the title replay report, check `reason` first. A non-null
-value means the comparison failed and `jev_only` will be empty. When `reason`
-is null, `jev_only` lists titles Jev would have dropped and the live filter kept.
-The full screening report shows decision fields and verified public posting
-quotes. Replay leaves application queues untouched.
-[Replay implementation](../server/rolewatch/jev.py)
 
 ### Long-tail index sources
 

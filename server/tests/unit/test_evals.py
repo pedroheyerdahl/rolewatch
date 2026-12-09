@@ -549,7 +549,7 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
 
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    model = "openai:gpt-6.1-terra"
+    model = "openai:gpt-6-luna"
     base = ["screening", "--dataset", str(dataset)]
     assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
                      "--set", f"graph.FIT_MODEL={model}", "--out", str(baseline)]) == 0
@@ -603,7 +603,7 @@ def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch
     recordings = (
         ("screening", "old", {}),
         ("screening_challenge", "current", {}),
-        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6.1-terra"}),
+        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6-luna"}),
     )
     for name, digest, overrides in recordings:
         directory = fixtures / "recordings" / name
