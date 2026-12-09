@@ -68,9 +68,12 @@ def check(facts: PostingFacts, settings: Settings,
         if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
             unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
             continue
-        if evidence and fitting and not rule(with_options(facts, [*facts.work_options.claims, *fitting]), settings)[0]:
-            unknowns.append(inconclusive(rule.__name__, "work_options", facts.work_options, fitting))
-            continue
+        if evidence and fitting:
+            overturned, widened = rule(with_options(facts, [*facts.work_options.claims, *fitting]), settings)
+            if not overturned:
+                # The rule as the uncertain options leave it decides what a later stage still has to read.
+                unknowns.append(inconclusive(rule.__name__, "work_options", facts.work_options, fitting))
+                evidence, unresolved = [], widened
         if evidence:
             return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence, work_options=options)
         if unresolved:

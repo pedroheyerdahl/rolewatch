@@ -143,6 +143,17 @@ def test_an_unknown_names_its_state_and_cause(unread_cause, needed):
     assert result.needs == ({"employment_types": ["employment_types"]} if needed else {})
 
 
+def test_an_uncertain_option_keeps_a_posting_flagged_and_still_waits_for_the_form():
+    result = decide({"residence": "US", "work_arrangements": ["remote"]},
+                    work_options=fact(option(None, hiring_area=["CA"], worksite_countries=["CA"]),
+                                      option("remote", "description", hiring_area=["US"], uncertain=True)),
+                    application_requirements=fact(unread_cause="not_run"))
+    assert (result.outcome, result.work_options[0].value.hiring_area) == ("continue", ["CA"])
+    assert len(result.work_options) == 1
+    assert ("work_arrangements", "work_options", "stated") in {(u.criterion, u.fact, u.state) for u in result.unknowns}
+    assert result.needs["work_arrangements"] == ["application_requirements"]
+
+
 def test_sources_that_disagree_keep_the_posting_with_the_disagreement():
     result = decide({"excluded_posting_languages": ["pt"]},
                     language=fact(claim("en"), claim("pt", "description")))
