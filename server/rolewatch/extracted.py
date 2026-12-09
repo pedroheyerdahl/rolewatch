@@ -227,9 +227,11 @@ def _page_names_employer(document, html, employer):
     values = [document]
     while values:
         value = values.pop()
-        if isinstance(value, str) and matches(value):
-            return True
-        if isinstance(value, dict):
+        if isinstance(value, str):
+            text = plain(value)
+            if not text.lower().startswith(("https://", "http://", "/", "mailto:", "www.")) and matches(text):
+                return True
+        elif isinstance(value, dict):
             values.extend(value.values())
         elif isinstance(value, list):
             values.extend(value)
