@@ -63,7 +63,7 @@ Dense retrieval on the brief's target work is the baseline, because it is alread
 - **Lexical leg.** Postgres full-text search with the `simple` configuration over the title and the description start, queried with the brief's titles and skills, fused with the dense ranking by reciprocal rank fusion with k of 60. Exact terms such as a tool name or an acronym are where dense retrieval is weakest, and fusion needs no score calibration between the two lists. [Hybrid search in Postgres](https://neon.com/guides/hybrid-search-postgres-bm25-vector-rrf)
 - **One query vector per target title.** A brief that names two kinds of work, such as data engineering and AI engineering, averages them in one vector. Scoring each opening by its best match over one vector per title keeps both.
 
-Learning to rank from applies and dismissals is deferred. In the December 1 snapshot, 99% of assessments came from one workspace, which is too little to train a ranker that generalizes. idx-7 reports whether the labels have reached the threshold in its build and recommends whether to start one.
+Learning to rank from applies and dismissals is deferred. In the December 1 snapshot, 99% of assessments came from one workspace, which is too little to train a ranker that generalizes. idx-8 reports whether the labels have reached the threshold in its build and recommends whether to start one.
 
 ## Evaluation per stage
 
