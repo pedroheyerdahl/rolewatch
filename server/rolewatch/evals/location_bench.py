@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 
 from .. import store
-from ..index_store import FULL_FACT_READ_DIGEST
 from .recordings import private_path, write_json
 
 LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_bench_labels.json"
@@ -17,11 +16,11 @@ LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_
 
 def build(conn, destination):
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
-    postings = {row["text_digest"]: row for row in conn.execute(f"""
-        SELECT DISTINCT ON (text_digest) {FULL_FACT_READ_DIGEST} AS text_digest,
+    postings = {row["text_digest"]: row for row in conn.execute("""
+        SELECT DISTINCT ON (text_digest) v.read_digest AS text_digest,
                v.posting->>'title' AS title, v.posting->>'description' AS description
         FROM rolewatch_index.posting_versions v
-        WHERE {FULL_FACT_READ_DIGEST}=ANY(%s) ORDER BY text_digest, v.opening_id""",
+        WHERE v.read_digest=ANY(%s) ORDER BY text_digest, v.opening_id""",
         ([case["text_digest"] for case in labels["cases"]],))}
     cases = []
     for case in labels["cases"]:

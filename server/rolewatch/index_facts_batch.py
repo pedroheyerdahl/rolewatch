@@ -3,7 +3,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
-from itertools import batched, chain, islice
+from itertools import chain, islice
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
@@ -27,17 +27,21 @@ def pending(conn):
     return conn.execute("SELECT * FROM rolewatch_index.description_batches WHERE singleton").fetchone()
 
 
-def request(client, key, posting):
-    """One batch line and its hold at the highest input rate and enforced output cap."""
-    body = description_facts.location_request(posting)
+def count(client, key, posting):
+    """The provider's count of the read's input tokens, or None when it rejects the request."""
     try:
-        tokens = paid_usage.count_response_input(client, body)
+        return paid_usage.count_response_input(client, description_facts.location_request(posting))
     except APIStatusError as error:
         if error.status_code not in {400, 413, 422}:
             raise
         event("index_location_count_rejected", level="warn", status_code=error.status_code, read_digest=key)
         return None
-    cost = paid_usage.response_maximum_cost(body, tokens) * paid_usage.OPENAI_BATCH_RATE
+
+
+def request(key, posting, input_tokens):
+    """One batch line and its hold at the highest input rate and enforced output cap."""
+    body = description_facts.location_request(posting)
+    cost = paid_usage.response_maximum_cost(body, input_tokens) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
     return line, cost
@@ -51,9 +55,13 @@ def minimum_cost():
 
 def submit(client, step_digest, backlogs, claim_id):
     """Upload public posting text and persist the hold before asking OpenAI to start the batch. Returns how many
-    reads the batch holds, which is none when the day's budget has no room for the first one."""
+    reads the batch holds, which is none when the day's budget has no room for the first one.
+
+    Each page's input counts are saved as they arrive, so a submit cut short by a deploy resumes where it stopped."""
     with store.db(control=True) as conn:
         dollars = paid_usage.remaining_index_budget(conn)
+        # A count belongs to one step's request.
+        conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest<>%s", (step_digest,))
     # Check the shared request once before isolating 4xx rejections from individual postings.
     paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum = {}, bytearray(), Decimal(0)
@@ -62,30 +70,36 @@ def submit(client, step_digest, backlogs, claim_id):
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
         while len(items) < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
             store.check_worker_stopping()
+            keys = [key for key, _ in page]
             with store.db(control=True) as conn:
                 index_store.renew_description_facts(conn, claim_id)
                 postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True)
-                # The scan ran without the lease, so another process may have read some of these since.
-                read = index_store.saved_reads(conn, step_digest, [key for key, _ in page])
+                # The selection ran without the lease, so another process may have read some of these since.
+                read = index_store.saved_reads(conn, step_digest, keys)
+                counted = index_store.counted_input_tokens(conn, step_digest, keys)
             ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
+            uncounted = [(key, posting) for key, _, posting in ready if key not in counted]
+            if uncounted:
+                counts = dict(zip((key for key, _ in uncounted),
+                                  counters.map(lambda item: count(client, *item), uncounted), strict=True))
+                with store.db(control=True) as conn:
+                    index_store.renew_description_facts(conn, claim_id)
+                    index_store.save_input_tokens(conn, step_digest, counts)
+                counted |= counts
             full = False
-            for group in batched(ready, COUNT_CONCURRENCY):
-                priced = counters.map(lambda item: request(client, item[0], item[2]), group)
-                for (key, ref, _), result in zip(group, priced, strict=True):
-                    if result is None:
-                        continue
-                    line, cost = result
-                    if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
-                        full = True
-                        continue
-                    content.extend(line)
-                    maximum += cost
-                    items[key] = [*ref, str(cost)]
-                    if len(items) == MAX_REQUESTS:
-                        full = True
-                        break
-                if full:
-                    # Finish pricing the current group, then defer the rest until the next selection.
+            for key, ref, posting in ready:
+                if counted[key] is None:
+                    continue
+                line, cost = request(key, posting, counted[key])
+                if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
+                    # A smaller read later in the page may still fit. The rest wait for the next selection.
+                    full = True
+                    continue
+                content.extend(line)
+                maximum += cost
+                items[key] = [*ref, str(cost)]
+                if len(items) == MAX_REQUESTS:
+                    full = True
                     break
             if full:
                 break
@@ -238,4 +252,6 @@ def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
         call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], (BUDGET, job["hold_dollars"])
         paid_usage.record_usage(call, estimated_dollars=cost, input_tokens=input_tokens, output_tokens=output_tokens,
                                 conn=conn)
+        conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest=%s AND read_digest=ANY(%s)",
+                     (job["step_digest"], list(job["items"])))
         conn.execute("DELETE FROM rolewatch_index.description_batches WHERE singleton")
