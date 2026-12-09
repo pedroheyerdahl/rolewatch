@@ -809,7 +809,10 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     ]
 
 
-def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill_exclusions(workspace_database, capsys, monkeypatch, profile):
+@pytest.mark.parametrize("policy", [None, "previous-policy"], ids=["current-policy", "previous-policy"])
+def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill_exclusions(
+        workspace_database, capsys, monkeypatch, profile, policy):
+    """Each selected job gets a fresh assessment, whether or not its posting, profile and policy changed."""
     from rolewatch import pilot
 
     results = {
@@ -818,6 +821,10 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
         "skill": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
                   "preference_conflict": {"kind": "missing_skill"}},
         "funnel-skill": {"outcome": "excluded", "screening_stage": "fit", "screening_criterion": "missing_skills"},
+        "funnel-location": {"outcome": "excluded", "screening_stage": "description_facts",
+                            "screening_criterion": "residence", "location_scope": "excluded"},
+        "funnel-pay": {"outcome": "excluded", "screening_stage": "board_facts", "screening_criterion": "salary_minimum",
+                       "location_scope": "unknown"},
         "kept": {"outcome": "strong", "screening_stage": "assessment", "location_scope": "eligible"},
         "duty": {"outcome": "excluded", "screening_stage": "assessment", "location_scope": "eligible",
                  "preference_conflict": {"kind": "required_duty"}},
@@ -826,8 +833,8 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
     postings = {key: {**POSTING, "key": f"fixture:backfill-{key}", "url": f"https://example.test/{key}"}
                 for key in results}
     with store.db() as conn, monkeypatch.context() as old:
-        # Saved before the funnel's policy.
-        old.setattr(store, "POLICY", "previous-policy")
+        if policy:
+            old.setattr(store, "POLICY", policy)
         run_id = store.enqueue_run(conn, "search")
         for key, posting in postings.items():
             assert store.version_posting(conn, posting, profile, run_id)
@@ -838,12 +845,14 @@ def test_old_exclusion_backfill_queues_only_automatic_location_and_missing_skill
 
     pilot.rescreen_old_exclusions(apply=False)
     assert capsys.readouterr().out.splitlines() == [
-        f"{LOCAL_WORKSPACE_ID}: 4 jobs", "4 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
+        f"{LOCAL_WORKSPACE_ID}: 5 jobs", "5 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
     with store.db() as conn:
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 1
 
     pilot.rescreen_old_exclusions(apply=True)
+    assert capsys.readouterr().out.splitlines()[0] == f"{LOCAL_WORKSPACE_ID}: 5 jobs queued"
     with store.db() as conn:
         queued = conn.execute("""SELECT j.url FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
                                  WHERE r.kind='rescreen' AND a.state='queued' ORDER BY j.url""").fetchall()
-    assert [row["url"] for row in queued] == [postings[key]["url"] for key in ("assessment", "eligibility", "funnel-skill", "skill")]
+    expected = ("assessment", "eligibility", "funnel-location", "funnel-skill", "skill")
+    assert [row["url"] for row in queued] == [postings[key]["url"] for key in expected]

@@ -249,8 +249,10 @@ assessment inputs it moved. The table keeps its old size until it is rewritten:
 outside the crawl windows, run `VACUUM FULL assessments` once as the database owner
 (it locks the table for a few minutes) to give the space back.
 
-After the new release is live, re-screen jobs that the old route excluded on location
-or on a skill the user lacks, which the funnel only flags. Count them first, then queue them:
+After a release that changes screening rules, re-screen the open jobs that automatic
+screening excluded on location, by the old route or the funnel, or on a skill the user
+lacks, which the funnel only flags. Each gets a fresh assessment even when its posting,
+profile and policy are unchanged. Count them first, then queue them:
 
 ```sh
 python -m rolewatch.pilot rescreen-old-exclusions

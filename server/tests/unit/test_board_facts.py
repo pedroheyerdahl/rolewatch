@@ -227,6 +227,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
     ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),
+    # A region beside a city is a worksite, not a hiring area.
+    ("LATAM, São Paulo", [(None, None, ["LATAM, São Paulo"])]),
 ])
 def test_a_location_label_with_a_mode_states_the_option_it_describes(label, options):
     facts = board_facts("greenhouse", {"location": {"name": label}}, {})
