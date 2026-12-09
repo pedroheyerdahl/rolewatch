@@ -14,6 +14,7 @@ import psycopg
 from . import index_facts_batch, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd
 from .invitation_email import send_stop_alert_email
+from .source_http import egress_lane
 from .store import PENDING_INVITE_REQUEST, database_url, db
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
@@ -133,13 +134,15 @@ def watch():
         "invite_request_alert_overdue": (f"""EXISTS (SELECT FROM rolewatch_control.invite_requests r
             WHERE r.notification_due_at<now()-interval '1 hour' AND {PENDING_INVITE_REQUEST})""", ()),
         "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
-            WHERE source_ids IS NULL AND state='complete' AND finished_at>now()-interval '26 hours')""", ()),
+            WHERE source_ids IS NULL AND scope='boards' AND state='complete'
+              AND finished_at>now()-interval '26 hours')""", ()),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
         # old, has no report or left openings unread, and nothing was spent on reads for a day and no batch is out.
         checks["index_reads_idle"] = ("""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
-                    WHERE source_ids IS NULL AND state='complete' ORDER BY finished_at DESC LIMIT 1) latest
+                    WHERE source_ids IS NULL AND scope='boards' AND state='complete'
+                    ORDER BY finished_at DESC LIMIT 1) latest
                 WHERE latest.finished_at<now()-interval '2 hours'
                   AND coalesce((latest.summary->'description_facts'->>'unread')::int,1)>0)
             AND NOT EXISTS (SELECT FROM rolewatch_index.description_batches)
@@ -150,10 +153,26 @@ def watch():
         checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
                                            (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))
     with db(control=True) as conn:
-        unmet = [name for name, (query, params) in checks.items() 
+        unmet = [name for name, (query, params) in checks.items()
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
+        unmet += [f"workday_reads_idle proxy {lane}" if lane is not None else "workday_reads_idle"
+                  for lane in _idle_workday_lanes(conn)]
     for name in unmet:
         record("watchdog", name)
+
+
+def _idle_workday_lanes(conn):
+    """The egress IPs (None: no proxy) none of whose active Workday sites completed a read in 14 hours.
+
+    A Workday run ends at every slot even when its IPs rest the whole time, and each host keeps its IP, so one stalled
+    IP strands its sites while the others keep reading. 14 hours leaves room for an IP that read all its sites early in
+    one slot to start again in the next, 12 hours later."""
+    read = {}
+    for row in conn.execute("""SELECT url, coalesce(last_complete_read>now()-interval '14 hours',false) AS recent
+                               FROM rolewatch_index.sources WHERE kind='workday' AND state='active'"""):
+        lane = egress_lane(row["url"])
+        read[lane] = read.get(lane, False) or row["recent"]
+    return [lane for lane, recent in read.items() if not recent]
 
 
 def deliver_alerts(admin_subject, *, now=None):

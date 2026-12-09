@@ -138,27 +138,28 @@ def due_slot(now):
     return max(slot for slot in slots if slot <= now)
 
 
-def queue_crawl(conn, slot):
-    conn.execute("INSERT INTO rolewatch_index.crawl_runs (slot) VALUES (%s) ON CONFLICT (slot) DO NOTHING", (slot,))
+def queue_crawl(conn, slot, scope):
+    conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,scope) VALUES (%s,%s)
+                    ON CONFLICT (slot,scope) DO NOTHING""", (slot, scope))
 
 
-def claim_crawl(conn, worker_id):
-    """Claim the oldest queued crawl, or resume one whose worker lost its lease."""
+def claim_crawl(conn, worker_id, scope):
+    """Claim the scope's oldest queued crawl, or resume one whose worker lost its lease. Each scope runs one at once."""
     # Workers overlap during a deploy. Serialize claims so the running check sees every committed claim.
     conn.execute("SELECT pg_advisory_xact_lock(111922)")
     return conn.execute("""
         WITH candidate AS (
             SELECT id FROM rolewatch_index.crawl_runs
-            WHERE state='queued' OR (state='running' AND lease_expires_at<=clock_timestamp())
+            WHERE scope=%(scope)s AND (state='queued' OR (state='running' AND lease_expires_at<=clock_timestamp()))
             ORDER BY slot LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE rolewatch_index.crawl_runs r SET state='running',started_at=COALESCE(r.started_at,now()),
-            worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
+            worker_id=%(worker)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
         FROM candidate WHERE r.id=candidate.id
-          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running'
+          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running' AND a.scope=r.scope
                           AND a.id<>r.id AND a.lease_expires_at>clock_timestamp())
         RETURNING r.*
-    """, (worker_id, LEASE_DURATION)).fetchone()
+    """, {"scope": scope, "worker": worker_id, "lease": LEASE_DURATION}).fetchone()
 
 
 def renew_crawl_lease(conn, worker_id):
@@ -196,7 +197,8 @@ def finish_crawl(conn, run, state, summary=None):
 def latest_crawl(conn):
     """The latest complete full crawl, which carries the index's description coverage report, or None."""
     return conn.execute("""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
-                           WHERE state='complete' AND source_ids IS NULL ORDER BY finished_at DESC LIMIT 1""").fetchone()
+                           WHERE state='complete' AND source_ids IS NULL AND scope='boards'
+                           ORDER BY finished_at DESC LIMIT 1""").fetchone()
 
 
 def record_crawl_facts(conn, run_id, report):
@@ -312,7 +314,8 @@ def claim_extractor_generation(conn, source_id, revision):
 
 
 def crawl_sources(conn, run, *, generate_extractors=False):
-    """The run's active sources it has not finished. A source is on a platform host when that host lists at least
+    """The run's active sources it has not finished, the least recently read in full first. A scheduled run reads its
+    scope's kinds: Workday alone, or every other board. A source is on a platform host when that host lists at least
     PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""
     return conn.execute("""
         WITH active AS (
@@ -320,13 +323,16 @@ def crawl_sources(conn, run, *, generate_extractors=False):
             FROM rolewatch_index.sources s WHERE s.state='active'
         )
         SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
-               a.host_sources>=%s AS platform
+               a.host_sources>=%(platform)s AS platform
         FROM active a LEFT JOIN rolewatch_index.extractors x ON x.source_id=a.id
-        WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%s AND x.generate_after<=now()))
-          AND (%s::bigint[] IS NULL OR a.id=ANY(%s)) AND NOT EXISTS (
-            SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=a.id)
-        ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST, a.id
-    """, (PLATFORM_HOST_SOURCES, generate_extractors, run["source_ids"], run["source_ids"], run["id"])).fetchall()
+        WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
+          AND CASE WHEN %(ids)s::bigint[] IS NULL THEN (a.kind='workday')=(%(scope)s='workday')
+                   ELSE a.id=ANY(%(ids)s) END
+          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
+        ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
+                 a.last_complete_read NULLS FIRST, a.id
+    """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
+          "scope": run["scope"], "run": run["id"]}).fetchall()
 
 
 def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=None):
@@ -576,6 +582,18 @@ def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
     return close_absent(conn, source_id, [], present_ids, read_keys, gone_keys=removed)
 
 
+def details_due(conn, source, age):
+    """The keys of a source's listed postings or leads, and of its pages without a posting, last fetched longer than
+    age ago."""
+    listed = ("SELECT key FROM rolewatch_index.leads WHERE source_id=%(id)s" if source.get("aggregator") else
+              "SELECT posting_key AS key FROM rolewatch_index.posting_presence WHERE source_id=%(id)s AND present")
+    return {row["key"] for row in conn.execute(f"""
+        {listed} AND detail_read_at<now()-%(age)s
+        UNION ALL
+        SELECT key FROM rolewatch_index.pages_without_posting WHERE source_id=%(id)s AND checked_at<now()-%(age)s
+    """, {"id": source["id"], "age": age})}
+
+
 def pages_without_posting(conn, source_id):
     return {row["key"] for row in conn.execute(
         "SELECT key FROM rolewatch_index.pages_without_posting WHERE source_id=%s", (source_id,))}
@@ -591,15 +609,17 @@ def _record_pages_without_posting(conn, source_id, keys, posting_keys):
                  (source_id, posting_keys, PAGE_WITHOUT_POSTING_RETENTION))
 
 
-def save_leads(conn, source_id, postings, gone=()):
+def save_leads(conn, source_id, postings, gone=(), fetched=()):
     """Save an aggregator's ads as leads to their employers' postings, and drop the ones gone or long unlisted.
-    A lead keeps its first sighting."""
+    A lead keeps its first sighting. fetched holds the keys of the ads whose pages the read fetched."""
+    fetched = sorted(fetched)
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting) VALUES (%s,%s,%s,%s,%s,%s)
         ON CONFLICT (source_id,key) DO UPDATE SET url=EXCLUDED.url,employer=EXCLUDED.employer,title=EXCLUDED.title,
-            posting=EXCLUDED.posting,last_seen=now()
-    """, [(source_id, posting["key"], posting["url"], posting["company"], posting["title"], Jsonb(posting))
-          for posting in postings])
+            posting=EXCLUDED.posting,last_seen=now(),
+            detail_read_at=CASE WHEN EXCLUDED.key=ANY(%s) THEN now() ELSE leads.detail_read_at END
+    """, [(source_id, posting["key"], posting["url"], posting["company"], posting["title"], Jsonb(posting),
+           fetched) for posting in postings])
     conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
                  (source_id, LEAD_RETENTION, list(gone)))
 
@@ -621,9 +641,9 @@ def _listed_keys(conn, source_id):
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
 
 
-def _save_postings(conn, source, postings):
+def _save_postings(conn, source, postings, fetched=()):
     """Save a read's postings. Returns the openings they belong to now, the ones to refresh, their leads, and the
-    counts for the step.
+    counts for the step. fetched holds the keys of the postings whose details the read fetched rather than reused.
 
     A posting the source already lists at this version on an open opening is only seen again, so its sighting is all
     that changes. Most of a crawl's postings are unchanged, and saving each in full had set the pace of the whole crawl.
@@ -653,6 +673,9 @@ def _save_postings(conn, source, postings):
         saved.add(opening_id)
         counts["new_openings"] += opened
         counts["new_versions"] += versioned
+    if fetched:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()
+                        WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], sorted(fetched)))
     # A later posting in the read can move an earlier posting to a different opening.
     present = {row["opening_id"] for row in conn.execute("""
         SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)""",
@@ -705,15 +728,16 @@ def _write(save):
 
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
-                       without_posting=(), extractor_spec=None, extractor_drift=False, extractor_revision=None,
-                       generation_deferred=False, extractor_terminal=False):
+                       without_posting=(), fetched=(), extractor_spec=None, extractor_drift=False,
+                       extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False):
     """Save one source read of a crawl and its step in one transaction.
 
     started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
     a read that began before the read this board last saved is not saved: it would replace newer postings with
     older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
-    found no posting on."""
+    found no posting on, and fetched the keys of the postings whose details it fetched. A stopped read ended with its
+    run, so it counts as no failure of its source."""
     keys = [posting["key"] for posting in postings]
     write_started = monotonic()
 
@@ -749,14 +773,14 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             elif extractor_terminal:
                 _pause(conn, source["id"], "extractor_unsupported")
         if source.get("aggregator"):
-            save_leads(conn, source["id"], postings, gone)
+            save_leads(conn, source["id"], postings, gone, fetched)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
             skipped = {*without_posting, *gone}
             seen, counts = len(postings), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
             # Extractors already checked each missing detail before reporting it gone.
             listed = _listed_keys(conn, source["id"]) if complete and not extracted_source else []
-            present, changed, leads, counts = _save_postings(conn, source, postings)
+            present, changed, leads, counts = _save_postings(conn, source, postings, fetched)
             counts["feed_leads"] = len(leads)
             closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone)
             _refresh_openings(conn, sorted(changed))
@@ -767,7 +791,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                     count_failure=not (extractor_drift or extractor_terminal))
+                     count_failure=not (extractor_drift or extractor_terminal or stopped))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
 
     step, write_ms = _write(save)
@@ -823,8 +847,9 @@ def index_summary(conn):
                (SELECT count(*) FROM rolewatch_index.sources WHERE state='paused') AS paused_sources,
                (SELECT count(*) FROM rolewatch_index.openings WHERE state='open') AS open_openings,
                (SELECT COALESCE(sum(s.new_openings),0) FROM rolewatch_index.crawl_steps s
-                WHERE s.run_id=(SELECT id FROM rolewatch_index.crawl_runs WHERE state='complete' AND source_ids IS NULL
-                                ORDER BY slot DESC LIMIT 1))::int AS new_on_last_crawl
+                WHERE s.run_id IN (SELECT DISTINCT ON (scope) id FROM rolewatch_index.crawl_runs
+                                   WHERE state='complete' AND source_ids IS NULL ORDER BY scope, slot DESC))::int
+               AS new_on_last_crawl
     """).fetchone()
 
 

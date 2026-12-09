@@ -391,10 +391,18 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
                         VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
                      (f"discovery-{datetime.now(timezone.utc).date().isoformat()}",))
+        # One proxy IP reads its Workday sites, but the other's sites had no completed read in 14 hours.
+        conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,last_complete_read)
+                        VALUES ('workday','https://t.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs','T','harvest',NULL),
+                               ('workday','https://v.wd5.myworkdayjobs.com/wday/cxs/v/Careers/jobs','V','harvest',now())""")
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", (None, None))
     # With every opening read, quiet reads are healthy.
     stops.watch()
     with store.db(control=True) as conn:
         assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_reads_idle'").fetchone() is None
+        assert [row["reason"] for row in conn.execute(
+            "SELECT reason FROM rolewatch_control.stops WHERE reason LIKE 'workday_reads_idle%'")] == [
+            "workday_reads_idle proxy 1"]
         conn.execute("""UPDATE rolewatch_index.crawl_runs SET summary='{"description_facts":{"unread":3}}'""")
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
@@ -418,9 +426,10 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 6 since the last one"
+    assert summary["subject"] == "Rolewatch stops summary: 7 since the last one"
     assert "(account_exa, account alice@example.test)" in summary["text"]
     assert "(workday rate_limited)" in summary["text"]
+    assert "(workday_reads_idle proxy 1)" in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
