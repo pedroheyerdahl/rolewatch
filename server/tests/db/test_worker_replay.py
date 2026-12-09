@@ -507,8 +507,9 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             store.record_presence(conn, "fixture", [job_id])
             prior = conn.execute(f"SELECT version,{SCREENING_INPUT} AS input FROM assessments a WHERE job_id=%s",
                                  (job_id,)).fetchone()
-            # An input saved before the funnel holds no board facts. The upgrade reads them from the job.
-            conn.execute("UPDATE assessments SET input=input #- '{posting,board_facts}' WHERE job_id=%s", (job_id,))
+            # Board facts read under an earlier policy may be stale. The upgrade reads them again from the job.
+            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,board_facts}','{}')
+                            WHERE job_id=%s""", (job_id,))
             screening_runs.settle_run(conn, run_id, collected=True)
 
         assert process_next(pool)
