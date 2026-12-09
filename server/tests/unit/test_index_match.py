@@ -14,7 +14,7 @@ from rolewatch import index_match
 def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, expected):
     panel = json.loads((Path(__file__).parents[1] / "fixtures" / "index_match_eval.json").read_text())
     positives = panel["cases"][0]["positives"]
-    platform, analytics, archive, streaming = positives
+    platform, analytics, archive, streaming = positives[:4]
 
     def dense(limit):
         scores = [(analytics, .9), (streaming, .8), (platform, .7)] if engine == "dense_per_title" else [

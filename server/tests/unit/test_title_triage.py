@@ -168,7 +168,7 @@ def test_drop_audit_does_not_send_native_targets_to_adapters_without_native_list
 
 def test_scorecard_counts_new_protected_drops_only_on_comparable_boards():
     saved = title_triage.read(title_triage.FIXTURE.parent / "recordings/title_triage/report.json")
-    changed, comparable, _ = saved["items"]
+    changed, comparable = saved["items"][:2]
     before = [{**row, "protected_drops": []} for row in (changed, comparable)]
     after = [{**changed, "expected": {"labels": {"0": "protected"}}, "protected_drops": [0]},
              {**comparable, "protected_drops": [0]}]
@@ -184,7 +184,7 @@ def test_scorecard_formats_whole_and_unknown_usage_counts():
     saved["items"][0]["usage"]["input_tokens"] = None
     output_tokens = sum(row["usage"]["output_tokens"] for row in saved["items"])
 
-    assert f"Calls 3 · input tokens — · output tokens {output_tokens:,}" in scorecard.markdown(saved, title_triage)
+    assert f"Calls {len(saved['items'])} · input tokens — · output tokens {output_tokens:,}" in scorecard.markdown(saved, title_triage)
 
 
 @pytest.mark.parametrize("value", [-1, None])
@@ -212,6 +212,8 @@ def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_pat
     replay = tmp_path / "replay.json"
     assert runner.main([*panel, "--replay", str(recording), "--baseline", str(report), "--out", str(replay)]) == 0
     saved = json.loads(replay.read_text())
-    assert saved["quality"]["labeled_titles"] == 60
-    assert saved["coverage"]["comparable"] == 3
-    assert saved["downstream"]["forwarded"] == 60
+    cases = title_triage.read(title_triage.FIXTURE)["cases"]
+    titles = sum(len(case["input"]["unseen_titles"]) for case in cases)
+    assert saved["quality"]["labeled_titles"] == titles
+    assert saved["coverage"]["comparable"] == len(cases)
+    assert saved["downstream"]["forwarded"] == titles

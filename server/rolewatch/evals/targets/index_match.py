@@ -21,7 +21,7 @@ from ..scorecard import completed, percentiles
 from .profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
-DEPTHS = (300, 600, 1000, 2000, 5000)
+DEPTHS = (5, 10, 50, 300, 600, 1000, 2000, 5000)
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
