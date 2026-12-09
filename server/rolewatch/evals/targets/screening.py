@@ -332,6 +332,10 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
+        if case.get("label") == "flag":
+            # A flag is a result that keeps the opening visible and asks the user about something.
+            item["flagged"] = card["outcome"] != "excluded" and (
+                card["outcome"] == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item
@@ -412,6 +416,12 @@ def markdown_details(report, _amount, _whole):
         lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
                       f"bad removed {removed} of {quality['labeled_skip']}** · "
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
+        flag = [row for row in report["items"] if row.get("label") == "flag" and row["current"] != "unavailable"]
+        if flag:
+            hidden = sum(row["current"] == "excluded" for row in flag)
+            flagged = sum(bool(row.get("flagged")) for row in flag)
+            lines.extend(["", f"**Flagged correctly {flagged} of {len(flag)}** · shown without a flag "
+                          f"{len(flag) - flagged - hidden} · hidden {hidden}"])
         by_reason = {}
         for row in report["items"]:
             # Only the decision set records why an opening was declined.

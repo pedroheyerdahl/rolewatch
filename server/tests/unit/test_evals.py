@@ -80,9 +80,13 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["unavailable_skip"] == 1
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
-    items = [{"label": "skip", "reason": "local-employer", "current": "excluded"}]
+    items = [{"label": "skip", "reason": "local-employer", "current": "excluded"},
+             {"label": "flag", "reason": "missing-skills", "current": "plausible", "flagged": True},
+             {"label": "flag", "reason": "missing-skills", "current": "strong", "flagged": False},
+             {"label": "flag", "reason": "country-restriction", "current": "excluded"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
+    assert "**Flagged correctly 1 of 3** · shown without a flag 1 · hidden 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
@@ -95,15 +99,26 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
             {"id": "declined", "status": "Decided not to apply", "posting": posting},
             {"id": "gone", "status": "Submitted", "posting": bare},
             {"id": "imported", "status": "Submitted", "posting": bare},
-            {"id": "undone", "status": "Decided not to apply", "posting": posting}]
-    answers = {decision_set.JOBS: jobs, decision_set.REASONS: [{"id": "declined", "reason": "local-employer"}],
+            {"id": "undone", "status": "Decided not to apply", "posting": posting},
+            {"id": "unclear", "status": "Decided not to apply", "posting": posting},
+            {"id": "clear", "status": "Decided not to apply", "posting": posting},
+            {"id": "skills", "status": "Decided not to apply", "posting": posting}]
+    answers = {decision_set.JOBS: jobs, decision_set.SCOPES: [{"id": "unclear", "scope": "unknown"}, {"id": "clear", "scope": "eligible"}],
+               decision_set.REASONS: [{"id": "declined", "reason": "local-employer"},
+                                      {"id": "unclear", "reason": "country-restriction"},
+                                      {"id": "clear", "reason": "country-restriction"},
+                                      {"id": "skills", "reason": "missing-skills"}],
                decision_set.INDEXED: [{"id": "imported", "posting": posting}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
     workspace = UUID(int=1)
 
     # An import with no text is recovered from the job index. One found nowhere is counted.
-    assert decision_set.refresh(tmp_path, workspace)["missing_text"] == 1
+    first = decision_set.refresh(tmp_path, workspace)
+    assert first["missing_text"] == 1
+    # A declined job stays visible with a flag when the rules only flag its reason or its location was unclear.
+    assert {case["id"]: case["label"] for case in first["cases"] if case["id"] in ("unclear", "clear", "skills")} == {
+        "unclear": "flag", "clear": "skip", "skills": "flag"}
     # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
     answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
     answers[decision_set.JOBS][0]["status"] = "Decided not to apply"

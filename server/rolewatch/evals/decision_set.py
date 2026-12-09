@@ -1,6 +1,7 @@
 """Freeze a private set of one workspace's real decisions as a screening gate.
 
-Applied and restored openings must stay visible. Openings the user declined must be screened out.
+Applied and restored openings must stay visible. Openings the user declined must be screened out, except the ones
+the screening rules keep visible with a flag: a missing skill, and a location or eligibility the posting left unclear.
 The build reads production through ops/prod-sql.sh. Running it again follows the decisions as they stand: it adds new
 ones, updates labels, and drops withdrawn ones, while a frozen case keeps its posting. A decision with no posting text,
 in the job or the job index, is counted but not frozen.
@@ -18,7 +19,11 @@ from .recordings import Recorder, private_path
 
 DECISIONS_VERSION = "screening-decisions-v1"
 PROD_SQL = Path(__file__).resolve().parents[3] / "ops" / "prod-sql.sh"
-GOOD, BAD = "consider", "skip"
+GOOD, BAD, FLAG = "consider", "skip", "flag"
+# A declined job is flagged instead of hidden when the rules only flag its reason, or when the screening saved at the
+# time could not place the location behind a location reason. Only a clear conflict is a reason to hide.
+FLAG_REASONS = {"missing-skills"}
+LOCATION_REASONS = {"country-restriction", "not-remote"}
 JSON_COLUMNS = {"posting", "data"}
 
 STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
@@ -29,6 +34,11 @@ JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER
 REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
+"""
+SCOPES = f"""
+SELECT j.id, a.result->>'location_scope' AS scope FROM jobs j
+JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version
+WHERE {DECIDED_JOBS}
 """
 # Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
 INDEXED = f"""
@@ -56,12 +66,14 @@ def prod_rows(query, workspace):
     return rows
 
 
-def labeled(status, reason):
+def labeled(status, reason, scope):
     # The query selects applied, declined and restored jobs. A decline outlasts an earlier restore.
     if status != "Decided not to apply":
         return GOOD, None
     # Saved reasons are codes such as country-restriction. Free text from older screening is one group.
-    return BAD, "none" if not reason else "other" if " " in reason else reason
+    reason = "none" if not reason else "other" if " " in reason else reason
+    unclear = reason in FLAG_REASONS or (reason in LOCATION_REASONS and scope == "unknown")
+    return (FLAG if unclear else BAD), reason
 
 
 def refresh(path, workspace):
@@ -77,6 +89,7 @@ def refresh(path, workspace):
     profile = prod_rows(PROFILE, workspace)[0]["data"]
     jobs = prod_rows(JOBS, workspace)
     reasons = {row["id"]: row["reason"] for row in prod_rows(REASONS, workspace)}
+    scopes = {row["id"]: row["scope"] for row in prod_rows(SCOPES, workspace)}
     indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
     cases, missing_text = [], 0
     for job in jobs:
@@ -85,7 +98,7 @@ def refresh(path, workspace):
         if posting is None:
             missing_text += 1
             continue
-        label, reason = labeled(job["status"], reasons.get(job["id"]))
+        label, reason = labeled(job["status"], reasons.get(job["id"]), scopes.get(job["id"]))
         cases.append({"id": job["id"], "posting": posting, "label": label, "reason": reason})
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
             "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
@@ -117,7 +130,7 @@ def main(argv=None):
         data = refresh(args.out, args.workspace)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    counts = {label: sum(case["label"] == label for case in data["cases"]) for label in (GOOD, BAD)}
+    counts = {label: sum(case["label"] == label for case in data["cases"]) for label in (GOOD, BAD, FLAG)}
     print(json.dumps({"cases": len(data["cases"]), **counts, "without_text": data["missing_text"]}))
     return 0
 
