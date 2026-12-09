@@ -66,7 +66,9 @@ On the restored index, report the share of open postings awaiting a current desc
 - Run the backlog command once. The pull request gives the command and its estimated cost.
 - The rollback is setting the budget to 0. Saved facts stay valid until 6c's step digest changes, because they describe the posting only.
 
-## Stop and report if
+## Reader benchmark stop conditions
+
+The index plumbing ships with the existing 6c reader and `INDEX_FACTS_DAILY_USD`. Apply these stop conditions when evaluating a reader for the backlog.
 
 - 6c's scorecard shows a cost per version at which the daily new versions alone exceed the proposed budget. Report the figure and the share of versions that need extraction.
 - On a sample of 100 extracted versions checked by hand, more than 2 state a hiring area or mode the description does not support.

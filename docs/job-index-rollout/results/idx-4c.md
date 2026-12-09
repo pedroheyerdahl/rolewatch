@@ -29,6 +29,8 @@ All 79,836 openings were unread before the sample. The 100 distinct reads covere
 
 The sample returned 36 work options. Manual review found three unsupported options above the stop threshold of two in 100 reads. One was a remote option inferred from two work-from-home days and a temporary work-from-anywhere benefit. Two were separate onsite options inferred from temporary onsite onboarding before the roles became hybrid. A fourth posting returned a remote option from general language about where hybrid staff can work. Keep these cases in the reader benchmark.
 
+The separate benchmark compares lower-effort Luna with batch pricing, a short location read split out of 6c, and Jev. The target is about $0.0001 to $0.0002 per job at 100,000 new jobs a day. The chosen reader must preserve the location and remote-work facts.
+
 ## Input comparison
 
 Both arms of the 6c incident scorecard completed 55 cases with three independent repeats. The shorter input kept the title, sentences with location, work-mode, or hiring terms, and one neighboring sentence on either side.
