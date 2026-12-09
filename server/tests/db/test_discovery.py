@@ -124,6 +124,9 @@ def test_employer_link_redirect_checks_the_exact_ats_requisition(search_stack, m
     assert leads[redirect]["state"] == "resolved" and leads[redirect]["job_id"] is None
     assert leads[POSTING["url"]]["state"] == "verified" and leads[POSTING["url"]]["job_id"]
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
+    # The board of a live find joins the index for its next crawl.
+    assert conn.execute("SELECT url,origin FROM rolewatch_index.sources").fetchall() == [
+        {"url": "https://api.ashbyhq.com/posting-api/job-board/fixture", "origin": "workspace"}]
 
 def _raise(exc):
     raise exc

@@ -241,11 +241,16 @@ class Location:
     out_areas: list[Claim]
     out_ranges: list[Claim]
     out_implied: list[Claim]
+    # The areas and ranges that admit the residence and share no place with any claim of the other kind.
+    contradicted: list[Claim]
 
     @property
     def stated_out(self):
-        # Sources that state different areas or ranges rule the option out only when all of them do.
-        return (0 < len(self.out_areas) == len(self.areas)) or (0 < len(self.out_ranges) == len(self.ranges))
+        # Sources that state different areas or ranges rule the option out only when all of them do. A range narrows
+        # an area it overlaps, as Pacific hours narrow `Americas`, but contradicts one it misses entirely: "based in
+        # Brazil" beside "within the CET zone", or `India` beside UTC-4 to UTC-2, disagree, so neither rules it out.
+        stated = (0 < len(self.out_areas) == len(self.areas)) or (0 < len(self.out_ranges) == len(self.ranges))
+        return stated and not self.contradicted
 
     @property
     def disputed(self):
@@ -310,8 +315,25 @@ def locations(facts, settings) -> list[Location]:
             out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
             out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
             out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
+            contradicted=contradicted(home, areas, ranges),
         ))
     return result
+
+
+def contradicted(home, areas, ranges):
+    """The claims that admit the residence and share no place with any claim of the other kind. `anywhere` overlaps
+    every range, and so does an area none of whose countries has known zones. Countries with no zones, such as Bouvet
+    Island in `LATAM`, are left out, or every region would overlap every range."""
+    def overlap(area, utc_range):
+        known = [] if area == "anywhere" else [country for country in area if country in UTC_OFFSETS]
+        return not known or any(inside(country, utc_range) for country in known)
+
+    if not (areas and ranges):
+        return []
+    return [*(claim for claim, area in areas if area != "anywhere" and home in area
+              and not any(overlap(area, range_.value.located_utc_range) for range_ in ranges)),
+            *(range_ for range_ in ranges if inside(home, range_.value.located_utc_range)
+              and not any(overlap(area, range_.value.located_utc_range) for _, area in areas))]
 
 
 def unique(claims):

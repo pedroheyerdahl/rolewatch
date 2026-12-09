@@ -87,7 +87,7 @@ def test_replay_summary_compares_same_labeled_items():
              {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
-    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
+    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0, by another setting 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
@@ -99,8 +99,11 @@ def test_replay_summary_compares_same_labeled_items():
     ("missing-skills", "excluded", {"unknowns": [{"criterion": "pay"}], "screening_criterion": "residence"}, False),
     ("missing-skills", "unavailable", {"requirements_fit": "gaps"}, False),
     ("country-restriction", "excluded", {"screening_criterion": "residence"}, True),
-    ("country-restriction", "excluded", {"screening_criterion": "skills"}, False)])
-def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_for_its_location(reason, current, card, right):
+    # A saved setting other than location that hides it is followed, as work the brief avoids is.
+    ("country-restriction", "excluded", {"screening_criterion": "skills"}, True),
+    ("missing-skills", "excluded", {"screening_criterion": "excluded_posting_languages"}, True),
+    ("missing-skills", "excluded", {"screening_criterion": "qualification"}, False)])
+def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_by_a_setting_it_meets(reason, current, card, right):
     case = {"label": "flag", "reason": reason, "current": current}
     assert screening.flagged({**case, "result": {"outcome": current, **card}}) is right
 
@@ -546,7 +549,8 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
 
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    model = "openai:gpt-6.1-terra"
+    model = "openai:gpt-6-luna"
+    monkeypatch.setattr(graph, "FIT_MODEL", "openai:unpriced")  # so the override has to be applied
     base = ["screening", "--dataset", str(dataset)]
     assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
                      "--set", f"graph.FIT_MODEL={model}", "--out", str(baseline)]) == 0
@@ -600,7 +604,7 @@ def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch
     recordings = (
         ("screening", "old", {}),
         ("screening_challenge", "current", {}),
-        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6.1-terra"}),
+        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6-luna"}),
     )
     for name, digest, overrides in recordings:
         directory = fixtures / "recordings" / name

@@ -24,7 +24,7 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, post
 from .boards.facts import MAPPINGS, board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import index_version
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
@@ -37,7 +37,7 @@ from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-headquarters-not-registration"
+POLICY = "2026-12-title-and-dash-places"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -49,7 +49,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
               (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
-              (36, index_match.location_keys))
+              (36, job_index.register_found_boards), (37, index_match.location_keys))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -878,7 +878,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def assessment_version(posting, profile, policy):
     material = {key: value for key, value in posting.items() if key not in ASSESSMENT_POSTING_METADATA}
-    return digest([material, profile, policy, "model", SEARCH_MODEL])
+    return digest([material, profile, policy, "model", RESULT_SALT])
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
