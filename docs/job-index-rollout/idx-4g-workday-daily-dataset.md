@@ -34,7 +34,7 @@ On 2026-12-09 we tested the alternatives:
 - `workday_` in `server/rolewatch/boards/facts.py`.
 - Rules 6 (closures need a complete read) and 7 (aggregators are leads) in the [README](README.md#what-every-prompt-assumes).
 - Stapply's manifest and field list at `data.stapply.ai/sources/workday`.
-- The owner's review of this plan on PR 402, which compared the Dec 8 and Dec 9 files.
+- The Codex reviews of this plan on PR 402, which compared the Dec 8 and Dec 9 files.
 
 ## Build
 
@@ -45,10 +45,12 @@ On 2026-12-09 we tested the alternatives:
      - openings eligible for a location read.
 
      Report the counts twice: for the whole file, and for sites already registered. On Dec 9, 660,395 rows were on registered boards and 424,929 were not. The owner sets the import scope, storage and read budget from these counts.
+   - **Read capacity.** Our paced reads serve three queues: closure checks, sites missing from the file, and new postings on covered sites. Price all three together for each import scope, from measured successful reads per day. On Dec 8 to Dec 9 there were 26,685 closure candidates at full scope, or 17,275 on registered boards. The ceiling at 10 IPs and one request per 30 seconds is 28,800 attempts a day. Propose a schedule that gives every queue a share, so gap discovery keeps moving.
    - **Complement sample.** On a bounded sample of boards, compare three ways of finding postings the file lacks: one newest-first listing page, the advertised sitemap, and a full listing read. Score each by verified live openings the file lacks per worker-hour, and report its requests.
 1. **File reader.** Once a day, after a new file is published, stream it in row groups, so the worker never holds 650 MB in memory. Add one Parquet reader dependency.
    - **Rows are sightings of Workday postings.** Each row's URL is the employer's own Workday posting, so the row is that posting, seen through the dataset. The dataset is not its publisher.
    - **Identity.** Use the adapter's identities. The opening's native ATS key is host, tenant and requisition. The site belongs to the source presence. A job that moves to another site on the same host is the same opening, never a new one or a closure.
+   - **Observation order.** Each row carries its own observation time (`fetched_at`), not the import time. A sighting older than the presence's latest authoritative read or closure changes nothing. A closed presence reopens only on a newer sighting. When the order can't be established, only a fresh read of our own reopens it. The Dec 9 file held 162 rows last fetched on Dec 7.
    - **Saving.** A file read only adds and refreshes. Save new postings, new versions and sightings through `index_store`. Unchanged rows only refresh their sighting, written in batches. Store `raw` in the shape `workday_` reads, from Workday-origin fields only.
    - **Registration.** Register sites the registry lacks only within the scope the owner set in step 0.
 2. **Closures stay authoritative.** A file never closes anything.
@@ -64,7 +66,7 @@ On 2026-12-09 we tested the alternatives:
    - new postings on covered sites since the snapshot, by the method step 0's sample favors.
 
    Report whether the daily queue finishes. On Dec 9, 3,203 registered boards were outside the file. `workday_pace` already logs requests and challenges per IP. Leave Workday boards that users add alone.
-4. **Stops.** The reader registers a stop (`workday_feed_stale`) in the stops register when no new file arrives for 48 hours. The run registers a stop when closure candidates go unchecked for more than 7 days. Neither fails silently.
+4. **Stops.** The reader registers a stop (`workday_feed_stale`) in the stops register when no new file arrives for 48 hours. The run registers a stop when closure candidates go unchecked for more than 7 days, or when a site missing from the file goes unread for more than 7 days. Neither queue can stall silently.
 5. **Bench.** Two parts, each with one owner:
    - **`index_coverage`** already scores recall against the found-time window. Split its Workday figures into feed-only, crawl-only, both and the union, on the same denominator, and give freshness by read path.
    - **`workday_feed`** is a new eval target that judges a candidate file before it feeds the index. Rerun it on a later file or another Workday dataset. It takes dated, hash-pinned files and a pinned `user_finds` cohort. It reports:
@@ -87,7 +89,8 @@ On 2026-12-09 we tested the alternatives:
 - Tests extend the existing Workday read and closure cases in `server/tests/db/test_job_index.py`. Add regression cases for:
   - a dropped job that is still live,
   - a job that moved to another site on the same host,
-  - a crawl sighting newer than the file's snapshot.
+  - a crawl sighting newer than the file's snapshot,
+  - an older file sighting after a newer confirmed closure, which must not reopen it.
 - `workday_feed` runs on the fixture in the unit suite, and on real files with its report attached.
 - Two consecutive `user_finds` scorecards after deploy show Workday feed-only, crawl-only, both and union recall from `index_coverage`.
 
