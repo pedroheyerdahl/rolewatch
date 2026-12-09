@@ -7,7 +7,7 @@
 | Starts after | idx-2b is merged (it is). Nothing in idx-3 is needed. |
 | Class | Behavior-changing for the index |
 | Paid runs | Paired runs, capped at \$10, then the daily budget in production |
-| Needs the owner | Aggregator keys. The daily budget is set: \$50. |
+| Needs the owner | Aggregator keys. The daily budget is set: \$1.50 (owner, 2026-12-09). |
 
 ## Goal
 
