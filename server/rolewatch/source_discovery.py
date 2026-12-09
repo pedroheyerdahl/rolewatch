@@ -145,9 +145,14 @@ def _read_by_index(sources):
     any job sitemap on its host that is not an aggregator's."""
     with db(control=True) as conn:
         known = index_store.employer_source_urls(conn)
-    hosts = {urlsplit(url).hostname for url in known}
+    hosts = {_site_host(url) for url in known}
     return {source["url"] for source in sources
-            if source["url"] in known or (source["kind"] == "jsonld" and urlsplit(source["url"]).hostname in hosts)}
+            if source["url"] in known or (source["kind"] == "jsonld" and _site_host(source["url"]) in hosts)}
+
+
+def _site_host(url):
+    """A site's host without www., since a site's sitemaps may be registered on either."""
+    return urlsplit(url).hostname.removeprefix("www.")
 
 
 def due_employers():

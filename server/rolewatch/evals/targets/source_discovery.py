@@ -31,9 +31,9 @@ def cases(args):
 
 def _seed(conn, snapshot):
     """The registry as it was, its recent rejections, and the bench misses discovery starts from."""
-    conn.cursor().executemany("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
-                                 VALUES (%(kind)s,%(url)s,%(kind)s,'harvest') ON CONFLICT DO NOTHING""",
-                              snapshot["registry"])
+    conn.cursor().executemany("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,aggregator)
+                                 VALUES (%(kind)s,%(url)s,%(kind)s,'harvest',%(aggregator)s) ON CONFLICT DO NOTHING""",
+                              [{"aggregator": False} | row for row in snapshot["registry"]])
     conn.cursor().executemany("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl,rejected_at)
                                  VALUES (%(url)s,%(kind)s,%(reason)s,'snapshot',%(rejected_at)s)
                                  ON CONFLICT DO NOTHING""", snapshot["rejections"])
