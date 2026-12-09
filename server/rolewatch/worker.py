@@ -171,10 +171,12 @@ def source_run(run, *, tracked_board_keys=None):
         sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
             FROM sources s
-            JOIN job_sources p ON p.source_id=s.id AND p.on_board
+            JOIN job_sources p ON p.source_id=s.id
             JOIN jobs j ON j.id=p.job_id
-            WHERE s.watched AND s.kind IN ('workday','smartrecruiters')
-              AND (j.status='Not applied yet' OR s.kind='workday') AND j.duplicate_of IS NULL"""):
+            WHERE s.watched AND s.kind IN ('workday','smartrecruiters') AND j.duplicate_of IS NULL
+              AND (j.status='Not applied yet' AND p.on_board
+                   -- An application's saved page decides its status even before a sighting links it.
+                   OR s.kind='workday' AND (p.on_board OR j.status=ANY(%s)))""", (list(APPLICATION_STAGES),)):
             if row["status"] == "Not applied yet":
                 known[row["id"]].append(row["url"])
             if row["kind"] == "workday":
@@ -306,26 +308,29 @@ def process_rescreen(run):
 def tracked_application_keys(run_id):
     """Link applications to the watched boards that list them, so the refresh can confirm when a listing closes.
 
-    Returns each watched board's tracked requisition keys. The index tracks every other application's opening."""
+    Returns each watched board's tracked requisition keys, from the saved link and every requisition the application
+    is known by (a replacement can sit on another board). The index tracks every other application's opening."""
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
-        watched = {row["url"]: row["id"] for row in conn.execute("SELECT id,url FROM sources WHERE watched")}
-        keys, links = defaultdict(set), []
+        boards = {posting_key(row["kind"], row["url"], "").casefold(): row["id"]
+                  for row in conn.execute("SELECT id,kind,url FROM sources WHERE watched")}
+        keys, links = defaultdict(set), set()
         for job in conn.execute("SELECT id,url,identity_keys FROM jobs WHERE duplicate_of IS NULL AND status=ANY(%s)",
                                 (list(APPLICATION_STAGES),)).fetchall():
-            if not (lead := ats_lead(job["url"])) or (source_id := watched.get(lead[0]["url"])) is None:
-                continue
-            key = posting_key(lead[0]["kind"], lead[0]["url"], lead[1])
-            board = ats_identity_key(posting_key(lead[0]["kind"], lead[0]["url"], ""))
-            # Replacement requisitions stay tracked even after the board stopped listing the first one.
-            keys[source_id].update([key, *(alias.removeprefix("ats:") for alias in job["identity_keys"] or ()
-                                           if alias.startswith(board))])
-            links.append((job["id"], source_id))
-            if ats_identity_key(key) not in (job["identity_keys"] or ()):
-                remember_identities(conn, job["id"], [ats_identity_key(key)])
+            known = job["identity_keys"] or ()
+            tracked = {alias.removeprefix("ats:") for alias in known if alias.startswith("ats:")}
+            if lead := ats_lead(job["url"]):
+                tracked.add(key := posting_key(lead[0]["kind"], lead[0]["url"], lead[1]))
+                if ats_identity_key(key) not in known:
+                    remember_identities(conn, job["id"], [ats_identity_key(key)])
+            for key in tracked:
+                for board, source_id in boards.items():
+                    if key.casefold().startswith(board):
+                        keys[source_id].add(key)
+                        links.add((job["id"], source_id))
         if links:
             conn.cursor().executemany("""INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)
-                                         ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", links)
+                                         ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", sorted(links))
         return keys
 
 

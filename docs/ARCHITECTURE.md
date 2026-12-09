@@ -32,7 +32,7 @@ sources, usually within a day.
 
 The crawl keeps one opening per job across boards and feeds, a version for each
 content change, and closes an opening only after a complete read no longer
-lists it. Aggregator ads are leads that point at the employer's own posting.
+lists it or its detail page is confirmed gone. Aggregator ads are leads that point at the employer's own posting.
 Each new version gets board facts from its fields, an embedding, and, on an
 hourly schedule within a daily budget, a Batch location read of its
 description. Every saved read serves all workspaces.

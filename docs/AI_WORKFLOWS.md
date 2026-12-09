@@ -211,11 +211,11 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.2 The job index crawl
 
-**Contract.** Every registered source is read twice a day into `rolewatch_index`, once for every workspace. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read, or a read that would close most of a source's openings, closes nothing. An application a workspace tracks through the index shows as closed when its opening closes.
+**Contract.** Every registered source is read twice a day into `rolewatch_index`, once for every workspace. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read, or a read that would close most of a source's openings, closes nothing by absence. A detail page the source confirms gone still closes its opening. An application a workspace tracks through the index shows as closed when its opening closes.
 
 **Structure.** Code only, except dedup (5.10), the description location read (3.3), embeddings (5.11), and the extractor writer (5.13). Workday reads in a rolling run of its own. Each source has its adapter, and every adapter emits the same posting and board facts.
 
-**Benchmark.** The weekly `index_coverage` audit samples fresh postings from an outside search engine by country and job family and reports the share the index holds, by source kind. `index_coverage --build licensed` scores a licensed job-data sample the same way. Misses feed source discovery (5.12).
+**Benchmark.** The weekly `index_coverage` audit samples fresh postings from an outside search engine by country and job family and reports the share the index holds, by source kind. `index_coverage --build licensed` scores a licensed job-data sample the same way. The weekly audit's misses feed source discovery (5.12).
 
 **Parameters to tune first.** Crawl cadence, per-source concurrency, and the Workday rolling pace.
 

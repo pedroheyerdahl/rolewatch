@@ -214,7 +214,7 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
 
 @pytest.mark.parametrize(("outcome", "previously_seen"), [
     ("open", True), ("closed", True), ("unavailable", True), ("closed", False), ("unavailable", False),
-    ("unlinked_workday", True),
+    ("unlinked_workday", True), ("unlinked_workday", False),
 ])
 def test_watched_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,
                                                                   outcome, previously_seen):
@@ -271,7 +271,8 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
     for job_id, state in zip(job_ids, states, strict=True):
         detail = client.get(f"/api/jobs/{job_id}").json()
         assert (detail["status"], detail["posting_status"], detail["has_live_source"]) == (
-            "Submitted", "Closed" if state == "not_listed" else None, previously_seen and state != "not_listed",
+            "Submitted", "Closed" if state == "not_listed" else None,
+            (previously_seen or outcome == "unlinked_workday") and state != "not_listed",
         )
     if "not_listed" in states:
         params = {"queue": "applications", "status": "Closed"}
@@ -303,8 +304,8 @@ def test_partial_read_keeps_an_application_open_until_every_known_requisition_cl
     assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
 
 
-def test_an_off_board_application_keeps_its_replacement_requisition_tracked(search_stack, conn, profile):
-    from rolewatch.store import add_source
+def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(search_stack, conn, profile):
+    from rolewatch.store import add_source, remember_identities
 
     client, _ = search_stack
     jr1, jr2 = [{**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
@@ -316,10 +317,19 @@ def test_an_off_board_application_keeps_its_replacement_requisition_tracked(sear
     board, _ = ats_lead(jr1["url"])
     source = add_source(conn, "Repostfixture", board["kind"], board["url"])
     conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)", (job_id, source["id"]))
+    # The employer moved the replacement to another watched board.
+    other, _ = ats_lead("https://otherfixture.wd5.myworkdayjobs.com/en-US/Jobs/job/Engineer_JR9")
+    other_source = add_source(conn, "Otherfixture", other["kind"], other["url"])
+    moved = posting_key(other["kind"], other["url"], "JR9")
+    remember_identities(conn, job_id, [ats_identity_key(moved)])
 
-    # Title triage may skip JR2's detail read, so the refresh must already know it belongs to the application.
+    # Title triage may skip a replacement's detail read, so the refresh must already know it is the application.
+    tracked = worker.tracked_application_keys(run)
     replacement = ats_identity_key(posting_key(board["kind"], board["url"], "JR2")).removeprefix("ats:")
-    assert replacement in worker.tracked_application_keys(run)[source["id"]]
+    assert replacement in tracked[source["id"]]
+    assert ats_identity_key(moved).removeprefix("ats:") in tracked[other_source["id"]]
+    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
+                        (job_id, other_source["id"])).fetchone() == {"on_board": False}
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
