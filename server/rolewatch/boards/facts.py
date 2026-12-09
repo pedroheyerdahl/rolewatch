@@ -950,21 +950,28 @@ def title_options(title):
     Brazil` or `100% Remote India`, may narrow the run or add an option, so the run states nothing then. Parts with
     no letters, such as a requisition number, are skipped. The title states no worksite."""
     text = " ".join((title or "").split())[:TITLE_CHARS]
-    parts, joined, pipe = [], [], False
+    parts, joined, listed, pipe = [], [], [], False
     for index, piece in enumerate(_TITLE_PART.split(text)):
         if index % 2:
             pipe = pipe or "|" in piece
         elif re.search(r"[^\W\d_]", piece):
             core = _TITLE_JOINER.sub("", piece.strip())
-            joined += [pipe or core != piece.strip()] if parts else []
+            if parts:
+                joined.append(pipe or core != piece.strip())
+                listed.append(core != piece.strip())
             parts.append(core)
             pipe = False
     read = [title_part(part) for part in parts]
     found = []
     for first, last in [(0, next((i for i, item in enumerate(read) if item is None), len(read))),
                         (next((i + 1 for i in reversed(range(len(read))) if read[i] is None), 0), len(read))]:
-        neighbours = parts[last:last + 1] + parts[max(first - 1, 0):first]
-        if first == last or any(location_like(part) for part in neighbours):
+        # A part the reader cannot place beside the run may be another option, as `UAE` is in `Remote (UAE) | Remote
+        # (Saudi Arabia)`: so is one a joining word ties to the run, or one beyond which another part is about
+        # location. A run that starts and ends with a bare mode, as `Remote (Japan) | Remote` before `(Korea)`, leaves
+        # one mode's place outside it.
+        if first == last or any(location_like(part) for part in parts[:first] + parts[last:]) or (
+                listed[first - 1] if first else last < len(parts) and listed[last - 1]) or (
+                last - first > 1 and not read[first][1] and not read[last - 1][1]):
             continue
         options = [[first]]
         for index in range(first + 1, last):
@@ -978,20 +985,20 @@ def title_options(title):
         for option_ in options if certain else [list(range(first, last))]:
             modes = list(dict.fromkeys(mode_ for i in option_ for mode_ in read[i][0]))
             places = [read[i][1] for i in option_ if read[i][1]]
-            found += [claim({"mode": mode_, "hiring_area": area_, "worksites": [], "worksite_countries": None},
-                            [("title", title)]) for mode_ in modes
-                      if (area_ := hiring(places, sum(len(read[i][0]) for i in option_) > 1
-                                                 or not certain and len(options) > 1))]
+            # Places a pipe or a joining word parts, or that a mode named more than once separates, are alternatives.
+            unsure = sum(len(read[i][0]) for i in option_) > 1 or any(joined[i - 1] for i in option_[1:]) or (
+                not certain and len(options) > 1)
+            found += [claim({"mode": mode_, "hiring_area": hiring(places, unsure), "worksites": [],
+                             "worksite_countries": None}, [("title", title)]) for mode_ in modes if places]
     return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
 
 
 def hiring(places, unsure):
     """The hiring area a title option's places state. A place inside all the others narrows them, as Argentina does
-    `LATAM` in `Remote - LATAM - Argentina`. Places that do not nest, or an option that names a mode more than once,
-    as `Hybrid - Brazil / Hybrid - LATAM` does, state them all, which keeps the job visible."""
-    if any(places_ == ["anywhere"] for places_ in places):
-        narrow = [places_ for places_ in places if places_ != ["anywhere"]]
-        return "anywhere" if unsure or not narrow else hiring(narrow, unsure)
+    `LATAM` in `Remote - LATAM - Argentina`. Alternatives, places that do not nest, and a worldwide place state them
+    all, which keeps the job visible."""
+    if ["anywhere"] in places:
+        return "anywhere"
     inside = [] if unsure else [places_ for places_ in places if all(set(places_) <= set(other) for other in places)]
     return list(dict.fromkeys(inside[0] if inside else [country for places_ in places for country in places_]))
 

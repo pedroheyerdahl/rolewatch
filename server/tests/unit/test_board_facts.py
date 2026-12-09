@@ -247,6 +247,10 @@ def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(titl
     ("Data Engineer - Remote Anywhere - Hybrid, US", {("remote", "anywhere"), ("hybrid", "US")}),
     # An option the reader cannot read may hold another place, so the title states nothing.
     ("Data Engineer - Remote (Mexico) | 100% Remote India", set()),
+    ("Software Engineer - Remote (UAE) | Remote (Saudi Arabia)", set()),
+    # Places a pipe parts are alternatives, so none narrows the other; a worldwide place is never narrowed.
+    ("Data Engineer - Brazil | Remote - LATAM", {("remote", "AR")}),
+    ("Data Engineer - US | Remote Anywhere", {("remote", "anywhere")}),
 ])
 def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, options):
     claims = board_facts("lever", {"workplaceType": "remote", "country": "CL", "categories": {"location": "Chile"}},
