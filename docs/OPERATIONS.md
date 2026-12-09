@@ -249,10 +249,13 @@ Migration 33 replaces the crawl runs' unique slot with a unique slot and scope. 
 between crawls when it commits fails its next crawl queueing and exits, which logs `worker_pass_failed`. The new
 worker carries on, so that alert during the deploy needs no action.
 
-Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
-can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
-(`LockNotAvailable`) until Postgres ends the session. The migration waits only 5 seconds for a lock, so to deploy
-sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`). Check
+Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
+is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
+left idle in its transaction. The second ends one left streaming rows to the dead container (`state='active'`,
+`wait_event='ClientWrite'`) within about a minute. Until Postgres ends such a session, it blocks the crawl and the
+next deploy's migration (`LockNotAvailable`). The migration waits only 5 seconds for a lock, so to deploy
+sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`, or
+`state='active'` with `wait_event='ClientWrite'` from a client address no container uses). Check
 that the container that opened them is gone, end them with `pg_terminate_backend(pid)` as the database owner, and
 redeploy the API.
 
