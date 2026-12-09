@@ -184,6 +184,34 @@ def finish_crawl(conn, run, state, summary=None):
                     WHERE id=%s""", (state, None if summary is None else Jsonb(summary), run["id"]))
 
 
+def record_crawl_facts(conn, run_id, report):
+    conn.execute("""UPDATE rolewatch_index.crawl_runs
+                    SET summary=summary || jsonb_build_object('description_facts',%s::jsonb)
+                    WHERE id=%s AND state='complete'""", (Jsonb(report), run_id))
+
+
+def claim_description_facts(conn, claim_id):
+    return conn.execute("""
+        INSERT INTO rolewatch_index.description_facts_lease (claim_id,expires_at)
+        VALUES (%s,clock_timestamp()+interval '5 minutes')
+        ON CONFLICT (singleton) DO UPDATE SET claim_id=excluded.claim_id,expires_at=excluded.expires_at
+        WHERE description_facts_lease.expires_at<=clock_timestamp()
+        RETURNING true
+    """, (claim_id,)).fetchone() is not None
+
+
+def renew_description_facts(conn, claim_id):
+    renewed = conn.execute("""UPDATE rolewatch_index.description_facts_lease
+        SET expires_at=clock_timestamp()+interval '5 minutes'
+        WHERE claim_id=%s AND expires_at>clock_timestamp()""", (claim_id,)).rowcount
+    if not renewed:
+        raise CancelledError
+
+
+def release_description_facts(conn, claim_id):
+    conn.execute("DELETE FROM rolewatch_index.description_facts_lease WHERE claim_id=%s", (claim_id,))
+
+
 def crawl_sources(conn, run):
     """The run's active sources it has not finished. A source is on a platform host when that host lists at least
     PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""

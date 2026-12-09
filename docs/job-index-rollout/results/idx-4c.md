@@ -23,7 +23,7 @@ A separate production read-only snapshot on December 8 counted 291,370 open open
 | Workable | 2,609 | 2,609 | 2,608 | 2,606 |
 | **Total** | **79,836** | **79,836 (100%)** | **79,808 (99.96%)** | **79,723** |
 
-The 100 reads covered 113 openings with shared content. They resolved mode and hiring area for 28 openings. The remaining 85 sampled openings still had an unknown work option after the read. This was a capped sample. The full backlog and the under-5% coverage gate remain unverified.
+The 100 reads covered 113 openings with shared content and left 79,723 of 79,836 open postings unread (99.86%). They resolved mode and hiring area for 28 openings. The other 85 sampled openings still had an unknown work option after the read. The under-5% gate measures unread descriptions. Unresolved work options are tracked separately and remain visible to matching.
 
 The sample returned 36 work options. Manual review found a remote option inferred from two work-from-home days and a temporary work-from-anywhere benefit. Two postings returned a separate onsite option from a temporary onsite onboarding period before the role became hybrid. A fourth posting returned a remote option from general language about where hybrid staff can work. These claims came from the existing 6c step.
 

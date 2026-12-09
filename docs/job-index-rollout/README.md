@@ -30,7 +30,7 @@ idx-4c ──────────┴─► idx-5 ─────────
 idx-4a, idx-4b ─► coverage gate ──────┴─► idx-6 ─► idx-7
 ```
 
-idx-4a, idx-4b, and idx-4c start now, beside idx-3a and each other. idx-5 needs idx-3a's ranking and idx-4c's facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
+idx-4a, idx-4b, and idx-4c can be developed in parallel. idx-4c lands after idx-4a's shared daily budget. idx-5 needs idx-3a's ranking and idx-4c's facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
 
 ## Order
 
@@ -62,7 +62,7 @@ The two rollouts run independently. Neither waits for the other's batches. This 
 
 | Job index prompt | Needs from the AI workflow rollout | Why |
 |---|---|---|
-| idx-4c | 6a and 6c merged (both are) | It calls `board_facts` and 6c's extraction and saved-facts functions. |
+| idx-4c | AI 6a and 6c for development, idx-4a before merge | It calls `board_facts` and 6c's extraction and saved-facts functions. Paid reads use idx-4a's daily budget ledger. |
 
 idx-5 does not wait for block 7. Its shadow screens candidates through whatever screening route `main` has, and tags each record with that route. The idx-6 gates that depend on screening count only records made on the funnel.
 
@@ -76,7 +76,7 @@ Places where two prompts that may be open at once touch the same file:
 
 | Prompts | File | Who touches what |
 |---|---|---|
-| idx-3a and idx-4 | `server/rolewatch/index_store.py`, `index_crawl.py`, and `MIGRATIONS` | Each adds its own functions and its own migration, numbered in merge order. idx-3a writes embeddings after a version is saved and idx-4c writes facts at the same point. Keep both calls. |
+| idx-3a and idx-4 | `server/rolewatch/index_store.py`, `index_crawl.py`, and `MIGRATIONS` | Each adds its own functions and its own migration, numbered in merge order. idx-3a writes embeddings after a version is saved. idx-4c reads facts after the crawl and its source coverage scorecard finish. |
 | idx-3a and idx-4 | `server/rolewatch/ai_steps.py` and the digest file | idx-3a, idx-4a, idx-4b, and idx-4c each add steps. Keep every entry and regenerate the digests. |
 
 ## Merging

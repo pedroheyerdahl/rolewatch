@@ -42,7 +42,6 @@ INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
 INDEX_FACTS_CONCURRENCY = 8
-INDEX_FACTS_LOCK = 111925
 # Observed mean on 100 distinct reads from the restored index, for backlog estimates.
 DESCRIPTION_FACTS_COST = Decimal("0.00118")
 
@@ -247,12 +246,12 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
-def scan_index_facts(conn, step_digest, check_cancelled, *, queue=False):
+def scan_index_facts(conn, step_digest, *, queue=False):
     counts = defaultdict(lambda: Counter(open=0, flagged=0, unread=0))
     undetermined, board_tagged = {}, {}
     for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest)):
         if number % 500 == 0:
-            check_cancelled()
+            store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
         count["unread"] += description is None
@@ -299,37 +298,67 @@ def read_index_facts(step_digest, backlogs, check_cancelled):
                         return
 
 
-def run_index_facts(check_cancelled=store.check_worker_stopping, *, announce=None):
-    """Fill current-digest misses under the same budget in crawls and explicit backlog runs."""
-    budget = index_facts_daily_usd()
+def run_index_facts(budget, *, announce=None):
+    """Fill current-digest misses without keeping a connection checked out between requests."""
     enabled = budget > 0 and model_configured()
+    if announce and budget and not enabled:
+        raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     step = description_facts.STEP
     step_digest = ai_steps.digests((step,))[step]
-    with db(control=True) as conn:
-        locked = bool(enabled or announce) and conn.execute(
-            "SELECT pg_try_advisory_xact_lock(%s) AS held", (INDEX_FACTS_LOCK,)
-        ).fetchone()["held"]
-        counts, backlogs = scan_index_facts(conn, step_digest, check_cancelled, queue=locked)
-        if announce:
-            if locked:
-                count = sum(map(len, backlogs))
-                announce(f"{count:,} description reads due. "
-                         f"Estimated full cost ${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
-                if budget and not enabled:
-                    raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
-            else:
+    claim_id = uuid4() if enabled else None
+    if claim_id:
+        with db(control=True) as conn:
+            claimed = index_store.claim_description_facts(conn, claim_id)
+        if not claimed:
+            if announce:
                 announce("Another process is reading index description facts.")
+            return
+
+    def check_cancelled():
+        store.check_worker_stopping()
+        if claim_id:
+            with db(control=True) as conn:
+                index_store.renew_description_facts(conn, claim_id)
+
+    try:
+        with db(control=True) as conn:
+            counts, backlogs = scan_index_facts(conn, step_digest, queue=bool(enabled or announce))
+        if announce:
+            count = sum(map(len, backlogs))
+            announce(f"{count:,} description reads due. "
+                     f"Estimated full cost ${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
         if enabled and any(backlogs):
             with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.bind_step_budget(step, budget):
                 read_index_facts(step_digest, backlogs, check_cancelled)
-            counts, _ = scan_index_facts(conn, step_digest, check_cancelled)
+            with db(control=True) as conn:
+                counts, _ = scan_index_facts(conn, step_digest)
+        with db(control=True) as conn:
+            spend = paid_usage.step_spend(conn, INDEX_WORKSPACE_ID, step)
         total = sum(counts.values(), Counter())
         return {
             "flagged_share": total["flagged"] / total["open"] if total["open"] else None,
-            "by_source_kind": {kind: dict(count, flagged_share=count["flagged"] / count["open"])
+            "unread_share": total["unread"] / total["open"] if total["open"] else None,
+            "by_source_kind": {kind: dict(count, flagged_share=count["flagged"] / count["open"],
+                                         unread_share=count["unread"] / count["open"])
                                for kind, count in counts.items()},
-            "daily_spend_usd": float(paid_usage.step_spend(conn, INDEX_WORKSPACE_ID, step)),
+            "daily_spend_usd": float(spend),
         }
+    finally:
+        if claim_id:
+            with db(control=True) as conn:
+                index_store.release_description_facts(conn, claim_id)
+
+
+def record_index_facts(crawl_id, budget):
+    """Read and report description facts after the crawl and its source coverage scorecard finish."""
+    try:
+        if (report := run_index_facts(budget)) is not None:
+            with db(control=True) as conn:
+                index_store.record_crawl_facts(conn, crawl_id, report)
+    except CancelledError:
+        return
+    except Exception as exc:
+        event("index_facts_failed", level="warn", reason=failure_reason(exc))
 
 
 def run_crawl(run):
@@ -373,8 +402,6 @@ def run_crawl(run):
     totals.update(index_dedup.dedup_new_openings(check_cancelled))
     if model_configured():
         totals["embedded"] = index_match.embed_openings(check_cancelled)
-    with paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)):
-        totals["description_facts"] = run_index_facts(check_cancelled)
     return dict(totals)
 
 
@@ -396,8 +423,8 @@ def crawl_tick(worker_id, *, now=None):
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now))
         run = index_store.claim_crawl(conn, worker_id)
-    if run is not None:
-        finish(run)
+    if run is not None and finish(run) is not None and run["source_ids"] is None:
+        return run["id"]
 
 
 def finish(run):
@@ -461,8 +488,11 @@ def main(argv=None):
     parser.add_argument("command", nargs="?", choices=("facts-backlog",))
     args = parser.parse_args(argv)
     if args.command == "facts-backlog":
+        budget = index_facts_daily_usd()
         with connection_pool() as pool, bind_connection_pool(pool):
-            print(json.dumps(run_index_facts(announce=lambda line: print(line, flush=True)), indent=2))
+            report = run_index_facts(budget, announce=lambda line: print(line, flush=True))
+            if report is not None:
+                print(json.dumps(report, indent=2))
         return
     if not (args.kind or args.host or args.source or args.limit):
         parser.error("choose sources with --kind, --host, --source or --limit")

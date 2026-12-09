@@ -56,7 +56,7 @@ def boards(disposable_database, monkeypatch):
 
 
 def crawl(hours=0):
-    index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
+    return index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
 
 
 def index_rows(sql, *args):
@@ -1134,26 +1134,46 @@ def facts_boards(boards, monkeypatch):
     return boards
 
 
+def crawl_with_facts(hours=0, budget=Decimal(1)):
+    crawl_id = crawl(hours)
+    assert crawl_id is not None
+    index_crawl.record_index_facts(crawl_id, budget)
+
+
+def test_description_facts_lease_recovers_without_releasing_another_worker(index_conn):
+    original, replacement = uuid4(), uuid4()
+    assert index_store.claim_description_facts(index_conn, original)
+    assert not index_store.claim_description_facts(index_conn, replacement)
+    index_conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()")
+    assert index_store.claim_description_facts(index_conn, replacement)
+    index_store.release_description_facts(index_conn, original)
+    assert not index_store.claim_description_facts(index_conn, original)
+
+
 def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(facts_boards, monkeypatch):
     title = 'Ingénieur "données"'
     facts_boards.rows[BOARD] = [listing(1, title=title), listing(2, title=title)]
-    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "1")
     calls = []
 
     def extract(posting):
-        assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        with store.db() as conn:
+            assert conn.execute("SELECT current_setting('rolewatch.workspace_id') AS workspace").fetchone()[
+                "workspace"
+            ] == str(INDEX_WORKSPACE_ID)
         calls.append(posting["title"])
         return PostingFacts()
 
     monkeypatch.setattr(description_facts, "extract", extract)
-    crawl()
+    # A one-connection pool still allows a paid read to use the database.
+    with store.connection_pool(max_size=1) as pool, store.bind_connection_pool(pool):
+        crawl_with_facts()
     assert calls == [title]
 
-    crawl(12)
+    crawl_with_facts(12)
     assert calls == [title]
 
     monkeypatch.setattr(description_facts, "ENGINE", "test-new-engine")
-    crawl(24)
+    crawl_with_facts(24)
     assert calls == [title, title]
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
 
@@ -1194,10 +1214,9 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
              "source": "description", "ref": "description", "quote": posting["description"]}
         ]}})
 
-    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "1")
     monkeypatch.setattr(index_crawl, "INDEX_FACTS_CONCURRENCY", 1)
     monkeypatch.setattr(description_facts, "extract", extract)
-    summary = index_crawl.run_index_facts()
+    summary = index_crawl.run_index_facts(Decimal(1))
     assert calls == ["Engineer 2", "Engineer 1", "Engineer 4", "Engineer 3"]
     assert summary["flagged_share"] == 0
     with store.db(control=True) as conn:
@@ -1211,7 +1230,6 @@ def test_crawl_caps_concurrent_description_reads_using_only_step_spend(facts_boa
     facts_boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Workplace missing."),
                                 listing(3, content="Board-tagged.", location={"name": "Remote - Canada"})]
     budget = Decimal("0.15")
-    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", str(budget))
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         prior = paid_usage.reserve_call("openai", Decimal("2"))
         paid_usage.record_usage(prior, estimated_dollars=Decimal("2"))
@@ -1222,6 +1240,9 @@ def test_crawl_caps_concurrent_description_reads_using_only_step_spend(facts_boa
         def invoke(self, messages, config):
             calls.append(messages[-1][1])
             assert config["configurable"]["rolewatch_openai_request"] == "budgeted"
+            assert index_rows("""SELECT r.state,c.sample FROM rolewatch_index.crawl_runs r
+                JOIN rolewatch_index.coverage_scorecards c ON c.crawl_run_id=r.id
+                WHERE c.sample='user_finds'""") == [{"state": "complete", "sample": "user_finds"}]
             # This reservation uses a separate transaction while the model call is still holding budget.
             with pytest.raises(paid_usage.PaidUsageLimit, match="Daily budget reached"):
                 paid_usage.reserve_call("openai", Decimal("0.10"), step_budget=(description_facts.STEP, budget))
@@ -1234,11 +1255,12 @@ def test_crawl_caps_concurrent_description_reads_using_only_step_spend(facts_boa
         return PostingFacts()
 
     monkeypatch.setattr(description_facts, "extract", extract)
-    crawl()
+    crawl_with_facts(budget=budget)
     assert calls == ["Workplace missing."]
     ledger, = index_rows("SELECT spent_dollars, held_dollars FROM rolewatch_control.provider_step_usage")
     assert ledger == {"spent_dollars": Decimal("0.080001"), "held_dollars": Decimal(0)}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
     assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 2
-    crawl(12)
+    assert row["summary"]["description_facts"]["unread_share"] == 2 / 3
+    crawl_with_facts(12, budget)
     assert calls == ["Workplace missing."]

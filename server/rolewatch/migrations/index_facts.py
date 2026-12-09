@@ -2,6 +2,12 @@ def migrate(conn, _version):
     conn.execute("""
         ALTER TABLE rolewatch_index.crawl_runs ADD COLUMN summary jsonb;
 
+        CREATE TABLE rolewatch_index.description_facts_lease (
+            singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+            claim_id uuid NOT NULL,
+            expires_at timestamptz NOT NULL
+        );
+
         CREATE TABLE rolewatch_control.provider_step_usage (
             workspace_id uuid NOT NULL REFERENCES rolewatch_control.workspaces(id),
             day date NOT NULL,

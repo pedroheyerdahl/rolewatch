@@ -82,6 +82,8 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to keep paid description reads off while the index continues updating. The worker validates the setting before opening database connections. Description reads start after the crawl and its source coverage scorecard finish. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+
 ### Pilot access and usage
 
 Verified accounts can sign up by default. To require an invitation, set

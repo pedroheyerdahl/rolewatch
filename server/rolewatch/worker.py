@@ -20,7 +20,8 @@ from psycopg.types.json import Jsonb
 from . import graph, index_crawl, index_harvest, index_store, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
+from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_facts_daily_usd,
+                     model_configured, pilot_enabled, validate_pilot_limits)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -598,10 +599,11 @@ def deliver_emails(invite_admin):
     deliver_first_matches_email()
 
 
-def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
+def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_budget):
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = final_attempt = None
+    facts = pending_facts_crawl = None
     last_tick = None
     while True:
         for active in (active_runs, active_assessments):
@@ -622,8 +624,13 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
             if crawl is None or crawl.done():
                 if crawl is not None:
-                    crawl.result()
+                    pending_facts_crawl = crawl.result() or pending_facts_crawl
                 crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id)
+            if pending_facts_crawl is not None and (facts is None or facts.done()):
+                if facts is not None:
+                    facts.result()
+                facts = runs.submit(copy_context().run, index_crawl.record_index_facts, pending_facts_crawl, facts_budget)
+                pending_facts_crawl = None
             if harvest is None or harvest.done():
                 if harvest is not None:
                     harvest.result()
@@ -661,15 +668,16 @@ def main():
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()
+    facts_budget = index_facts_daily_usd()
     logging.basicConfig(level=logging.WARNING)
     require_database_schema(local=local)
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 4) as runs,
+              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 5) as runs,
               stop_worker_work_on_exit()):
-            worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails)
+            worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget)
     except Exception as exc:
         event("worker_pass_failed", level="error", reason=failure_reason(exc))
         raise
