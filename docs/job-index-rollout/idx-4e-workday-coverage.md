@@ -31,7 +31,7 @@ Hold at least 95% of the Workday openings per-user search finds, so Workday pass
 
 **At deploy**
 
-- None beyond the migration, if one is added. The rollback is the previous Workday slot.
+- None beyond the migration, if one is added. Without a migration, the rollback is the previous Workday slot. With one, the rollback is a forward fix that keeps it, because the previous release refuses a newer schema at startup.
 
 ## Stop and report if
 

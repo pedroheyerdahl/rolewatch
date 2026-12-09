@@ -15,7 +15,7 @@ Read every job's location facts once at index time for \$0.0001 or less per job,
 
 ## Why now
 
-On December 9 the production location read cost about \$0.00013 a job on Batch, but its prompt has grown to about 2,000 input tokens, most of them uncached. Each read also reserves its worst case, about \$0.00116, so a \$15 daily budget admits about 13,000 reads at a time even though it would pay for over 100,000. At the target scale of 100,000 new jobs a day, reservation throughput, not spend, sets how fast the index is read. [idx-4c results](results/idx-4c.md)
+On December 9 the production location read, with its prompt grown to about 2,000 input tokens, cost about \$0.000175 a job on Batch with a cold cache, which is the production case, and about \$0.000057 with a warm one. At the cold rate a \$15 day pays for about 86,000 reads, short of the 100,000-a-day target, so spend binds. Each read also reserves about \$0.00116, so a \$15 budget admits only about 13,000 reads at a time; batches chain as each settles, so the hold slows the day's reads even when spend has room. Both limits need to move. [idx-4c results](results/idx-4c.md)
 
 ## Read first
 

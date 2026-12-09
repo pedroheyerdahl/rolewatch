@@ -59,7 +59,7 @@ idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the cover
 
 This section schedules the job index against the AI workflow rollout, which is still running. The AI workflow rollout's block 9 deletes its own folder, so nothing else here depends on it.
 
-Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table, by the index for versions whose board facts leave a mode or hiring area undetermined and by screening for the rest. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
+Both rollouts share one record of posting facts, defined in [AI workflows](../AI_WORKFLOWS.md#32-posting-facts). Board facts are computed from each version's saved `raw` by `board_facts` from 6a. Description facts are extracted by 6c's step and saved once per posting version in 6c's table. The index reads the location group (work options) for every open opening. Screening reads the other groups once per version on first use, and reads location itself only when the index has not. Matching applies the same `check` function screening uses. No index prompt defines a second shape for the same facts or a second extractor.
 
 The two rollouts run independently. Neither waits for the other's batches. This is the only link between them:
 
