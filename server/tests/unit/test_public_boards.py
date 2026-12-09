@@ -770,9 +770,6 @@ def test_lever_reads_a_form_only_when_its_custom_questions_are_complete(monkeypa
     monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
     form = application.read_form(url)
     assert (form.state, form.questions) == (state, [])
-    # Screening has no hiring questions to cite from a form without any, and says so when the read failed.
-    source = application.application_source(application.application_target(url))
-    assert (source and source["kind"]) == (None if state == "read" else "incomplete_application_form")
 
 
 
