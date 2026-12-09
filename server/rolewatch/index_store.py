@@ -725,14 +725,13 @@ def decided_openings(conn):
     """)]
 
 
-def discovery_openings(conn, run_id):
+def discovery_openings(conn, found):
     result = {}
     for row in conn.execute("""
         SELECT DISTINCT j.id AS job_id,o.id AS opening_id
-        FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+        FROM jsonb_to_recordset(%s) j(id text, identity_keys text[])
         JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.state='open'
-        WHERE l.run_id=%s AND l.state IN ('verified','known') AND j.duplicate_of IS NULL
-    """, (run_id,)):
+    """, (Jsonb(found),)):
         result.setdefault(row["job_id"], []).append(row["opening_id"])
     return result
 

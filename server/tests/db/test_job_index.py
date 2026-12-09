@@ -1676,3 +1676,42 @@ def test_shadow_scores_later_labels_only_in_their_frozen_ranking(match_search, m
     assert [(row["opening_id"], row["check_drop"]["criterion"]) for row in score["check_drops"]] == [
         (excluded_id, "employment_types"),
     ]
+
+
+
+def test_shadow_keeps_discovery_visibility_from_when_screening_finishes(match_search, monkeypatch):
+    run, profile = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions
+                              WHERE posting->>'title'='Engineer 1'""")
+
+    def discover(run_id):
+        with store.db() as conn:
+            source = store.add_source(conn, "Acme", "greenhouse", BOARD)
+            job_id, _, _ = store.ingest_posting(conn, posting["posting"], profile, run_id)
+            store.record_presence(conn, source["id"], [job_id])
+            conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,state,job_id)
+                            VALUES (%s,%s,'Engineer 1','','fixture','verified',%s)""",
+                         (run_id, posting["posting"]["url"], job_id))
+
+    monkeypatch.setattr(worker, "discovery_run", discover)
+    run_id = run("shadow")
+    # Settlement can run through the API, where the worker flag is off.
+    monkeypatch.setenv("INDEX_MATCH_MODE", "off")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "screening"
+        assessment = conn.execute("""UPDATE assessments SET state='complete',result=%s WHERE run_id=%s
+                                     RETURNING job_id""", (Jsonb({"outcome": "strong"}), run_id)).fetchone()
+        screening_runs.settle_run(conn, run_id)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        store.record_status(conn, assessment["job_id"], "Submitted")
+
+    screening_graph = SimpleNamespace(invoke=lambda *_args, **_kwargs: {"result": {"outcome": "strong"}})
+    monkeypatch.setenv("INDEX_MATCH_MODE", "shadow")
+    index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+    row, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id)
+    assert row["report"]["discovery"]["visible"] == 1
+    assert len(row["report"]["positives"]) == 1
+    score = shadow_report(1, [])["cuts"]["1000"]
+    assert score["visible_per_run"]["discovery"] == 1
+    assert score["after_cut"]["total"] == 0

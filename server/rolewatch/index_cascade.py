@@ -15,7 +15,6 @@ from . import graph, index_match, index_store, screening_runs, store
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, provider_cost_observer
-from .queues import ASSESSED, JOBS, TO_REVIEW
 from .telemetry import context, event, failure_reason
 
 INDEX_SHADOW_BUDGET = "index_shadow"
@@ -185,16 +184,6 @@ def live_run(run, title_filter):
                                                    inbox_changed=True)
 
 
-def _discovery_comparison(conn, run_id):
-    return conn.execute(f"""
-        SELECT j.id,j.status,j.identity_keys,COALESCE({TO_REVIEW},false) AS visible,
-               COALESCE({ASSESSED},false) AS assessed
-        {JOBS}
-        WHERE EXISTS (SELECT FROM discovery_leads l WHERE l.run_id=%s AND l.job_id=j.id
-                      AND l.state IN ('verified','known')) AND j.duplicate_of IS NULL
-    """, (run_id,)).fetchall()
-
-
 def _history(conn, candidates, digest):
     if not candidates:
         return {}
@@ -285,9 +274,9 @@ def shadow_run(workspace, run_id, discovery, title_filter, screening_graph):
     digest = profile_context(profile)
     if discovery["context"] != digest:
         return {"route": SCREENING_ROUTE, "state": "profile_changed"}
+    found = discovery.pop("found")
     with store.db() as conn:
-        found = _discovery_comparison(conn, run_id)
-        mapped = index_store.discovery_openings(conn, run_id)
+        mapped = index_store.discovery_openings(conn, found)
     positives = {opening for row in found if row["visible"] for opening in mapped.get(row["id"], ())}
     limit = candidate_limit()
     evidence = {}
@@ -352,7 +341,7 @@ def _run_next_shadow(conn, title_filter, screening_graph):
     run = conn.execute("""SELECT m.workspace_id,m.run_id,m.discovery,m.discovery_screening FROM index_matches m
         JOIN runs r ON (r.workspace_id,r.id)=(m.workspace_id,m.run_id)
         JOIN rolewatch_control.workspaces w ON w.id=m.workspace_id
-        WHERE m.report IS NULL AND m.discovery ? 'latency_ms' AND r.state IN ('complete','partial') AND w.blocked_at IS NULL
+        WHERE m.report IS NULL AND m.discovery ?& ARRAY['latency_ms','found'] AND r.state IN ('complete','partial') AND w.blocked_at IS NULL
         ORDER BY m.created_at LIMIT 1""").fetchone()
     if not run:
         return

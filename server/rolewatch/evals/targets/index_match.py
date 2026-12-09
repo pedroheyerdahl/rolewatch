@@ -6,6 +6,7 @@ from datetime import timedelta
 from itertools import batched
 from math import sqrt
 from pathlib import Path
+from statistics import fmean
 from time import perf_counter, sleep
 from uuid import UUID
 
@@ -284,43 +285,57 @@ def _spend(metrics):
 
 def score_shadow(records, labels, dismissed):
     """Score a cut on its observed cohort, counting each opening once per workspace."""
-    pairs, independently_labeled, check_drops, misses = {}, {}, [], []
+    pairs, screened_positives, independently_labeled = {}, {}, {}
+    check_drops, title_drops = [], []
     costs = defaultdict(list)
     match_latency, title_latency, screening_latency, discovery_latency, screening_wall = [], [], [], [], []
     paths, outcomes = Counter(), Counter()
-    discovery_visible = 0
+    complete_runs = index_visible = discovery_visible = screened_candidates = 0
     for record in records:
         workspace, report = str(record["workspace_id"]), record["report"]
         candidates = {row["opening_id"]: row for row in report["candidates"]}
+        stages = Counter(row["stage"] for row in candidates.values())
+        complete = stages.keys() <= {"screened", "reused", "title_dropped"}
         ranks = record["ranks"]
         checked_beyond_cut = set(report["checked_beyond_cut"])
         discovery = report["discovery"]
-        positive_ids = set(report["positives"]) - dismissed.get(workspace, set())
+        positive_ids = (ranks.keys() & report["positives"]) - dismissed.get(workspace, set())
         manual_or_applied = {opening for opening, observed_at in labels.get(workspace, {}).items()
                              if opening in ranks and (observed_at is None or observed_at > record["created_at"])}
-        for opening in positive_ids | manual_or_applied:
+        for opening in sorted(positive_ids | manual_or_applied):
             candidate = candidates.get(opening, {})
-            rank = ranks.get(opening)
+            rank = ranks[opening]
             drop = report["check_drops"].get(str(opening))
             row = {"workspace": workspace, "opening_id": opening, "rank": rank, "check_drop": drop,
                    "candidate": opening in candidates, "stage": candidate.get("stage"),
-                   "checked": rank is not None and (rank <= report["checked_through"] or opening in checked_beyond_cut),
+                   "checked": rank <= report["checked_through"] or opening in checked_beyond_cut,
                    "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
-            if opening in positive_ids:
-                pairs.setdefault((workspace, opening), row)
-            if opening in manual_or_applied:
-                independently_labeled.setdefault((workspace, opening), row)
-        stages = Counter(row["stage"] for row in candidates.values())
+            key = workspace, opening
+            pairs.setdefault(key, row)
+            if drop:
+                check_drops.append({**row, "run_id": str(record["run_id"])})
+            if row["stage"] == "title_dropped":
+                title_drops.append({**row, "run_id": str(record["run_id"])})
+            if complete:
+                screened_positives.setdefault(key, row)
+                if opening in manual_or_applied:
+                    independently_labeled.setdefault(key, row)
         outcomes.update(stages)
-        outcomes["visible"] += sum(row.get("outcome") in VISIBLE_OUTCOMES for row in candidates.values())
+        visible = sum(row.get("outcome") in VISIBLE_OUTCOMES for row in candidates.values())
+        outcomes["visible"] += visible
         for name, ids in report["paths"]["discovery_only"].items():
             paths[name] += len(ids)
         for name in ("both", "index_only", "discovery_jobs"):
             paths[name] += len(report["paths"][name])
-        discovery_visible += discovery["visible"]
         match_latency.append(report["matching"]["latency_ms"])
         title_latency.append(report["title_triage"]["latency_ms"])
         discovery_latency.append(discovery["latency_ms"])
+        if not complete:
+            continue
+        complete_runs += 1
+        index_visible += visible
+        discovery_visible += discovery["visible"]
+        screened_candidates += stages["screened"] + stages["reused"]
         screening_wall.append(report["screening_ms"])
         screening_latency.extend(row["latency_ms"] for row in candidates.values() if "latency_ms" in row)
         screening_spend = sum(_spend(row) for row in candidates.values())
@@ -330,40 +345,35 @@ def score_shadow(records, labels, dismissed):
         costs["triage"].append(_spend(report["title_triage"]))
         costs["discovery"].append(_spend(discovery) + sum(_spend(row) for row in discovery["screening"]))
 
-    positives = list((pairs | independently_labeled).values())
-    for row in positives:
-        if row["check_drop"]:
-            check_drops.append(row)
-        if not row["candidate"]:
-            misses.append(row)
+    positives = list(pairs.values())
+    misses = [row for row in positives if not row["candidate"]]
+    screened = list(screened_positives.values())
     workspaces = {row["workspace"] for row in positives}
     checked = [row for row in positives if row["checked"]]
     cut = _recall(sum(row["candidate"] for row in positives), len(positives))
     independent = list(independently_labeled.values())
     end_to_end = _recall(sum(row["visible"] for row in independent), len(independent))
-    first, repeat = costs["first"], costs["repeat"]
     run_count = len(records)
     return {
-        "runs": run_count, "workspaces": len(workspaces), "positive_count": len(positives),
-        "after_ranking": {str(depth): _recall(sum(row["rank"] is not None and row["rank"] <= depth for row in positives),
+        "runs": run_count, "screening_complete_runs": complete_runs,
+        "screening_incomplete_runs": run_count - complete_runs,
+        "workspaces": len(workspaces), "positive_count": len(positives),
+        "after_ranking": {str(depth): _recall(sum(row["rank"] <= depth for row in positives),
                                              len(positives)) for depth in DEPTHS},
         "after_check": {**_recall(sum(not row["check_drop"] for row in checked), len(checked)),
                         "unchecked": len(positives) - len(checked)},
         "after_cut": cut,
         "after_title_triage": _recall(sum(row["candidate"] and row["stage"] not in ("title_dropped", "title_deferred")
                                           for row in positives), len(positives)),
-        "after_screening": _recall(sum(row["visible"] for row in positives), len(positives)),
+        "after_screening": _recall(sum(row["visible"] for row in screened), len(screened)),
         "end_to_end_independent": end_to_end, "cut_misses": misses, "check_drops": check_drops,
-        "title_triage_positive_drops": [row for row in positives if row["stage"] == "title_dropped"],
+        "title_triage_positive_drops": title_drops,
         "outcomes": dict(outcomes), "paths": dict(paths),
-        "visible_per_run": {"index": outcomes["visible"] / run_count, "discovery": discovery_visible / run_count},
-        "spend_usd_per_run": {"first": sum(first) / len(first) if first else None,
-                              "repeat": sum(repeat) / len(repeat) if repeat else None,
-                              "discovery": sum(costs["discovery"]) / run_count,
-                              "title_triage": sum(costs["triage"]) / run_count,
-                              "screening": sum(costs["screening"]) / run_count},
-        "screening_visible_share": (outcomes["visible"] / (outcomes["screened"] + outcomes["reused"])
-                                    if outcomes["screened"] + outcomes["reused"] else None),
+        "visible_per_run": {"index": index_visible / complete_runs if complete_runs else None,
+                            "discovery": discovery_visible / complete_runs if complete_runs else None},
+        "spend_usd_per_run": {name: fmean(costs[name]) if costs[name] else None
+                              for name in ("first", "repeat", "discovery", "title_triage", "screening")},
+        "screening_visible_share": index_visible / screened_candidates if screened_candidates else None,
         "latency": {"match": percentiles(match_latency), "title_triage": percentiles(title_latency),
                     "screening_per_candidate": percentiles(screening_latency), "discovery": percentiles(discovery_latency),
                     "screening": percentiles(screening_wall)},
@@ -371,7 +381,7 @@ def score_shadow(records, labels, dismissed):
                   "end_to_end_recall": len(independent) >= 200 and len({row["workspace"] for row in independent}) >= 5
                   and end_to_end["recall"] >= .90,
                   "review_check_drops": bool(check_drops),
-                  "no_title_triage_positive_drops": not any(row["stage"] == "title_dropped" for row in positives),
+                  "no_title_triage_positive_drops": not title_drops,
                   "stop_for_sample_size": run_count >= 60 and len(positives) < 200,
                   "stop_for_match_p95": percentiles(match_latency)["p95_ms"] > index_match.MATCH_P95_SECONDS * 1000},
     }

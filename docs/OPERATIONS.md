@@ -378,7 +378,8 @@ the spend ledger so it can reserve each attempt.
 
 Run migration 28 with `python -m rolewatch.pilot migrate` before deploying the
 API and worker. Set `INDEX_MATCH_MODE=shadow` on the worker to queue comparisons
-for full searches. Each search completes normally before its comparison begins.
+for full searches. Rolewatch saves discovery visibility when the search settles,
+then starts the comparison in the background.
 The worker defaults to `off`, which also pauses the comparison queue on rollback.
 
 The initial cut is `MATCH_CANDIDATES=1000` and `INDEX_TITLE_TRIAGE=1`. The
@@ -398,11 +399,13 @@ uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targe
 ```
 
 The report includes per-cut recall, Wilson intervals, differences from
-discovery, screening yield, latency, and spend. Pass `--labels` with a
-private JSON array of objects containing `workspace` and `opening_id` to add
-independently labeled positives. Review each positive dropped by a fact check
-against the posting and the recorded source. Keep private reports under
-`data/evals/`.
+discovery, screening yield, latency, and spend. Rankings from partial runs still
+count. Screening recall, yield, and cost compare only runs with a result for
+every candidate. The report counts incomplete runs separately and audits drops
+across all observations. Pass `--labels` with a private JSON array of objects
+containing `workspace` and `opening_id` to add independently labeled positives.
+Review each positive dropped by a fact check against the posting and the
+recorded source. Keep private reports under `data/evals/`.
 
 ## Backups and recovery
 

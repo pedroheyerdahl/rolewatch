@@ -5,12 +5,13 @@ from datetime import datetime, timedelta, timezone
 
 from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 
 from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID,
+from .queues import (ASSESSED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID,
                      SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
@@ -454,6 +455,27 @@ def _rescreen_answered_question(conn, profile, question):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
 
 
+def _freeze_shadow_discovery(conn, run_id):
+    # Shadow evaluation is optional. A reporting error must leave live settlement intact.
+    try:
+        with conn.transaction():
+            conn.execute(f"""
+                UPDATE index_matches m SET discovery=discovery || jsonb_build_object('found', (
+                    SELECT COALESCE(jsonb_agg(found), '[]'::jsonb) FROM (
+                        SELECT j.id,j.identity_keys,COALESCE({TO_REVIEW},false) AS visible,
+                               COALESCE({ASSESSED},false) AS assessed
+                        {JOBS}
+                        WHERE {CANONICAL_JOB} AND EXISTS (
+                            SELECT FROM discovery_leads l WHERE l.run_id=m.run_id AND l.job_id=j.id
+                            AND l.state IN ('verified','known')
+                        )
+                    ) found
+                )) WHERE m.run_id=%s AND NOT discovery ? 'found'
+            """, (run_id,))
+    except DatabaseError as error:
+        event("index_shadow_metrics_failed", level="warn", reason=failure_reason(error))
+
+
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
@@ -492,6 +514,7 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
     if notify and row["kind"] == "search" and state != "screening":
+        _freeze_shadow_discovery(conn, run_id)
         # The worker emails users whose first finished search leaves matches in their inbox.
         conn.execute(f"""UPDATE rolewatch_control.workspaces SET first_matches_email_due_at=now()
             WHERE id=current_setting('rolewatch.workspace_id')::uuid

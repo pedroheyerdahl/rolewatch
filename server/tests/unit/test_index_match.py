@@ -1,9 +1,11 @@
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from rolewatch import index_match
+from rolewatch.evals.targets.index_match import score_shadow
 
 
 @pytest.mark.parametrize(("engine", "expected"), [
@@ -23,3 +25,46 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
 
     result = index_match.rank_legs(engine, 10, dense, lambda: [analytics, archive])
     assert [opening_id for opening_id, _ in result] == expected
+
+
+
+def shadow_observation(run_id, stage, *, check_drop=None, dollars=0.1):
+    candidates = [] if check_drop else [
+        {"opening_id": 1, "stage": stage, "outcome": "strong" if stage == "screened" else None},
+    ]
+    return {"workspace_id": "workspace", "run_id": run_id, "created_at": datetime(2026, 12, 9, tzinfo=UTC), "ranks": {1: 1},
+            "report": {"candidates": candidates, "checked_beyond_cut": [], "checked_through": 1,
+                       "check_drops": {"1": check_drop} if check_drop else {}, "positives": [1],
+                       "paths": {"discovery_only": {}, "both": [], "index_only": [], "discovery_jobs": []},
+                       "discovery": {"visible": 1, "latency_ms": 1, "screening": [], "spend_usd": {"openai": dollars}},
+                       "matching": {"latency_ms": 1, "spend_usd": {"embedding": dollars}},
+                       "title_triage": {"latency_ms": 1}, "screening_ms": 1, "repeat": False}}
+
+
+def test_partial_shadow_runs_do_not_count_towards_screening_or_cost():
+    partial = shadow_observation("partial", "screening_deferred", dollars=0.01)
+    labels = {"workspace": {1: None}}
+    score = score_shadow([partial], labels, {})
+    assert score["after_cut"]["hits"] == 1
+    assert score["end_to_end_independent"]["recall"] is None
+    assert score["spend_usd_per_run"]["first"] is None
+
+    done = shadow_observation("done", "screened", dollars=0.2)
+    score = score_shadow([partial, done], labels, {})
+    assert score["screening_complete_runs"] == score["screening_incomplete_runs"] == 1
+    assert score["end_to_end_independent"]["hits"] == 1
+    assert score["spend_usd_per_run"]["first"] == 0.2
+    assert score["spend_usd_per_run"]["discovery"] == 0.2
+    assert score["visible_per_run"] == {"index": 1, "discovery": 1}
+
+
+def test_shadow_audits_positive_drops_after_the_first_observation():
+    records = [shadow_observation("first", "screened"),
+               shadow_observation("title", "title_dropped"),
+               shadow_observation("check", None, check_drop={"criterion": "employment_types"})]
+    score = score_shadow(records, {}, {})
+    assert score["after_cut"]["hits"] == 1
+    assert [row["run_id"] for row in score["title_triage_positive_drops"]] == ["title"]
+    assert [row["run_id"] for row in score["check_drops"]] == ["check"]
+    assert not score["gates"]["no_title_triage_positive_drops"]
+    assert score["gates"]["review_check_drops"]
