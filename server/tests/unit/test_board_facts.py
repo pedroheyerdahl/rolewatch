@@ -229,6 +229,14 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # city is the state when the city is there.
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
+    # A code that is both a state and a country, as `PE` and `NL` are, is the one that has the city.
+    ("Lima, PE", [(None, ["PE"], ["Lima, PE"])]),
+    ("Amsterdam, NL", [(None, ["NL"], ["Amsterdam, NL"])]),
+    ("Recife, PE", [(None, ["BR"], ["Recife, PE"])]),
+    ("Brooklin, SP, Brazil", [(None, ["BR"], ["Brooklin, SP, Brazil"])]),
+    # Every country a list names counts, and accents do not hide a country's name.
+    ("United States, Brazil", [(None, ["US", "BR"], ["United States, Brazil"])]),
+    ("México", [(None, ["MX"], [])]),
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
     ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),

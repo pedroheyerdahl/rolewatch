@@ -269,18 +269,28 @@ def located(where, country):
 
 
 def place_country(pieces):
-    """The country of a place no board field places: the last piece that names a country, or a US state or Canadian
-    province, as in `Austin, TX` or `Cambridge, MA USA`, else the most populous city of its name, as for `Chicago`."""
-    city = CITY_COUNTRIES.get(folded(pieces[0]))
-    for index, piece in reversed(list(enumerate(pieces))):
-        # After the city, a piece can hold a state and a country, so its words are read too, the last first.
-        for name in [piece, *reversed(piece.split())] if index else [piece]:
-            # A two-letter state code counts only after a city, as `CA` does in `Ontario, CA`.
-            state = SUBDIVISION_COUNTRIES.get(name.casefold()) if index or len(name) > 2 else None
-            # The city tells `Atlanta, Georgia` from `Tbilisi, Georgia`.
-            if named := (state if state == city else None) or country_named(name) or state:
-                return [named]
-    return [city] if city else []
+    """The countries of a place no board field places. Pieces that name countries, as in `United States, Brazil`, give
+    them all, and so does a first piece that names one. Otherwise the last piece after the city that names a country,
+    a US state, or a Canadian province, as in `Austin, TX` or `Cambridge, MA USA`, decides, else the most populous
+    city of its name, as for `Chicago`."""
+    named = list(dict.fromkeys(found for piece in pieces if (found := country_named(piece))))
+    # A place that starts with a country, as `Germany, DE` does, is in it.
+    if len(named) > 1 or named and country_named(pieces[0]):
+        return named
+    # The countries with a city of this name, most populous first.
+    cities = CITY_COUNTRIES.get(folded(pieces[0]), [])
+    for piece in reversed(pieces[1:]):
+        # A piece can hold a state and a country, so its words are read too, the last first.
+        for name in [piece, *reversed(piece.split())]:
+            found = [country for country in (country_named(name), SUBDIVISION_COUNTRIES.get(name.casefold()),
+                                              name if name in COUNTRIES["names"] else None) if country]
+            if not found:
+                continue
+            # A name can be a country or a state, as `Georgia` or `PE` is: the country that has the city decides,
+            # then a country named in full, then the city's own country, as for `Recife, PE`.
+            listed = [country for country in found if country in cities]
+            return [min(listed, key=cities.index) if listed else country_named(name) or (cities or found)[0]]
+    return named or cities[:1]
 
 
 def entries(location, labelled):
