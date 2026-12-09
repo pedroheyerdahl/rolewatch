@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from . import graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs, source_discovery
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_facts_daily_usd,
+from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
@@ -710,6 +710,7 @@ def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     source_discovery_daily_usd()
+    extractor_writer_daily_usd()
     mode = index_cascade.match_mode()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()

@@ -60,6 +60,16 @@ def index_facts_daily_usd() -> Decimal:
     return budget
 
 
+def extractor_writer_daily_usd() -> Decimal:
+    try:
+        budget = Decimal(os.getenv("EXTRACTOR_WRITER_DAILY_USD", "0") or "0")
+    except InvalidOperation:
+        budget = Decimal(-1)
+    if not budget.is_finite() or budget < 0:
+        raise RuntimeError("Set EXTRACTOR_WRITER_DAILY_USD to a nonnegative dollar amount")
+    return budget
+
+
 def jev_api_key():
     return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 

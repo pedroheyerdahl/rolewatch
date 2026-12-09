@@ -15,15 +15,18 @@ Read careers sites that have no supported ATS and no `JobPosting` markup. The cu
 
 ## Read first
 
-- `verify_pages` in `server/rolewatch/web_postings.py`. Its grounding rules (title in the headline, employer and one duty present literally) are the acceptance check for extracted postings.
+- `verify_pages` in `server/rolewatch/web_postings.py`. The extractor uses the same title and employer matching rules and requires a job description.
 - `index_store.py`, idx-1's closure rules, the misses idx-2b writes under `data/evals/index-misses/`, and idx-4a's record of sources with no adapter if idx-4a has merged.
 
 ## Build
 
-1. **Extractor spec, not code.** The model writes a declarative extractor per site: the listing URL, pagination, the selectors or JSON paths for title, location, URL, and description, and whether the page needs rendering. Rolewatch executes the spec with a fixed interpreter. No model-written code runs.
+1. **Extractor spec, not code.** The model writes a declarative extractor per site: the listing URL, pagination, the selectors or JSON paths for title, location, URL, and description. Rolewatch executes the spec with a fixed interpreter. No model-written code runs.
 2. **Step `extractor_writer`.** A typed input (the site's listing page and one detail page, trimmed to named lengths) and a typed output (the spec). Listed in `ai_steps`.
-3. **Fixtures and drift.** When a spec is accepted, save the extracted openings from that read as the site's fixture. On each crawl, a read whose count falls past `MAX_CLOSURE_SHARE`, or whose postings fail the grounding check, marks the spec drifted, closes nothing, and queues regeneration. A regenerated spec must reproduce the still-live openings from the fixture before it replaces the old one.
-4. **Rendering.** Pages that need JavaScript render through a headless browser with a per-host cap. The browser is a dependency of the worker image only.
+3. **Turnover and drift.** Reuse the index's current posting presence. Check each missing posting's detail before
+   closing it, including when the listing is empty. If a missing posting still has a grounded detail, keep the last
+   complete read and queue a replacement within the generation budget.
+4. **Static reads.** Read HTML and JSON and count sites whose static responses are empty JavaScript shells. Use the
+   count to decide whether to use a hosted rendering service or a separate worker that can sandbox Chrome.
 5. **Eval target `extractor_writer`.** A committed panel of about 15 saved synthetic sites and a private set of real sites: employer careers sites behind idx-2b's misses that no adapter and no `JobPosting` markup reads, plus idx-4a's queue once it exists. Primary error: a live opening missed. Secondary error: a non-opening extracted.
 
 6. **Hand-off with idx-4a.** idx-4a records a source with no adapter, and this prompt reads it. Whichever of the two merges second connects that record to the extractor queue, so neither waits for the other.
@@ -34,13 +37,13 @@ Read careers sites that have no supported ATS and no `JobPosting` markup. The cu
 
 ## Done when
 
-- Unit tests run the interpreter on saved pages, show a drifted read closing nothing, and show a regenerated spec rejected when it loses a fixture opening.
+- Unit tests run the interpreter on saved pages, show a drifted read closing nothing, and show a replacement rejected when it loses a still-live opening.
 - The `extractor_writer` panel replays in CI.
 - The unit and database suites pass.
 
 ## Impact evidence
 
-The `extractor_writer` scorecard, sites onboarded, openings they add per crawl, drift rate over 14 consecutive crawls, and generation cost per site.
+The `extractor_writer` scorecard, sites onboarded, openings they add per crawl, drift rate and static shell count over 14 consecutive crawls, and generation cost per site.
 
 ## Owner actions
 
@@ -54,7 +57,7 @@ The `extractor_writer` scorecard, sites onboarded, openings they add per crawl, 
 
 **At deploy**
 
-- Deploy the worker image with the headless browser. The rollback is pausing sources of kind `extracted`.
+- Follow the rollout and rollback steps in [Long-tail index sources](../OPERATIONS.md#long-tail-index-sources).
 
 ## Stop and report if
 
