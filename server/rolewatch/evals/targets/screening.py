@@ -285,12 +285,14 @@ FIXTURE_DEFERRAL = "shared_exa"
 FIXTURE_ISSUES = {FIXTURE_DEFERRAL, "application_facts_unavailable"}
 
 
+def saved_form(application):
+    """A reader that returns the form a fixture or the decision set saved, in place of reading it again."""
+    return lambda _url: stored_form(application) if application else Form(state="no_reader")
+
+
 def fixture_attempt(posting):
     """The form and pages a fixture saved, in place of reading them again."""
-    application, research = posting.get("application"), posting.get("research")
-
-    def read_form(_url):
-        return stored_form(application) if application else Form(state="no_reader")
+    research = posting.get("research")
 
     def search(_posting, **_needs):
         if research is None or research["state"] != "read":
@@ -299,12 +301,19 @@ def fixture_attempt(posting):
             return None, None
         return tuple(research["pages"]), None
 
-    return graph.ScreeningAttempt(read_form=read_form, research=search)
+    return graph.ScreeningAttempt(read_form=saved_form(posting.get("application")), research=search)
 
 
 def run(case):
     envelope = case["input"]
-    attempt = fixture_attempt(envelope["posting"]) if case.get("fixture") else graph.ScreeningAttempt()
+    posting = envelope["posting"]
+    if case.get("fixture"):
+        attempt = fixture_attempt(posting)
+    elif "application" in posting:
+        # The decision set froze the form, so both sides of a comparison read the same one.
+        attempt = graph.ScreeningAttempt(read_form=saved_form(posting["application"]))
+    else:
+        attempt = graph.ScreeningAttempt()
     return case["compiled"].invoke({"input": envelope}, context=attempt)
 
 
