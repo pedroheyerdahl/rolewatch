@@ -291,6 +291,18 @@ REMOVED_OPTIONS = {
          [remote("Fully remote within Brazil", "Brazil")], "BR", [], (), ("application_requirements",),
          ("application_facts", "research_facts")),
         ("continue", (None, ["Canada"]), "application_facts")),
+    # Office days an uncertain option states leave with it and never remove the board's remote option.
+    "uncertain-office-days": (
+        ("greenhouse", label("Remote - Brazil"),
+         "Hybrid from our São Paulo office in Brazil, 3 days a week in the office, salary $150,000.",
+         [hybrid("Hybrid from our São Paulo office in Brazil, 3 days a week in the office", "Brazil")], "BR",
+         ["remote"], [{"kind": "onsite_attendance", "country": None, "quote": "3 days a week in the office"}]),
+        ("continue", ("remote", ["Brazil"]), "fit")),
+    # The card shows the option open to the residence, not another the residence rules out.
+    "option-open-to-the-residence": (
+        ("greenhouse", label("Remote - United States"), "This is a hybrid role in São Paulo, Brazil.",
+         [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", []),
+        ("continue", ("hybrid", ["Brazil"]), "fit")),
 }
 
 

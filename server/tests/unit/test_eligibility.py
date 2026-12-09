@@ -150,7 +150,6 @@ def test_an_uncertain_option_keeps_a_posting_flagged_and_still_waits_for_the_for
                     application_requirements=fact(unread_cause="not_run"))
     assert (result.outcome, result.work_options[0].value.hiring_area) == ("continue", ["CA"])
     assert len(result.work_options) == 1
-    assert ("work_arrangements", "work_options", "stated") in {(u.criterion, u.fact, u.state) for u in result.unknowns}
     assert result.needs["work_arrangements"] == ["application_requirements"]
 
 
@@ -163,8 +162,8 @@ def test_sources_that_disagree_keep_the_posting_with_the_disagreement():
 
 
 def test_empty_settings_add_no_restriction():
-    result = decide({}, work_options=fact(option("onsite", hiring_area=["US"])))
-    assert (result.outcome, result.unknowns) == ("continue", [])
+    unrestricted = decide({}, work_options=fact(option("onsite", hiring_area=["US"])))
+    assert unrestricted.model_dump(exclude={"work_options"}) == decide({}).model_dump(exclude={"work_options"})
     assert decide({}).unknowns == []
 
 

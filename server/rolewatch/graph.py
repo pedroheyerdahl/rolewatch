@@ -671,7 +671,13 @@ def work_location(claims, rules: Settings, posting):
     options = [claim for claim in claims if claim.value.mode in allowed_modes(rules)] or claims
     if not options:
         return None
-    claim = next((claim for claim in options if claim.value.hiring_area), options[0])
+
+    def rank(claim):
+        # An option open to the residence first, then one that states where it hires.
+        area = claim.value.hiring_area or []
+        return area == "anywhere" or rules.residence in area, bool(area)
+
+    claim = max(options, key=rank)
     area = claim.value.hiring_area
     places = (["Anywhere"] if area == "anywhere" else [COUNTRIES["names"][code] for code in area] if area
               else claim.value.worksites)
