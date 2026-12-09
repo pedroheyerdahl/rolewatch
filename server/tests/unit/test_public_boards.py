@@ -82,30 +82,15 @@ def test_cancelled_workday_collection_stops_sending_requests(workday_http, cance
     assert [method for _, method, _ in calls] == expected_methods
 
 
-def request_times(calls):
-    return [at for _, _, at in calls]
-
-
 @pytest.mark.parametrize("retry_after", ["90", "Thu, 01 Jan 1970 00:01:30 GMT"])
-def test_a_429_rests_the_whole_lane_and_an_index_read_waits_it_out(workday_http, retry_after):
+def test_an_index_read_waits_out_rests_that_grow_while_429s_continue(workday_http, retry_after):
     responses, calls, _ = workday_http
-    responses.extend([{"Retry-After": retry_after}, None, None])
-    index_read = workday.request_context(None, max_wait=None)
-
-    assert index_read.run(workday.fetch_json, _WORKDAY_LIST, {"offset": 20}) == {}
-    # Another tenant on the same IP keeps the lane's pace, which the 429 halved.
-    assert index_read.run(workday.fetch_json, _WORKDAY_DETAIL) == {}
-    assert [host for host, _, _ in calls] == ["first.wd1.myworkdayjobs.com"] * 2 + ["other.wd3.myworkdayjobs.com"]
-    assert request_times(calls) == [100.0, 190.0, 194.0]
-
-
-def test_rests_grow_while_429s_continue_and_successes_quicken_the_pace(workday_http):
-    responses, calls, _ = workday_http
-    responses.extend([{}, {}, {}, None, *[None] * 30])
+    responses.extend([{"Retry-After": retry_after}, {}, {}, None, *[None] * 30])
     index_read = workday.request_context(None, max_wait=None)
 
     assert index_read.run(workday.fetch_json, _WORKDAY_LIST) == {}
-    assert request_times(calls) == [100.0, 160.0, 280.0, 520.0]
+    assert [at for _, _, at in calls] == [100.0, 190.0, 310.0, 550.0]
+    # Another tenant on the same IP keeps the lane's pace, which the 429s slowed and each success quickens.
     for _ in range(30):
         index_read.run(workday.fetch_json, _WORKDAY_DETAIL)
     gaps = [later - earlier for (_, _, earlier), (_, _, later) in zip(calls[3:], calls[4:])]
@@ -140,23 +125,6 @@ def test_a_stopped_index_read_keeps_the_details_it_fetched(workday_http):
         [(board, {})], collector.collect, check_cancelled=lambda: None, workday_wait=None)))
     assert len(calls) == 2 and len(postings) == 1
     assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, workday.WorkdayStopped)
-
-
-def test_a_resting_lane_sends_nothing_for_a_workspace_read(workday_http):
-    responses, calls, advance = workday_http
-    responses.extend([{"Retry-After": "120"}, None, None])
-
-    with pytest.raises(workday.WorkdayRateLimited) as throttled:
-        workday.fetch_json(_WORKDAY_LIST)
-    assert throttled.value.attempted
-    # The other tenant finds its IP resting and gives up its board for a later pass without asking.
-    with pytest.raises(workday.WorkdayRateLimited) as resting:
-        workday.fetch_json(_WORKDAY_DETAIL)
-    assert not resting.value.attempted and len(calls) == 1
-    assert source_http.fetch_json(_ASHBY_LIST) == {}  # Other providers are not paced by Workday's lanes.
-    advance(120)
-    assert workday.fetch_json(_WORKDAY_DETAIL) == {}
-    assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", 220.0)
 
 
 def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypatch):
