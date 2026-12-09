@@ -110,8 +110,6 @@ Per-user search finds openings at companies nobody listed in advance, because it
 11. Each prompt has a section named **Owner actions**. End the pull request description with a section of that name, and repeat it as the last thing in your final message. List every step the owner must take by hand, in order, under three headings: before merge, after merge, and at deploy. Start from the prompt's list, drop what you already did, and add what you found. Give exact inputs for each Model regression run, the directory each downloaded recording is committed to, every environment variable to set or remove on the API or the worker, every migration or backfill with its command, whether saved assessments re-version and what re-screening costs, and the rollback. Write "None" under a heading with no step. A step you could not do yourself is never reported as done.
 12. Paid runs use evaluation keys, pass `--max-usd` at or below the cap in the table, and run on trusted code. Private data stays under `data/evals/`.
 13. Stop and report when a stop condition in the prompt is met. Do not widen the scope to work around it.
-14. **No automatic stop is silent.** A new budget cap, call limit, paused queue, or other automatic stop adds its event name to `stops.STOPS`, so the stop alerts email the owner. Until the stop alerts merge, the pull request lists each new stop under Owner actions.
-15. **A backfill runs dry first.** A backfill or re-read that can change what a user sees first runs without writing and reports what would change, by direction and reason, with examples. The owner approves that report before it applies.
 
 ## Decisions recorded
 
