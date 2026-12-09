@@ -44,6 +44,7 @@ CONCURRENT_RUNS = 6
 WORKER_POOL_SIZE = 20 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
+READS_SELECTION_SECONDS = 3600
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
@@ -604,8 +605,9 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
-    facts = pending_facts_crawl = None
-    last_tick = last_facts_poll = None
+    facts = None
+    select_reads = True
+    last_tick = last_facts_poll = last_reads_selection = None
     while True:
         for active in (active_runs, active_assessments):
             for future in tuple(active):
@@ -625,15 +627,19 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
             if crawl is None or crawl.done():
                 if crawl is not None:
-                    pending_facts_crawl = crawl.result() or pending_facts_crawl
+                    crawl.result()
                 crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id)
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
-            if (pending_facts_crawl is not None or facts_poll != last_facts_poll) and (facts is None or facts.done()):
+            # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
+            # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
+            reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
+            select_reads = select_reads or reads_selection != last_reads_selection
+            if facts_poll != last_facts_poll and (facts is None or facts.done()):
                 if facts is not None:
-                    pending_facts_crawl = pending_facts_crawl or facts.result()
-                facts = runs.submit(copy_context().run, index_crawl.record_index_facts, pending_facts_crawl, facts_budget)
-                pending_facts_crawl = None
-                last_facts_poll = facts_poll
+                    select_reads = facts.result() or select_reads
+                facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget, select=select_reads)
+                select_reads = False
+                last_facts_poll, last_reads_selection = facts_poll, reads_selection
             if harvest is None or harvest.done():
                 if harvest is not None:
                     harvest.result()

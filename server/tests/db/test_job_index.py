@@ -56,7 +56,7 @@ def boards(disposable_database, monkeypatch):
 
 
 def crawl(hours=0):
-    return index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
+    index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
 
 
 def index_rows(sql, *args):
@@ -1278,9 +1278,8 @@ def facts_boards(boards, monkeypatch):
 
 
 def crawl_with_facts(hours=0, budget=Decimal(1)):
-    crawl_id = crawl(hours)
-    assert crawl_id is not None
-    index_crawl.record_index_facts(crawl_id, budget)
+    crawl(hours)
+    assert not index_crawl.poll_index_facts(budget, select=True)
 
 
 def test_description_facts_lease_recovers_without_releasing_another_worker(index_conn):
@@ -1380,6 +1379,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     ashby_url = "https://api.ashbyhq.com/posting-api/job-board/acme"
     description = "This position is remote anywhere in the United States or Brazil."
     settings = Settings(residence="BR", work_arrangements=["remote"])
+    boards = {}
     examples = [
         ("greenhouse", BOARD, {**greenhouse, "location": {"name": ""}}, False),
         ("lever", "https://api.lever.co/v0/postings/acme", lever, False),
@@ -1393,7 +1393,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
             index_store.register_source(conn, kind, url, "Acme", "workspace")
             posting = index_posting(number, title=f"Engineer {number}", raw=raw, description=description)
             list_posting(conn, url, posting)
-            facts = board_facts(kind, raw, posting)
+            facts = boards[posting["title"]] = board_facts(kind, raw, posting)
             if would_exclude:
                 assert check(facts, settings).outcome == "excluded"
 
@@ -1406,11 +1406,36 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     assert summary["unread_share"] == 0
     assert summary["silent_share"] == 1 / 5
     assert summary["by_source_kind"]["ashby"]["silent_share"] == 1 / 2
+    titles = {row["id"]: row["title"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     with store.db(control=True) as conn:
-        for _, board, saved in index_store.index_facts_rows(
+        for row, board, saved in index_store.index_facts_rows(
             conn, index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
         ):
-            assert check(merge(board, saved), settings).outcome == "continue"
+            assert board is None  # Read versions skip loading their postings.
+            assert check(merge(boards[titles[row["opening_id"]]], saved), settings).outcome == "continue"
+
+
+def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards, location_batch, monkeypatch):
+    facts_boards.rows[BOARD] = [listing(1)]
+    crawl()
+    # Only a selecting poll scans. The worker selects hourly, so reads never wait for a crawl to finish.
+    assert not index_crawl.poll_index_facts(Decimal(1), select=False)
+    assert not location_batch.requests
+
+    # The scan holds no lease, however long it runs. Losing the lease while submitting asks the next poll to select.
+    renew = index_store.renew_description_facts
+
+    def lose_lease(conn, claim_id):
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()")
+        renew(conn, claim_id)
+
+    monkeypatch.setattr(index_store, "renew_description_facts", lose_lease)
+    assert index_crawl.poll_index_facts(Decimal(1), select=True)
+    assert not location_batch.requests and not index_rows("SELECT 1 FROM rolewatch_index.description_batches")
+    monkeypatch.setattr(index_store, "renew_description_facts", renew)
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
+    assert len(location_batch.requests) == 1
+    assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
 
 
 def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
