@@ -715,7 +715,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
                          round((monotonic() - write_started) * 1000))
             return {**step, "held_for_review": False}
-        if source.get("kind") == "extracted":
+        extracted_source = source.get("kind") == "extracted"
+        if extracted_source:
             if extractor_drift:
                 conn.execute("UPDATE rolewatch_index.extractors SET needs_generation=true WHERE source_id=%s",
                              (source["id"],))
@@ -731,7 +732,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             skipped = {*without_posting, *gone}
             seen, counts = len(postings), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
-            listed = _listed_keys(conn, source["id"]) if complete else []
+            # Extractors already checked each missing detail before reporting it gone.
+            listed = _listed_keys(conn, source["id"]) if complete and not extracted_source else []
             present, changed, leads, counts = _save_postings(conn, source, postings)
             counts["feed_leads"] = len(leads)
             closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone)

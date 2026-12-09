@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.error import HTTPError
 from uuid import uuid4
 
@@ -1493,15 +1494,11 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
         "detail": {"format": "html", "script": None, "title": "h1", "employer": "header", "location": None,
                    "description": "p", "duty": "p", "apply": ".apply"},
     })
-    calls = []
-
-    def write_spec(*args, **kwargs):
-        calls.append((args, kwargs))
-        return spec
+    write_spec = Mock(return_value=spec)
 
     def read_page(_site, url, _render=False):
         if url in pages:
-            return extracted.Page(url, pages[url])
+            return extracted.PageSample(url=url, body=pages[url])
         raise HTTPError(url, 404, "Gone", None, None)
 
     monkeypatch.setattr(extracted.PublicSite, "read", read_page)
@@ -1522,7 +1519,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     expected = {f"Engineer {i}": "open" for i in range(1, 4)}
     assert openings() == expected
     index_crawl.crawl_subset(source_ids=[source_id])
-    assert len(calls) == 1
+    assert write_spec.call_count == 1
 
     pages[listing_url] = '<ul>' + ''.join(f'<li><a href="{url}">Engineer {i}</a></li>'
                                          for i, url in enumerate(urls[:-lost], 1)) + '</ul>'
@@ -1533,7 +1530,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.extractors SET generate_after=now()")
     _, rejected = index_crawl.crawl_subset(source_ids=[source_id])
-    assert (rejected["extractor_specs_accepted"], rejected["closed"], len(calls)) == (0, 0, 2)
+    assert (rejected["extractor_specs_accepted"], rejected["closed"], write_spec.call_count) == (0, 0, 2)
     assert openings() == expected
     assert index_rows("SELECT spec,fixture,needs_generation FROM rolewatch_index.extractors") == [
         {"spec": spec.model_dump(), "fixture": urls, "needs_generation": True}

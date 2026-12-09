@@ -19,7 +19,6 @@ from .common import Adapter, url_parts
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 _SITEMAP = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/([A-Za-z0-9][A-Za-z0-9._-]{0,99})")
-ROBOTS_AGENT = "rolewatch"
 # Sitemap files one read or one site's discovery follows, counting nested sitemap indexes.
 MAX_SITEMAP_FILES = 50
 MAX_SITEMAP_BYTES = 50_000_000  # The sitemap protocol's own limit, uncompressed.
@@ -135,7 +134,7 @@ def sitemap_pages(url, robots, *, seen=None, failures=None):
         listed = {}
         for loc, lastmod in entries.items():
             parts = url_parts(loc)
-            if parts and parts.hostname == host and robots.can_fetch(loc, ROBOTS_AGENT):
+            if parts and parts.hostname == host and robots.can_fetch(loc, source_http.ROBOTS_AGENT):
                 listed[parts._replace(fragment="").geturl()] = lastmod
         if kind == "sitemapindex":
             queue += listed
@@ -196,7 +195,7 @@ def read_page(_source, url):
 
 def _listed_pages(source, _exact, *, exact_only):
     robots = _robots(urlsplit(source["url"]).hostname)
-    if not robots.can_fetch(source["url"], ROBOTS_AGENT):
+    if not robots.can_fetch(source["url"], source_http.ROBOTS_AGENT):
         raise SiteBlocked(f"robots.txt disallows {source['url']}")
     return [page for _, pages in sitemap_pages(source["url"], robots) for page in pages]
 
@@ -219,7 +218,7 @@ def _sitemap_roots(robots, host):
         parts = url_parts("https://" + url.removeprefix("http://") if url.startswith("http://") else url)
         if parts and parts.hostname == host:
             listed.append(parts._replace(fragment="").geturl())
-    return [url for url in dict.fromkeys(listed or [f"https://{host}/sitemap.xml"]) if robots.can_fetch(url, ROBOTS_AGENT)]
+    return [url for url in dict.fromkeys(listed or [f"https://{host}/sitemap.xml"]) if robots.can_fetch(url, source_http.ROBOTS_AGENT)]
 
 
 def _sample(pages, read):

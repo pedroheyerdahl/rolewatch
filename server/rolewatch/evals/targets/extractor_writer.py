@@ -29,7 +29,7 @@ def run(case):
             content = pages.get(url, {}).get("rendered" if render else "body")
             if content is None:
                 raise HTTPError(url, 404, "Absent from the saved site", None, None)
-            return extracted.Page(url, content)
+            return extracted.PageSample(url=url, body=content)
 
     try:
         spec, postings, _ = extracted.generate(SavedSite(), {

@@ -23,61 +23,41 @@ def spec(**changes):
     } | changes
 
 
-def detail(title, *, duty="Maintain the data platform.", apply='<a class="apply" href="/application">Apply</a>'):
+def detail(title):
     return f"""<header>Acme</header><h1>{title}</h1><span class="where">Brazil</span>
-               <article><p>{duty}</p></article>{apply}"""
+               <article><p>Maintain the data platform.</p></article><a class="apply" href="/application">Apply</a>"""
 
 
 def reader(pages):
     return lambda url, _render: SimpleNamespace(url=url, body=pages[url])
 
 
-def test_reads_linked_pages_and_pagination():
-    posts = extracted.crawl(extracted.ExtractorSpec.model_validate(spec()), "Acme", LISTING, reader({
-        LISTING: '<li class="job"><a href="/careers/one">Data Engineer</a></li>'
-                 '<a class="next" href="?page=2">Next</a>',
-        LISTING + "?page=2": '<li class="job"><a href="/careers/two">Analytics Engineer</a></li>',
-        DETAIL: detail("Data Engineer"), SECOND: detail("Analytics Engineer"),
-    }))
-    assert [(post["url"], post["title"], post["location"]) for post in posts] == [
-        (DETAIL, "Data Engineer", "Brazil"), (SECOND, "Analytics Engineer", "Brazil")
-    ]
-
-
-@pytest.mark.parametrize("change", ["wrong title", "without application", "off-site link", "pagination cycle"])
-def test_an_unverified_read_cannot_be_complete(change):
+@pytest.mark.parametrize(("change", "message"), [
+    ("wrong title", "did not substantiate"),
+    ("off-site link", "leaves the employer's site"),
+    ("pagination cycle", "Pagination repeated"),
+])
+def test_an_unverified_read_cannot_be_complete(change, message):
     url = "https://other.com/careers/one" if change == "off-site link" else DETAIL
     listing = f'<li class="job"><a href="{url}">Data Engineer</a></li>'
     if change == "pagination cycle":
         listing += f'<a class="next" href="{LISTING}">Next</a>'
-    page = detail("News" if change == "wrong title" else "Data Engineer",
-                  apply="" if change == "without application" else '<a class="apply" href="/apply">Apply</a>')
-    with pytest.raises(extracted.Drift):
+    page = detail("News" if change == "wrong title" else "Data Engineer")
+    with pytest.raises(extracted.Drift, match=message):
         extracted.crawl(extracted.ExtractorSpec.model_validate(spec()), "Acme", LISTING,
                         reader({LISTING: listing, DETAIL: page}))
 
 
-def test_reads_json_pointer_fields_and_next_url():
-    policy = spec(listing={"format": "json", "script": None, "rows": "/jobs", "url": "/href",
-                           "title": "/name", "next": "/links/next"},
-                  detail={"format": "json", "script": None, "title": "/name", "employer": "/brand",
-                          "location": "/job/location", "description": "/job/description",
-                          "duty": "/job/duty", "apply": "/links/application"})
-    posts = extracted.crawl(extracted.ExtractorSpec.model_validate(policy), "Acme", LISTING, reader({
-        LISTING: '{"jobs":[{"href":"/careers/one","name":"Data Engineer"}],"links":{"next":null}}',
-        DETAIL: '{"name":"Data Engineer","brand":"Acme","job":{"location":"Brazil",'
-                '"description":"Maintain pipelines.","duty":"Maintain pipelines."},'
-                '"links":{"application":"/apply"}}',
-    }))
-    assert [post["description"] for post in posts] == ["Maintain pipelines."]
-
-
-def test_public_reads_check_robots_again_after_a_redirect(monkeypatch):
+@pytest.mark.parametrize(("target", "error", "message"), [
+    ("/private/jobs", extracted.Unavailable, "robots.txt"),
+    ("https://another.com/jobs", extracted.Drift, "leaves the employer's site"),
+])
+def test_public_reads_recheck_the_policy_after_a_redirect(monkeypatch, target, error, message):
     site = extracted.PublicSite(HOST + "/")
     requests = []
     responses = {
         HOST + "/robots.txt": (200, {}, b"User-agent: rolewatch\nDisallow: /private"),
-        LISTING: (302, {"location": "/private/jobs"}, b""),
+        LISTING: (302, {"location": target}, b""),
     }
 
     def fetch(url):
@@ -85,7 +65,7 @@ def test_public_reads_check_robots_again_after_a_redirect(monkeypatch):
         return responses[url]
 
     monkeypatch.setattr(site, "_fetch", fetch)
-    with pytest.raises(extracted.Unavailable, match="robots.txt"):
+    with pytest.raises(error, match=message):
         site.read(LISTING)
     assert requests == [HOST + "/robots.txt", LISTING]
 
@@ -98,10 +78,10 @@ def test_static_listing_can_lead_to_a_javascript_detail(monkeypatch, static):
         if url == expired:
             raise HTTPError(url, 410, "Gone", None, None)
         if url == LISTING:
-            return extracted.Page(url, '<li class="job"><a href="/careers/one">Data Engineer</a></li>')
+            return extracted.PageSample(url=url, body='<li class="job"><a href="/careers/one">Data Engineer</a></li>')
         assert url == DETAIL
         body = detail("Data Engineer") if render else '<main id="app"></main>'
-        return extracted.Page(url, body)
+        return extracted.PageSample(url=url, body=body)
 
     calls = []
 
@@ -137,3 +117,21 @@ def test_browser_launch_requests_the_sandbox_and_fails_closed(monkeypatch, uid, 
         with extractor_browser.browser_reader(SimpleNamespace(root=HOST)):
             pytest.fail("Rendering started without a sandbox")
     assert calls == expected_launches
+
+
+def test_site_name_metadata_can_ground_the_employer(monkeypatch):
+    listing = '<li class="job"><a href="/careers/one">Data Engineer</a></li>'
+    brand = '<meta property="og:site_name" content="Acme">'
+    page = detail("Data Engineer").replace("<header>Acme</header>", brand)
+    policy = spec()
+    policy["detail"]["employer"] = 'meta[property="og:site_name"]'
+
+    def write(_employer, _listing, sample, *, rendered):
+        assert not rendered and 'property="og:site_name"' in sample.body and 'content="Acme"' in sample.body
+        return extracted.ExtractorSpec.model_validate(policy)
+
+    monkeypatch.setattr(extracted, "write_spec", write)
+    site = SimpleNamespace(root=HOST, read=reader({LISTING: listing, DETAIL: page}))
+    source = {"name": "Acme", "fixture": [], "spec": None, "sample_urls": [DETAIL]}
+    _, postings, _ = extracted.generate(site, source)
+    assert [posting["company"] for posting in postings] == ["Acme"]

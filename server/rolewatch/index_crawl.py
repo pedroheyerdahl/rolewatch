@@ -34,6 +34,8 @@ CRAWL_HOST_CONCURRENCY = 2
 # that serves every tenant from one endpoint. At two, a platform's thousands of boards read two at a time.
 PLATFORM_HOST_CONCURRENCY = 8
 WORKDAY_LANE_CONCURRENCY = 4
+# Browser waits and large employer DOMs must not use the shared board readers.
+EXTRACTOR_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
@@ -179,12 +181,14 @@ def lanes(sources):
     """Group a crawl's board sources by what paces their reads, with the reads each group runs at once.
 
     Workday throttles per egress IP and per tenant, and a read can take minutes, so each proxy IP reads its tenants in
-    a lane of its own. A platform host reads its many tenants in a lane as wide as its request cap. Every other host
-    lists only a few sources, so they share one lane. No lane's waits hold up another's reads."""
+    a lane of its own. A platform host reads its tenants in a lane as wide as its request cap. Extractor sites take a
+    separate lane so that waiting for a browser leaves the other boards free to read."""
     groups = defaultdict(list)
     for source in sources:
         if source["kind"] == "workday":
             lane = "workday", source_http.egress_lane(source["url"]), WORKDAY_LANE_CONCURRENCY
+        elif source["kind"] == "extracted":
+            lane = "extracted", None, EXTRACTOR_LANE_CONCURRENCY
         elif source["platform"]:
             lane = "host", urlsplit(source["url"]).hostname, PLATFORM_HOST_CONCURRENCY
         else:

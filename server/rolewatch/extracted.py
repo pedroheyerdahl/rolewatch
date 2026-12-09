@@ -1,7 +1,6 @@
 """Interpret one employer's declarative extractor over public listings and detail pages."""
 import json
 from contextlib import ExitStack
-from dataclasses import dataclass
 from typing import Annotated, Literal
 from urllib.parse import urljoin, urlsplit
 from urllib.error import HTTPError
@@ -13,11 +12,12 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from . import source_http
 from .boards import ats_lead
+from .boards.career import job_postings_from_html
 from .boards.common import host_of, plain, public_url
 from .config import OPENAI_MODEL
 from .paid_usage import invoke_openai, structured_model
 from .store import check_worker_stopping
-from .web_postings import _headline_names, employer_brand
+from .web_postings import employer_brand, headline_names
 
 MAX_LISTING_PAGES = 30
 MAX_DETAIL_PAGES = 300
@@ -123,16 +123,8 @@ class WriterInput(BaseModel):
     rendered: bool
 
 
-@dataclass(frozen=True)
-class Page:
-    url: str
-    body: str
-
-
 def write_spec(employer, listing, detail, *, rendered=False):
-    payload = WriterInput(employer=employer, rendered=rendered,
-                          listing=PageSample(url=listing.url, body=listing.body[:LISTING_INPUT_CHARS]),
-                          detail=PageSample(url=detail.url, body=detail.body[:DETAIL_INPUT_CHARS]))
+    payload = WriterInput(employer=employer, listing=listing, detail=detail, rendered=rendered)
     model = structured_model(WRITER_MODEL, WrittenExtractor, PROMPT, output_token_limit=WRITER_OUTPUT_TOKENS)
     reply = invoke_openai(model, PROMPT, payload.model_dump(), step="extractor_writer")
     if not reply.spec or public_url(reply.spec.listing_url) != listing.url or reply.spec.render != rendered:
@@ -183,6 +175,8 @@ def _field(item, path, fields, *, link=False):
         if node is None:
             return ""
         if not link:
+            if node.name == "meta" and node.get("property") == "og:site_name":
+                return (node.get("content") or "").strip()
             return node.get_text(" ", strip=True)
         if node.has_attr("disabled") or node.get("aria-disabled") == "true":
             return ""
@@ -218,13 +212,13 @@ def _detail(page, fields, title, employer):
     application_url = _apply_url(page, document, fields)
     if fields.format == "html":
         headings = document.select("title, h1, h2, h3, [role=heading]")
-        grounded = any(_headline_names({"title": node.get_text(" ", strip=True), "text": ""}, title)
+        grounded = any(headline_names(node.get_text(" ", strip=True), title)
                        for node in headings)
     else:
         grounded = True
-    if not (title and grounded and _headline_names({"title": headline, "text": ""}, title)
+    if not (title and grounded and headline_names(headline, title)
             and named_employer and (employer_brand(employer) == employer_brand(named_employer)
-                                    or _headline_names({"title": named_employer, "text": ""}, employer))
+                                    or headline_names(named_employer, employer))
             and duty and " ".join(duty.split()) in " ".join(description.split()) and application_url):
         raise Drift("A detail page did not substantiate its title, employer, duty and application link.")
     location = read("location") or "Not disclosed"
@@ -289,18 +283,10 @@ class PublicSite:
     def _rules(self, url):
         host = urlsplit(url).hostname
         if host not in self.robots:
-            target = f"https://{host}/robots.txt"
-            for _ in range(MAX_REDIRECTS + 1):
-                status, headers, body = self._fetch(target)
-                if status in (301, 302, 303, 307, 308):
-                    target = site_url(self.root, target, headers.get("location"))
-                    continue
-                if status not in (200, 404, 410):
-                    raise Unavailable("robots.txt could not be read.")
-                self.robots[host] = Protego.parse(body.decode("utf-8", "replace") if status == 200 else "")
-                break
-            else:
-                raise Unavailable("robots.txt exceeded the redirect limit.")
+            _, status, _, body = self._follow(f"https://{host}/robots.txt", self._fetch)
+            if status not in (200, 404, 410):
+                raise Unavailable("robots.txt could not be read.")
+            self.robots[host] = Protego.parse(body.decode("utf-8", "replace") if status == 200 else "")
         return self.robots[host]
 
     @staticmethod
@@ -316,19 +302,22 @@ class PublicSite:
             with error:
                 return error.code, {k.lower(): v for k, v in (error.headers or {}).items()}, b""
 
-    def response(self, url):
-        url = site_url(self.root, self.root, url)
-        if not self._rules(url).can_fetch(url, "rolewatch"):
+    def _fetch_allowed(self, url):
+        if not self._rules(url).can_fetch(url, source_http.ROBOTS_AGENT):
             raise Unavailable("Extractor URL is disallowed by robots.txt.")
         return self._fetch(url)
 
-    def fetch_page(self, url):
+    def _follow(self, url, fetch):
+        url = site_url(self.root, self.root, url)
         for _ in range(MAX_REDIRECTS + 1):
-            status, headers, body = self.response(url)
+            status, headers, body = fetch(url)
             if status not in (301, 302, 303, 307, 308):
                 return url, status, headers, body
             url = site_url(self.root, url, headers.get("location"))
-        raise Unavailable("Extractor page exceeded the redirect limit.")
+        raise Unavailable("Public page exceeded the redirect limit.")
+
+    def fetch_page(self, url):
+        return self._follow(url, self._fetch_allowed)
 
     def read(self, url, render=False):
         if render:
@@ -340,30 +329,16 @@ class PublicSite:
         url, status, _, body = self.fetch_page(url)
         if status != 200:
             raise HTTPError(url, status, "Extractor page unavailable", None, None)
-        return Page(url, body.decode("utf-8", "replace"))
-
-
-def _page_with_job_markup(page):
-    from .boards.career import JobBoardHTML, _is_job_posting, _schema_items
-
-    parser = JobBoardHTML()
-    parser.feed(page.body)
-    for script in parser.scripts:
-        try:
-            data = json.loads(script)
-        except (ValueError, RecursionError):
-            continue
-        if any(_is_job_posting(item) for item in _schema_items(data)):
-            return True
-    return False
+        return PageSample(url=url, body=body.decode("utf-8", "replace"))
 
 
 def _sample_body(page, limit, *, reference=None):
     if page.body.lstrip().startswith(("{", "[")):
-        return Page(page.url, page.body[:limit])
+        return PageSample(url=page.url, body=page.body[:limit])
     document = BeautifulSoup(page.body, "html.parser")
     for element in document.select(
-        "style, svg, img, meta, link, noscript, script:not([type='application/json']):not([type='application/ld+json'])"
+        "style, svg, img, meta:not([property='og:site_name']), link, noscript, "
+        "script:not([type='application/json']):not([type='application/ld+json'])"
     ):
         element.decompose()
     for comment in document.find_all(string=lambda text: isinstance(text, Comment)):
@@ -382,7 +357,7 @@ def _sample_body(page, limit, *, reference=None):
         if anchor >= 0:
             start = min(max(0, anchor - limit // 3), len(markup) - limit)
             markup = markup[start:start + limit]
-    return Page(page.url, markup[:limit])
+    return PageSample(url=page.url, body=markup[:limit])
 
 
 def _available(site, url, render=False):
@@ -400,7 +375,7 @@ def sample_pages(site, reference_urls, *, listing_url=None, render=False):
         detail = _available(site, url, render)
         if not detail:
             continue
-        if _page_with_job_markup(detail):
+        if job_postings_from_html(detail.body):
             raise Unavailable("The sample detail already publishes JobPosting markup.")
         parts = urlsplit(detail.url)
         path = parts.path.rstrip("/")
@@ -413,10 +388,9 @@ def sample_pages(site, reference_urls, *, listing_url=None, render=False):
             if not (listing := _available(site, target, render)) or listing.url == detail.url:
                 continue
             # Match a resolved link or its exact path in an embedded feed before asking the model.
-            parser = BeautifulSoup(listing.body, "html.parser")
             if (parts.path != "/" and parts.path in listing.body
                     or any(public_url(urljoin(listing.url, link["href"])) == detail.url
-                           for link in parser.select("a[href]"))):
+                           for link in BeautifulSoup(listing.body, "html.parser").select("a[href]"))):
                 return (_sample_body(listing, LISTING_INPUT_CHARS, reference=detail.url),
                         _sample_body(detail, DETAIL_INPUT_CHARS))
     return None

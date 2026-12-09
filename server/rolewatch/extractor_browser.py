@@ -94,7 +94,7 @@ def browser_reader(site):
                     raise extracted.Unavailable("Rendered page did not finish loading.") from error
                 if len(body.encode()) > extracted.MAX_PAGE_BYTES:
                     raise extracted.Unavailable("Rendered page exceeded the extractor's read limit.")
-                return extracted.Page(url, body)
+                return extracted.PageSample(url=url, body=body)
             finally:
                 context.close()
 
