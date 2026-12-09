@@ -1329,18 +1329,24 @@ class LocationKeys(NamedTuple):
 
 
 def save_location_keys(conn, keys, revision):
-    """Save a scan's keys under the keys revision, in key order so concurrent facts scans lock rows in the same
-    order, drop the stale keys it left, and record its horizon: every key row now holds every read saved before it."""
+    """Publish a scan's keys under the keys revision, drop the stale keys it left, and record its horizon: every key
+    row then holds every read saved before it. A scan that began before one that already published is discarded, since
+    its keys may predate reads the newer horizon vouches for. Publishing takes the horizon row first, so publishes run
+    one at a time. Returns whether the scan was published."""
+    if not conn.execute("""INSERT INTO rolewatch_index.location_keys_scan (snapshot_xmin) VALUES (%s)
+                           ON CONFLICT (id) DO UPDATE SET snapshot_xmin=EXCLUDED.snapshot_xmin
+                           WHERE location_keys_scan.snapshot_xmin<=EXCLUDED.snapshot_xmin RETURNING 1""",
+                        (keys.horizon,)).fetchone():
+        return False
     with conn.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,read_digests,reads_saved,keys)
             VALUES (%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,
                 read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys
-        """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in sorted(keys.rows, key=lambda row: row[:2])])
+        """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in keys.rows])
     conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=ANY(%s)", (keys.left,))
-    conn.execute("""INSERT INTO rolewatch_index.location_keys_scan (snapshot_xmin) VALUES (%s)
-                    ON CONFLICT (id) DO UPDATE SET snapshot_xmin=EXCLUDED.snapshot_xmin""", (keys.horizon,))
+    return True
 
 
 def prune_location_keys(conn):

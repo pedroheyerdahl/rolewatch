@@ -453,7 +453,8 @@ def run_index_facts(budget, *, announce=None, select=False):
         with db(control=True) as conn:
             keys = location_keys_scan(conn)
         with db(control=True) as conn:
-            index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
+            if not index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
+                event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
             index_store.prune_location_keys(conn)
         report = {
             **description_coverage(sum(counts.values(), Counter())),

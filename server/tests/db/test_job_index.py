@@ -2201,6 +2201,24 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         keys = index_crawl.location_keys_scan(conn)
         index_store.save_location_keys(conn, keys, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+    # A slow scan reads the US-only facts. Newer scans see the Brazil read, publish, and advance the horizon past it,
+    # so the slow scan's keys are discarded instead of hiding the opening.
+    detail = index_match.fact_steps()[1]
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.location_keys")
+        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (detail,))
+    with store.db(control=True) as conn:
+        slow = index_crawl.location_keys_scan(conn)
+    assert [row[0] for row in slow.rows] == [excluded_id]
+    with store.db(control=True) as conn:
+        store.save_posting_facts(detail, description_facts.read_key(excluded),
+                                 PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
+    for _ in range(2):
+        with store.db(control=True) as conn:
+            assert index_store.save_location_keys(conn, index_crawl.location_keys_scan(conn), revision)
+    with store.db(control=True) as conn:
+        assert not index_store.save_location_keys(conn, slow, revision)
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
 
 @pytest.fixture
 def match_search(boards, monkeypatch):
