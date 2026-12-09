@@ -68,6 +68,7 @@ def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
     skipped = [row for row in comparable if row["label"] == "skip"]
+    flagged = [row for row in comparable if row["label"] == "flag"]
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
     return {"labeled_consider": total_consider, "comparable_consider": len(considered),
@@ -79,6 +80,8 @@ def replay_summary(rows):
             "labeled_skip": total_skip, "comparable_skip": len(skipped), "unavailable_skip": total_skip - len(skipped),
             "original_unwanted_in_inbox": sum(row["original_queue"] == "inbox" for row in skipped),
             "current_unwanted_in_inbox": sum(row["current"] in VISIBLE_OUTCOMES for row in skipped),
+            # An opening the rules keep visible with a flag is a good one when it is hidden.
+            "comparable_flag": len(flagged), "current_flag_hidden": sum(row["current"] == "excluded" for row in flagged),
             "comparable": len(comparable), "unavailable": len(rows) - len(comparable),
             "history_size": len(rows)}
 
@@ -349,9 +352,9 @@ def summary(rows):
                 "missing_inputs": sum(not row["replayable"] for row in rows)}
     if not rows or rows[0].get("expected") is None:
         quality = replay_summary(rows)
-        return {**quality, "primary_errors": quality["current_screened_out"],
+        return {**quality, "primary_errors": quality["current_screened_out"] + quality["current_flag_hidden"],
                 "secondary_errors": quality["current_unwanted_in_inbox"],
-                "primary_denominator": quality["comparable_consider"],
+                "primary_denominator": quality["comparable_consider"] + quality["comparable_flag"],
                 "secondary_denominator": quality["comparable_skip"]}
     usable = [row for row in rows if row["current"] != "unavailable"]
     failures = {}

@@ -99,6 +99,13 @@ def test_flag_labeled_case_is_flagged_only_when_visible_and_asking_something():
     assert not flagged() and not flagged(outcome="excluded", unknowns=[{"criterion": "pay"}])
 
 
+def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
+    rows = [{"label": label, "original_queue": "inbox", "current": current} for label, current in (
+        ("consider", "strong"), ("flag", "needs_review"), ("flag", "excluded"))]
+    quality = screening.summary(rows)
+    assert (quality["primary_errors"], quality["primary_denominator"]) == (1, 3)
+
+
 def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     posting = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",

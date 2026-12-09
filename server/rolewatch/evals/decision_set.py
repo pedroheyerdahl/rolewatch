@@ -35,7 +35,9 @@ REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
 """
-SCOPES = f"SELECT j.id, {queues.LOCATION_SCOPE} AS scope {queues.JOBS} WHERE {DECIDED_JOBS}"
+# Older assessments saved the scope on the posting in their input, and an unplaced scope is unclear.
+SCOPES = f"""SELECT j.id, COALESCE({queues.LOCATION_SCOPE}, a.input->'posting'->>'location_scope', 'unknown') AS scope
+{queues.JOBS} WHERE {DECIDED_JOBS}"""
 # Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
 INDEXED = f"""
 SELECT DISTINCT ON (j.id) j.id, pv.posting
