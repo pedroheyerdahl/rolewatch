@@ -68,9 +68,9 @@ def hand_over_postings(apply):
 
     An application, or a job only discovery kept open, that the index holds (by its posting key, or else as the one
     opening sharing its identity keys) is linked to that opening, so the crawl decides when it closes. A sighting nothing rereads stops counting as open. Without --apply, the change is rolled back after the report."""
+    # Blocked workspaces too: the command only corrects saved data, and their sightings would outlive an unblock.
     with db(control=True) as conn:
-        workspaces = [row["id"] for row in conn.execute(
-            "SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL ORDER BY id")]
+        workspaces = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
     totals = {"stay": 0, "closed_in_index": 0, "not_linked": 0, "applications_closed": 0}
     examples = {reason: [] for reason in ("closed_in_index", "not_linked")}
     for workspace in workspaces:
