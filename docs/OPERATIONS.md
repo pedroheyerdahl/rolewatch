@@ -420,6 +420,43 @@ database owner and update `PGWEB_DATABASE_URL`. If the API moves to another
 database, point `PGWEB_DATABASE_URL` at it too. To remove access, delete the
 service and run `DROP ROLE agent_ro`.
 
+## Job index crawls
+
+The worker crawls every active index source at 05:00 and 17:00 UTC. Board
+sources read in lanes: each Workday proxy IP, each platform host (a host with
+at least 20 active sources, such as Greenhouse's API, read eight requests at a
+time) and one shared lane for employers' own sites. A host that answers 429 or
+503 backs off and halves its requests in flight until it recovers. Four writers
+save the reads as they finish, and a posting unchanged since its last read only
+refreshes its sighting. Change feeds read after the boards.
+
+Each `crawl_steps` row records the read time (`duration_ms`, including waits
+for request slots) and the save time (`write_ms`), so this shows where a run's
+time went:
+
+```sh
+ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_s, sum(c.write_ms)/1000 AS write_s
+  FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.sources s ON s.id=c.source_id
+  WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs) GROUP BY 1 ORDER BY 3 DESC"
+```
+
+To try a crawl change quickly, crawl a chosen subset now. It runs as its own
+run beside any scheduled crawl, saves into the index like one, skips the
+deduplication and coverage steps a full crawl ends with, and prints read and
+save time by kind:
+
+```sh
+uv run --directory server python -m rolewatch.index_crawl --kind greenhouse --limit 200
+uv run --directory server python -m rolewatch.index_crawl --host api.ashbyhq.com --source 42 --source 43
+```
+
+Filters combine, and `--limit` picks matching sources at random. Locally it
+crawls the database in `DATABASE_URL`. For production, run
+`python -m rolewatch.index_crawl ...` in the worker container through
+`railway ssh --service worker`, from a machine with Railway SSH keys. A subset
+run whose process stops is finished by a worker, like an interrupted scheduled
+crawl.
+
 ## Database maintenance
 
 Watch the production `db-volume` chart in Railway and investigate when usage
