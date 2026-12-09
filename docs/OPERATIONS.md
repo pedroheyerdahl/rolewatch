@@ -446,8 +446,8 @@ deduplication and coverage steps a full crawl ends with, and prints read and
 save time by kind:
 
 ```sh
-uv run python -m rolewatch.index_crawl --kind greenhouse --limit 200
-uv run python -m rolewatch.index_crawl --host api.ashbyhq.com --source 42 --source 43
+uv run --directory server python -m rolewatch.index_crawl --kind greenhouse --limit 200
+uv run --directory server python -m rolewatch.index_crawl --host api.ashbyhq.com --source 42 --source 43
 ```
 
 Filters combine, and `--limit` picks matching sources at random. Locally it

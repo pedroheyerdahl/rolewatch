@@ -525,11 +525,12 @@ def _save_postings(conn, source, postings):
         SELECT DISTINCT opening_id FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)""",
         (source["id"], list(versions)))}
     leads = _published_by_employers(conn, present) if present and feed else set()
-    # A sighting can change which live copy an opening shows, the most recently seen one, when it has several.
-    shared = {row["opening_id"] for row in conn.execute("""
-        SELECT opening_id FROM rolewatch_index.posting_presence WHERE opening_id=ANY(%s) AND present
-        GROUP BY opening_id HAVING count(*)>1""", (sorted(set(seen_again.values())),))}
-    return present, present - (set(seen_again.values()) - saved - shared), leads, counts
+    # An opening with several live copies shows the one seen last, so a sighting of a copy it doesn't show refreshes it.
+    shown_elsewhere = {row["opening_id"] for row in conn.execute("""
+        SELECT p.opening_id FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.current_version IS DISTINCT FROM p.version
+        WHERE p.source_id=%s AND p.posting_key=ANY(%s)""", (source["id"], list(seen_again)))}
+    return present, present - (set(seen_again.values()) - saved - shown_elsewhere), leads, counts
 
 
 def _record_step(conn, run, source, step, error, duration_ms, write_ms):
