@@ -320,9 +320,11 @@ def locations(facts, settings) -> list[Location]:
 
 def contradicted(home, areas, ranges):
     """The claims that admit the residence and share no place with any claim of the other kind. `anywhere` overlaps
-    every range."""
+    every range, and so does an area none of whose countries has known zones. Countries with no zones, such as Bouvet
+    Island in `LATAM`, are left out, or every region would overlap every range."""
     def overlap(area, utc_range):
-        return area == "anywhere" or any(inside(country, utc_range) for country in area)
+        known = [] if area == "anywhere" else [country for country in area if country in UTC_OFFSETS]
+        return not known or any(inside(country, utc_range) for country in known)
 
     if not (areas and ranges):
         return []
