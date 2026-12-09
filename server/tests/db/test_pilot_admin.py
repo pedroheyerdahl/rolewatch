@@ -357,6 +357,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@rolewatch.example")
     monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example/auth/callback")
     monkeypatch.setattr(stops, "_seen", set())
+    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "15")
+    monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     alice = store.workspace_id_for_subject("user_alice")
@@ -379,8 +381,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject,email,first_matches_email_due_at)
                         VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours')""")
+        # A crawl finished hours ago with no description reads since. Today's discovery ran.
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
-                        VALUES (now(),'complete',now(),'{}')""")
+                        VALUES (now(),'complete',now()-interval '3 hours','{}')""")
+        conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
+                     (f"discovery-{datetime.now(timezone.utc).date().isoformat()}",))
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
     stops.deliver_alerts("user_alice", now=before_digest)
@@ -389,6 +394,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["to"] == ["alice@example.test"]
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
+    assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
@@ -396,7 +402,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 4 since the last one"
+    assert summary["subject"] == "Rolewatch stops summary: 5 since the last one"
     assert "(account_exa, account alice@example.test)" in summary["text"]
     assert "(workday rate_limited)" in summary["text"]
 

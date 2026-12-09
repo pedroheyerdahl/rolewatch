@@ -240,6 +240,7 @@ def requeue_expired_assessments(conn):
         settle_run(conn, run_id)
     if failed:
         mark_inbox_changed(conn)
+        event("assessment_failed", level="warn", reason="worker_stopped")
     return len(expired) - len(failed)
 
 

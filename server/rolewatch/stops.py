@@ -20,6 +20,7 @@ from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 ZONE = ZoneInfo("America/Sao_Paulo")
 DIGEST_HOUR = time(8)
 WATCHDOG_SECONDS = 600
+RETRY_SECONDS = 300  # After a failed send, as for the other emails.
 
 # What each stop event means. The ones in URGENT stop Rolewatch-wide work and are emailed right away.
 STOPS = {
@@ -51,7 +52,7 @@ BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
 _seen_lock = Lock()
-_next_watch = 0.0
+_next_watch = _next_send = 0.0
 _log = logging.getLogger(__name__)
 
 
@@ -149,7 +150,9 @@ def watch():
 
 def deliver_alerts(admin_subject, *, now=None):
     """Email the admin new urgent stops, and once a day after 08:00 São Paulo, the stops of the day before."""
-    global _next_watch
+    global _next_watch, _next_send
+    if monotonic() < _next_send:
+        return
     if monotonic() >= _next_watch:
         _next_watch = monotonic() + WATCHDOG_SECONDS
         watch()
@@ -175,9 +178,11 @@ def deliver_alerts(admin_subject, *, now=None):
             continue
         ids = [stop["id"] for stop in stops]
         text = "\n".join(_line(stop) for stop in stops)
-        if send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
-            with db(control=True) as conn:
-                conn.execute(f"UPDATE rolewatch_control.stops SET {column}=now() WHERE id=ANY(%s)", (ids,))
+        if not send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
+            _next_send = monotonic() + RETRY_SECONDS
+            return
+        with db(control=True) as conn:
+            conn.execute(f"UPDATE rolewatch_control.stops SET {column}=now() WHERE id=ANY(%s)", (ids,))
 
 
 def _title(stop):
