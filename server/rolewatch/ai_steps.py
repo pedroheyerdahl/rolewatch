@@ -104,6 +104,11 @@ STEPS = {
         "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
         "index_dedup.SHINGLE_CHARS",
     ),
+    "extractor_writer": (
+        "extracted.PROMPT", "extracted.WriterInput", "extracted.WrittenExtractor", "extracted.WRITER_MODEL",
+        "extracted.WRITER_OUTPUT_TOKENS", "extracted.LISTING_INPUT_CHARS", "extracted.DETAIL_INPUT_CHARS",
+        "extracted.MAX_LISTING_PAGES", "extracted.MAX_DETAIL_PAGES",
+    ),
     "source_discovery_planner": (
         "source_discovery.PROMPT", "source_discovery.SourcePlan", "source_discovery.PLANNER_MODEL",
         "source_discovery.PLAN_HISTORY", "source_discovery.PLAN_HISTORY_DAYS",

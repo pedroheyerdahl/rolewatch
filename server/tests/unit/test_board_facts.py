@@ -158,11 +158,12 @@ FULL = {
     "taleo": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
     "successfactors": ({"description": "Role"}, {}),
     "web": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
+    "extracted": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
 }
 
 
 def test_every_board_kind_has_a_fact_mapping():
-    assert MAPPINGS.keys() == ADAPTERS.keys() | {"web"}
+    assert MAPPINGS.keys() == ADAPTERS.keys() | {"web", "extracted"}
     assert FULL.keys() == MAPPINGS.keys()
 
 
