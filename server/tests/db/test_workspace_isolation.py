@@ -114,6 +114,14 @@ def test_entry_points_reject_a_database_for_the_other_auth_mode(unmigrated_datab
     store.require_database_schema(local=workos)
 
 
+def test_a_starting_service_waits_for_the_deploys_migration(unmigrated_database, monkeypatch):
+    with pytest.raises(RuntimeError, match="needs an upgrade"):
+        store.require_database_schema(local=False, wait_seconds=0)
+    # The pre-deploy migration finishes while the service polls.
+    monkeypatch.setattr(store, "sleep", lambda _: store.migrate())
+    store.require_database_schema(local=False, wait_seconds=60)
+
+
 def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, monkeypatch, profile):
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
