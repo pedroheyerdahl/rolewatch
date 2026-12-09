@@ -57,10 +57,10 @@ On 2026-12-09 we tested the alternatives:
    - A requisition that drops out of the next file becomes a closure candidate.
    - Our Workday reads check candidates through the existing detail read and `confirmed_closures`. An alternate live URL for the same requisition keeps it open.
    - **Checks happen on demand (owner, 2026-12-09).** Our measured capacity, about 9,100 successful Workday requests a day, can't check every drop. Each day about 17k to 27k jobs drop, and settling them per site only halves that. So a candidate is checked when it matters:
-     - first, when it passes a workspace's cut, before any paid screening;
+     - first, when it passes a workspace's cut;
      - next, when it sits in an inbox.
 
-     Capacity left over checks the rest, newest first.
+     The check joins the front of the Workday queue, and screening never waits for it, because a challenged read can rest for up to 30 minutes. A check that confirms a closure removes the job through the normal closure path. Capacity left over checks the rest, newest first. Report the number of open but unchecked candidates each day, because they hold cut slots until checked.
    - An unchecked or unresolved candidate keeps its prior state. One that reaches an inbox unresolved shows "may be closed" under Things to confirm. It is never hidden.
    - A posting seen by our crawl after the file's snapshot is never a candidate because of that file.
 
