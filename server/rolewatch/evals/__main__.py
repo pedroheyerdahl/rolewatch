@@ -264,14 +264,15 @@ def run(args, target, baseline, evidence):
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
         source = source_digest(args.dataset)
-        if baseline is not None and source and args.baseline_report["header"].get("source_digest") not in (
-                None, source):
-            raise ValueError("The baseline ran on another copy of this dataset. Pass the same dataset to both runs.")
+        if baseline is not None:
+            earlier = args.baseline_report["header"]
+            if source and earlier.get("source_digest") not in (None, source):
+                raise ValueError("The baseline ran on another copy of this dataset. Pass the same dataset to both runs.")
+            # The gate compares whole-run cost and latency, so both runs need the same cases.
+            if earlier.get("sample") != args.sample:
+                raise ValueError("The baseline ran another sample. Pass the same --sample to both runs.")
         if args.sample:
             cases = sampled(cases, args.sample)
-            if baseline is not None:
-                # Compare the sample with the same cases of a full baseline.
-                baseline = {case["id"]: baseline[case["id"]] for case in cases if case["id"] in baseline}
         traffic_sample = bool(cases and cases[0].get("traffic"))
         # The traffic sample and the decision set hold real workspace data.
         private = traffic_sample or bool(cases and cases[0].get("private"))

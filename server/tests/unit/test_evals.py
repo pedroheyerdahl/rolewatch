@@ -158,15 +158,19 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
         cli.main(["screening", "--dataset", str(tmp_path)])
     assert "Pass --max-usd for paid runs on a private set." in capsys.readouterr().err
 
-    # A sample keeps each label's share and pairs with the same cases of a full baseline on the same copy.
+    # A sample keeps each label's share, and pairs only with a baseline of the same sample on the same copy.
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}})
-    run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0"]
+    run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0", "--sample", "1"]
     assert cli.main([*run, "--out", str(tmp_path / "reports" / "full.json")]) == 0
-    assert cli.main([*run, "--sample", "1", "--baseline", str(tmp_path / "reports" / "full.json"),
+    assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
                      "--out", str(tmp_path / "reports" / "part.json")]) == 0
     sample = json.loads((tmp_path / "reports" / "part.json").read_text())
     assert (sample["coverage"]["total"], sample["comparison"]["summary"]["comparable"]) == (1, 1)
+    with pytest.raises(SystemExit):
+        cli.main([*run[:-2], "--baseline", str(tmp_path / "reports" / "full.json"),
+                  "--out", str(tmp_path / "reports" / "other.json")])
+    assert "another sample" in capsys.readouterr().err
     # A baseline from another copy of the set is refused instead of pairing only the cases that happen to agree.
     answers[decision_set.JOBS][1]["status"] = "Submitted"
     decision_set.refresh(tmp_path, workspace)
