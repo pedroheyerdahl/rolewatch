@@ -105,3 +105,84 @@ Boards missing from the file include AB InBev, BP, Havas, Mars, Kyndryl Professi
 - **Our reads stay authoritative for closures.** File drops become candidates that our reads check, and unchecked candidates stay open.
 - **The gap reader is still open.** The candidates are one newest-first listing page, advertised sitemaps, and full reads, and each is measured in verified openings per worker-hour. 3,203 registered boards sat outside the Dec 9 file, so a daily finish is unproven.
 - **Still unproven:** real recall under the found-time window, and the full import's size and cost. idx-4g's step 0 and bench measure both.
+
+## Step 0 results
+
+Measured on 2026-12-09, read-only, with nothing spent.
+
+### Files
+
+- **Only the latest file is hosted.** Dated paths return 404. idx-4g compares each file with what our index holds, so it never needs an older file.
+- **The Dec 9 file.** sha256 `de59cbd4713ce9e8c17985b5060e3542c9196a5350c61d83ea86a8f7af6f0609`, 662,692,211 bytes, 1,085,324 rows. Of those, 1,085,029 parse as Workday postings under `ats_lead`.
+
+### Dry-run identity matching
+
+**The rule, run as idx-4g step 1 specifies.**
+- **Native ID authoritative.** A row with a native `requisition_id` is keyed only by `posting_key` on it, normalized as `collector._normalize` does.
+- **Rows without one** (19,144 on Dec 9) match through a URL alias only when that alias maps to exactly one native ID across the file and the index. Failing that, they match on an exact canonical URL.
+- **Matching across the file too.** Production openings and incoming rows were joined together, so a match among incoming rows also counts.
+
+| | Registered sites | Every site in the file |
+|---|---|---|
+| Rows | 660,376 | 1,085,029 |
+| Openings in the file | 658,581 | 1,083,039 |
+| New openings (each needs one location read) | 629,444 | 1,053,524 |
+| Matched, open | 29,049 | 29,427 |
+| Matched, closed | 88 | 88 |
+| Storage for new openings, at 5.4 to 7.3 KB | 3.4 to 4.6 GB | 5.7 to 7.7 GB |
+| One-time location reads, at \$0.00009 each | about \$57 | about \$95 |
+
+**Two test cases.** Walmart's `r-2729682` still matches its production opening. WVU's `JR26-51933` and `JR26-33311` stay two openings, and the alias `jr26` is never used.
+
+**Compared with the earlier either-key run,** which matched on native ID or URL alias, 704 fewer rows matched:
+- **326 were wrong matches.** They joined through a shortened alias onto an opening with a different native ID, for example embecta's `r21` alias onto `r21-00608460`, while the file row is `r21-00608493`.
+- **357 land on legacy openings that already merged several native IDs** (the last class in the next section), and now become new openings.
+
+**Rows merged with another incoming row (every site):**
+- 453 share a native ID under different URLs.
+- 2,323 have no native ID and join through a unique alias.
+- 125 have no native ID and join through an exact URL.
+
+**Stored URL disagreements.** For 1,182 native matches, the URL stored in production differs from the file's URL. Mostly only the site slug differs. The native ID stays authoritative.
+
+### Identity collisions in the Dec 9 file and production
+
+1. **URL aliases shared by several native IDs.** 189 aliases on 67 hosts cover 11,451 rows. Examples are WVU's `jr26` (2,236 native IDs), Aspen Dental's `r2026` (1,618), and 36 aliases at Papa John's. The rule never uses an ambiguous alias, so these jobs stay separate.
+2. **One native ID on several rows.** 449 native IDs cover 902 rows. In every case the rows sit on different career sites of the same tenant, never on the same site. By the file's own title column, 426 of these groups have the same title after trimming and case folding, and 23 differ. The rule treats each group as one opening, because different wording alone doesn't show they are different jobs.
+3. **One exact URL with several native IDs:** none.
+4. **One native ID under several tenants:** 85,885 native IDs repeat across tenants, for example `r016813`. The key includes host and tenant, so they stay separate. No tenant appears on more than one host.
+5. **Production openings already collapsed.** Five openings hold several native IDs, with 294, 37, 31, 3 and 2 keys. The largest have no merge record, so `unmerge_opening` can't split them. idx-4g fixes the shared write path, then rebuilds them from their saved postings, and keeps them isolated until then. A read-only check on production found the rebuild possible. Each of the three largest (294, 37 and 31 keys) has one presence per posting key, with its own saved version and native `jobReqId`: 293, 36 and 30 respectively. No workspace links to any of them in `index_job_openings`, so there are no decisions to carry over. The rule never matches into them by alias.
+6. **Rows matching nothing.** 16,696 rows have no native ID and match nothing, so they become new openings. Their URL is their only identity, so a URL change later creates a new opening.
+
+### Closure-candidate proxy
+
+- **What was counted.** Present production postings, on registered sites in the file, whose opening has no incoming row.
+- **Result.** 498 candidates on 45 sites.
+- **Partial site reads.** 345 of the 498 sit on two sites: one held 176 present postings against 4 file rows, the other 169. That looks like a partial read of those boards in the file, not closures. idx-4g now treats a site below the drop guard as not read, which leaves about 153 candidates.
+
+### Read capacity
+
+- **Measured throughput.** Production's `workday_pace` logs from 15:45 to 17:45 UTC show 757 successful and 476 challenged requests across 10 IPs. That is about 9,100 successful requests a day, with 39% challenged.
+- **The theoretical ceiling** is 28,800 attempts a day.
+- **Closure checks.** Codex counted 17,275 to 26,685 closure candidates from Dec 8 to Dec 9. Today, about 153 of our own present postings are missing from the file under native IDs, after leaving out two partially read sites. Under URL IDs the figure was 3,260. The per-site saving on that small set does not carry over. Across the full file, Codex priced each still-present board at the cheaper of one detail read per dropped requisition, or one listing read per 20 current rows. That gave an estimated 24,098 requests for 26,696 candidates, about a 10% saving before retries. Both are estimated request counts, unlike the measured 9,100 successful requests a day above.
+- **So checks run on demand,** as idx-4g step 2 describes.
+- **Missing sites.** 3,203 registered sites are absent from the file, and only 95 of them have any presence in our index.
+
+### Gap reader sample
+
+- **Stopped early.** It ended after 12 requests from a home IP: 6 were challenged, including the reads of robots.txt.
+- **The one board that answered** was a two-job board, and all three methods found the same 2 live jobs.
+- **Next run.** The comparison runs from the proxy IPs during the build.
+
+### Storage
+
+- **Current use.** Production uses 7.55 GB in PostgreSQL (Codex, 2026-12-09) on a 20 GB volume.
+- **The import.** Every site in the file adds 5.6 to 7.6 GB, which brings the total to about 13 to 15 GB.
+- **Growth.** 31,375 host and requisition pairs were in the Dec 9 file but not the Dec 8 one. One transition doesn't establish a steady rate. At about 6 KB per opening it would add roughly 190 MB a day, and closed history is kept, so the volume would fill in about a month after the import.
+- **What the volume needs.** It must cover that growth as well as the import. The options are a bigger volume (Railway Pro resizes live, at \$0.15 per GB-month) or retention of closed openings' text.
+
+### Field origins (partial)
+
+- **No `jobPostingInfo`.** The Dec 9 file has no `jobPostingInfo` object, which is where the Workday facts reader takes remote type, locations, country and time type.
+- **What the file does have.** 46,195 rows carry `raw.remoteType`, and 163,474 have a top-level `workplace_type`.
+- **Still to do.** The full field-by-field table is step 0's remaining item.
