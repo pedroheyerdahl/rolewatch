@@ -44,13 +44,13 @@ def shadow_observation(run_id, stage, *, check_drop=None, dollars=0.1):
 def test_partial_shadow_runs_do_not_count_towards_screening_or_cost():
     partial = shadow_observation("partial", "screening_deferred", dollars=0.01)
     labels = {"workspace": {1: None}}
-    score = score_shadow([partial], labels, {})
+    score = score_shadow([partial], labels, {}, {})
     assert score["after_cut"]["hits"] == 1
     assert score["end_to_end_independent"]["recall"] is None
     assert score["spend_usd_per_run"]["first"] is None
 
     done = shadow_observation("done", "screened", dollars=0.2)
-    score = score_shadow([partial, done], labels, {})
+    score = score_shadow([partial, done], labels, {}, {})
     assert score["screening_complete_runs"] == score["screening_incomplete_runs"] == 1
     assert score["end_to_end_independent"]["hits"] == 1
     assert score["spend_usd_per_run"]["first"] == 0.2
@@ -62,7 +62,7 @@ def test_shadow_audits_positive_drops_after_the_first_observation():
     records = [shadow_observation("first", "screened"),
                shadow_observation("title", "title_dropped"),
                shadow_observation("check", None, check_drop={"criterion": "employment_types"})]
-    score = score_shadow(records, {}, {})
+    score = score_shadow(records, {}, {}, {})
     assert score["after_cut"]["hits"] == 1
     assert [row["run_id"] for row in score["title_triage_positive_drops"]] == ["title"]
     assert [row["run_id"] for row in score["check_drops"]] == ["check"]

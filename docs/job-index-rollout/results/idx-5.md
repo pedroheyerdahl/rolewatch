@@ -25,6 +25,22 @@ stays at 1,000 pending measurements with real embeddings, saved location facts,
 and screened outcomes from the same cohort. No candidate-cut recall, title
 triage savings, or end-to-end yield claim follows from the timing test.
 
+## Worker rehearsal
+
+On a separate restore of the same index, the normal search and assessment
+queues processed 32 index-only live results. In shadow mode the worker
+screened 32 candidates and wrote only the original discovery result to the
+inbox. A different workspace could read none of the first workspace's jobs
+or index evidence. The scorecard command read the stored shadow run. Board
+and provider replies were stubbed for this rehearsal.
+
+At 1,000 indexed jobs, a slow search-settlement plan scanned the workspace's
+assessments for each job. On the same data, looking up each current assessment
+by its workspace and version reduced that query from 11.36 seconds to
+18 milliseconds in `EXPLAIN ANALYZE`. Across three paired repeat searches
+with 1,000 candidates, median worker time was 5.11 seconds before the change
+and 4.98 seconds after. Neither arm queued new assessments.
+
 ## Impact evidence still due
 
 The restored database contains 81 exact-identity applied opening pairs across

@@ -112,13 +112,17 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     crawl()
     opening, = index_rows("SELECT id FROM rolewatch_index.openings")
     brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
-    assert index_match.rank(brief, 10) == [(opening["id"], 1.0)]
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        vectors = index_match.query_vectors(brief, index_match.RANKING_ENGINE)
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, brief, vectors) == [(opening["id"], 1.0)]
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
     crawl(12)
     crawl(24)
-    assert index_match.rank(brief, 10, [opening["id"]]) == [(opening["id"], 0.0)]
-    assert index_match.rank(brief, 10, [opening["id"] + 1]) == []
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
+        assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"] + 1]) == []
     assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
     assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
@@ -200,11 +204,11 @@ def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatc
     boards.rows[BOARD] = [listing(1, title="Airflow Engineer"), listing(2, title="Shop Manager")]
     crawl()
     monkeypatch.setattr(index_match, "RANKING_ENGINE", "fused")
-    monkeypatch.setattr(index_match, "embed", lambda _texts, **_: ([[1, 0]], 0))
     ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     brief = {"titles": ["Airflow"], "skills": []}
-    assert index_match.rank(brief, 10) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
-    assert index_match.rank(brief, 10, [ids["Shop Manager"]]) == []
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, brief, [[1, 0]]) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
+        assert index_match.rank(conn, brief, [[1, 0]], opening_ids=[ids["Shop Manager"]]) == []
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
@@ -1517,6 +1521,8 @@ def match_search(boards, monkeypatch):
         return []
 
     monkeypatch.setattr(index_match, "query_vectors", query)
+    monkeypatch.setattr(worker, "SCREENING_GRAPH",
+                        SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "strong"}}))
     profile = {"facts": [], "criteria": {"titles": ["Engineer"], "skills": ["Build pipelines"], "residence": "BR"}}
 
     def run(mode):
@@ -1524,15 +1530,25 @@ def match_search(boards, monkeypatch):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
             run_id = store.enqueue_run(conn, "search")
-        with store.bind_workspace(LOCAL_WORKSPACE_ID):
-            worker.process_run({"id": run_id, "kind": "search", "workspace_id": LOCAL_WORKSPACE_ID})
+        with store.db(control=True) as conn:
+            claimed = screening_runs.claim_run(conn, uuid4())
+        assert claimed["id"] == run_id
+        worker.run_claimed(claimed)
         return run_id
 
-    return run, profile
+    def screen():
+        with store.db(control=True) as conn:
+            tasks = screening_runs.claim_assessments(conn, uuid4())
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            for task in tasks:
+                worker.assess(task, worker.SCREENING_GRAPH)
+        return tasks
+
+    return run, profile, screen
 
 
 def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescreens_changed_inputs(match_search, monkeypatch):
-    run, profile = match_search
+    run, profile, _ = match_search
     batches, screened = [], []
 
     def triage(batch, _brief):
@@ -1550,11 +1566,11 @@ def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescree
     monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
     monkeypatch.setattr(worker, "triage_titles", triage)
     monkeypatch.setattr(index_cascade, "INDEX_SHADOW_DAILY_SCREENINGS", 9)
-    screening_graph = SimpleNamespace(invoke=screen)
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=screen))
 
     def shadow_search():
         run_id = run("shadow")
-        index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+        index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
         return run_id
 
     run("off")
@@ -1567,26 +1583,20 @@ def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescree
     assert report["report"]["matching"]["spend_usd"] == {"embedding": .001}
     assert report["report"]["title_triage"]["usage"]["failed_batches"] == 1
 
-    shadow_search()
-    profile["criteria"]["target_levels"] = ["senior"]
-    shadow_search()
-    assert len(screened) == 3
+    for criteria, facts, expected_calls in (
+        ({}, [], 3),
+        ({"target_levels": ["senior"]}, [], 3),
+        ({"residence": "CA"}, [], 6),
+        ({}, [{"kind": "skill", "text": "Built data pipelines"}], 9),
+        ({"residence": "MX"}, [], 9),
+    ):
+        profile["criteria"].update(criteria)
+        profile["facts"] = facts
+        last = shadow_search()
+        assert len(screened) == expected_calls
 
-    profile["criteria"]["residence"] = "CA"
-    shadow_search()
-    assert len(screened) == 6
-    profile["facts"] = [{"kind": "skill", "text": "Built data pipelines"}]
-    shadow_search()
-    assert len(screened) == 9
-    profile["criteria"]["residence"] = "MX"
-    shadow_search()
-    assert len(screened) == 9
-
-    opening, = index_rows("SELECT id FROM rolewatch_index.openings WHERE title='Engineer 1'")
-    score = shadow_report(1, [{"workspace": str(LOCAL_WORKSPACE_ID), "opening_id": opening["id"]}])["cuts"]["1000"]
-    assert score["after_cut"]["hits"] == score["end_to_end_independent"]["hits"] == 1
-    assert score["outcomes"]["screened"] == 9
-    assert score["outcomes"]["screening_deferred"] == 3
+    report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", last)
+    assert {row["stage"] for row in report["report"]["candidates"]} == {"screening_deferred"}
 
     assert index_rows("SELECT workspace_id, calls FROM rolewatch_control.provider_usage WHERE provider=%s",
                       f"{index_cascade.INDEX_SHADOW_BUDGET}:embedding") == [
@@ -1598,8 +1608,8 @@ def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescree
     ]
 
 
-def test_live_match_reuses_a_board_job_and_only_queues_material_screening_changes(match_search, monkeypatch):
-    run, profile = match_search
+def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search, monkeypatch):
+    run, profile, screen = match_search
     title_batches = []
 
     def unavailable(batch, _brief):
@@ -1613,13 +1623,18 @@ def test_live_match_reuses_a_board_job_and_only_queues_material_screening_change
         board_run = store.enqueue_run(conn, "live")
         job_id, queued, _ = store.ingest_posting(conn, posting["posting"], profile, board_run)
         assert queued
+        board = store.add_source(conn, "Acme", "greenhouse", BOARD)
+        store.record_presence(conn, board["id"], [job_id])
+        screening_runs.settle_run(conn, board_run, collected=True)
     run("live")
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 3}]
     assert index_rows("SELECT job_id FROM index_job_openings JOIN jobs ON id=job_id WHERE title='Engineer 1'") == [
         {"job_id": job_id},
     ]
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("UPDATE assessments SET state='complete',result=%s", (Jsonb({"outcome": "strong"}),))
+    assert len(screen()) == 3
+    assert index_rows("SELECT DISTINCT state,result->>'outcome' AS outcome FROM assessments") == [
+        {"state": "complete", "outcome": "strong"},
+    ]
     run("live")
     profile["criteria"]["target_levels"] = ["senior"]
     run("live")
@@ -1647,30 +1662,34 @@ def test_live_match_reuses_a_board_job_and_only_queues_material_screening_change
     ]
 
 
-
 def test_shadow_scores_later_labels_only_in_their_frozen_ranking(match_search, monkeypatch):
-    run, profile = match_search
+    run, profile, _ = match_search
     profile["criteria"]["employment_types"] = ["full-time"]
+    monkeypatch.setenv("MATCH_CANDIDATES", "4")
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
-    screening_graph = SimpleNamespace(invoke=lambda *_args, **_kwargs: {"result": {"outcome": "strong"}})
     run("shadow")
-    index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
 
-    matching = index_posting(4, title="Later opening")
+    matching = index_posting(5, title="Later opening")
     text = "This role is part-time."
-    nonmatching = index_posting(5, title="Later part-time opening", description=text)
+    nonmatching = index_posting(4, title="Later part-time opening", description=text)
     quote = Claim(value="part-time", source="description", ref="description", quote=text)
     step = description_facts.STEP
     with store.db(control=True) as conn:
-        matching_id = list_posting(conn, BOARD, matching)
         excluded_id = list_posting(conn, BOARD, nonmatching)
+        matching_id = list_posting(conn, BOARD, matching)
+        alias_id = list_posting(conn, BOARD, index_posting(6, title="Same opening, another posting"))
         store.save_posting_facts(digests([step])[step], description_facts.read_key(nonmatching),
                                  PostingFacts(employment_types=Fact(claims=[quote])), conn=conn)
 
     run("shadow")
-    index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
-    labels = [{"workspace": str(LOCAL_WORKSPACE_ID), "opening_id": opening} for opening in (matching_id, excluded_id)]
-    score = shadow_report(1, labels)["cuts"]["1000"]
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+    with store.db(control=True) as conn:
+        assert index_store.merge_openings(conn, alias_id, matching_id, "model", {})
+    labels = [{"workspace": str(LOCAL_WORKSPACE_ID), "opening_id": opening}
+              for opening in (matching_id, alias_id, excluded_id)]
+    score = shadow_report(1, labels)["cuts"]["4"]
+    assert score["end_to_end_independent"]["total"] == 2
     assert score["after_ranking"]["300"]["hits"] == 2
     assert score["end_to_end_independent"]["hits"] == 1
     assert [(row["opening_id"], row["check_drop"]["criterion"]) for row in score["check_drops"]] == [
@@ -1680,7 +1699,7 @@ def test_shadow_scores_later_labels_only_in_their_frozen_ranking(match_search, m
 
 
 def test_shadow_keeps_discovery_visibility_from_when_screening_finishes(match_search, monkeypatch):
-    run, profile = match_search
+    run, profile, screen = match_search
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions
                               WHERE posting->>'title'='Engineer 1'""")
@@ -1698,17 +1717,12 @@ def test_shadow_keeps_discovery_visibility_from_when_screening_finishes(match_se
     run_id = run("shadow")
     # Settlement can run through the API, where the worker flag is off.
     monkeypatch.setenv("INDEX_MATCH_MODE", "off")
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "screening"
-        assessment = conn.execute("""UPDATE assessments SET state='complete',result=%s WHERE run_id=%s
-                                     RETURNING job_id""", (Jsonb({"outcome": "strong"}), run_id)).fetchone()
-        screening_runs.settle_run(conn, run_id)
+    assessment, = screen()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         store.record_status(conn, assessment["job_id"], "Submitted")
 
-    screening_graph = SimpleNamespace(invoke=lambda *_args, **_kwargs: {"result": {"outcome": "strong"}})
     monkeypatch.setenv("INDEX_MATCH_MODE", "shadow")
-    index_cascade.shadow_tick(worker.board_title_filter, screening_graph)
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
     row, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id)
     assert row["report"]["discovery"]["visible"] == 1
     assert len(row["report"]["positives"]) == 1

@@ -322,8 +322,13 @@ def process_run(run):
             index_cascade.live_run(run, board_title_filter)
     with stage("settle_run"):
         run_id = run["id"]
+        # Look up the one current assessment by its key. A flat join can scan the workspace once per job.
         open_assessments = f"""
-            FROM jobs j JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
+            FROM jobs j JOIN LATERAL (
+                SELECT * FROM assessments a
+                WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version) AND a.job_id=j.id
+                LIMIT 1
+            ) a ON true
             WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
         """
         old_policy_match = f"""

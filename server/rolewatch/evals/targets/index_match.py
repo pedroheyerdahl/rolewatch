@@ -13,7 +13,7 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import eligibility, index_cascade, index_match, store
+from ... import eligibility, index_cascade, index_match, index_store, store
 from ...boards.facts import board_facts
 from ...config import admin_subject
 from ...criteria import stage_brief
@@ -283,7 +283,7 @@ def _spend(metrics):
     return sum(metrics.get("spend_usd", {}).values()) + sum(metrics.get("unreported_usd_upper_bound", {}).values())
 
 
-def score_shadow(records, labels, dismissed):
+def score_shadow(records, labels, dismissed, canonical):
     """Score a cut on its observed cohort, counting each opening once per workspace."""
     pairs, screened_positives, independently_labeled = {}, {}, {}
     check_drops, title_drops = [], []
@@ -299,26 +299,37 @@ def score_shadow(records, labels, dismissed):
         ranks = record["ranks"]
         checked_beyond_cut = set(report["checked_beyond_cut"])
         discovery = report["discovery"]
-        positive_ids = (ranks.keys() & report["positives"]) - dismissed.get(workspace, set())
-        manual_or_applied = {opening for opening, observed_at in labels.get(workspace, {}).items()
-                             if opening in ranks and (observed_at is None or observed_at > record["created_at"])}
-        for opening in sorted(positive_ids | manual_or_applied):
+        positive_ids = {canonical.get(opening, opening) for opening in report["positives"]} - {
+            canonical.get(opening, opening) for opening in dismissed.get(workspace, set())}
+        manual_or_applied = {canonical.get(opening, opening) for opening, observed_at in labels.get(workspace, {}).items()
+                             if observed_at is None or observed_at > record["created_at"]}
+        observations = defaultdict(list)
+        for opening, rank in ranks.items():
+            identity = canonical.get(opening, opening)
+            if identity not in positive_ids and identity not in manual_or_applied:
+                continue
             candidate = candidates.get(opening, {})
-            rank = ranks[opening]
             drop = report["check_drops"].get(str(opening))
             row = {"workspace": workspace, "opening_id": opening, "rank": rank, "check_drop": drop,
                    "candidate": opening in candidates, "stage": candidate.get("stage"),
+                   "passed_title": opening in candidates and candidate.get("stage") not in ("title_dropped", "title_deferred"),
                    "checked": rank <= report["checked_through"] or opening in checked_beyond_cut,
                    "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
-            key = workspace, opening
-            pairs.setdefault(key, row)
+            observations[identity].append(row)
             if drop:
                 check_drops.append({**row, "run_id": str(record["run_id"])})
             if row["stage"] == "title_dropped":
                 title_drops.append({**row, "run_id": str(record["run_id"])})
+        for identity, aliases in observations.items():
+            # One opening can reach the next stage through any of its aliases in this run.
+            furthest = max(aliases, key=lambda row: (row["visible"], row["passed_title"], row["candidate"],
+                                                   not row["check_drop"], row["checked"], -row["rank"]))
+            row = {**furthest, "rank": min(alias["rank"] for alias in aliases)}
+            key = workspace, identity
+            pairs.setdefault(key, row)
             if complete:
                 screened_positives.setdefault(key, row)
-                if opening in manual_or_applied:
+                if identity in manual_or_applied:
                     independently_labeled.setdefault(key, row)
         outcomes.update(stages)
         visible = sum(row.get("outcome") in VISIBLE_OUTCOMES for row in candidates.values())
@@ -363,8 +374,7 @@ def score_shadow(records, labels, dismissed):
         "after_check": {**_recall(sum(not row["check_drop"] for row in checked), len(checked)),
                         "unchecked": len(positives) - len(checked)},
         "after_cut": cut,
-        "after_title_triage": _recall(sum(row["candidate"] and row["stage"] not in ("title_dropped", "title_deferred")
-                                          for row in positives), len(positives)),
+        "after_title_triage": _recall(sum(row["passed_title"] for row in positives), len(positives)),
         "after_screening": _recall(sum(row["visible"] for row in screened), len(screened)),
         "end_to_end_independent": end_to_end, "cut_misses": misses, "check_drops": check_drops,
         "title_triage_positive_drops": title_drops,
@@ -408,6 +418,13 @@ def shadow_report(days, hand_labels):
                 labels[workspace][row["id"]] = row["applied"]
         for label in hand_labels:
             labels[str(UUID(label["workspace"]))][int(label["opening_id"])] = None
+        seeds = {opening for group in labels.values() for opening in group}
+        seeds.update(opening for group in dismissed.values() for opening in group)
+        seeds.update(opening for row in records for opening in (row["report"] or {}).get("positives", ()))
+        canonical = index_store.opening_aliases(conn, seeds)
+        aliases = defaultdict(set)
+        for opening, identity in canonical.items():
+            aliases[identity].add(opening)
         buckets = defaultdict(list)
         states = Counter()
         for row in records:
@@ -416,6 +433,7 @@ def shadow_report(days, hand_labels):
             if report.get("state") != "complete" or report["route"] != index_cascade.SCREENING_ROUTE:
                 continue
             wanted = set(report["positives"]) | labels[str(row["workspace_id"])].keys()
+            wanted = {alias for opening in wanted for alias in aliases.get(canonical.get(opening), {opening})}
             row["ranks"] = {rank["opening_id"]: rank["position"] for rank in conn.execute("""
                 SELECT r.opening_id,r.position FROM index_matches m
                 CROSS JOIN LATERAL unnest(m.ranked_openings) WITH ORDINALITY AS r(opening_id,position)
@@ -424,7 +442,7 @@ def shadow_report(days, hand_labels):
             """, (row["workspace_id"], row["run_id"], list(wanted)))} if wanted else {}
             buckets[report["cut"]].append(row)
     return {"days": days, "states": dict(states), "cuts": {
-        str(cut): score_shadow(rows, labels, dismissed) for cut, rows in sorted(buckets.items())
+        str(cut): score_shadow(rows, labels, dismissed, canonical) for cut, rows in sorted(buckets.items())
     }}
 
 

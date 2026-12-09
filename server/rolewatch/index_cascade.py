@@ -149,10 +149,13 @@ def live_run(run, title_filter):
         ) for row in candidates
     }
     with store.db() as conn:
-        reusable = {row["version"]: row["job_id"] for row in conn.execute("""
-            SELECT a.version,a.job_id FROM assessments a JOIN jobs j ON j.id=a.job_id AND j.current_version=a.version
+        reusable = {row["version"]: row for row in conn.execute("""
+            SELECT a.version,a.job_id,j.identity_keys,
+                   ARRAY(SELECT x.opening_id FROM index_job_openings x
+                         WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)) AS openings
+            FROM assessments a JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             WHERE a.version=ANY(%s) AND a.state IN ('complete','review','queued','running')
-              AND j.duplicate_of IS NULL
+              AND j.duplicate_of IS NULL AND j.status='Not applied yet'
         """, (list(versions.values()),))}
     due = [row for row in candidates if versions[row["id"]] not in reusable]
     dropped, deferred, _ = _triage([row["posting"]["title"] for row in due], profile, title_filter)
@@ -161,27 +164,29 @@ def live_run(run, title_filter):
             store.check_run_cancelled(conn, run["id"], lock=True)
             profile = store.profile_data(conn, lock=True)
             same_context = store.screening_profile(profile) == snapshot
-            seen = queued = 0
+            links, seen, queued = [], 0, 0
             for row in batch:
                 posting = row["posting"]
-                version = versions[row["id"]]
-                job_id, inserted = None, False
-                if version in reusable and same_context:
-                    job_id = reusable[version]
-                    store.record_run_posting(conn, run["id"], job_id, "reused")
-                elif posting["title"] not in dropped | deferred:
-                    job_id, inserted, _ = store.ingest_posting(
-                        conn, posting, profile, run["id"],
-                        aliases=[key for key in row["identity_keys"] if not key.startswith("feed-lead:")],
-                    )
+                aliases = {key for key in row["identity_keys"] if not key.startswith("feed-lead:")}
+                known = reusable.get(versions[row["id"]]) if same_context else None
+                # A previously linked identity can be counted as seen without refreshing the job.
+                if known and row["id"] in known["openings"] and aliases.issubset(known["identity_keys"] or ()):
+                    store.record_run_posting(conn, run["id"], known["job_id"], "reused")
+                    seen += 1
+                    continue
+                if known is None and posting["title"] in dropped | deferred:
+                    continue
+                job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases)
                 if job_id:
-                    conn.execute("""INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)
-                                    ON CONFLICT DO NOTHING""", (job_id, row["id"]))
+                    links.append((job_id, row["id"]))
                     seen += 1
                     queued += inserted
+            if links:
+                with conn.cursor() as cursor:
+                    cursor.executemany("""INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)
+                                          ON CONFLICT DO NOTHING""", links)
             if seen:
-                screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued,
-                                                   inbox_changed=True)
+                screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 
 
 def _history(conn, candidates, digest):

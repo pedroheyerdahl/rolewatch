@@ -210,18 +210,12 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
     return rank_legs(engine, limit, dense, lexical)
 
 
-def rank(brief, limit, opening_ids=None):
-    """Return (opening ID, score) pairs from the whole open index or the given open subset."""
-    ids = None if opening_ids is None else list(opening_ids)
-    if limit <= 0 or ids == []:
-        return []
-    engine = RANKING_ENGINE
-    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None):
-        vectors = query_vectors(brief, engine)
-    params = {"model": embedding_model(), "ids": ids,
-              "chars": EMBEDDING_TEXT_CHARS, "excluded": []}
-    with db(control=True, read_snapshot=True) as conn:
-        return rank_pool(conn, RANK_POOL, params, brief, engine, limit, vectors)
+def rank(conn, brief, vectors, limit=None, *, opening_ids=None, excluded=()):
+    """Return (opening ID, score) pairs from the open index in the caller's snapshot."""
+    params = {"model": embedding_model(), "ids": opening_ids,
+              "chars": EMBEDDING_TEXT_CHARS, "excluded": list(excluded)}
+    return rank_pool(conn, RANK_POOL, params, brief, RANKING_ENGINE, limit, vectors)
+
 
 def _check_posting(board, saved, location, detail, settings):
     # Board claims stay provisional until the description group that can contradict them has run.
@@ -248,10 +242,9 @@ def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None
     steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
     location = steps[description_facts.LOCATION_STEP]
     detail = steps[description_facts.STEP]
-    params = {"model": embedding_model(), "ids": None, "chars": EMBEDDING_TEXT_CHARS, "excluded": excluded}
     candidates, versions, rejected = [], {}, {}
     with db(control=True, read_snapshot=True) as conn:
-        ranked = [opening for opening, _ in rank_pool(conn, RANK_POOL, params, brief, engine, None, vectors)]
+        ranked = [opening for opening, _ in rank(conn, brief, vectors, excluded=excluded)]
         # An embedding backlog must not hide verified openings. Unranked openings follow ranked ones.
         embedded = len(ranked)
         ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
