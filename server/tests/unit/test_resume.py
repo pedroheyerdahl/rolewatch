@@ -1,9 +1,13 @@
+import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
+from rolewatch import api, config, paid_usage
 from rolewatch.criteria import criteria_from
-from rolewatch.resume import ResumeImport, merge, preview
+from rolewatch.resume import ResumeImport, SearchTargetSuggestions, merge, preview
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -347,13 +351,6 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models, budget
 
 
 def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeypatch):
-    import json
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-
-    from fastapi.testclient import TestClient
-    from rolewatch import api, config, paid_usage, resume
-
     profile = {
         "facts": [{"id": "skill-manual-1", "text": "Skill: Python"}],
         "work_history": [{"title": "Platform Engineer", "company": "Private Company",
@@ -369,10 +366,10 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
 
     def structured_model(model, schema, _prompt, *, timeout, include_raw):
         assert model == config.OPENAI_MODEL
-        assert schema is resume.SearchTargetSuggestions and timeout == 40 and include_raw
+        assert schema is SearchTargetSuggestions and timeout == 40 and include_raw
         return SimpleNamespace(invoke=lambda messages: calls.append(messages) or {"parsed": wanted})
 
-    monkeypatch.setattr(resume, "structured_model", structured_model)
+    monkeypatch.setattr("rolewatch.resume.structured_model", structured_model)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     client = TestClient(api.app)
     direction = "Foco em posições de IA"
@@ -391,10 +388,6 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
 
 
 def test_search_target_suggestions_require_provider_credentials(monkeypatch):
-    from contextlib import nullcontext
-
-    from fastapi.testclient import TestClient
-    from rolewatch import api
 
     monkeypatch.setenv("OPENAI_API_KEY", " ")
     monkeypatch.setattr(api, "db", nullcontext)
