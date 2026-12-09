@@ -941,7 +941,9 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
 def title_options(title):
     """The work options a title's location suffix states, as `Remote, Latin America` does in `Data Engineer - Remote,
     Latin America`. A board that lists such a posting once per city states only one of its places, so the title is a
-    source of its own beside the board's location.
+    source of its own beside the board's location. A title is short and loosely written, so its options are uncertain:
+    one that fits the search keeps the job visible with a flag where the board would hide it, but none ever hides or
+    clears a job.
 
     The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
     or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A new option starts after one that names a
@@ -989,7 +991,8 @@ def title_options(title):
             unsure = sum(len(read[i][0]) for i in option_) > 1 or any(joined[i - 1] for i in option_[1:]) or (
                 not certain and len(options) > 1)
             found += [claim({"mode": mode_, "hiring_area": hiring(places, unsure), "worksites": [],
-                             "worksite_countries": None}, [("title", title)]) for mode_ in modes if places]
+                             "worksite_countries": None, "uncertain": True}, [("title", title)])
+                      for mode_ in modes if places]
     return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
 
 

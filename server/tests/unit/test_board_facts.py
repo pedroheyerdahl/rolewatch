@@ -6,6 +6,7 @@ import pytest
 from rolewatch.boards import ADAPTERS
 from rolewatch.boards.fact_inputs import BOARD_INPUTS, board_inputs
 from rolewatch.boards.facts import MAPPINGS, board_facts
+from rolewatch.eligibility import Settings, check
 from rolewatch.criteria import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
@@ -258,6 +259,21 @@ def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, 
     assert options <= {(item.value.mode, country) for item in claims for country in (
         [item.value.hiring_area] if item.value.hiring_area == "anywhere" else item.value.hiring_area)}
     assert bool(claims) == bool(options)
+
+
+@pytest.mark.parametrize("raw, title, outcome", [
+    # A title option that fits the search keeps a job the board would hide, with a flag.
+    ({"workplaceType": "hybrid", "country": "US", "categories": {"location": "Austin, TX"}},
+     "Data Engineer - Hybrid, US | Remote, Brazil", "continue"),
+    ({"workplaceType": "remote", "country": "US", "categories": {"location": "Austin, TX"}},
+     "Data Engineer - Remote, US", "excluded"),
+    # A title option never hides a job on its own.
+    ({"workplaceType": "remote", "categories": {"location": "Remote"}}, "Data Engineer - Remote, US", "continue"),
+])
+def test_a_title_option_can_keep_a_job_but_never_hides_one(raw, title, outcome):
+    result = check(board_facts("lever", raw, {"title": title}), Settings(residence="BR", work_arrangements=["remote"]))
+    assert result.outcome == outcome
+    assert outcome == "excluded" or "Brazil" not in title or result.unknowns
 
 
 def test_a_title_never_stands_in_for_a_board_read_that_failed():
