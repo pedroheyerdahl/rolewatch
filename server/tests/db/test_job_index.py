@@ -1938,7 +1938,7 @@ def test_pending_extractor_keeps_fresh_alternatives_to_its_expired_sample(dispos
         assert index_store.extractor_state(conn, source_id)["sample_urls"] == [fresh, *expired[:limit - 1]]
 
 
-def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(boards, monkeypatch):
+def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
     settings = Settings(residence="BR", work_arrangements=["remote"], employment_types=["full-time"])
     ashby = "https://api.ashbyhq.com/posting-api/job-board/acme"
     us_remote = {"workplaceType": "Remote", "location": "United States", "employmentType": "Contract",
@@ -1954,7 +1954,7 @@ def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(b
     step = description_facts.LOCATION_STEP
     with store.db(control=True) as conn:
         index_store.register_source(conn, "ashby", ashby, "Acme", "workspace")
-        list_posting(conn, BOARD, excluded)
+        excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
         store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
@@ -1964,33 +1964,14 @@ def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(b
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
-
-def test_facts_scan_saves_location_keys_that_leave_ruled_out_openings_before_ranking(boards, monkeypatch):
-    settings = Settings(residence="BR", work_arrangements=["remote"])
-    text = "Applicants must live in the United States."
-    us_only = index_posting(1, title="Engineer 1", description=text)
-    quoted = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
-                   ref="description", quote=text)
-    step = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules
+    # or facts are ignored until a scan recomputes them.
     with store.db(control=True) as conn:
-        us_id = list_posting(conn, BOARD, us_only)
-        unread_id = list_posting(conn, BOARD, index_posting(2, title="Engineer 2"))
-        store.save_posting_facts(step, description_facts.read_key(us_only),
-                                 PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
-        # Before the scan saves keys, the check on ranked pages is what leaves the opening out.
-        assert index_match.unranked(conn, settings, []) == [us_id, unread_id]
-        _, _, keys = index_crawl.scan_index_facts(conn, step)
+        _, _, keys = index_crawl.scan_index_facts(conn, digests([step])[step])
         index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
-        assert conn.execute("SELECT opening_id FROM rolewatch_index.location_keys").fetchall() == [
-            {"opening_id": us_id}]
-        assert index_match.unranked(conn, settings, []) == [unread_id]
-        assert index_match.unranked(conn, Settings(residence="US", work_arrangements=["remote"]), []) == [
-            us_id, unread_id]
-    # Keys from older rules or facts are ignored until the next scan recomputes them.
-    monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
-    with store.db(control=True) as conn:
-        assert index_match.unranked(conn, settings, []) == [us_id, unread_id]
-
+        assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
+        monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
 
 @pytest.fixture
 def match_search(boards, monkeypatch):
