@@ -69,7 +69,7 @@ Learning to rank from applies and dismissals is deferred. In the December 1 snap
 
 Each stage is measured by the positives it loses, so a recall loss can always be traced to the stage that caused it. The `index_match` target from idx-3a reports, per case and overall:
 
-- **Recall at each stage boundary.** The share of positives still present after ranking at depths 300, 600, 1,000, 2,000, and 5,000, after `check`, and after the cut, with a Wilson 95% interval.
+- **Recall at each stage boundary.** The share of positives still present after ranking at depths 5, 10, 50, 300, 600, 1,000, 2,000, and 5,000, after `check`, and after the cut, with a Wilson 95% interval.
 - **Pool size and precision.** Openings entering and leaving each stage, and the share of the cut's candidates that screening leaves visible.
 - **Cost and latency.** Paid dollars per run split by stage, and p50 and p95 match latency.
 

@@ -21,7 +21,7 @@ from ..scorecard import completed, percentiles
 from ._profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
-DEPTHS = (300, 600, 1000, 2000, 5000)
+DEPTHS = (5, 10, 50, 300, 600, 1000, 2000, 5000)
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
@@ -151,7 +151,8 @@ def summary(rows):
     for name in dict.fromkeys(name for row in rows for name in row["engines"]):
         arms = [row for row in rows if name in row["engines"]]
         depths = {}
-        for depth in map(str, DEPTHS):
+        # A saved baseline may predate newer depths, so compare only the depths every report holds.
+        for depth in (depth for depth in map(str, DEPTHS) if all(depth in row["engines"][name]["depths"] for row in arms)):
             counts = [row["engines"][name]["depths"][depth] for row in arms]
             hits = sum(count["hits"] for count in counts)
             negatives = sum(count["known_negatives"] for count in counts)
