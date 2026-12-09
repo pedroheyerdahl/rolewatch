@@ -84,7 +84,8 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
 
-        retry = workday.request_context(check_cancelled, max_wait=workday.RETRY_WAIT)
+        # The whole pass shares one wait, so retrying many boards, or one board's many requests, stays bounded.
+        retry = workday.request_context(check_cancelled, max_wait=None, wait_in_all=workday.RETRY_WAIT)
         # Check boards that found their lane resting before retrying the boards that drew the 429.
         for _, source, options, started, earlier, closed in sorted(deferred, key=lambda item: item[0]):
             if check_cancelled:

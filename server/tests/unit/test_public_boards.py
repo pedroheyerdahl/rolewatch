@@ -175,7 +175,7 @@ def test_workday_pacing_owns_the_backoff_and_a_direct_read_cools_every_tenant(wo
 def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(workday_http, monkeypatch, capsys):
     responses, calls, _ = workday_http
     opening = b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'
-    responses.extend([{"Retry-After": "60"}, opening, opening, opening, *[{"Retry-After": "60"}] * 2])
+    responses.extend([{"Retry-After": "60"}, opening, opening, opening, {"Retry-After": "60"}])
     checks = []
     for index in range(4):
         url = f"https://fixture{index}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
@@ -189,9 +189,9 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
         results = list(collector.collect_boards(checks, collector.collect, concurrency=1))
 
     # The boards that found the lane resting are read first once it rests out. The one that drew the 429 goes last,
-    # and fails once its IP rests longer than the second pass waits.
+    # and fails at its next rest: the second pass already waited out the one rest it allows in all.
     hosts = [host for host, _, _ in calls]
-    assert hosts == [f"fixture{index}.wd3.myworkdayjobs.com" for index in (0, 1, 2, 3, 0, 0)]
+    assert hosts == [f"fixture{index}.wd3.myworkdayjobs.com" for index in (0, 1, 2, 3, 0)]
     assert calls[1][2] == 160.0
     assert sum(len(postings) for _, _, postings, _ in results) == 3
     failures = [failure for _, _, _, failure in results if failure is not None]
@@ -200,7 +200,7 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
         "reason": "rate_limited", "host": calls[index][0], "lane": 0, "run_id": "test-run",
         "workspace_id": "test-workspace",
-    } for index in (0, 4, 5)]
+    } for index in (0, 4)]
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
@@ -951,15 +951,6 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
     # next tenant registers nothing this harvest rather than draw more 429s.
     assert [host for host, _, _ in calls] == ["nvidia.wd5.myworkdayjobs.com", *["gone.wd1.myworkdayjobs.com"] * 2]
     assert calls[-1][2] - calls[-2][2] == 60
-
-
-def test_each_known_posting_is_reread_once_every_refresh_cycle_of_crawls():
-    from rolewatch import index_crawl
-
-    first = datetime(2026, 12, 8, 5, tzinfo=timezone.utc)
-    cycle = [first + timedelta(hours=12 * turn) for turn in range(index_crawl.KNOWN_DETAIL_REFRESH_CRAWLS)]
-    for key in ("workday:acme.wd1.myworkdayjobs.com:acme:jr-0042", "oracle:jpmc.fa.oraclecloud.com:cx_1001:1"):
-        assert sum(index_crawl.refresh_due(key, slot) for slot in cycle) == 1
 
 
 def test_crawl_reads_details_only_for_new_requisitions_and_the_refresh_share(enterprise_http):

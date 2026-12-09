@@ -471,7 +471,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"
 
 
-def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_database, monkeypatch):
+def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_ago(disposable_database, monkeypatch):
     listed, detail_reads = ["1", "2"], []
 
     def fetch(url, **_):
@@ -484,7 +484,6 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
     crawl()
@@ -495,6 +494,15 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
     crawl(hours=12)
     assert detail_reads == ["3"]
     assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "open"}
+
+    # Known details are reread by their age, whichever slots read the site, and the reread restarts their age.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                        WHERE posting_key LIKE '%%:1'""", (index_crawl.KNOWN_DETAIL_REFRESH_AGE,))
+    for hours in (36, 48):
+        detail_reads.clear()
+        crawl(hours=hours)
+        assert detail_reads == (["1"] if hours == 36 else [])
 
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
@@ -1228,7 +1236,6 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     planner = f"{CAREERS}/vacatures/planner/"
     sites.pages[planner] = sites.pages[planner].replace('"title": "Planner"',
                                                         '"title": "Planner", "validThrough": "2027-01-31"')
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
                                     "harvest")
@@ -1259,7 +1266,7 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
     gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
     sites.pages[gone_ad] = 410
-    monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: True)
+    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
     crawl(24)
     assert openings()["Heftruckchauffeur"] == "open"
     assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
@@ -1627,7 +1634,7 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     original_detail = pages[urls[0]]
     pages[urls[0]] = original_detail.replace("<h1>", '<div role="heading">').replace("</h1>", "</div>")
     with monkeypatch.context() as refresh:
-        refresh.setattr(index_crawl, "refresh_due", lambda _key, _slot: True)
+        refresh.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
         _, changed_detail = index_crawl.crawl_subset(source_ids=[source_id])
     assert (changed_detail["extractor_drifted"], changed_detail["closed"]) == (1, 0)
     assert openings() == expected

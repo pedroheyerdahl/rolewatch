@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import takewhile
 from queue import Full, Queue
@@ -14,7 +14,6 @@ from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import uuid4
-from zlib import crc32
 
 from openai import OpenAI
 
@@ -42,8 +41,8 @@ EXTRACTOR_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
-# Each crawl reads the details of new requisitions, and rereads each known one once per this many crawls.
-KNOWN_DETAIL_REFRESH_CRAWLS = 10
+# Each crawl reads the details of new requisitions, and rereads a known one once its details are this old.
+KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
 INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
@@ -109,10 +108,10 @@ class HostSlots:
 host_slot = HostSlots()
 
 
-def refresh_due(key, slot):
-    """Whether this crawl slot rereads a known posting. A posting keeps its turn, so no reread waits longer."""
-    turn = int(slot.timestamp()) // (12 * 60 * 60)  # Crawl slots are 12 hours apart.
-    return crc32(key.encode()) % KNOWN_DETAIL_REFRESH_CRAWLS == turn % KNOWN_DETAIL_REFRESH_CRAWLS
+def _record_fetched(outcomes, postings, known):
+    """Add the keys of the postings a read fetched, rather than reused from known, to outcomes["fetched"]."""
+    reused = {id(posting) for posting in known.values()}
+    outcomes.setdefault("fetched", set()).update(posting["key"] for posting in postings if id(posting) not in reused)
 
 
 def read_extractor(source, outcomes, crawl_slot):
@@ -120,17 +119,20 @@ def read_extractor(source, outcomes, crawl_slot):
     with _known_reads, db(control=True) as conn:
         source = source | index_store.extractor_state(conn, source["id"])
         known = index_store.known_postings(conn, source)
+        due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
     outcomes["extractor_revision"] = source["read_started_at"]
     site = extracted.PublicSite(source["url"])
     if source["spec"]:
         spec = extracted.ExtractorSpec.model_validate(source["spec"])
 
         def refresh(key):
-            return crawl_slot is None or refresh_due(key, crawl_slot)
+            return crawl_slot is None or key in due
 
         try:
-            return extracted.crawl(spec, source["name"], source["url"], site.read,
-                                   known=known, refresh=refresh, outcomes=outcomes)
+            postings = extracted.crawl(spec, source["name"], source["url"], site.read,
+                                       known=known, refresh=refresh, outcomes=outcomes)
+            _record_fetched(outcomes, postings, known)
+            return postings
         except (extracted.Drift, HTTPError) as error:
             if isinstance(error, HTTPError) and error.code not in (404, 410):
                 raise
@@ -149,13 +151,14 @@ def read_extractor(source, outcomes, crawl_slot):
           paid_usage.daily_budget(extracted.WRITER_BUDGET, budget)):
         spec, postings = extracted.generate(site, source, known, outcomes)
     outcomes["extractor_spec"] = spec.model_dump(mode="json")
+    _record_fetched(outcomes, postings, known)
     return postings
 
 
 def read_source(source, *, crawl_slot=None, outcomes=None):
     """Read one board completely, through the crawl's per-host request slots.
 
-    In a crawl, a detail board reads details only for requisitions the index lacks and the refresh share, and
+    In a crawl, a detail board reads details only for requisitions the index lacks and known ones due a reread, and
     outcomes collects when the read began, the pages it found without a posting and the detail reads it made."""
     if outcomes is not None:
         # A throttled board is read again later, and keeps the start of its first read.
@@ -168,12 +171,14 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
     with _known_reads, db(control=True) as conn:
         known = index_store.known_postings(conn, source)
         without_posting = index_store.pages_without_posting(conn, source["id"])
+        due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
     expired = ADAPTERS[source["kind"]].expired
-    refresh = lambda key: refresh_due(key, crawl_slot) or (key in known and expired(known[key]["raw"]))
+    refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
     outcomes = {} if outcomes is None else outcomes
 
     def count_reads(postings):
         outcomes["detail_reads"] = sum(known.get(posting["key"]) is not posting for posting in postings)
+        _record_fetched(outcomes, postings, known)
 
     try:
         postings = collect(source, known_postings=known, refresh=refresh, without_posting=without_posting,
@@ -273,6 +278,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               duration_ms=duration_ms, started=pages["started"],
                                               gone=pages.get("gone", ()) if failure is None else (),
                                               without_posting=pages.get("without_posting", ()),
+                                              fetched=pages.get("fetched", ()),
                                               extractor_spec=pages.get("extractor_spec"), extractor_drift=drift,
                                               extractor_revision=revision,
                                               generation_deferred=isinstance(

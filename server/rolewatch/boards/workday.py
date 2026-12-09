@@ -29,9 +29,10 @@ _SPEEDUP = 0.97  # Interval multiplier per success: about 23 successes double th
 _REST = 60.0
 _MAX_REST = 30 * 60.0
 INLINE_WAIT = 15  # The longest rest a workspace read waits out before deferring the board to a later pass.
-RETRY_WAIT = 60  # A deferred board's second pass waits out one rest.
+RETRY_WAIT = 60  # A deferred board's second pass waits out rests for this long in all.
 _PACE_REPORT_SECONDS = 300
 _max_wait = ContextVar("workday_max_wait", default=INLINE_WAIT)  # None waits as long as the lane rests.
+_deadline = ContextVar("workday_deadline", default=None)  # No request in the context waits for a rest past it.
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
 _stop_when = ContextVar("workday_stop_when", default=None)
 
@@ -88,7 +89,8 @@ def _report(lane, lane_id, now):
 def _fetch_workday(request, timeout):
     lane_id = source_http.egress_lane(request.full_url)
     lane, host = _lane(lane_id), urlsplit(request.full_url).hostname
-    check_cancelled, max_wait, stopped = _check_cancelled.get(), _max_wait.get(), _stop_when.get()
+    check_cancelled, max_wait, deadline, stopped = (_check_cancelled.get(), _max_wait.get(), _deadline.get(),
+                                                    _stop_when.get())
     attempted = False
     while True:
         with lane.lock:
@@ -98,7 +100,8 @@ def _fetch_workday(request, timeout):
                 raise WorkdayStopped(request.full_url)
             now = monotonic()
             # Only a rest gives up the board. Every caller waits its turn at the lane's pace.
-            if max_wait is not None and lane.rest_until - now > max_wait:
+            if ((max_wait is not None and lane.rest_until - now > max_wait)
+                    or (deadline is not None and lane.rest_until > deadline)):
                 raise WorkdayRateLimited(request.full_url, lane.rest_until - now, attempted=attempted)
             wait = lane.ready_at - now
             if wait <= 0:
@@ -148,12 +151,13 @@ def fetch_json(url, payload=None, *, timeout=25):
     return json.loads(_fetch_workday(request, timeout))
 
 
-def request_context(check_cancelled, *, max_wait=INLINE_WAIT):
+def request_context(check_cancelled, *, max_wait=INLINE_WAIT, wait_in_all=None):
     """A context whose Workday requests check check_cancelled and raise WorkdayRateLimited when their lane rests
-    longer than max_wait seconds (None: never)."""
+    longer than max_wait seconds (None: never), or past wait_in_all seconds from now, which all its requests share."""
     context = copy_context()
     context.run(_check_cancelled.set, check_cancelled)
     context.run(_max_wait.set, max_wait)
+    context.run(_deadline.set, None if wait_in_all is None else monotonic() + wait_in_all)
     return context
 
 
