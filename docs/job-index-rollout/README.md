@@ -26,19 +26,11 @@ Prompts carry an `idx-` prefix so they never collide with other rollouts. A numb
 merged: idx-1 to idx-5, AI 6a and 6c
 
 idx-5 shadow evidence, idx-4f ──────────┐
-<<<<<<< HEAD
-idx-4a, idx-4b, idx-4e ─► coverage gate ─┴─► idx-6 ─► idx-8
-idx-4d ─► idx-7
-```
-
-idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read, and idx-7 starts now and sets the crawl cadence and the index budgets from its result within days. idx-8 waits for the cutover, because the screening budget and the deferred matching items need live matching. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
-=======
 idx-4a, idx-4b, idx-4g ─► coverage gate ─┴─► idx-6 ─► idx-8
 idx-4d ─► idx-7
 ```
 
 idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4g is on the coverage path, because Workday alone fails the gate: idx-4e's paced crawl met Cloudflare challenges that pacing can't fix, so a free daily dataset becomes the Workday base. idx-4d lowers the cost of the location read, and idx-7 starts now and sets the crawl cadence and the index budgets from its result within days. idx-8 waits for the cutover, because the screening budget and the deferred matching items need live matching. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
->>>>>>> origin/main
 
 ## Order
 
