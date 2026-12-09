@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"Applicants in Brazil can work remotely.","mode":"remote","hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1131,"output_tokens":47,"dollars":4.003e-05,"latency_ms":1433.0397829999129,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"Applicants in Brazil can work remotely.","mode":"remote","hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1131,"output_tokens":79,"dollars":5.603e-05,"latency_ms":1550.1081099999965,"parsing_error":null}
