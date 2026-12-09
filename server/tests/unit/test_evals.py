@@ -550,6 +550,7 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     model = "openai:gpt-6-luna"
+    monkeypatch.setattr(graph, "FIT_MODEL", "openai:unpriced")  # so the override has to be applied
     base = ["screening", "--dataset", str(dataset)]
     assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
                      "--set", f"graph.FIT_MODEL={model}", "--out", str(baseline)]) == 0
