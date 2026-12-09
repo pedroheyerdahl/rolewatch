@@ -18,8 +18,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
-                              canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
+from rolewatch.boards import (ADAPTERS, application, ats_lead, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages, public_url
@@ -341,13 +340,10 @@ def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missi
         assert posting["title"] and posting["description"]
     lead, closed = ats_lead(case["closed"])
     assert lead["url"] == board["url"]
-    assert collector.match_board_requisitions(board, {closed}, postings, None)[1] == {closed}
+    assert closed not in {ats_lead(posting["url"])[1] for posting in postings}
 
 
-def test_new_ats_domains_feed_the_harvest_but_not_discovery_search():
-    for kind in INDEX_ONLY_KINDS:
-        assert ADAPTERS[kind].search_domains
-        assert not set(ADAPTERS[kind].search_domains) & set(PUBLIC_JOB_DOMAINS)
+def test_ats_job_hosts_feed_the_harvest():
     for case in ATS_FEEDS:
         job_url = case["closed"]
         assert any(urlsplit(job_url).hostname.endswith(domain) for domain in ADAPTERS[case["kind"]].search_domains)
@@ -465,7 +461,6 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch, board_host, public_h
     public_url = f"https://{public_host}/jobs/123-engineer"
     board, _ = ats_lead(url)
     assert ats_lead(public_url) == ats_lead(url)
-    assert canonical_ats_url(urlsplit(url)) == public_url
     feed_url = f"https://{public_host}/jobs.json"
     job = {"@type": "JobPosting", "identifier": "123", "title": "Engineer", "description": "Build data systems",
            "validThrough": "2000-01-01T23:00:00-03:00",
@@ -858,7 +853,6 @@ def test_enterprise_site_reads_listing_details_and_skips_closed_requisitions(
     assert place in posting["location"] + posting["description"]
     assert ats_lead(posting["url"]) == ({"kind": kind, "name": ats_lead(posting["url"])[0]["name"], "url": board},
                                         posted)
-    assert ats_lead(canonical_ats_url(urlsplit(posting["url"]))) == ats_lead(posting["url"])
     if closed:
         assert not keys  # The closed requisition's page says so, and it is not an opening.
     else:

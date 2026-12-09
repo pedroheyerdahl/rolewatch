@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlunsplit
 
 from . import source_http
-from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead, career, posting_key,
+from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, career, posting_key,
                      posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
 from .boards.facts import board_facts
@@ -19,26 +19,6 @@ class PartialBoardRead(Exception):
         self.closed_requisitions = frozenset(closed_requisitions)
         super().__init__(f"{type(error).__name__}: {error}")
         self.__cause__ = error
-
-
-def match_board_requisitions(board, requisitions, postings, failure):
-    """Return the postings by requisition and the requested IDs confirmed absent."""
-    if failure is not None and not isinstance(failure, (PartialBoardRead, ValueError, OSError)):
-        raise failure
-    posted = {}
-    for posting in postings:
-        raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
-        if raw_id is not None:
-            posted[str(raw_id).lower()] = posting
-        public = ats_lead(posting["url"])
-        if public and public[0]["url"] == board["url"]:
-            posted[public[1]] = posting
-    missing = requisitions - posted.keys()
-    if failure is None:
-        return posted, missing
-    if isinstance(failure, PartialBoardRead):
-        return posted, missing & failure.closed_requisitions
-    return posted, set()
 
 
 def _board_result(future):

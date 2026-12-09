@@ -37,13 +37,6 @@ UNDISCLOSED_EMPLOYER = "Not disclosed"
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
-# The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c and idx-2d.
-INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling", *ENTERPRISE_KINDS - {"workday"}})
-PUBLIC_JOB_DOMAINS = [
-    *feeds.PUBLIC_FEEDS,
-    *(domain for kind, adapter in ADAPTERS.items() if kind not in INDEX_ONLY_KINDS for domain in adapter.search_domains),
-]
-
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _JOBGETHER_REPOST_BOARDS = frozenset(
     endpoint.format("jobgether") for kind, endpoint, _ in feeds.PUBLIC_FEEDS.values() if kind == "lever"
@@ -52,17 +45,6 @@ _JOBGETHER_REPOST_BOARDS = frozenset(
 
 def is_jobgether_repost_board(board_url):
     return board_url.casefold() in _JOBGETHER_REPOST_BOARDS
-
-
-def canonical_ats_url(parts):
-    host = "job-boards.greenhouse.io" if parts.hostname == "boards.greenhouse.io" else career.teamtailor_public_host(parts.hostname)
-    if embed := feeds.greenhouse_embed_url(parts):
-        return embed
-    url = urlunsplit(("https", host, opening_path(parts), "", ""))
-    # Taleo and SuccessFactors identify a posting by its query, so keep it when the path alone loses the lead.
-    if not ats_lead(url) and ats_lead(urlunsplit(parts)):
-        return urlunsplit(("https", host, opening_path(parts), parts.query, ""))
-    return url
 
 
 def validate_source(kind: str, url: str) -> str:
