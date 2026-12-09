@@ -103,7 +103,8 @@ def hand_over_postings(apply):
                         examples[reason].append(f"{job['title']} at {job['company']}")
             if apply:
                 mark_inbox_changed(conn)
-            print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else ""))
+            if jobs:
+                print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else ""))
     print(f"Inbox jobs that stay: {totals['stay']}. Leave the inbox, closed in the index: "
           f"{totals['closed_in_index']}; not linked to one index opening: {totals['not_linked']}. "
           f"Applications shown as closed: {totals['applications_closed']}.")
