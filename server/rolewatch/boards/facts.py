@@ -253,13 +253,14 @@ def located(where, country):
     pieces = [piece.strip() for piece in where.split(",")]
     # A comma piece that names one place as a whole, such as `Trinidad and Tobago`, is not split further. A joining
     # word after a comma, as in `US, Canada, & Latin America`, leaves an empty part.
-    listed = [part.strip() for piece in pieces
-              for part in ([piece] if area(piece) else _AREA_LIST.split(piece)) if part.strip()]
+    split = [[piece] if area(piece) else _AREA_LIST.split(piece) for piece in pieces]
+    listed = [part.strip() for parts in split for part in parts if part.strip()]
     areas = [area(piece) for piece in listed]
+    joined = any(len(parts) > 1 for parts in split)
     # Every piece must be a region or a country. A comma list of countries can be a place, as `Georgia, US` is, so
-    # it reads as an area only beside a region or with another separator; a region beside a city, as in
-    # `LATAM, São Paulo`, is a worksite.
-    if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or len(listed) > len(pieces)):
+    # it reads as an area only beside a region or with a joining word, as in `United States, Canada, & Brazil`; a
+    # region beside a city, as in `LATAM, São Paulo`, is a worksite.
+    if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or joined):
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):

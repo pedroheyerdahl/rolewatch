@@ -367,6 +367,10 @@ PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|reside
 # Words that name part of a place: "some countries in South America". A hiring area reads the part as the whole
 # region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
 PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|countries|country|nations)\b"
+# A quote that limits its place to a part, such as "some countries in South America", names no whole pay market, even
+# when the market copied from it is the region alone.
+PARTIAL_PLACE = re.compile(r"\b(?:some|certain|select|several|most)\s+(?:of\s+)?(?:the\s+)?"
+                           r"(?:countries|country|nations|parts|regions|locations|states)\b", re.I)
 
 
 def plain_place(place, parts=False):
@@ -487,7 +491,8 @@ def pay_range(reading: PayReading, quote):
     # code cannot map, leaves the range unverified.
     stated = written(reading.market, quote)
     market = countries(stated)
-    known_market = market is not None or (stated is None and not MARKET_NAME.search(quote))
+    known_market = not PARTIAL_PLACE.search(quote) and (
+        market is not None or (stated is None and not MARKET_NAME.search(quote)))
     minimum = quoted_amount(reading.minimum, quote) if reading.minimum else None
     maximum = quoted_amount(reading.maximum, quote) if reading.maximum else None
     if minimum and maximum and minimum > maximum:
