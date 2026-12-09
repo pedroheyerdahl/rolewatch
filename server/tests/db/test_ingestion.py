@@ -448,15 +448,15 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
 def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_changes(conn, profile, previous_state):
     from psycopg.types.json import Jsonb
 
-    quote = "This role includes a weekly on-call rotation."
+    quote = "This role requires experience running Cloud Platform pipelines."
     posting = {**POSTING, "description": quote}
-    profile = {**profile, "criteria": {"avoid_required_duties": ["On-call rotation"]}}
+    profile = {**profile, "missing_skills": ["Cloud Platform"]}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
-    conflict = {"kind": "required_duty", "preference": "On-call rotation", "quote": quote}
+    conflict = {"kind": "missing_skill", "preference": "Cloud Platform", "quote": quote}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
-                 (Jsonb({"outcome": "excluded", "exclusion_basis": "criteria", "preference_conflict": conflict}), job_id))
+                 (Jsonb({"outcome": "excluded", "exclusion_basis": "profile", "preference_conflict": conflict}), job_id))
 
     refresh = enqueue_run(conn, "live")
     assert version_posting(conn, posting, {**profile, "languages": ["english"]}, refresh)
@@ -471,7 +471,7 @@ def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_c
     assert conn.execute("""SELECT a.input->'preference_conflict' AS conflict
                            FROM assessments a JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""",
                         (job_id,)).fetchone()["conflict"] == conflict
-    assert version_posting(conn, {**posting, "description": "On-call is shared and optional."}, profile, refresh)
+    assert version_posting(conn, {**posting, "description": "Cloud Platform experience is optional."}, profile, refresh)
     assert conn.execute("""SELECT a.input->'preference_conflict' AS conflict
                            FROM assessments a JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""",
                         (job_id,)).fetchone()["conflict"] is None
