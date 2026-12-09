@@ -84,7 +84,7 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to keep paid description reads off while the index continues updating. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker submits location batches after the crawl and its source coverage scorecard finish, then collects results on later passes. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects a batch on its one-minute poll and submits the next one as soon as a batch completes successfully; a failed or expired batch waits for the next hourly check. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
 
 ### Pilot access and usage
 
