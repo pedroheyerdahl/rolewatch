@@ -345,7 +345,7 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
             evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
                             ranked_labels=sorted(watched.intersection(ranked)),
                             unpooled_labels=sorted(kept.difference(ranked)),
-                            pool_size=len(ranked), embedded_pool=embedded, check_drops=rejected)
+                            pool_size=len(ranked), embedded_pool=embedded, ranked=True, check_drops=rejected)
         elif evidence is not None:
             evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
     return candidates

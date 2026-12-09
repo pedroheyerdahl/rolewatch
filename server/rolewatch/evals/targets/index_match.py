@@ -301,7 +301,9 @@ def score_audits(records, hand_labels):
         for opening, drop in report["check_drops"].items():
             key = workspace, int(opening)
             drops.setdefault(key, {"workspace": workspace, "opening_id": int(opening), **drop})
-        if not report.get("embedded_pool"):
+        # A match that ranked counts its labels even when the location keys emptied the ranked pool. Older reports
+        # mark a ranking by a nonempty embedded pool.
+        if not (report.get("ranked") or report.get("embedded_pool")):
             continue
         latencies.append(report["latency_ms"])
         eligible = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}

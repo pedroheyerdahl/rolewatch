@@ -44,6 +44,11 @@ def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
     assert score["cuts"]["4"]["dismissed_excluded"]["hits"] == 1
     assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [3]
     assert not score["sample_gate"]
+    # A ranking the location keys emptied still counts its dropped positive as a miss.
+    emptied = {**report, "eligible_openings": [], "ranked_openings": [], "ranked_labels": [], "embedded_pool": 0,
+               "ranked": True}
+    score = match_target.score_audits([("profile", emptied)], {})
+    assert score["positives_with_ranking"] == 1 and score["cuts"]["4"]["recall"]["hits"] == 0
 
 
 def test_summary_reads_a_saved_report_that_predates_the_small_depths():
