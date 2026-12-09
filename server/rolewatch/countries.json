@@ -29,5 +29,6 @@
     "WESTERN_AFRICA": ["BF","BJ","CI","CV","GH","GM","GN","GW","LR","ML","MR","NE","NG","SH","SL","SN","TG"],
     "WESTERN_ASIA": ["AE","AM","AZ","BH","CY","GE","IL","IQ","JO","KW","LB","OM","PS","QA","SA","SY","TR","YE"],
     "WESTERN_EUROPE": ["AT","BE","CH","DE","FR","LI","LU","MC","NL"]
-  }
+  },
+  "demonyms": {"American":"US","Argentine":"AR","Argentinian":"AR","Australian":"AU","Austrian":"AT","Belgian":"BE","Brazilian":"BR","British":"GB","Bulgarian":"BG","Canadian":"CA","Chilean":"CL","Chinese":"CN","Colombian":"CO","Costa Rican":"CR","Croatian":"HR","Czech":"CZ","Danish":"DK","Dutch":"NL","Ecuadorian":"EC","Egyptian":"EG","Emirati":"AE","Estonian":"EE","Filipino":"PH","Finnish":"FI","French":"FR","German":"DE","Greek":"GR","Guatemalan":"GT","Hungarian":"HU","Icelandic":"IS","Indian":"IN","Indonesian":"ID","Irish":"IE","Israeli":"IL","Italian":"IT","Japanese":"JP","Kenyan":"KE","Korean":"KR","Latvian":"LV","Lithuanian":"LT","Malaysian":"MY","Mexican":"MX","Moroccan":"MA","Nigerian":"NG","Norwegian":"NO","Pakistani":"PK","Panamanian":"PA","Paraguayan":"PY","Peruvian":"PE","Polish":"PL","Portuguese":"PT","Romanian":"RO","Saudi":"SA","Serbian":"RS","Singaporean":"SG","Slovak":"SK","Slovenian":"SI","South African":"ZA","South Korean":"KR","Spanish":"ES","Swedish":"SE","Swiss":"CH","Taiwanese":"TW","Thai":"TH","Turkish":"TR","Ukrainian":"UA","Uruguayan":"UY","Venezuelan":"VE","Vietnamese":"VN"}
 }

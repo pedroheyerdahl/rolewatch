@@ -40,7 +40,7 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       resume:
         'When you import a résumé, Rolewatch extracts its text and sends it to OpenAI to draft your profile. This can include contact details in the file. You can review and edit the draft before saving it. You can also enter your profile yourself.',
       searchText:
-        'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Recent applications and skips can inform later searches. When Rolewatch uses Exa for web search, it sends queries that can reflect preferences such as your target role and location. With optional Jev screening or postings replay enabled, Rolewatch sends posting evidence, search preferences, and matching negative answers to experience questions to Jev through Vercel AI Gateway.',
+        'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Recent applications and skips can inform later searches. When Rolewatch uses Exa for web search, it sends queries that can reflect preferences such as your target role and location. When an administrator replays title screening with Jev, Rolewatch sends job titles, job descriptions, and search preferences to Jev through Vercel AI Gateway.',
       choices: 'Your choices',
       settings:
         'Use Settings to update your profile and search preferences or pause automatic searches.',
@@ -66,7 +66,7 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       resume:
         'Quando você importa um currículo, o Rolewatch extrai o texto e o envia à OpenAI para criar um rascunho do seu perfil. Isso pode incluir os dados de contato presentes no arquivo. Você pode revisar e editar o rascunho antes de salvá-lo. Também pode preencher seu perfil por conta própria.',
       searchText:
-        'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. Candidaturas e vagas ignoradas recentemente podem orientar buscas futuras. Quando usa a Exa para pesquisar na web, o Rolewatch envia consultas que podem refletir preferências como cargo e localização desejados. Quando a triagem opcional com Jev ou a reavaliação de vagas está ativada, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, dados da vaga, preferências de busca e respostas negativas a perguntas sobre experiências mencionadas na vaga.',
+        'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. Candidaturas e vagas ignoradas recentemente podem orientar buscas futuras. Quando usa a Exa para pesquisar na web, o Rolewatch envia consultas que podem refletir preferências como cargo e localização desejados. Quando um administrador refaz a triagem de títulos com o Jev, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, títulos e descrições de vagas e preferências de busca.',
       choices: 'Suas opções',
       settings:
         'Use Configurações para atualizar seu perfil e suas preferências de busca ou pausar buscas automáticas.',
@@ -92,7 +92,7 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       resume:
         'Cuando importas un currículum, Rolewatch extrae su texto y lo envía a OpenAI para crear un borrador de tu perfil. Esto puede incluir los datos de contacto del archivo. Puedes revisar y editar el borrador antes de guardarlo. También puedes completar tu perfil tú mismo.',
       searchText:
-        'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Las postulaciones y los empleos descartados recientemente pueden orientar búsquedas posteriores. Cuando usa Exa para buscar en la web, Rolewatch envía consultas que pueden reflejar preferencias como el puesto y la ubicación deseados. Si se activa la evaluación opcional con Jev o se repite la evaluación de ofertas con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway los datos de la oferta, las preferencias de búsqueda y las respuestas negativas a preguntas sobre experiencias mencionadas en la oferta.',
+        'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Las postulaciones y los empleos descartados recientemente pueden orientar búsquedas posteriores. Cuando usa Exa para buscar en la web, Rolewatch envía consultas que pueden reflejar preferencias como el puesto y la ubicación deseados. Cuando un administrador repite el filtrado de títulos con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway títulos y descripciones de ofertas y preferencias de búsqueda.',
       choices: 'Tus opciones',
       settings:
         'Usa Configuración para actualizar tu perfil y preferencias de búsqueda o pausar las búsquedas automáticas.',

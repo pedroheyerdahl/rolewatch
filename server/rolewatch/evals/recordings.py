@@ -106,7 +106,7 @@ class Recorder:
         self.pending = {}
 
     @contextmanager
-    def capture(self, providers, *, route=None, overrides=None, allow_recording_seed=False):
+    def capture(self, providers, *, overrides=None, allow_recording_seed=False):
         if self.mode not in ("cache", "record"):
             yield
             return
@@ -125,13 +125,11 @@ class Recorder:
             if self.mode == "record":
                 if shared:
                     raise ValueError(f"{directory} is a shared reply cache. Record into a separate directory.")
-                self.save(manifest, {"route": route, "providers": sorted(providers), "overrides": overrides or {},
+                self.save(manifest, {"providers": sorted(providers), "overrides": overrides or {},
                                      "shared_replies": False})
             elif shared:
                 updated = metadata | {"providers": sorted(set(providers) | set(metadata.get("providers", ()))),
                                       "shared_replies": True}
-                if route is not None:
-                    updated["route"] = route
                 if updated != metadata:
                     self.save(manifest, updated)
             elif not allow_recording_seed:

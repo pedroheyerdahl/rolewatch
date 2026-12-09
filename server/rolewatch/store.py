@@ -19,29 +19,32 @@ from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
-                     structured_source_facts, validate_source, with_greenhouse_pay)
+                     validate_source, with_greenhouse_pay)
+from .boards.facts import MAPPINGS, board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from .migrations import (consolidate, coverage_bench, crawl_subsets, enterprise_sites, first_matches_email, index_dedup,
                          index_match, job_index, jsonld_sites, posting_click, product_feedback, registry_harvest,
-                         run_steps, saved_facts, work_leases)
+                         run_steps, saved_facts, screening_funnel, work_leases)
 from .posting_facts import PostingFacts
-from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
+from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-application-hiring-evidence"
+POLICY = "2026-12-screening-funnel"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
               (16, enterprise_sites.migrate), (17, posting_click.migrate),
               (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
-              (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate))
+              (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
+              (25, screening_funnel.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
+FACT_READ_LOCK = 111931
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
@@ -182,6 +185,16 @@ def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | No
         return PostingFacts.model_validate(row["facts"])
     except ValidationError:
         return None
+
+
+@contextmanager
+def claim_posting_facts(step_digest: str, read_digest: str):
+    """Hold one fact read for its duration, so concurrent assessments of the same posting wait for it. The claim keeps
+    a connection while the read takes others, so a pool that screens needs more than one connection per assessment."""
+    with db(control=True) as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"{step_digest}:{read_digest}",
+                                                                                 FACT_READ_LOCK))
+        yield
 
 
 def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts) -> None:
@@ -423,13 +436,13 @@ def review_fingerprint(posting):
     if not company or not title:
         return None
     categories = raw["categories"] if isinstance(raw.get("categories"), dict) else {}
-    facts = posting.get("source_facts") or structured_source_facts(board["kind"], raw)
-    applicant_locations = sorted({digest(record["value"]) for record in facts.get("applicant_locations", [])})
+    options = board_facts(board["kind"], raw, posting).work_options.claims
+    hiring_areas = sorted({digest(claim.value.hiring_area) for claim in options if claim.value.hiring_area})
     terms_key = digest([
         board["url"], company, title,
         raw.get("department") or categories.get("department"), raw.get("team") or categories.get("team"),
         (posting_employment(raw) or {}).get("types"), posting.get("salary"), posting.get("salary_cap"),
-        applicant_locations,
+        hiring_areas,
     ])
     return f"{terms_key}:{body_key}"
 
@@ -812,12 +825,20 @@ def assessment_version(posting, profile, policy):
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
+    """Queue the assessment. Its input names the profile by digest; the profile is saved once per workspace."""
+    profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
     return conn.execute(
-        """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
+        f"""WITH profile AS (
+               INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s) ON CONFLICT DO NOTHING
+           )
+           INSERT INTO assessments(version,job_id,run_id,input)
+           VALUES (%(version)s,%(job_id)s,%(run_id)s,%(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}))
            ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
                input=COALESCE(assessments.input,excluded.input)
-           WHERE assessments.state=ANY(%s) RETURNING version""",
-        (version, job_id, run_id, Jsonb(envelope), list(RETRYABLE_ASSESSMENT_STATES)),
+           WHERE assessments.state=ANY(%(retryable)s) RETURNING version""",
+        {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
+         "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
+         "retryable": list(RETRYABLE_ASSESSMENT_STATES)},
     ).fetchone() is not None
 
 
@@ -837,17 +858,33 @@ def profile_independent_exclusion(result):
     )
 
 
+def board_kind(posting, lead):
+    return lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
+
+
+def posting_board_facts(kind, raw, posting):
+    """The facts the board's own fields state, read once when the posting is versioned."""
+    return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
+
+
+def with_board_facts(posting, job):
+    """A posting saved before versioning read its board facts, with them read from the job's current board payload."""
+    if "board_facts" in posting:
+        return posting
+    kind = board_kind(job, ats_lead(job.get("url", "")))
+    return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
+
+
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     raw = posting.get("raw") or {}
     lead = ats_lead(posting.get("url", ""))
-    kind = lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
+    kind = board_kind(posting, lead)
     _, workplace, evidence = posting_location(kind, raw)
     posting = {**posting, "workplace": workplace or posting.get("workplace"),
                "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
                "location_evidence": evidence if evidence != "Not disclosed" else
-               (posting.get("location_evidence") or posting.get("location") or evidence),
-               "location_scope": "unknown"}
+               (posting.get("location_evidence") or posting.get("location") or evidence)}
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
                                      posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
@@ -862,13 +899,6 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
         posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
                                       salary=current["salary"] or posting["salary"])
         raw = posting["raw"]
-    facts = posting.get("source_facts")
-    if facts is None:
-        facts = structured_source_facts(kind, raw)
-    if facts:
-        posting["source_facts"] = facts
-    else:
-        posting.pop("source_facts", None)
     fingerprint = review_fingerprint(posting)
     if current and current["status"] != "Not applied yet":
         conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s,review_fingerprint=%s
@@ -877,10 +907,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                      (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
                       job_id, Jsonb(posting), fingerprint))
         return False
-    # Raw ATS representations include display markup and volatile fetch metadata.
+    # Raw ATS representations include display markup and volatile fetch metadata. Screening reads the facts the
+    # board's fields state, read once here.
     material = {key: value for key, value in posting.items() if key != "raw"}
-    if employment := posting_employment(raw):
-        material["board_employment"] = employment
+    material["board_facts"] = posting_board_facts(kind, raw, posting)
     profile = screening_profile(profile)
     version = assessment_version(material, profile, POLICY)
     envelope = {"posting": material, "profile": profile, "policy": POLICY}
@@ -904,10 +934,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             return retry
     if current:
         known_versions = (current["current_version"], current["previous_assessment_version"])
-        saved_assessments = conn.execute("""SELECT version,input,state,result FROM assessments
+        saved_assessments = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
                                 WHERE job_id=%s AND (input->>'policy'=%s OR review IS NOT NULL)
                                 AND (version IN (%s,%s) AND state IN ('queued','running','complete','review')
-                                     OR state='complete' AND input#>>'{profile,criteria,salary_target}' IS NOT NULL
+                                     OR state='complete' AND {SCREENING_INPUT}#>>'{{profile,criteria,salary_target}}' IS NOT NULL
                                          AND input->'posting'=%s)
                                 ORDER BY (version=%s) DESC,(version=%s) DESC,(review IS NOT NULL) DESC,version""",
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
@@ -948,7 +978,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                 record_run_posting(conn, run_id, job_id, "reused")
                 return False
     conn.execute(
-        f"""INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
+        """INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
            VALUES (%s,%s,%s,%s,%s,%s,%s)
            ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
@@ -956,7 +986,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
            previous_assessment_version=COALESCE((
                SELECT a.version FROM assessments a WHERE a.version=jobs.current_version
                  AND a.result IS NOT NULL AND (
-                     a.state='complete' OR {PRELIMINARY_SCREENING} OR (jobs.previous_assessment_version IS NULL
+                     a.state='complete' OR (jobs.previous_assessment_version IS NULL
                          AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",

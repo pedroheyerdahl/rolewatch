@@ -8,8 +8,9 @@ from urllib.parse import urlunsplit
 
 from . import source_http
 from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead, career, posting_key,
-                     posting_location, structured_source_facts, validate_source, with_greenhouse_pay, workday)
+                     posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
+from .boards.facts import board_facts
 
 
 class PartialBoardRead(Exception):
@@ -275,12 +276,12 @@ def _normalize(source: dict, raw: dict) -> dict:
         application_url = None
     description = adapter.description(raw)
     if kind == "workday":
-        raw, facts = workday.posting_fields(raw)
-    else:
-        facts = structured_source_facts(kind, raw)
+        raw = workday.posting_fields(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    if kind == "greenhouse" and not workplace and facts.get("workplace"):
-        workplace = facts["workplace"][0]["value"]
+    if kind == "greenhouse" and not workplace:
+        # Greenhouse states the mode in a custom metadata field.
+        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
+                          if claim.value.mode), None)
     salary, cap = adapter.salary(raw)
     if cap and salary == "Not disclosed":
         salary = f"{cap[0]} {cap[1]:,.2f}".removesuffix(".00") + " maximum per year"
@@ -291,7 +292,7 @@ def _normalize(source: dict, raw: dict) -> dict:
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
         "salary": salary, "salary_cap": {"currency": cap[0], "annual_maximum": cap[1]} if cap else None,
-        "workplace": workplace, "source_facts": facts, "raw": without_body(raw),
+        "workplace": workplace, "raw": without_body(raw),
     }
 
 

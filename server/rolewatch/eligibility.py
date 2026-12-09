@@ -21,6 +21,8 @@ UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text(
 PERIODS_PER_YEAR = {"annual": 1, "monthly": 12}
 # Causes after which a later stage can still read the fact.
 PENDING_CAUSES = ("deferred", "not_run")
+# A form that exists but was not read can still state what a setting needs. A board with no form reader has none.
+FORM_UNREAD = (*PENDING_CAUSES, "read_failed")
 RULE_FACTS = {rule: fields for rule, fields in SETTING_FACTS.values() if rule not in NON_FUNNEL_OWNERS}
 
 
@@ -49,10 +51,16 @@ class Check(BaseModel):
 CLEAR = ((), ())
 
 
-def check(facts: PostingFacts, settings: Settings) -> Check:
+def check(facts: PostingFacts, settings: Settings,
+          unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
+    """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
+    the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job."""
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
+        if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
+            unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
+            continue
         if evidence:
             return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence)
         if unresolved:
@@ -110,6 +118,17 @@ def employment_types(facts, settings):
                        lambda kind: kind not in allowed, alternatives=True)
 
 
+def applying_pay(facts, settings):
+    """The ranges that apply to the candidate, and the yearly cap of each one in the saved currency."""
+    # A range with no stated market is the posting's own range and applies to every candidate.
+    applying = [claim for claim in facts.pay.claims
+                if claim.value.market is None or settings.residence in claim.value.market]
+    caps = [(claim, claim.value.maximum * PERIODS_PER_YEAR[claim.value.period]) for claim in applying
+            if claim.value.currency == settings.pay_currency and claim.value.maximum
+            and claim.value.period in PERIODS_PER_YEAR]
+    return applying, caps
+
+
 def salary_minimum(facts, settings):
     if not (settings.salary_minimum and settings.pay_currency):
         return CLEAR
@@ -117,14 +136,10 @@ def salary_minimum(facts, settings):
     pay = facts.pay
     if not pay.claims:
         return [], [gap("salary_minimum", "pay", pay)]
-    # A range with no stated market is the posting's own range and applies to every candidate.
-    applying = [claim for claim in pay.claims
-                if claim.value.market is None or settings.residence in claim.value.market]
-    caps = [(claim, claim.value.maximum * PERIODS_PER_YEAR[claim.value.period]) for claim in applying
-            if claim.value.currency == settings.pay_currency and claim.value.maximum
-            and claim.value.period in PERIODS_PER_YEAR]
+    applying, caps = applying_pay(facts, settings)
     below = [claim for claim, cap in caps if quoted_pay_below_minimum(cap, floor, claim.quote)]
-    if applying and len(below) == len(applying):
+    # A range from a source that is not read yet, or whose quote failed, may apply and reach the minimum.
+    if applying and len(below) == len(applying) and not pay.unread_cause:
         return below, []
     if any(cap >= floor for _, cap in caps):
         return CLEAR
@@ -138,8 +153,13 @@ def allowed_modes(settings):
 
 def described_options(facts):
     """Option claims, and the requirements that remove the remote option."""
+    # Office days quoted from the passage that offers a hybrid or on-site option, such as "or hybrid from our NYC office,
+    # 3 days a week", belong to that option and leave a remote option beside it. A form question is its own source.
+    offices = [claim for claim in facts.work_options.claims if claim.value.mode in ("hybrid", "onsite")]
     attendance = [claim for claim in facts.application_requirements.claims
-                  if claim.value.kind == "onsite_attendance"]
+                  if claim.value.kind == "onsite_attendance"
+                  and not any(claim.source == office.source and (claim.quote in office.quote or office.quote in claim.quote)
+                              for office in offices)]
     options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
     return options, attendance
 
@@ -149,12 +169,15 @@ def work_arrangements(facts, settings):
     if len(allowed) == len(WORK_ARRANGEMENTS):
         return CLEAR
     options, attendance = described_options(facts)
+    remote_only = allowed == ["remote"]
     if any(claim.value.mode in allowed for claim in options):
+        # Attendance that a source not read yet states removes the remote option, so a remote-only search waits for it.
+        if remote_only and facts.application_requirements.unread_cause in FORM_UNREAD:
+            return [], [gap("work_arrangements", "application_requirements", facts.application_requirements)]
         return CLEAR
     # A location whose mode no source states may be worked on-site or hybrid, but it never says the posting has no
     # remote option: that needs a stated incompatible mode or an attendance requirement.
     unmoded = [claim for claim in options if not claim.value.mode]
-    remote_only = allowed == ["remote"]
     if unmoded and not remote_only:
         if {"hybrid", "onsite"} <= set(allowed):
             return CLEAR
@@ -193,19 +216,28 @@ def inside(country, utc_range):
 
 
 def locations(facts, settings) -> list[Location]:
-    """One entry per allowed mode the posting describes, or one for an option it has not described."""
+    """One entry per allowed mode the posting describes. With none, one for the locations whose mode no source
+    states, such as a bare `Singapore`: where the role can be worked from is the same whatever its mode."""
     options, _ = described_options(facts)
     allowed = allowed_modes(settings)
     groups = {}
     for claim in options:
         if claim.value.mode in allowed:
             groups.setdefault(claim.value.mode, []).append(claim)
+    unmoded = [claim for claim in options if not claim.value.mode]
     requirements = [claim for claim in facts.application_requirements.claims if claim.value.country]
-    residency = [(claim, [claim.value.country]) for claim in requirements if claim.value.kind == "residency"]
+    # A residency rule quoted from a passage that also states one option's hiring area, such as "Remote applicants
+    # must live in the United States", belongs to that option and not to the whole posting, also when one quote holds
+    # the other.
+    scoped = [(claim.source, claim.quote) for claim in options if claim.value.mode and claim.value.hiring_area]
+    residency = [(claim, [claim.value.country]) for claim in requirements
+                 if claim.value.kind == "residency"
+                 and not any(source == claim.source and (claim.quote in quote or quote in claim.quote)
+                             for source, quote in scoped)]
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
-    for group in groups.values() or [[]]:
+    for group in groups.values() or [unmoded]:
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
@@ -251,8 +283,16 @@ def authorized(facts, settings):
         return unique(claim for place in places
                       for claim in place.out_areas + place.out_ranges + place.out_implied), []
     requirements = facts.application_requirements
+    # A required citizenship holds wherever the role is worked. Only saved authorizations say whether it is held.
+    citizenships = [claim for claim in requirements.claims if claim.value.kind == "citizenship" and claim.value.country
+                    and claim.value.country not in {settings.residence, *settings.authorized}]
+    if citizenships:
+        if settings.authorized:
+            return citizenships, []
+        return [], [inconclusive("authorized", "application_requirements", requirements, citizenships)]
     unplaced = any(not place.areas and not place.implied for place in places)
-    if unplaced and requirements.unread_cause:
+    # A citizenship requirement that a source not read yet states can rule out a candidate who saved authorizations.
+    if unplaced and requirements.unread_cause or settings.authorized and requirements.unread_cause in FORM_UNREAD:
         return [], [gap("authorized", "application_requirements", requirements)]
     return CLEAR
 

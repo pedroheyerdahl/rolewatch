@@ -10,7 +10,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import discovery, discovery_leads, exa_client, graph, paid_usage, screening_runs, source_http, store, worker
+from rolewatch import description_facts, discovery, discovery_leads, exa_client, graph, paid_usage, screening_runs, source_http, store, worker
 from rolewatch.evals.__main__ import main
 from rolewatch.evals.targets import discovery_run
 from tests.search_fixtures import POSTING
@@ -39,13 +39,16 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
         if model.schema is discovery.DiscoveryStep:
             queries = [] if data["previous_searches"] else [{"query": "Applied AI jobs in Brazil", "scope": "web"}]
             return discovery.DiscoveryStep(queries=queries, inspect=[])
-        assert model.schema is graph.ModelAssessment
+        if model.schema is description_facts.Reading:
+            result = model.schema.model_validate({
+                "work_options": [], "application_requirements": [], "pay": [], "employer_hq_country": None,
+                "employment": {"employment_types": [], "local_payroll_only": None}, "required_languages": [],
+                "role_level": None, "duties_and_skills": {"statements": []}, "primary_work": []})
+            return result
+        assert model.schema is graph.FitAssessment
         result = model.schema.model_validate({
-            "outcome": "needs_review", "reason": "Check the work against your experience.", "evidence": [],
+            "outcome": "plausible", "reason": "Check the work against your experience.", "evidence": [],
             "uncertainties": [], "primary_work": "unclear", "requirements_fit": "unknown", "central_duty": None,
-            "eligibility": {"employer": {"country": None, "quote": None, "source": None},
-                            "work_options": [{"arrangement": "remote", "status": "eligible",
-                                              "quote": POSTING["location"], "source": 0}]},
         })
         return {"raw": raw, "parsed": result, "parsing_error": None}
 
@@ -62,11 +65,13 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
 
     assert main(args) == 0
     first = json.loads(report.read_text())
-    assert first["cost"]["live_calls"] == 4
-    assert set(first["cost"]["by_step"]) == {"discovery_planner", "discovery_search", "screening_assessment"}
+    assert first["cost"]["live_calls"] == 6
+    assert set(first["cost"]["by_step"]) == {"discovery_planner", "discovery_search", "description_facts",
+                                             "eligibility_research", "screening_fit"}
+    # No source states where the opening hires, so it is visible but not counted as eligible.
     assert first["quality"]["yield"] == {"searches_used": 1, "inspections_used": 0, "verified_openings": 1,
-                                        "visible_openings": 1, "eligible_openings": 1, "visible_eligible_openings": 1}
-    assert "| brief | 1 | 0 | 1 | 1 | 1 | 1 |" in markdown.read_text()
+                                        "visible_openings": 1, "eligible_openings": 0, "visible_eligible_openings": 0}
+    assert "| brief | 1 | 0 | 1 | 1 | 0 | 0 |" in markdown.read_text()
     captures = [json.loads(path.read_text()) for path in sorted(discovery_run.CAPTURE_ROOT.rglob("*.json"))]
     assert len(captures) == 2
     assert all(case["run_complete"] is True for case in captures)
@@ -78,7 +83,8 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
     assert main(args) == 0
     second = json.loads(report.read_text())
     assert second["cost"]["live_calls"] == 0
-    assert len(exa_calls) == 1
+    # The cached second run makes no new search: one discovery search and one hiring-area search in all.
+    assert exa_calls == ["Applied AI jobs in Brazil", "Fixture careers AI Engineer remote hiring locations countries"]
     assert second["items"][0]["openings"] == first["items"][0]["openings"]
 
 

@@ -8,7 +8,9 @@ from uuid import uuid4
 import pytest
 
 from rolewatch import screening_runs
-from rolewatch import discovery, discovery_leads, exa, graph, preferred, source_http, store, web_postings, worker
+from rolewatch import (description_facts, discovery, discovery_leads, exa, graph, preferred, source_http, store,
+                       web_postings, worker)
+from rolewatch.posting_facts import PostingFacts
 from rolewatch.boards.common import registrable_domain
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 
@@ -111,18 +113,15 @@ def search_stack(api_client, monkeypatch, search_connections):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
         if schema is graph.TitleTriage:
             return SimpleNamespace(invoke=lambda _, **_config: reply({"excluded": []}))
-        eligibility = {"remote": {"status": "unknown", "quote": None, "source": None},
-                       "employer": {"country": None, "quote": None, "source": None}}
-        if schema is graph.Eligibility:
-            return SimpleNamespace(invoke=lambda _, **_config: reply(eligibility))
-        assert schema is graph.ModelAssessment
+        assert schema is graph.FitAssessment
         return SimpleNamespace(invoke=lambda _, **_config: reply({
-            "outcome": "needs_review", "reason": "Check the work against your experience.",
+            "outcome": "plausible", "reason": "Check the work against your experience.",
             "evidence": [], "uncertainties": [], "primary_work": "unclear", "requirements_fit": "unknown",
-            "central_duty": None, "eligibility": eligibility,
+            "central_duty": None,
         }))
 
     monkeypatch.setattr(graph, "structured_model", review)
+    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
     monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, calls
 

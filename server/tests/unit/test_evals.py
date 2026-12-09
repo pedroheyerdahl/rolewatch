@@ -11,11 +11,13 @@ from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from rolewatch import graph, paid_usage, store
+from rolewatch import config, description_facts, graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_run, screening, screening_assessment, screening_confirm
+from rolewatch.evals.targets import discovery_run, screening
 from rolewatch.evals.targets.screening import replay_summary
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
+from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
@@ -32,11 +34,20 @@ def write_panel(path, *cases):
 
 def replay(rows, *, baseline=None, max_calls=None):
     recorder = Recorder(max_calls=max_calls)
-    compiled = graph.build_graph(allow_research=max_calls is None)
+    compiled = graph.build_graph()
     return [cli.evaluate_case(screening, {**row, "id": row["version"], "expected": row.get("expected"),
                                          "group": row.get("group"), "split": row.get("split"), "compiled": compiled,
                                          "report_fields": screening.report_fields(row)},
                               row["version"], 1, baseline, recorder) for row in rows]
+
+
+def on_board(posting, kind="web", payload=None):
+    return {**posting, "board_facts": posting_board_facts(kind, payload or {}, posting)}
+
+
+def read_description(monkeypatch, facts=None):
+    """The description step reads the given facts without a model call."""
+    monkeypatch.setattr(description_facts, "extract", lambda posting: facts or PostingFacts())
 
 
 def observed_reply(reply):
@@ -104,7 +115,7 @@ def test_comparison_requires_matching_inputs_and_label(changes, status):
 
 @pytest.mark.parametrize("refused", [False, True])
 def test_replay_reports_usage_on_failed_assessments(monkeypatch, refused):
-    posting = next(posting for posting in screening_postings() if posting["key"] == "agent")
+    posting = on_board(next(posting for posting in screening_postings() if posting["key"] == "agent"))
     message = AIMessage(content="", response_metadata={"model_name": "synthetic"},
                         usage_metadata={"input_tokens": 6, "output_tokens": 2, "total_tokens": 8})
     error = ModelRefusalError(raw_message=message) if refused else None
@@ -112,6 +123,7 @@ def test_replay_reports_usage_on_failed_assessments(monkeypatch, refused):
         lambda raw: {"raw": raw, "parsed": None, "parsing_error": error})
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", lambda self, *args, **kwargs: model.invoke(*args, **kwargs))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    read_description(monkeypatch)
 
     item, = replay([{"version": "v1", "label": "consider", "stratum": "inbox",
                                   "input": {"posting": posting, "profile": DEMO_PROFILE}}])
@@ -142,24 +154,23 @@ def test_cli_rejects_an_unusable_baseline_before_replay(monkeypatch, capsys, ite
     assert "No usable baseline cases" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["structured", "legacy"])
-def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch, legacy):
+def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
     posting = next(posting for posting in screening_postings() if posting["key"] == "lowpay")
-    profile = DEMO_PROFILE
-    if legacy:
-        posting["salary_usd_max"] = posting.pop("salary_cap")["annual_maximum"]
-        profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 108_000}}
+    posting = on_board(posting, "lever", {})
     row = {"version": "v1", "label": "consider", "stratum": "excluded",
-           "input": {"posting": posting, "profile": profile}}
+           "input": {"posting": posting, "profile": {**DEMO_PROFILE, "blocked_employers": [posting["company"]]}}}
     original_digest = screening.digest(row["input"])
     baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setattr(graph, "invoke_openai", lambda *_args, step: pytest.fail("Deterministic decision called provider"))
+    monkeypatch.setattr(paid_usage, "invoke_openai", lambda *_args, step: pytest.fail("A board fact called a provider"))
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_args, step: pytest.fail("A board fact called a provider"))
+    monkeypatch.setattr(description_facts, "invoke_openai", lambda *_args, step: pytest.fail("A board fact called a provider"))
 
     item, = replay([row], baseline=baseline)
 
     assert item["current"] == "excluded"
-    assert item["result"]["pay_fit"] == "below_minimum"
+    assert (item["result"]["screening_criterion"], item["result"]["screening_stage"]) == (
+        "blocked_employers", "board_facts")
     assert item["input_digest"] == screening.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0
@@ -171,12 +182,12 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
     monkeypatch.setattr(cli, "WORKERS", 1)
     write_panel(fixture, {"id": "first"}, {"id": "second"})
     reply = {"outcome": "needs_review", "reason": "The role owns production data pipelines.", "primary_work": "target",
-             "requirements_fit": "unknown", "central_duty": DUTY, "evidence": [], "uncertainties": [],
-             "eligibility": {"employer": {"country": None, "quote": None, "source": None}}}
+             "requirements_fit": "unknown", "central_duty": DUTY, "evidence": [], "uncertainties": []}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
     monkeypatch.setenv("EXA_API_KEY", "test-exa")
-    monkeypatch.setattr(graph, "research_employer", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
+    monkeypatch.setattr(graph.employer, "research", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
+    read_description(monkeypatch)
     monkeypatch.setattr(graph, "structured_model", lambda *args, **kw: object())
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *args, step: {"parsed": reply, "raw": None}))
     args = ["evals", "screening", "--dataset", str(fixture), "--markdown", str(markdown)]
@@ -254,21 +265,18 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
     candidate = tmp_path / "candidate.json"
     duty = case["posting"]["description"].split(". ", 1)[0] + "."
     restriction = "Remote applicants must live in the United States."
-    options = []
-
-    def reply(*_, step):
-        return {"raw": None, "parsed": {"outcome": "needs_review", "reason": "The role matches the search brief.",
-                "primary_work": "target", "requirements_fit": "unknown", "central_duty": duty,
-                "uncertainties": [], "evidence": [], "eligibility": {"work_options": options,
-                "employer": {"country": None, "quote": None, "source": None}}}}
-
+    read = PostingFacts()
+    monkeypatch.setattr(description_facts, "extract", lambda posting: read)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kw: object())
-    monkeypatch.setattr(graph, "invoke_openai", observed_reply(reply))
+    monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, step: {"raw": None, "parsed": {
+        "outcome": "needs_review", "reason": "The role matches the search brief.", "primary_work": "target",
+        "requirements_fit": "unknown", "central_duty": duty, "uncertainties": [], "evidence": []}}))
     args = ["screening", "--dataset", str(dataset), "--max-calls", "1"]
     assert cli.main([*args, "--out", str(baseline)]) == 0
     assert json.loads(baseline.read_text())["quality"]["missed_conflicts"] == [case["id"]]
-    options.append({"arrangement": "remote", "status": "excluded", "quote": restriction if supported else duty, "source": 0})
+    read.work_options = Fact(claims=[Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
+                                           ref="description", quote=restriction if supported else duty)])
     assert cli.main([*args, "--baseline", str(baseline), "--out", str(candidate)]) == 0
     report = json.loads(candidate.read_text())
     item, = report["comparison"]["changed_cases"]
@@ -279,58 +287,6 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
         assert report["quality"]["failures"] == {}
     else:
         assert "evidence" in report["quality"]["failures"][case["id"]]
-
-
-def test_jev_fixture_records_both_providers_with_a_call_cap_and_replays_without_keys(tmp_path, monkeypatch, capsys):
-    from rolewatch import jev
-
-    panel = write_panel(tmp_path / "panel.json", {"id": "first"}, {"id": "second"})
-    monkeypatch.setattr(cli, "WORKERS", 1)
-    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
-    monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
-
-    def respond(request, _timeout):
-        assert request.get_header("Authorization") == "Bearer fixture-key"
-        questions = json.loads(request.data)["questions"]
-        return json.dumps({"answers": {
-            name: {"probability": 0.0} if question["type"] == "boolean" else {
-                "choice": choice, "probabilities": {candidate: float(candidate == choice) for candidate in question["criteria"]}}
-            for name, question in questions.items()
-            for choice in ["no_evidence" if "no_evidence" in question.get("criteria", {}) else "ambiguous"]
-        }})
-
-    monkeypatch.setattr(jev, "read_response", respond)
-    monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, **__: {
-        "raw": None, "parsing_error": None,
-        "parsed": {"outcome": "plausible", "reason": "The role owns data pipelines.",
-                   "evidence": [{"quote": DUTY, "fact_ids": []}], "uncertainties": [],
-                   "primary_work": "target", "requirements_fit": "gaps", "central_duty": DUTY,
-                   "eligibility": {"employer": {"country": None, "quote": None, "source": None}, "work_options": []}},
-    }))
-    directory = tmp_path / "recording"
-    args = ["screening", "--dataset", str(panel), "--max-calls", "2"]
-    assert cli.main([*args, "--record", str(directory)]) == 2
-    report = json.loads(capsys.readouterr().out)
-    first, second = report["items"]
-    assert first["status"] == "ok" and [call["provider"] for call in first["calls"]] == ["jev", "openai"]
-    assert second["error"] == "call_budget_exhausted"
-    assert report["header"]["route"] == "jev"
-    assert report["cost"]["live_calls"] == 2
-    manifest = directory / recordings.RECORDING_METADATA
-    settings = json.loads(manifest.read_text())
-    assert settings["route"] == "jev"
-    for key in ("ROLEWATCH_SCREENING_ENGINE", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"):
-        monkeypatch.delenv(key)
-    for route in ("jev", None):  # Earlier recordings only stored the providers.
-        manifest.write_text(json.dumps({**settings, "route": route}))
-        assert cli.main([*args, "--replay", str(directory)]) == 2
-        replayed = json.loads(capsys.readouterr().out)
-        assert replayed["header"]["route"] == "jev"
-        assert replayed["coverage"]["by_status"] == {"ok": 1, "needs_recording": 1}
-        assert replayed["items"][0]["calls"] == first["calls"]
-        assert replayed["cost"]["live_calls"] == 0
 
 
 def test_budget_counts_spent_and_concurrent_holds():
@@ -428,7 +384,7 @@ def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(("target", "dataset", "override", "allowed", "excluded"), [
-    ("screening", "screening_eval.json", "config.UNKNOWN", "graph.ASSESSMENT_MODEL", "jev.MODEL"),
+    ("screening", "screening_eval.json", "config.UNKNOWN", "graph.FIT_MODEL", "jev.MODEL"),
     ("skill_analysis", "skill_analysis_eval.json", "application_stats.BATCH_SIZE",
      "application_stats.OPENAI_MODEL", "jev.MODEL"),
 ])
@@ -453,9 +409,9 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     choices = {
         "outcome": "needs_review", "reason": "The role owns production data pipelines.", "primary_work": "target",
         "requirements_fit": "unknown", "central_duty": DUTY, "evidence": [], "uncertainties": [],
-        "eligibility": {"employer": {"country": None, "quote": None, "source": None}},
     }
     write_panel(dataset, {"id": "opening"})
+    read_description(monkeypatch)
 
     live = []
 
@@ -471,14 +427,14 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     model = "openai:gpt-6.1-terra"
     base = ["screening", "--dataset", str(dataset)]
     assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
-                     "--set", f"graph.ASSESSMENT_MODEL={model}", "--out", str(baseline)]) == 0
+                     "--set", f"graph.FIT_MODEL={model}", "--out", str(baseline)]) == 0
     recorded = json.loads(baseline.read_text())
     assert live == [model]
     assert recorded["cost"]["estimated_spend_usd"] > 0
 
     monkeypatch.delenv("OPENAI_API_KEY")
     assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
-    assert json.loads(candidate.read_text())["header"]["overrides"] == {"graph.ASSESSMENT_MODEL": model}
+    assert json.loads(candidate.read_text())["header"]["overrides"] == {"graph.FIT_MODEL": model}
     baseline.write_bytes(candidate.read_bytes())
     assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
     replay_args = [*base, "--replay", str(directory), "--baseline", str(baseline), "--out", str(candidate)]
@@ -486,7 +442,7 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     replayed = json.loads(candidate.read_text())
     assert replayed["comparison"]["changed_cases"] == []
     assert replayed["gate"]["verdict"] == "neutral"
-    assert replayed["header"]["overrides"] == {"graph.ASSESSMENT_MODEL": model}
+    assert replayed["header"]["overrides"] == {"graph.FIT_MODEL": model}
     assert recorded["cost"]["usd"] == replayed["cost"]["usd"]
     assert recorded["latency"]["item"] == replayed["latency"]["item"]
     assert replayed["cost"]["estimated_spend_usd"] == 0
@@ -510,7 +466,7 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
         def reply():
             return {"dollars": {"first": 0.01, "second": 0.02}[case["id"]], "latency_ms": 20}
 
-        paid_usage.observe_provider_call("openai", "screening_assessment",
+        paid_usage.observe_provider_call("openai", "screening_fit",
                                          {"model": "fixture", "prompt": "private request marker"}, 0.1, reply)
         return {"result": {"outcome": "strong"}}
 
@@ -523,7 +479,7 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
     assert cli.main(replay) == 0
     assert [row["cost_usd"] for row in json.loads(candidate.read_text())["items"]] == [0.01, 0.02] * 2
 
-    tapes = list((directory / "screening_assessment").rglob("*.json"))
+    tapes = list((directory / "screening_fit").rglob("*.json"))
     assert len(tapes) == 4
     assert all("private request marker" not in reply.read_text() for reply in tapes)
     tapes[0].unlink()
@@ -543,7 +499,7 @@ def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatc
     panel = write_panel(tmp_path / "panel.json", {"id": "opening"})
     directory = tmp_path / "cache"
     manifest = directory / "recording.json"
-    reply = directory / "screening_assessment" / ("a" * 64 + ".json")
+    reply = directory / "screening_fit" / ("a" * 64 + ".json")
     Recorder.save(reply, {"latency_ms": 1})
     if has_manifest:
         Recorder.save(manifest, {"providers": ["exa", "openai"], "shared_replies": True})
@@ -558,32 +514,37 @@ def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("capture_mode", ["record", "cache"])
 def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(tmp_path, monkeypatch, capture_mode):
-    from contextlib import nullcontext
-    from types import SimpleNamespace
     from uuid import uuid4
 
-    from rolewatch import config
-
     workspace = uuid4()
+    posting = on_board({"title": "Data Engineer", "company": "Example", "url": "https://example.test/jobs/1",
+                        "description": DUTY})
     row = {"version": "history-item", "label": "consider", "stratum": "inbox",
-           "input": {"posting": {"description": "Own production data pipelines."}, "profile": DEMO_PROFILE}}
+           "input": {"posting": posting, "profile": DEMO_PROFILE}}
     conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [row]))
     monkeypatch.setattr(screening, "replay_workspace_id", lambda value: workspace)
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(graph, "assess", lambda state: {"draft": graph.AssessmentDraft(graph.result("strong", "Relevant work."))})
-    monkeypatch.setattr(graph, "needs_research", lambda state: config.exa_configured())
+    read_description(monkeypatch)
+    monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Relevant work."), None, 0))
 
     dispatched = []
 
-    def check_eligibility(state):
+    def research(_posting, **_needs):
+        if not config.exa_configured():
+            return None, None
+
         def invoke():
             dispatched.append(True)
             return {"dollars": 0.01, "latency_ms": 20}
 
         paid_usage.observe_provider_call("exa", "eligibility_research", {"query": "company address"}, 0.1, invoke)
-        return {}
+        return (), None
 
-    monkeypatch.setattr(graph, "research", check_eligibility)
+    class Attempt(graph.ScreeningAttempt):
+        def __init__(self, **context):
+            super().__init__(research=research, **context)
+
+    monkeypatch.setattr(graph, "ScreeningAttempt", Attempt)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")
     directory = tmp_path / "tape"
@@ -637,7 +598,8 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     sample = private / "sample"
     sample.mkdir(parents=True)
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
-    envelope = {"posting": {"description": DUTY}, "profile": DEMO_PROFILE, "review_fingerprint": "saved"}
+    envelope = {"posting": {"description": DUTY, "board_facts": {}}, "profile": DEMO_PROFILE,
+                "review_fingerprint": "saved"}
     cases = [{"id": str(n), "employer": "example", "result": None, "input": envelope,
               "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
              for n in range(20)]
@@ -670,7 +632,7 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
                 raise TimeoutError("Synthetic outage.")
             if case["id"] == "0" and failure == "budget_exhausted":
                 return observed_reply(lambda *a, **kw: pytest.fail("Dispatched above the budget"))(
-                    None, "", {}, step="screening_assessment")
+                    None, "", {}, step="screening_fit")
             if case["quality"]:
                 result["profile_question"] = question
         return {"result": result}
@@ -761,37 +723,7 @@ def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends(
     token = paid_usage.provider_observer.set(exhaust)
     try:
         with discovery_run.capture_planner({}, stopped), pytest.raises(BudgetExhausted):
-            paid_usage.provider_observer.get()("openai", "screening_assessment", {}, 0, None)
+            paid_usage.provider_observer.get()("openai", "screening_fit", {}, 0, None)
     finally:
         paid_usage.provider_observer.reset(token)
     assert stopped.is_set()
-
-
-def test_confirmation_score_does_not_credit_rejecting_an_invalid_profile_citation(monkeypatch):
-    quote = "Current CPA licensure is mandatory."
-    posting = {**screening_postings()[0], "description": f"{DUTY} {quote}"}
-    envelope = {"posting": posting, "profile": DEMO_PROFILE}
-    eligibility = graph.Eligibility(employer=graph.EmployerFinding(country=None, source=None, quote=None))
-    draft = graph.AssessmentDraft(
-        {**graph.result("needs_review", "CPA status is unknown."), "primary_work": "target"},
-        graph.ScreeningFindings(eligibility=eligibility, qualification_conflict=graph.Evidence(
-            quote=quote, fact_ids=["unknown-profile-id"],
-        )),
-        facts=graph.profile_facts(DEMO_PROFILE),
-    )
-    monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: pytest.fail("Invalid citations need no call"))
-    output = graph.confirm({"input": envelope, "draft": draft})
-    score = screening_confirm.score({"input": envelope, "expected": {"outcome": "visible"}}, (draft, output))
-    assert not score["proposed_exclusion"]
-    assert not score["unsupported_exclusion_stopped"]
-
-
-@pytest.mark.parametrize("feature", ["recommended", "profile_question_warranted"])
-def test_screening_assessment_rejects_newly_lost_features(feature):
-    case = {"id": "opening", "current": "needs_review", "expected": {feature: True}}
-    baseline = {"opening": {**case, "failed_checks": {}}}
-    assert screening_assessment.gate_verdict("pass", report={"items": [case | {"failed_checks": {}}]},
-                                             baseline=baseline)["verdict"] == "pass"
-    changed = {**case, "failed_checks": {feature: False}}
-    assert screening_assessment.gate_verdict("pass", report={"items": [changed]},
-                                             baseline=baseline)["verdict"] == "reject"

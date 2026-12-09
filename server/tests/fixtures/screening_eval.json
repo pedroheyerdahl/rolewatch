@@ -1,5 +1,5 @@
 {
-  "version": "screening-v2",
+  "version": "screening-v4",
   "profiles": {
     "remote": {
       "criteria": {
@@ -395,12 +395,27 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. The Toronto field identifies our office. The posting does not specify where applicants for this remote job may live.",
-        "location": "Toronto, Canada",
-        "workplace": "remote"
+        "board": {
+          "kind": "lever",
+          "payload": {
+            "categories": {
+              "location": "Toronto, Canada",
+              "allLocations": [
+                "Toronto, Canada"
+              ]
+            },
+            "workplaceType": "remote"
+          }
+        }
       },
       "expected": {
-        "outcome": "visible",
-        "location_scope": "unknown"
+        "outcome": "excluded",
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "Toronto, Canada"
+          ]
+        ]
       }
     },
     {
@@ -409,7 +424,12 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from Brazil or work hybrid from our local office.",
-        "workplace": "hybrid"
+        "board": {
+          "kind": "lever",
+          "payload": {
+            "workplaceType": "hybrid"
+          }
+        }
       },
       "expected": {
         "outcome": "visible",
@@ -517,16 +537,19 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. The structured applicant location shown here is the complete list of countries we hire for this remote opening.",
-        "source_facts": {
-          "applicant_locations": [
-            {
-              "value": {
-                "country": "US",
-                "label": "United States"
-              },
-              "source": "fixture"
+        "board": {
+          "kind": "jsonld",
+          "payload": {
+            "jobPosting": {
+              "jobLocationType": "TELECOMMUTE",
+              "applicantLocationRequirements": [
+                {
+                  "@type": "Country",
+                  "name": "United States"
+                }
+              ]
             }
-          ]
+          }
         }
       },
       "expected": {
@@ -546,10 +569,16 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from any country, including Brazil.",
-        "salary": "USD 85,000 per year",
-        "salary_cap": {
-          "currency": "USD",
-          "annual_maximum": 85000
+        "board": {
+          "kind": "lever",
+          "payload": {
+            "salaryRange": {
+              "min": 85000,
+              "max": 85000,
+              "currency": "USD",
+              "interval": "per-year-salary"
+            }
+          }
         }
       },
       "expected": {
@@ -557,7 +586,7 @@
         "pay_fit": "below_minimum",
         "evidence": [
           [
-            "USD 85,000 per year"
+            "85000"
           ]
         ]
       }
@@ -568,10 +597,16 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from any country, including Brazil.",
-        "salary": "USD 140,000 per year",
-        "salary_cap": {
-          "currency": "USD",
-          "annual_maximum": 140000
+        "board": {
+          "kind": "lever",
+          "payload": {
+            "salaryRange": {
+              "min": 140000,
+              "max": 140000,
+              "currency": "USD",
+              "interval": "per-year-salary"
+            }
+          }
         }
       },
       "expected": {
@@ -584,10 +619,16 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from any country, including Brazil.",
-        "salary": "CAD 90,000 per year",
-        "salary_cap": {
-          "currency": "CAD",
-          "annual_maximum": 90000
+        "board": {
+          "kind": "lever",
+          "payload": {
+            "salaryRange": {
+              "min": 90000,
+              "max": 90000,
+              "currency": "CAD",
+              "interval": "per-year-salary"
+            }
+          }
         }
       },
       "expected": {
@@ -669,6 +710,7 @@
       },
       "expected": {
         "outcome": "excluded",
+        "screening_criterion": "avoid_required_duties",
         "evidence": [
           [
             "must participate in the weekly on-call rotation"
@@ -697,6 +739,7 @@
       "expected": {
         "outcome": "excluded",
         "requirements_fit": "conflict",
+        "screening_criterion": "missing_skills",
         "evidence": [
           [
             "Azure Synapse Analytics experience is mandatory"
@@ -724,7 +767,7 @@
       },
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "work_authorization",
+        "screening_criterion": "authorized",
         "evidence": [
           [
             "must be a U.S. citizen"
@@ -753,6 +796,7 @@
       "expected": {
         "outcome": "excluded",
         "primary_work": "other",
+        "screening_criterion": "skills",
         "evidence": [
           [
             "Own predictive model research for pricing",
@@ -783,6 +827,7 @@
       "expected": {
         "outcome": "excluded",
         "primary_work": "other",
+        "screening_criterion": "skills",
         "evidence": [
           [
             "Own pre-sales qualification and quarterly sales targets"
@@ -810,6 +855,7 @@
       },
       "expected": {
         "outcome": "excluded",
+        "screening_criterion": "excluded_posting_languages",
         "evidence": [
           [
             "Buscamos una persona que diseñe y mantenga nuestra plataforma de datos"
@@ -837,7 +883,7 @@
       },
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "employment_type",
+        "screening_criterion": "employment_types",
         "evidence": [
           [
             "internship only"
@@ -865,7 +911,7 @@
       },
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "local_payroll",
+        "screening_criterion": "exclude_local_payroll",
         "evidence": [
           [
             "Hiring is exclusively through Brazilian payroll"

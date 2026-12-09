@@ -48,13 +48,6 @@ def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
-def screening_engine(*, default="luna"):
-    engine = os.getenv("ROLEWATCH_SCREENING_ENGINE", default)
-    if engine not in ("luna", "jev"):
-        raise RuntimeError("ROLEWATCH_SCREENING_ENGINE must be luna or jev")
-    return engine
-
-
 def jev_api_key():
     return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 
@@ -99,7 +92,7 @@ def provider_call_limit(provider):
 
 
 def paid_providers():
-    return ("openai", "exa", "jev") if screening_engine() == "jev" else ("openai", "exa")
+    return ("openai", "exa")
 
 
 def validate_pilot_limits():
@@ -107,6 +100,4 @@ def validate_pilot_limits():
     limits = [provider_call_limit(provider) for provider in paid_providers()]
     cap = open_signup_cap()
     if (not invite_only_enabled() or cap is not None) and None in limits:
-        if screening_engine() == "jev":
-            raise RuntimeError("Open signup and workspace caps require OpenAI, Exa, and Jev daily call limits")
         raise RuntimeError("Open signup and workspace caps require both OpenAI and Exa daily call limits")
