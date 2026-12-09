@@ -50,7 +50,7 @@ def _board_result(future):
 
 def _throttled(source, cause):
     if isinstance(cause, workday.WorkdayRateLimited):
-        return True
+        return not isinstance(cause, workday.WorkdayStopped)  # A read its run stopped gets no second pass.
     return source["kind"] in ENTERPRISE_KINDS and isinstance(cause, HTTPError) and cause.code in (429, 503)
 
 

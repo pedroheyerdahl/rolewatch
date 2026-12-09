@@ -19,7 +19,8 @@ from rolewatch import (description_facts, index_cascade, index_crawl, index_dedu
                        index_match, index_store, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.collector import collect
+from rolewatch.boards import workday
+from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets.index_match import backtest, shadow_report
@@ -305,12 +306,15 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
                             WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
     ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     due, reads, hand_over_after = [SLOT], [], [1]
+    boards.rows[BOARD] = [listing(1)]
+    fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
 
     def read(source, *, crawl_slot=None, outcomes=None):
         outcomes.setdefault("started", datetime.now(UTC))
         reads.append(source["url"])
         if sum(url in sites for url in reads) == hand_over_after[0]:
-            due[0] += timedelta(hours=12)  # The next slot comes during this read.
+            due[0] += timedelta(hours=12)  # The next slot comes during this read, which keeps what it fetched.
+            raise PartialBoardRead(fetched, workday.WorkdayStopped(source["url"]))
         return []
 
     monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
@@ -322,17 +326,21 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
     assert reads == [sites[1]]
     run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
     assert run["state"] == "complete" and run["summary"]["left_unread"] == 2
-    assert [row["source_id"] for row in index_rows("SELECT source_id FROM rolewatch_index.crawl_steps")] == [
-        ids[sites[1]]]
+    assert index_rows("SELECT source_id,state FROM rolewatch_index.crawl_steps") == [
+        {"source_id": ids[sites[1]], "state": "partial"}]
+    assert openings() == {"Engineer 1": "open"}
+    assert index_rows("SELECT consecutive_failures FROM rolewatch_index.sources WHERE id=%s", ids[sites[1]]) == [
+        {"consecutive_failures": 0}]
     # The boards run reads every other board.
     reads.clear()
     index_crawl.crawl_tick(uuid4(), "boards")
     assert sorted(reads) == sorted([BOARD, OTHER_BOARD])
-    # The next slot's Workday run reads the sites the last one left first, the least recently read in full first.
+    # The next slot's Workday run reads the least recently read in full first: the site the handover cut short, then
+    # the ones the last run left.
     reads.clear()
     hand_over_after[0] = None
     index_crawl.crawl_tick(uuid4(), "workday")
-    assert reads == [sites[2], sites[0], sites[1]]
+    assert reads == [sites[1], sites[2], sites[0]]
 
 
 def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
