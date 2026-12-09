@@ -437,7 +437,9 @@ def without_pay(quote, description):
         rest = text[base + end:line_end if line_end >= 0 else None]
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
         label = statement.endswith(":") and not rest.strip() and opens_with_amount(below)
-        if not (amount and len(statement[:amount.start()].split()) <= LABEL_WORDS or opens_with_amount(rest) or label):
+        # A finished sentence is no label, even when an amount comes next.
+        follows = opens_with_amount(rest) and not statement.endswith((".", "!", "?"))
+        if not (amount and len(statement[:amount.start()].split()) <= LABEL_WORDS or follows or label):
             kept.append(statement)
     return "\n".join(kept)
 

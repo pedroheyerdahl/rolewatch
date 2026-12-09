@@ -154,7 +154,8 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.\n"
            "U.S. Remote: $100,000–$120,000\n"
            "Work from anywhere: \nEUR 70,000 - 80,000\n"
-           "Location:\nFully remote in Brazil. Salary: $100,000 per year.")
+           "Location:\nFully remote in Brazil. Salary: $100,000 per year.\n"
+           "Fully remote in Peru. $100,000 per year.")
 
 
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
@@ -202,6 +203,8 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "Work from anywhere:", hiring_area=["anywhere"]), None),
     # A pay label beside a statement is left out of it, so the result holds wherever the quote ends.
     (option("remote", "Fully remote in Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
+    (option("remote", "Fully remote in Peru.", hiring_area=["Peru"]), ("remote", ["PE"])),
+    (option("remote", "Fully remote in Peru. $100,000 per year.", hiring_area=["Peru"]), ("remote", ["PE"])),
     (option("remote", "Fully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
      ("remote", ["BR"])),
     (option("remote", "Location:\nFully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
