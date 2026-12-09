@@ -159,7 +159,12 @@ def write_sample(path, conn, workspace, args):
     if sample_path.exists():
         raise ValueError("A frozen sample already exists at this destination. Choose a new --build directory.")
     reviewed_path = args.reviewed or path.parent / "screening-reviewed-24" / "locked_cases.json"
-    prior_cases = json.loads(reviewed_path.read_text(encoding="utf-8"))
+    try:
+        prior_cases = json.loads(reviewed_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if args.reviewed:
+            raise
+        prior_cases = []
     if not isinstance(prior_cases, list) or any(
         not isinstance(case, dict) or not isinstance(case.get("version"), str) or not case["version"]
         for case in prior_cases

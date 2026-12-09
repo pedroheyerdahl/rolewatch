@@ -110,9 +110,10 @@ complete. List any `new_challenge_failures`, `lost_warranted_questions`, and
 The **Model regression** workflow runs on trusted `main`. For `panel` and
 `record`, set `target` and optionally set `dataset` to a JSON fixture path
 relative to `server/` that matches `^tests/fixtures/[A-Za-z0-9_/-]+\.json$`.
-An empty dataset uses `tests/fixtures/<target>_eval.json`. Set `overrides` to
-space-separated `module.CONSTANT=value` pairs to pass each one as `--set`, for
-example to record a panel on an engine that is not the default. Use the `model-regression` environment secrets
+Leave `dataset` empty to use the target's default. The workflow uses
+`tests/fixtures/screening_eval.json` for `screening` when the dataset is empty.
+Set `overrides` to space-separated `module.CONSTANT=value` pairs to pass each
+one as `--set`. Use the `model-regression` environment secrets
 `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and
 `ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY`. Choose `prompt-tests` for the
 targeted paid prompt tests.
@@ -130,13 +131,11 @@ replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
 `--replay` can restore provider settings when run without a baseline.
 
-Use these `dataset` values for the profile panels.
-
-| Target | Dataset |
-| --- | --- |
-| `resume_extraction` | `tests/fixtures/resume_eval.json` |
-| `search_suggestions` | `tests/fixtures/suggestions_eval.json` |
-| `skill_analysis` | `tests/fixtures/skill_analysis_eval.json` |
+From `server/`, run `python -m rolewatch.evals --affected` to compare the
+committed step digests with each recording and see its re-recording command.
+If replay completes every case with the same recorded calls, run
+`python -m rolewatch.evals <target> --replay <recording-dir> --rewrite-report`
+to refresh the results and step digests while keeping the recording's timings.
 
 The skill analysis panel uses fixed batches of four postings. The runner
 rejects `--set application_stats.BATCH_SIZE=...` for this panel.

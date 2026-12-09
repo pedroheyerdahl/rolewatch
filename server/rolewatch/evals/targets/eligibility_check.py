@@ -18,7 +18,7 @@ HAS_IMPACT_GATE = False
 def cases(args):
     if args.workspace is not None or args.current_brief:
         raise ValueError("The incident set holds its own facts and profiles. Omit --workspace and --current-brief.")
-    path = Path(args.dataset) if args.dataset else Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    path = Path(args.dataset)
     panel, rows = fixture_panel(path)
     facts = {case["id"]: case["expected_facts"] for case in json.loads(path.read_text(encoding="utf-8"))["cases"]}
     for row in rows:

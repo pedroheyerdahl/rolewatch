@@ -84,7 +84,7 @@ def sample_cases(directory):
 def cases(args):
     if args.workspace is not None or args.current_brief:
         raise ValueError("Application forms are frozen inputs. Omit --workspace and --current-brief.")
-    path = Path(args.dataset) if args.dataset else Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    path = Path(args.dataset)
     return sample_cases(path) if path.is_dir() else panel_cases(path)
 
 
