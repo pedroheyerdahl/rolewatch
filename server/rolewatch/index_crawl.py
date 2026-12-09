@@ -260,7 +260,7 @@ def scan_index_facts(conn, step_digest):
         count["silent"] += description is not None and index_store.needs_description_facts(description)
         if description is None:
             # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
-            target = undetermined if index_store.needs_description_facts(board) else board_tagged
+            target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
             target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
     return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
                                    if key not in undetermined})
@@ -349,7 +349,7 @@ def run_index_facts(budget, *, announce=None, select=False):
                 submitted = None
                 event("index_facts_idle", reason="budget_spent")
             if submitted == 0:
-                event("index_facts_idle", level="warn", reason="nothing_fit", due=sum(map(len, backlogs)))
+                event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
         return report
 
 

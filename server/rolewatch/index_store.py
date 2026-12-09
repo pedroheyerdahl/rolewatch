@@ -716,7 +716,7 @@ def needs_description_facts(facts: PostingFacts) -> bool:
 
 def index_facts_rows(conn, step_digest):
     """Stream the open index's current versions and the matching reads in newest-version order, with board facts for
-    the versions not read yet. Only those need them, and loading every posting would make each scan slow."""
+    the versions not read yet (None otherwise). Only those need them, and loading every posting would slow each scan."""
     with conn.cursor("index_facts_rows") as cursor:
         # Match description_facts.read_key, including the separator between the JSON strings.
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
@@ -740,13 +740,9 @@ def index_facts_rows(conn, step_digest):
                 description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
             except ValidationError:
                 description = None
-            board = None
-            if description is None:
-                # Saved facts an older PostingFacts schema rejects count as unread, so load that posting too.
-                posting = row["posting"] or conn.execute("""
-                    SELECT posting-'description' AS posting FROM rolewatch_index.posting_versions
-                    WHERE opening_id=%s AND version=%s""", (row["opening_id"], row["version"])).fetchone()["posting"]
-                board = board_facts(row["kind"], posting.get("raw"), posting)
+            # A saved read an older PostingFacts schema rejects counts as unread but comes without its posting.
+            posting = row["posting"]
+            board = board_facts(row["kind"], posting.get("raw"), posting) if posting is not None else None
             yield row, board, description
 
 
