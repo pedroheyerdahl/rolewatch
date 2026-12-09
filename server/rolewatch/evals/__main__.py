@@ -358,7 +358,7 @@ def main(argv=None):
     parser.add_argument("--max-usd", type=dollars)
     parser.add_argument("--max-calls", type=positive)
     parser.add_argument("--repeat", type=positive)
-    parser.add_argument("--sample", type=positive, metavar="N", help="Run N cases, each label keeping its share.")
+    parser.add_argument("--sample", type=positive, metavar="N", help="Run about N cases, each label keeping its share (at least one).")
     parser.add_argument("--workers", type=positive, help=f"Cases run at once (default {WORKERS}).")
     parser.add_argument("--rewrite-report", action="store_true", help="Refresh the replay directory's report.json.")
     parser.add_argument("--out", type=Path)

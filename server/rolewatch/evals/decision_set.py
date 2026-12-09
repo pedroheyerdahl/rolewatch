@@ -111,7 +111,8 @@ def refresh(path, workspace):
         label, reason = labeled(job["status"], reasons.get(job["id"]), scopes.get(job["id"]))
         # The scope behind a location flag comes from the current screening, which later screening changes move.
         # A decision that stands keeps the label it was frozen with, so a rebuilt set still pairs with older reports.
-        if (kept.get("status"), kept.get("reason")) == (job["status"], reason):
+        # Sets saved before statuses were kept compare the reason alone.
+        if kept and kept["reason"] == reason and kept.get("status", job["status"]) == job["status"]:
             label = kept["label"]
         cases.append({"id": job["id"], "status": job["status"], "posting": posting, "label": label, "reason": reason,
                       "application": kept.get("application")})

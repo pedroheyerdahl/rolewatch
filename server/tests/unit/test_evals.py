@@ -141,6 +141,10 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
         "unclear": "flag", "clear": "skip", "skills": "flag"}
     # A rebuild keeps the forms that loaded and the label of a decision that stands, though the scope behind it moved.
     answers[decision_set.SCOPES] = [{"id": "unclear", "scope": "eligible"}]
+    saved = json.loads((tmp_path / "decisions.json").read_text())
+    for case in saved["cases"]:
+        del case["status"]  # as a set saved before statuses were kept
+    (tmp_path / "decisions.json").write_text(json.dumps(saved))
     again = decision_set.refresh(tmp_path, workspace)
     assert len(reads) == len(first["cases"]) + 1
     assert [case["label"] for case in again["cases"]] == [case["label"] for case in first["cases"]]
