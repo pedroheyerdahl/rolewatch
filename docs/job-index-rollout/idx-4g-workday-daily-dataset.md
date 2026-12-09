@@ -46,11 +46,13 @@ On 2026-12-09 we tested the alternatives:
    - **Rows become Workday postings.** Each row's URL is the employer's own Workday posting, so the row is that posting, read through the dataset. The dataset is not its publisher. Key the row by the same identity as the Workday adapter (host, site, requisition), so the dataset and our crawl update one opening, never two.
    - **Saving.** Store `raw` in the shape `workday_` in `boards/facts.py` reads, from Workday-origin fields only.
    - **Registration.** Register every Workday site in the file that the registry lacks, through the existing registry path.
+   - **Unchanged rows.** About a million rows arrive each day, and most are unchanged. As in the crawl, an unchanged row only refreshes its sighting, written in batches.
    - **Writes.** Writes go through `index_store`.
 2. **Closures.** A file is a complete read of each Workday site present in it.
    - A requisition missing from the next file closes under the existing drop-threshold rule.
    - A site absent from the whole file was not read: keep its last known state.
    - An unchanged or missing file closes nothing.
+   - The complement crawl's one-page reads are partial, so they never close anything.
 3. **Complement crawl.** Our Workday run keeps its pacing and reads only what the file lacks:
    - Sites missing from the latest file, read in full.
    - Sites in the file, read for one listing page per day, newest first. Details are fetched only for requisitions the index doesn't hold, to catch jobs posted after the snapshot.
@@ -82,7 +84,7 @@ On 2026-12-09 we tested the alternatives:
 **Before merge**
 
 - Decide storage for about 650k new Workday openings (about 2.6 GB at 4 KB each). This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
-- Approve the one-time location reads for the new openings, under the existing `INDEX_FACTS_DAILY_USD`. At idx-4d's read cost, about \$60 to \$75 in all, spread over several days.
+- Approve the one-time location reads for the new openings, under the existing `INDEX_FACTS_DAILY_USD`. At idx-4d's read cost that is about \$60 to \$75 in all. Each read holds about \$0.00046 until its batch settles, so one \$15 batch fits about 32k reads, and the next batch waits for it to settle. The backlog takes a few days if batches chain quickly, and up to three weeks if they don't.
 
 **At deploy**
 
