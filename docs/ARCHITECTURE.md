@@ -181,7 +181,7 @@ failed and settles the run. Writes verify the claim under a row lock so a
 replacement worker can resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
-per workspace, and screen up to four assessments concurrently. The collection
+per workspace, and screen up to eight assessments concurrently. The collection
 limit applies to active runs. The queue holds scheduled work when all slots
 are busy. Screening
 can start after its run leaves collection, including while a newer run is
