@@ -200,7 +200,8 @@ def hook():
         _, state, branch = load(cwd)
         message = in_cycle(state.get(branch), session) and (
             "The review cycle is open, and its next step arrives only when a"
-            " reply ends normally. Post this reply without last_message."
+            " turn ends normally. End this one with a post_message call that"
+            " doesn't set last_message."
         )
     else:
         message = gate(session, cwd)
