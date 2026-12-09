@@ -1,17 +1,17 @@
 # idx-7 cadence and index budgets
 
-## Recommendation pending measurement
+On December 9, Pedro approved merging idx-7 with provisional settings.
 
-| Decision | Current | Evidence needed to decide |
+## Settings
+
+| Decision | Setting | Follow-up |
 | --- | --- | --- |
-| Board cadence by kind | 05:00 and 17:00 UTC | Three days of complete hourly observations, with enough openings and closures to compare misses and delays. |
-| Forem cadence | 05:00 and 17:00 UTC | The pilot stopped after the feed returned HTTP 429. The hourly sample excludes the feed. |
-| Workday cadence | Rolling crawl at the same slots | The current adapter meets managed challenges even at low request rates. Follow idx-4g for evidence on the daily dataset. |
-| Daily source discovery | $1.50 | Three completed budget arms and the yield from the sources they add. |
-| Daily description facts | $15.00 | Settled Responses reads with observed cache hits, plus two complete weekday crawl days that include both scopes. |
+| Scheduled crawls | 05:00 and 17:00 UTC | Use the hourly sample to revisit cadence by source kind. Forem stopped after HTTP 429. The current Workday adapter meets managed challenges, so its cadence needs evidence from [idx-4g](../idx-4g-workday-daily-dataset.md). |
+| Source discovery | $1.50/day | Use the completed budget curve and the yield from added sources to revisit this cap. |
+| Description facts | $15/day | Revisit the ongoing cap with settled Responses Batch usage and two weekday crawl days across both scopes. |
+| Temporary facts backlog cap | $60/day on the production worker | Restore `INDEX_FACTS_DAILY_USD=15` after the one-time backlog clears. |
 
-The configured amounts are from the production worker on December 9. Budget and
-cadence changes need Pedro's decision.
+The hourly sample and budget measurements continue after merge.
 
 ## Initial production observations
 
