@@ -11,7 +11,7 @@ from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import BaseModel, Field, create_model
+from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from . import countries as country_data
 from . import criteria
@@ -32,7 +32,8 @@ LOCATION_EFFORT = "low"
 LOCATION_OUTPUT_LIMIT = 1280
 LOCATION_ENDPOINT = "/v1/responses"
 LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
-Quote = Annotated[str, Field(min_length=1, max_length=800)]
+# PostgreSQL text and jsonb cannot hold NUL, and a quote kept unverified (an uncertain work option) is saved as written.
+Quote = Annotated[str, Field(min_length=1, max_length=800), AfterValidator(lambda text: text.replace("\x00", ""))]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
 PERIODS = {"year": "annual", "month": "monthly"}
