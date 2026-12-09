@@ -9,6 +9,10 @@
 | Paid runs | None beyond the existing proxy plan |
 | Needs the owner | Merge |
 
+## Outcome
+
+Merged as PR 396 on 2026-12-09. The rolling, paced crawl did not raise recall: Workday's 429s are Cloudflare challenges that come at any pace. [idx-4g](idx-4g-workday-daily-dataset.md) takes over the coverage goal, and keeps this crawl only for what its dataset lacks.
+
 ## Goal
 
 Hold at least 95% of the Workday openings per-user search finds, so Workday passes the [coverage gate](README.md#coverage-gate) on its own. On December 9 the index held 1.8% of them, which alone blocks [idx-6](idx-6-cutover.md).
