@@ -1,11 +1,13 @@
 import json
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from pydantic import create_model
 
-from rolewatch import description_facts
+from rolewatch import description_facts, paid_usage
+from rolewatch.paid_usage import response_text
 from rolewatch.evals import __main__ as cli
 from rolewatch.evals.posting_facts_sample import SAMPLE_VERSION
 from rolewatch.evals.targets import description_facts as target
@@ -65,7 +67,23 @@ def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, s
         return model.schema.model_validate(empty_reading().model_dump())
 
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setattr(description_facts, "invoke_openai", reply)
+    def responses(body, *, step):
+        assert step == description_facts.LOCATION_STEP
+        assert body["input"][0]["role"] == "developer"
+        assert json.loads(body["input"][1]["content"]) == {
+            "title": POSTING["title"], "description": POSTING["description"],
+        }
+        assert body["max_output_tokens"] == 1280
+        assert body["reasoning"] == {"effort": "low"}
+        assert body["prompt_cache_options"] == {"mode": "explicit"}
+        assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+        return {"work_options": []}
+
+    if step == description_facts.LOCATION_STEP:
+        monkeypatch.setattr(description_facts, "invoke_openai_responses", responses)
+        monkeypatch.setattr(description_facts, "invoke_openai", lambda *_, **__: pytest.fail("Called Chat Completions"))
+    else:
+        monkeypatch.setattr(description_facts, "invoke_openai", reply)
     facts = description_facts.extract(POSTING, step)
     assert {getattr(facts, name).state for name in type(facts).model_fields} == {"unstated"}
 
@@ -75,6 +93,49 @@ def test_a_failed_reply_raises_so_the_caller_can_retry(monkeypatch):
     monkeypatch.setattr(description_facts, "invoke_openai", lambda *args, **kwargs: None)
     with pytest.raises(ValueError):
         description_facts.extract(POSTING, description_facts.STEP)
+
+
+@pytest.mark.parametrize("status,part", [
+    ("incomplete", {"type": "output_text", "text": '{"work_options": []}'}),
+    ("completed", {"type": "refusal", "refusal": "Unable to read this posting."}),
+])
+def test_unusable_location_responses_do_not_supply_facts(status, part):
+    assert not response_text({"status": status, "output": [{"type": "message", "content": [part]}]})
+
+
+@pytest.mark.parametrize("failed", [False, True], ids=["reported_usage", "missing_usage"])
+def test_sync_location_reserves_the_count_and_records_each_attempt(monkeypatch, failed):
+    body = description_facts.location_request(POSTING)
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.with_options.return_value = client
+    client.responses.input_tokens.count.return_value = SimpleNamespace(input_tokens=100)
+    create = client.responses.create
+    create.return_value.model_dump.return_value = {
+        "status": "completed", "model": "gpt-6-luna",
+        "usage": {"input_tokens": 100, "output_tokens": 200,
+                  "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 30}},
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": '{"work_options": []}'}]}],
+    }
+    hold = object()
+    reserve = Mock(return_value=hold)
+    record = Mock()
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: client)
+    monkeypatch.setattr(paid_usage, "reserve_call", reserve)
+    monkeypatch.setattr(paid_usage, "record_usage", record)
+
+    if failed:
+        create.side_effect = ValueError("No usage returned")
+        with pytest.raises(ValueError, match="No usage returned"):
+            paid_usage.invoke_openai_responses(body, step=description_facts.LOCATION_STEP)
+        record.assert_called_once_with(hold, input_tokens=0, output_tokens=0, estimated_dollars=None)
+    else:
+        assert paid_usage.invoke_openai_responses(body, step=description_facts.LOCATION_STEP) == {"work_options": []}
+        record.assert_called_once_with(hold, input_tokens=100, output_tokens=200,
+                                       estimated_dollars=Decimal("0.00010895"))
+    reserve.assert_called_once_with("openai", Decimal("0.0006525"))
+    client.with_options.assert_called_once_with(max_retries=3)
+    create.assert_called_once_with(**body, service_tier="default")
 
 
 def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():

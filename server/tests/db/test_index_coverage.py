@@ -240,8 +240,9 @@ def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_
         assert index_coverage.lookup_all(conn, [find])[0]["matched_by"] == "employer_title"
 
 
+@pytest.mark.parametrize("use_span", [False, True], ids=["literal_quote", "private_quote"])
 def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_its_labeled_quote(
-        disposable_database, monkeypatch, tmp_path):
+        disposable_database, monkeypatch, tmp_path, use_span):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "content": "This is a hybrid role."}]})
     monkeypatch.setattr(location_bench, "private_path", lambda path: path)
     with store.db(control=True) as conn:
@@ -251,6 +252,8 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         opening = conn.execute("SELECT id, current_version FROM rolewatch_index.openings").fetchone()
     claim = {"value": {"mode": "hybrid", "hiring_area": None, "worksites": [], "attendance": None,
                        "located_utc_range": None}, "source": "description", "ref": "description", "quote": "This is a hybrid role"}
+    if use_span:
+        claim["quote_span"] = [0, len(claim.pop("quote"))]
     labels = tmp_path / "labels.json"
     case = {"id": f"prod:{opening['id']}", "posting_version": opening["current_version"], "group": "g",
             "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
@@ -260,6 +263,7 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         assert location_bench.build(conn, tmp_path / "panel.json") == 1
         panel = json.loads((tmp_path / "panel.json").read_text())
         assert panel["cases"][0]["posting"]["description"] == "This is a hybrid role."
+        assert panel["cases"][0]["expected_facts"]["work_options"]["claims"][0]["quote"] == "This is a hybrid role"
         assert panel["private"] is True
         # Dedup moves a version to the surviving opening, so the label's opening id is not needed to find it.
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"id": "prod:999999"}]}))

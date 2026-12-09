@@ -6,6 +6,7 @@ and currencies, and verifies pay terms. `check` in `eligibility.py` applies the 
 import json
 import re
 from collections import Counter
+from functools import lru_cache
 from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -17,7 +18,7 @@ from . import criteria
 from .config import OPENAI_MODEL
 from .countries import COUNTRIES, country_code
 from .criteria import EmploymentType, WorkArrangement
-from .paid_usage import invoke_openai, structured_model
+from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
 from .posting_facts import ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement, WorkOption
 from .screening_facts import currency_code, matching_posting_quote, quoted_amount, quoted_pay_terms
 from .store import digest
@@ -27,8 +28,10 @@ MODEL = OPENAI_MODEL
 STEP = "description_facts"
 LOCATION_STEP = "description_location"
 LOCATION_MODEL = "openai:gpt-6-luna"
-LOCATION_EFFORT = "medium"
-LOCATION_OUTPUT_LIMIT = 2048
+LOCATION_EFFORT = "low"
+LOCATION_OUTPUT_LIMIT = 1280
+LOCATION_ENDPOINT = "/v1/responses"
+LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
 Quote = Annotated[str, Field(min_length=1, max_length=800)]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
@@ -117,6 +120,29 @@ class WorkOptionReading(BaseModel):
     # The words in the quote that state the time-zone range, or null.
     zone_words: str | None = Field(max_length=60)
     quote: Quote
+
+
+class EvidenceFirst(BaseModel):
+    # The location normalization schema. Employer research uses WorkOptionReading.
+    quote: Quote = Field(description=(
+        "One verbatim, contiguous description passage. Include adjacent sentences or location label lines if they "
+        "supply a field. Leave the list empty without an explicit arrangement."))
+    mode: WorkArrangement = Field(description=(
+        "Work arrangement of this hire, or actual operating practice adopted for all hires (e.g. We operate on a "
+        "hybrid work model), regardless of heading. Company options, policies, branding, other teams, pay and scope "
+        "of responsibilities do not state how this job is worked. Hybrid days in the office and remotely are one mode."))
+    hiring_area: Places = Field(description=(
+        "Use null unless the passage states where this hire can live or work remotely. "
+        "A country describing a hybrid or onsite office belongs only to worksites. Only a separate residence or "
+        "hiring condition can restrict that option's hiring area. A country in a remote job location label gives the "
+        "remote hiring area. Copy the place or exact worldwide phrase. Respect which option each place applies to."))
+    worksites: list[str] = Field(max_length=20, description=(
+        "Names of actual offices/cities this mode is tied to. Copy only from the evidence."))
+    zone_words: str | None = Field(max_length=60, description=(
+        "Copy the zone name or both endpoints if the hire must live there, including a Time Zone field beside the "
+        "work location. Never use working hours or overlap to infer residence."))
+    attendance: str | None = Field(max_length=200, description=(
+        "Exact words giving attendance, office days, or working-hours overlap for this mode."))
 
 
 class RequirementReading(BaseModel):
@@ -267,7 +293,7 @@ is one whole sentence or list line, quoted once. Never split a sentence into two
 }
 LOCATION_GROUPS = ("work_options",)
 DETAIL_GROUPS = tuple(name for name in GROUPS if name not in LOCATION_GROUPS)
-LocationReading = create_model("DescriptionLocation", work_options=(GROUPS["work_options"].output, ...))
+LocationReading = create_model("DescriptionLocation", work_options=(list[EvidenceFirst], ...))
 DetailReading = create_model("DescriptionDetails", **{name: (GROUPS[name].output, ...) for name in DETAIL_GROUPS})
 
 
@@ -283,29 +309,40 @@ def payload(posting):
     return {"title": posting["title"], "description": posting["description"]}
 
 
-def location_batch_request(posting):
+@lru_cache
+def location_format():
     schema = convert_to_openai_tool(LocationReading, strict=True)["function"]
     schema["schema"] = schema.pop("parameters")
+    return {"format": {"type": "json_schema", **schema}}
+
+
+def location_request(posting):
     return {
         "model": LOCATION_MODEL.split(":", 1)[1],
-        "messages": [{"role": "system", "content": LOCATION_PROMPT},
-                     {"role": "user", "content": json.dumps(payload(posting), ensure_ascii=False)}],
-        "reasoning_effort": LOCATION_EFFORT,
-        "max_completion_tokens": LOCATION_OUTPUT_LIMIT,
+        "input": [
+            {"role": "developer", "content": [{
+                "type": "input_text", "text": LOCATION_PROMPT, "prompt_cache_breakpoint": {"mode": "explicit"},
+            }]},
+            {"role": "user", "content": json.dumps(payload(posting), ensure_ascii=False)},
+        ],
+        "text": location_format(),
+        "reasoning": {"effort": LOCATION_EFFORT},
+        "max_output_tokens": LOCATION_OUTPUT_LIMIT,
+        "store": False,
+        "truncation": "disabled",
+        "prompt_cache_options": LOCATION_CACHE_OPTIONS,
         "prompt_cache_key": "rolewatch-" + sha256(LOCATION_PROMPT.encode()).hexdigest()[:24],
-        "response_format": {"type": "json_schema", "json_schema": schema},
     }
 
 
 def read(posting, step) -> tuple[PostingFacts, Counter]:
     """The grounded facts, and the quotes dropped per field. A failed call raises."""
     if step == LOCATION_STEP:
-        schema, instructions, effort, limit = LocationReading, LOCATION_PROMPT, LOCATION_EFFORT, LOCATION_OUTPUT_LIMIT
+        parsed = invoke_openai_responses(location_request(posting), step=step)
+        reading = LocationReading.model_validate(parsed) if parsed is not None else None
     else:
-        schema, instructions, effort, limit = DetailReading, DETAIL_PROMPT, None, None
-    model = structured_model(LOCATION_MODEL if step == LOCATION_STEP else MODEL, schema, instructions, timeout=60, reasoning_effort=effort,
-                             output_token_limit=limit)
-    reading = invoke_openai(model, instructions, payload(posting), step=step)
+        model = structured_model(MODEL, DetailReading, DETAIL_PROMPT, timeout=60)
+        reading = invoke_openai(model, DETAIL_PROMPT, payload(posting), step=step)
     if reading is None:
         raise ValueError("The description facts reply has no parsed output")
     return ground(reading, posting["description"])
@@ -429,7 +466,7 @@ def zone_range(words, quote):
         return west, east
 
 
-def work_option(reading: WorkOptionReading, quote, description):
+def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
     """The option when its quote states the mode in the mode table's words and is not pay. Its hiring area, sites,
     attendance, and range stay only where the quote holds their words, and are unknown otherwise.
     """
