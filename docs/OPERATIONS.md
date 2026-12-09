@@ -176,7 +176,8 @@ a fact the description also reads (location, pay, employment type, payroll,
 headquarters) first waits for the description, which can offer another option or
 the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
-description is read once and a settings change re-screens with no new read. The fit step runs last, only for openings that pass every check.
+description is read once and a settings change re-screens with no new read. The pages of the
+headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
 
 A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
 stage that cannot be read after the worker's last attempt, publishes the opening
@@ -376,7 +377,7 @@ the spend ledger so it can reserve each attempt.
 
 ### Index matching shadow run
 
-Run migration 28 with `python -m rolewatch.pilot migrate` before deploying the
+Run migration 29 with `python -m rolewatch.pilot migrate` before deploying the
 API and worker. Set `INDEX_MATCH_MODE=shadow` on the worker to queue comparisons
 for full searches. Rolewatch saves discovery visibility when the search settles,
 then starts the comparison in the background.

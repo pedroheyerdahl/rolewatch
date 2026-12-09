@@ -9,6 +9,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from http.client import HTTPException
 from typing import Literal, NamedTuple, TypedDict
 
@@ -31,7 +32,7 @@ from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completio
 from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import matching_posting_quote, posting_language
-from .store import claim_posting_facts, digest, save_posting_facts, saved_posting_facts
+from .store import claim_posting_facts, digest, save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
@@ -98,6 +99,15 @@ class FactStore(NamedTuple):
 
 
 POSTING_FACT_STORE = FactStore(saved_posting_facts, save_posting_facts, claim_posting_facts)
+EMPLOYER_PAGES = employer.PageStore(
+    partial(saved_employer_pages, days=employer.EMPLOYER_PAGES_DAYS), save_employer_pages,
+    partial(claim_posting_facts, "employer_pages"),
+)
+
+
+def saved_screening_attempt(*, final):
+    return ScreeningAttempt(final=final, saved_facts=POSTING_FACT_STORE,
+                            research=partial(employer.research, pages=EMPLOYER_PAGES))
 
 
 @dataclass

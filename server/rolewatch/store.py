@@ -25,7 +25,7 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import (consolidate, coverage_bench, crawl_subsets, enterprise_sites, first_matches_email,
+from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites, first_matches_email,
                          index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
                          source_discovery, work_leases)
@@ -43,7 +43,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (20, jsonld_sites.migrate), (21, index_dedup.migrate),
               (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
-              (28, index_cascade.migrate))
+              (28, employer_pages.migrate), (29, index_cascade.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
@@ -205,6 +205,23 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, 
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
                         ON CONFLICT (step_digest, read_digest) DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
+
+
+def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:
+    """The pages an employer search saved in the last `days` days, or None when there are none."""
+    with db(control=True) as conn:
+        row = conn.execute("""SELECT pages FROM rolewatch_index.employer_pages
+                               WHERE page_key=%s AND saved_at > now() - make_interval(days => %s)""",
+                           (page_key, days)).fetchone()
+    return None if row is None else tuple(row["pages"])
+
+
+def save_employer_pages(page_key: str, pages: tuple[dict, ...]) -> None:
+    """Save the pages for every workspace. A later save replaces the earlier one."""
+    with db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key, pages) VALUES (%s,%s)
+                        ON CONFLICT (page_key) DO UPDATE SET pages=EXCLUDED.pages, saved_at=now()""",
+                     (page_key, Jsonb(list(pages))))
 
 
 @contextmanager

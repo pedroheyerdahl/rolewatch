@@ -242,6 +242,23 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             running.result(timeout=5)
 
 
+def test_the_worker_searches_a_companys_headquarters_once_for_every_workspace(workspace_database, monkeypatch, exa_transport):
+    from rolewatch import employer
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = (b'{"results":[{"url":"https://fixture.com/contact","text":"Headquarters in Brazil"}],'
+                          b'"costDollars":{"total":0.007}}')
+    posting = {"key": "lever:fixture:1", "company": "Fixture", "title": "Engineer", "url": "https://jobs.lever.co/fixture/1"}
+    for number in ("1", "2"):
+        found, issue = employer.research({**posting, "url": posting["url"][:-1] + number}, need_employer=True,
+                                         need_hiring_area=False, pages=graph.EMPLOYER_PAGES)
+        assert issue is None
+        assert [source["url"] for source in found] == ["https://fixture.com/contact"]
+    assert len(exa_transport.requests) == 1
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.employer_pages").fetchone()["n"] == 1
+
+
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
     from rolewatch import employer
     from tests.search_fixtures import POSTING

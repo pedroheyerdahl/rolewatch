@@ -560,6 +560,34 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
     assert json.loads(candidate.read_text())["cost"]["usd"] == cached["cost"]["usd"]
 
 
+def test_a_recording_run_searches_a_repeated_headquarters_request_once_and_never_uses_the_production_key(tmp_path, monkeypatch):
+    panel = tmp_path / "panel.json"
+    write_panel(panel, {"id": "first"}, {"id": "second"})
+    searches, keys = [], []
+
+    def run(_case):
+        def search():
+            searches.append(True)
+            keys.append(config.exa_api_key())
+            return {"dollars": 0.01, "latency_ms": 20}
+
+        paid_usage.observe_provider_call("exa", "eligibility_research", {"query": "company address"}, 0.1, search)
+        paid_usage.observe_provider_call("exa", "source_discovery_search", {"query": "boards"}, 0.1, search)
+        return {"result": {"outcome": "strong"}}
+
+    monkeypatch.setattr(screening, "run", run)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setenv("EXA_API_KEY", "production-key")
+    monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "eval-key")
+    report = tmp_path / "report.json"
+    assert cli.main(["screening", "--dataset", str(panel), "--record", str(tmp_path / "tape"), "--out", str(report)]) == 0
+    # The headquarters search runs once for both cases. Source discovery pays for every search.
+    assert searches == [True] * 3
+    assert keys == ["eval-key"] * 3
+    assert sorted(row["cost_usd"] for row in json.loads(report.read_text())["items"]) == [0.01, 0.02]
+    assert len(list((tmp_path / "tape" / "eligibility_research").rglob("*.json"))) == 2
+
+
 @pytest.mark.parametrize("has_manifest", [True, False], ids=["manifest", "legacy-cache"])
 def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatch, capsys, has_manifest):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
@@ -613,7 +641,8 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
 
     monkeypatch.setattr(graph, "ScreeningAttempt", Attempt)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setenv("EXA_API_KEY", "fixture-key")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "fixture-key")
     directory = tmp_path / "tape"
     report = directory / "report.json"
     args = ["screening", "--workspace", str(workspace), "--out", str(report)]
@@ -625,7 +654,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     if reply.parent != step:
         reply.parent.rmdir()
     step.rmdir()
-    monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.delenv("ROLEWATCH_EVAL_EXA_API_KEY")
     if capture_mode == "cache":
         assert cli.main([*args, "--cache", str(directory)]) == 0
     monkeypatch.delenv("OPENAI_API_KEY")

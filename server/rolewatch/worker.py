@@ -26,7 +26,7 @@ from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_fact
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import POSTING_FACT_STORE, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
+from .graph import build_graph, saved_screening_attempt, screening_call_guard, triage_titles
 from .invitation_email import send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
@@ -391,8 +391,7 @@ def assess(task, graph):
     token = screening_call_guard.set(
         partial(screening_runs.reserve_screening_call, task),
     )
-    attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=POSTING_FACT_STORE)
+    attempt = saved_screening_attempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS)
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):

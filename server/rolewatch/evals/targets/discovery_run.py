@@ -36,7 +36,7 @@ def cases(args):
     if args.mode != "cache" or args.max_usd is None or args.dataset is None:
         raise ValueError("Discovery run requires --dataset, a shared --cache, and --max-usd.")
     if not (config.model_configured() and config.exa_configured()):
-        raise ValueError("Set the evaluation OPENAI_API_KEY and EXA_API_KEY for discovery run.")
+        raise ValueError("Set OPENAI_API_KEY and ROLEWATCH_EVAL_EXA_API_KEY for discovery run.")
     if not os.environ.get("ROLEWATCH_EVAL_DB_URL"):
         raise ValueError("Set ROLEWATCH_EVAL_DB_URL to a local PostgreSQL server that can create databases.")
     dataset = json.loads(args.dataset.read_text(encoding="utf-8"))

@@ -227,7 +227,7 @@ def _reserve_screenings(conn, run_id, count):
 def _dry_screen(screening_graph, row, profile):
     store.check_worker_stopping()
     profile_input = store.screening_envelope(store.normalize_screening_posting(row["posting"]), profile)
-    attempt = graph.ScreeningAttempt(final=False, saved_facts=graph.POSTING_FACT_STORE)
+    attempt = graph.saved_screening_attempt(final=False)
     with store.bind_workspace(INDEX_WORKSPACE_ID), measure() as metrics:
         try:
             output = screening_graph.invoke({"input": profile_input}, context=attempt)
