@@ -1229,6 +1229,47 @@ def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_
     assert index_state(index_conn, survivor)["state"] == "open"
 
 
+WVU_SITES = [f"https://wvu.wd1.myworkdayjobs.com/wday/cxs/wvu/{site}/jobs" for site in ("WVUH", "Careers")]
+
+
+def workday_posting(requisition, title, *, url_requisition=None, site="WVUH"):
+    return {"key": f"workday:wvu.wd1.myworkdayjobs.com:wvu:{requisition.lower()}", "title": title,
+            "url": f"https://wvu.wd1.myworkdayjobs.com/{site}/job/Morgantown/{title}_{url_requisition or requisition}",
+            "company": "WVU Medicine", "location": "Morgantown", "description": "Care for patients."}
+
+
+def test_workday_postings_join_only_by_requisition_and_a_collapsed_opening_splits_by_posting(index_conn):
+    for url in WVU_SITES:
+        index_store.register_source(index_conn, "workday", url, "WVU Medicine", "workspace")
+    # The URL IDs of two requisitions used to be cut to the same alias, "jr26".
+    nurse = list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-51933", "Nurse"))
+    therapist = list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist"))
+    assert nurse != therapist
+    # A URL can add a revision the requisition lacks. The requisition on the tenant's other site is the same opening,
+    # and the URL as written still names it.
+    revised = workday_posting("R-2729682", "Engineer", url_requisition="R-2729682-1")
+    engineer = list_posting(index_conn, WVU_SITES[0], revised)
+    assert list_posting(index_conn, WVU_SITES[1], {**revised, "url": revised["url"].replace("WVUH", "Careers")}) == engineer
+    assert set(store.identity_keys({"url": revised["url"]})) <= set(index_state(index_conn, engineer)["identity_keys"])
+
+    # Before the fix both requisitions were saved into one opening under the shared alias, with no merge record.
+    alias = "ats:workday:wvu.wd1.myworkdayjobs.com:wvu:jr26"
+    for table in ("posting_versions", "posting_presence"):
+        index_conn.execute(f"UPDATE rolewatch_index.{table} SET opening_id=%s WHERE opening_id=%s", (nurse, therapist))
+    index_conn.execute("DELETE FROM rolewatch_index.openings WHERE id=%s", (therapist,))
+    index_conn.execute("UPDATE rolewatch_index.openings SET identity_keys=identity_keys||%s WHERE id=%s",
+                       ([alias], nurse))
+    (split,) = index_store.split_collapsed_openings(index_conn, "workday")[nurse]
+    assert index_state(index_conn, nurse)["postings"] == [workday_posting("JR26-51933", "Nurse")["key"]]
+    assert alias not in index_state(index_conn, nurse)["identity_keys"]
+    assert index_state(index_conn, split) | {"identity_keys": None} == {
+        "state": "open", "merged_into": None, "identity_keys": None, "published_at": None,
+        "postings": [workday_posting("JR26-33311", "Therapist")["key"]], "sources": [WVU_SITES[0]]}
+    assert list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist")) == split
+    # The opening that holds one requisition on two sites is left whole.
+    assert index_store.split_collapsed_openings(index_conn, "workday") == {}
+
+
 CAREERS = "https://werkenbij.vanderzee.nl"
 AGGREGATOR = "https://dewolffwerkt.nl"
 

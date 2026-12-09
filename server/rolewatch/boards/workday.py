@@ -161,7 +161,7 @@ def request_context(check_cancelled, *, max_wait=INLINE_WAIT, wait_in_all=None):
     return context
 
 
-def _workday_lead(parts, path):
+def _workday_lead(parts, path, *, exact=False):
     host = parts.hostname
     if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
         site, external = match.groups()
@@ -171,12 +171,13 @@ def _workday_lead(parts, path):
         if not re.fullmatch(r"[A-Za-z0-9-]+", req):
             return None
         board = f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
-        return tenant[1], board, _requisition(req)
+        return tenant[1], board, req.lower() if exact else _requisition(req)
     return None
 
 
 def _requisition(text):
-    # Some Workday public URLs append the posting revision to a requisition.
+    # Some Workday public URLs append the posting revision to a requisition. Others write requisitions such as
+    # JR26-51933 in the same shape, so the shortened ID only finds crawl targets and never identifies an opening.
     return re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", text).lower()
 
 
@@ -332,6 +333,7 @@ def _workday_detail(source, path):
 ADAPTER = Adapter(
     (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({TENANT})/{SITE_SLUG}/jobs/?"), ""),
     detail_targets=_workday_targets, fetch_detail=_workday_detail, lead=_workday_lead,
+    url_requisition=lambda parts, path: (lead := _workday_lead(parts, path, exact=True)) and lead[2],
     target_requisition=_target_requisition,
     search_domains=(_WORKDAY_DOMAIN,),
 )
