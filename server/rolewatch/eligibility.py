@@ -96,11 +96,6 @@ def without_uncertain(facts, settings):
 
     claims = facts.work_options.claims
     certain = [claim for claim in claims if not claim.value.uncertain]
-    # Office days an uncertain option states leave with it, so they never remove a remote option beside it.
-    requirements = [claim for claim in facts.application_requirements.claims
-                    if not office_days(claim, [option for option in claims if option.value.uncertain])]
-    facts = facts.model_copy(update={"application_requirements": facts.application_requirements.model_copy(
-        update={"claims": requirements})})
     return with_options(facts, certain), [claim for claim in claims if claim.value.uncertain and fits(claim.value)]
 
 
@@ -188,18 +183,15 @@ def allowed_modes(settings):
     return settings.work_arrangements or list(WORK_ARRANGEMENTS)
 
 
-def office_days(requirement, options):
-    """Office days quoted from the passage that offers a hybrid or on-site option, such as "or hybrid from our NYC
-    office, 3 days a week", belong to that option. A form question is its own source."""
-    return requirement.value.kind == "onsite_attendance" and any(
-        option.value.mode in ("hybrid", "onsite") and requirement.source == option.source
-        and (requirement.quote in option.quote or option.quote in requirement.quote) for option in options)
-
-
 def described_options(facts):
-    """Option claims, and the requirements that remove the remote option: office days no option states."""
+    """Option claims, and the requirements that remove the remote option."""
+    # Only a stated office option can scope its own attendance. A form question is its own source.
+    offices = [claim for claim in facts.work_options.claims
+               if claim.value.mode in ("hybrid", "onsite") and not claim.value.uncertain]
     attendance = [claim for claim in facts.application_requirements.claims
-                  if claim.value.kind == "onsite_attendance" and not office_days(claim, facts.work_options.claims)]
+                  if claim.value.kind == "onsite_attendance"
+                  and not any(claim.source == office.source and (claim.quote in office.quote or office.quote in claim.quote)
+                              for office in offices)]
     options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
     return options, attendance
 

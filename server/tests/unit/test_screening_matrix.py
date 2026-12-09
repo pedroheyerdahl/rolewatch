@@ -291,13 +291,21 @@ REMOVED_OPTIONS = {
          [remote("Fully remote within Brazil", "Brazil")], "BR", [], (), ("application_requirements",),
          ("application_facts", "research_facts")),
         ("continue", (None, ["Canada"]), "application_facts")),
-    # Office days an uncertain option states leave with it and never remove the board's remote option.
-    "uncertain-office-days": (
+    # A stated requirement still applies when the mode in the same sentence is uncertain.
+    "required-office-days-beside-uncertain-mode": (
         ("greenhouse", label("Remote - Brazil"),
-         "Hybrid from our São Paulo office in Brazil, 3 days a week in the office, salary $150,000.",
-         [hybrid("Hybrid from our São Paulo office in Brazil, 3 days a week in the office", "Brazil")], "BR",
-         ["remote"], [{"kind": "onsite_attendance", "country": None, "quote": "3 days a week in the office"}]),
-        ("continue", ("remote", ["Brazil"]), "fit")),
+         "This is a hybrid role in Brazil, all employees must work from our office three days a week, "
+         "and salary is $150,000.",
+         [hybrid("This is a hybrid role in Brazil, all employees must work from our office three days a week",
+                 "Brazil")], "BR", ["remote"],
+         [{"kind": "onsite_attendance", "country": None,
+           "quote": "all employees must work from our office three days a week"}]),
+        ("excluded", None, "publish")),
+    "attendance-removes-only-option": (
+        ("greenhouse", label("Remote"), "You must work from our office three days a week.", [], "BR",
+         ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None,
+                                "quote": "You must work from our office three days a week."}]),
+        ("continue", None, "fit")),
     # The card shows the option open to the residence, not another the residence rules out.
     "option-open-to-the-residence": (
         ("greenhouse", label("Remote - United States"), "This is a hybrid role in São Paulo, Brazil.",
@@ -311,8 +319,8 @@ def test_the_card_and_the_next_read_follow_the_options_screening_keeps(name):
     posting, (outcome, place, stage) = REMOVED_OPTIONS[name]
     result, published, *_, route = run(*posting)
     assert result.outcome == outcome, result
-    shown = published.get("work_location")
-    assert (shown["arrangement"], shown["places"]) == place, shown
+    shown = published["work_location"]
+    assert ((shown["arrangement"], shown["places"]) if shown else None) == place, shown
     assert route == stage
 
 

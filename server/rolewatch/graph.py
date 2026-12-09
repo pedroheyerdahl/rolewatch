@@ -720,8 +720,9 @@ def card(state, work) -> dict:
     decision["location_scope"] = location
     if location == "excluded":
         decision["remote_evidence"] = decision["evidence"][0]
-    if place := work_location(result_of_check.work_options, rules, posting):
-        decision["work_location"] = place
+    # An explicit null tells the API that screening discarded the posting's options.
+    if facts.work_options.claims:
+        decision["work_location"] = work_location(result_of_check.work_options, rules, posting)
     if headquarters := facts.employer_hq_country.claims:
         decision.update(employer_hq_country=headquarters[0].value,
                         employer_evidence=cited(headquarters[:1], posting)[0])
