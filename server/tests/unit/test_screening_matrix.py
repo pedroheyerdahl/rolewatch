@@ -270,6 +270,48 @@ POSTINGS = {
         "greenhouse", {}, "Build things.\nSalary and benefits\n- 30 days holiday\n"
                           "- Hybrid working: 2 days a week in our Lisbon office",
         [hybrid("Hybrid working: 2 days a week in our Lisbon office")], "PT", ["remote"], "excluded"),
+    # Two countries in a comma list are both the hiring area.
+    "remote-two-countries": ("greenhouse", label("Remote - Canada, United States"), BUILD, [], "CA", ["remote"],
+                             "continue"),
+    "two-countries-any-mode": ("greenhouse", label("Canada, United States"), BUILD, [], "CA", [], "continue"),
+    # Remote work said in other languages or copied without its hyphen keeps a remote search.
+    "homeoffice": ("greenhouse", label("Berlin, Germany"),
+                   "Die Stelle ist zu 100% im Homeoffice innerhalb Deutschlands möglich.",
+                   [remote("Die Stelle ist zu 100% im Homeoffice innerhalb Deutschlands möglich.")], "DE", ["remote"],
+                   "continue"),
+    "telework-anywhere": ("greenhouse", label("Ottawa, Ontario, Canada"),
+                 "This position is eligible for full-time telework anywhere in Canada.",
+                 [remote("This position is eligible for full-time telework anywhere in Canada.", "Canada")], "CA",
+                 ["remote"], "continue"),
+    "hyphen-dropped": ("greenhouse", label("Berlin, Germany"), "This role is fully-remote within Germany.",
+                       [remote("This role is fully remote within Germany.", "Germany")], "DE", ["remote"], "continue"),
+    # A currency after the amount still makes a pay tier label.
+    "tier-above-trailing-code": ("greenhouse", label("Remote"), "Remote, United States:\n150,000 - 180,000 USD",
+                                 [remote("Remote, United States", "United States")], "CA", ["remote"], "continue"),
+    "tier-above-trailing-euro": ("greenhouse", label("Remote"), "Remote Germany:\n60.000 € - 70.000 €",
+                                 [remote("Remote Germany", "Germany")], "ES", ["remote"], "continue"),
+    "tier-trailing-code": ("greenhouse", label("Berlin, Germany"), "Remote Germany: 60.000 - 70.000 EUR",
+                           [remote("Remote Germany", "Germany")], "DE", ["remote"], "excluded"),
+    # Georgia in a description may be the state.
+    "georgia-in-description": ("greenhouse", {}, "This is a fully remote position open to residents of Georgia.",
+                               [remote("This is a fully remote position open to residents of Georgia.", "Georgia")],
+                               "US", ["remote"], "continue"),
+    # A label's own mode beside a posting-wide one is another option.
+    "secondary-remote-place": ("ashby", {"location": "New York, NY, United States", "workplaceType": "Hybrid",
+                                         "secondaryLocations": [{"location": "Remote - Canada"}]}, BUILD, [], "CA",
+                               ["remote"], "continue"),
+    "metadata-hybrid-remote-place": ("greenhouse", {"location": {"name": "Remote - Canada; New York, NY"},
+                                                    "metadata": [{"name": "Workplace Type", "value": "Hybrid"}]},
+                                     BUILD, [], "CA", ["remote"], "continue"),
+    # A pay heading counts only for its own section, and a lone benefit is no heading.
+    "lone-equity-line": ("greenhouse", {}, "What we offer\nHealth insurance\nEquity\nWe operate on a hybrid work model",
+                         [hybrid("We operate on a hybrid work model")], "DE", ["remote"], "excluded"),
+    "heading-in-earlier-section": ("greenhouse", label("Remote"),
+                                   "Compensation\nThe range is $150,000-$180,000.\n\n"
+                                   "How and where we work at Acme Corporation today\n"
+                                   "This role is remote within Canada only.",
+                                   [remote("This role is remote within Canada only.", "Canada")], "US", ["remote"],
+                                   "excluded"),
 }
 
 
@@ -284,3 +326,11 @@ def test_splitting_statements_takes_linear_time():
     started = time.perf_counter()
     list(description_facts.statements("A. " * 20_000))
     assert time.perf_counter() - started < 0.5
+
+
+def test_a_quote_repeated_on_a_long_line_is_read_quickly():
+    reading = description_facts.WorkOptionReading(mode="remote", hiring_area=None, worksites=[], attendance=None,
+                                                  zone_words=None, quote="Remote")
+    started = time.perf_counter()
+    description_facts.work_option(reading, "Remote", "Remote work is great. " * 2300)
+    assert time.perf_counter() - started < 1

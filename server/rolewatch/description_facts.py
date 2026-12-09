@@ -6,6 +6,7 @@ and currencies, and verifies pay terms. `check` in `eligibility.py` applies the 
 import json
 import re
 from collections import Counter
+from itertools import chain
 from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -67,9 +68,10 @@ PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor
 # word, such as `Compensation & Benefits`, can hold how the employer works, so it is not one. An amount is a number
 # after a currency symbol, or one the size of a salary beside an ISO currency code, so "EST 9-5" and "401k PTO" are no
 # pay.
-PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "equity", "remuneration")
-PAY_HEADING_WORDS = PAY_HEADINGS + ("base", "annual", "total", "range", "ranges", "band", "bands", "transparency",
-                                    "information", "details", "and", "&", "the", "our", "expected", "estimated")
+PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "remuneration")
+PAY_HEADING_WORDS = PAY_HEADINGS + ("equity", "base", "annual", "total", "range", "ranges", "band", "bands",
+                                    "transparency", "information", "details", "and", "&", "the", "our", "expected",
+                                    "estimated")
 LABEL_WORDS = 6
 CURRENCY_CODES = (
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
@@ -80,8 +82,7 @@ CURRENCY_CODES = (
     "USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL"
 ).split()
 _SALARY = r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
-_CURRENCY = rf"\b(?:{'|'.join(CURRENCY_CODES)})\b"
-PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|{_CURRENCY}\s*{_SALARY}|{_SALARY}\s*{_CURRENCY}"
+PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b(?P<before>[A-Z]{{3}})\b\s*{_SALARY}|{_SALARY}\s*\b(?P<after>[A-Z]{{3}})\b"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
 ZONE_OFFSETS = {
     "pt": -8, "pst": -8, "pacific": -8, "pacific standard time": -8, "pdt": -7, "pacific daylight time": -7,
@@ -401,15 +402,30 @@ def place_countries(places, parts=False):
 
 def country(name):
     """The country a place names, or the country of a demonym such as "Canadian" in "Canadian residents"."""
-    if not name:
+    if not name or bare(name).casefold() in country_data.STATE_NAMES:
         return None
     return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
 
 
+def amount(text):
+    """Where the first amount in the text starts and ends. A range counts from its first number, so the amount of
+    `150,000 - 180,000 USD` starts at 150,000."""
+    for match in re.finditer(PAY_LINE, text):
+        if (match["before"] or match["after"] or "USD") in CURRENCY_CODES:
+            start = match.start()
+            while start and (text[start - 1] in "0123456789., \t-–—$€£"
+                             or text[start - 1] in "kK" and text[start - 2:start - 1].isdigit()):
+                start -= 1
+            while start < match.start() and text[start] in " \t-–—":
+                start += 1
+            return start, match.end()
+    return None
+
+
 def opens_with_amount(text):
     """The text starts with an amount, after only the colon or dash that ends a label."""
-    amount = re.search(PAY_LINE, text)
-    return bool(amount) and not text[:amount.start()].strip(" \t:-–—")
+    found = amount(text)
+    return bool(found) and not text[:found[0]].strip(" \t:-–—")
 
 
 def statements(text):
@@ -432,10 +448,10 @@ def pay_label(statement, below=""):
     """A statement that only states pay: an amount alone, an amount after a short label and its colon, as
     `Remote (U.S. only): $100,000–$120,000` is, or a short label and its colon above a line that opens with an
     amount, as `Remote, Canada:` is. A few words may follow the amount, such as `per year`."""
-    amount = re.search(PAY_LINE, statement)
-    if amount is None:
+    found = amount(statement)
+    if found is None:
         return statement.endswith(":") and one_label(statement[:-1]) and opens_with_amount(below)
-    label, after = statement[:amount.start()].strip(), statement[amount.end():].split()
+    label, after = statement[:found[0]].strip(), statement[found[1]:].split()
     return len(after) <= LABEL_WORDS and (not label or label.endswith(":") and one_label(label[:-1]))
 
 
@@ -475,7 +491,7 @@ def without_pay(quote, description, base):
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
         if pay_label(statement, "" if rest else below):
             continue
-        (mixed if re.search(PAY_LINE, statement) else kept).append(part)
+        (mixed if amount(statement) else kept).append(part)
     return "\n".join(kept), "\n".join(mixed)
 
 
@@ -486,14 +502,27 @@ def under_pay_heading(quote, description, base):
     # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
     # under it.
     own = [source] if source.endswith(":") else []
-    for line in reversed(description[:max(base, 0)].splitlines() + own):
+    seen = False
+    for line in chain(own, lines_before(description, base)):
         line = line.strip()
+        # A blank line above other text ends its section, so a heading beyond it holds another section.
+        if not line and seen:
+            return False
+        seen = seen or bool(line)
         # A heading is a short line without sentence punctuation or an amount.
         if line and len(line.split()) <= LABEL_WORDS and line[0] not in "-•*" and line[-1] not in ".!?,;" \
-                and not re.search(PAY_LINE, line):
+                and not amount(line):
             words = re.findall(r"[\w&]+", line.casefold())
             return any(word in PAY_HEADINGS for word in words) and all(word in PAY_HEADING_WORDS for word in words)
     return False
+
+
+def lines_before(text, end):
+    """The lines before a place in the text, nearest first, starting with the text before it on its own line."""
+    while end > 0:
+        start = text.rfind("\n", 0, end) + 1
+        yield text[start:end]
+        end = start - 1
 
 
 def zone_range(words, quote):
@@ -515,28 +544,38 @@ def work_option(reading: WorkOptionReading, quote, description):
     sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise. A mode stated
     only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
     it fits, never exclude one."""
-    # The quote can appear more than once, as a pay tier and as a statement, so each place is read and the most
-    # certain reading wins.
-    words = criteria.MODE_WORDS[reading.mode]
-    places = [match.start() for match in re.finditer(re.escape(quote), description)] or [-1]
-    read = []
-    for base in places:
+    # The quote can appear more than once, as a pay tier and as a statement, so each line it is on is read, and the
+    # first certain reading wins.
+    words, uncertain, lines = criteria.MODE_WORDS[reading.mode], None, set()
+    for match in re.finditer(re.escape(quote), description) if quote in description else [None]:
+        base = match.start() if match else -1
+        line = description.rfind("\n", 0, base)
+        if line in lines:
+            continue
+        lines.add(line)
         kept, mixed = without_pay(quote, description, base)
         # A mode under a pay heading may be a pay tier label without its colon, so it is uncertain.
         if under_pay_heading(quote, description, base):
             kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
-        read.append((kept, mixed))
-    kept = next((kept for kept, _ in read if states(words, kept)), None)
-    if kept is None:
-        mixed = next((mixed for _, mixed in read if states(words, mixed)), None)
-        if mixed is None:
-            return None
-        return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, mixed), parts=True),
-                          uncertain=True)
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, kept), parts=True),
-                      worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
-                      attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
-                      located_utc_range=zone_range(reading.zone_words, kept))
+        if states(words, kept):
+            return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, kept), parts=True),
+                              worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
+                              attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
+                              located_utc_range=zone_range(reading.zone_words, kept))
+        # A quote that states its mode in words the table lacks, such as `zu 100% im Homeoffice`, is uncertain too;
+        # one in another mode's words is a misread.
+        if uncertain is None and (text := mixed if states(words, mixed) else kept or mixed) \
+                and (states(words, text) or not any(states(row, text) for row in criteria.MODE_WORDS.values())):
+            uncertain = text
+    if uncertain is None:
+        return None
+    return uncertain_option(reading, uncertain)
+
+
+def uncertain_option(reading, text):
+    """An option that keeps a posting its mode and hiring area could fit, and never rules one out."""
+    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, text), parts=True),
+                      uncertain=True)
 
 
 def requirement(reading: RequirementReading, quote):

@@ -17,8 +17,9 @@ WORK_ARRANGEMENTS = get_args(WorkArrangement)
 # The words that state each work mode, in a description or in a board's location label.
 MODE_WORDS = {
     "remote": ("remote", "remotely", "fully remote", "remoto", "remota", "teletrabajo", "teletrabalho", "télétravail",
-               "teletravail", "home office", "home-based", "home based", "work from home", "work-from-home",
-               "work from anywhere", "wfh", "telecommute", "virtual"),
+               "teletravail", "à distance", "a distancia", "home office", "homeoffice", "home-office", "home-based",
+               "home based", "homeworking", "work from home", "work-from-home", "work at home", "work from anywhere",
+               "wfh", "telecommute", "telework", "teleworking", "virtual"),
     "hybrid": ("hybrid", "híbrido", "híbrida", "hibrido", "hibrida"),
     "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
                "presencial", "at our office", "from the office"),

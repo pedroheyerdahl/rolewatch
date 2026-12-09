@@ -271,13 +271,12 @@ def located(where, country):
     listed = [part.strip() for parts in split for part in parts if part.strip()]
     areas = [area(piece) for piece in listed]
     joined = any(len(parts) > 1 for parts in split)
-    # Every piece must be a region or a country. A comma list of countries can be a place, as `Georgia, US` is, so
-    # it reads as an area only beside a region or with a joining word, as in `United States, Canada, & Brazil`; a
-    # region beside a city, as in `LATAM, São Paulo`, is a worksite. A place names at most a region and its country,
-    # so three or more country names are a list of them; codes are left out of that count, since `LA, CA, US` is
-    # Los Angeles, not Laos and Canada.
+    # Every piece must be a region or a country: beside a region, with a joining word, as in `United States, Canada, &
+    # Brazil`, or as country names, as in `Canada, United States`; a region beside a city, as in `LATAM, São Paulo`, is
+    # a worksite. Codes are left out of the names, since `LA, CA, US` is Los Angeles, not Laos and Canada, and so are
+    # names that are also US states, since `Georgia, US` is one place.
     if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or joined
-                       or len(listed) > 2 and all(map(country_named, listed))):
+                       or len(listed) > 1 and all(map(country_named, listed))):
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
@@ -368,8 +367,8 @@ def work_options(places, modes=(), applicants=None):
     them names a place that is not a country. A location list that holds a Remote entry with no place, or an
     applicant-location field, leaves the other locations out of the remote option's hiring area.
     """
-    modes = [item for item in modes if item]
-    found = [entry for location in places if location for entry in entries(location, not modes and not applicants)]
+    modes, places = [item for item in modes if item], [location for location in places if location]
+    found = [entry for location in places for entry in entries(location, not modes and not applicants)]
     if not modes and not applicants:
         return by_mode(found)
     remote_area = applicants is not None or any(entry.bare for entry in found)
@@ -385,7 +384,12 @@ def work_options(places, modes=(), applicants=None):
         else:
             claims.append(option(item.mode, sited, cites))
             attached = True
-    return claims + ([] if attached else by_mode(sited))
+    # A place whose label names a mode no field states, as a secondary `Remote - Canada` beside a Hybrid workplace
+    # type, is another option of its own.
+    stated = {item.mode for item in modes if item}
+    other = [entry for location in places for entry in entries(location, True)
+             if entry.mode and entry.mode not in stated and entry.where]
+    return claims + ([] if attached else by_mode(sited)) + by_mode(other)
 
 
 # Other facts
