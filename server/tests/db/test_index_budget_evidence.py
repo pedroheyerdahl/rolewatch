@@ -25,15 +25,16 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
                 VALUES (%s,%s,'Example',%s,%s) RETURNING id
             """, (kind, f"https://{kind}.example", origin, created)).fetchone()["id"]
 
-        def reads(source_id, scope, at, postings, *, written=None, state="complete", step_end=None):
+        def reads(source_id, scope, at, postings, *, written=None, state="complete", step_end=None,
+                  manual=False, error=None):
             run = conn.execute("""
-                INSERT INTO rolewatch_index.crawl_runs (slot,state,scope,started_at,finished_at)
-                VALUES (%s,'complete',%s,%s,%s) RETURNING id
-            """, (at, scope, at, step_end or written or at)).fetchone()["id"]
+                INSERT INTO rolewatch_index.crawl_runs (slot,state,scope,started_at,finished_at,source_ids)
+                VALUES (%s,'complete',%s,%s,%s,%s) RETURNING id
+            """, (at, scope, at, step_end or written or at, [source_id] if manual else None)).fetchone()["id"]
             conn.execute("""
-                INSERT INTO rolewatch_index.crawl_steps (run_id,source_id,state,seen,finished_at,duration_ms)
-                VALUES (%s,%s,%s,%s,%s,1000)
-            """, (run, source_id, state, len(postings), step_end or written or at))
+                INSERT INTO rolewatch_index.crawl_steps (run_id,source_id,state,seen,finished_at,duration_ms,error)
+                VALUES (%s,%s,%s,%s,%s,1000,%s)
+            """, (run, source_id, state, len(postings), step_end or written or at, error))
             for posting in postings:
                 opening = conn.execute("""
                     INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
@@ -58,6 +59,12 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
         reads(incomplete, "boards", start - timedelta(days=1), [unchanged], state="partial")
         reads(incomplete, "boards", start + timedelta(hours=10),
               [{"title": "Imported engineer", "description": "Build the import."}], state="partial")
+        overlapped = source("greenhouse", "harvest", start)
+        slot = start + timedelta(hours=6)
+        reads(overlapped, "boards", slot, [], step_end=slot + timedelta(hours=2),
+              error="Superseded by a newer read of this source")
+        reads(overlapped, "boards", slot + timedelta(minutes=10),
+              [{"title": "Manual engineer", "description": "Write during the scheduled run."}], manual=True)
         conn.execute("""
             INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_at)
             VALUES (%s,%s,'{}',%s)
@@ -83,3 +90,8 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
         assert new_source_row["scope"] == "boards"
         assert new_source_row["cohort"] == "new_discovery_source"
         assert new_source_row["distinct_inputs"] == new_source_row["newly_uncached"] == 1
+
+        sample = index_budget_evidence.crawl_sample(start, end)
+        assert [(row["slot"], row["manual_overlap_sources"]) for row in sample if row["manual_overlap_sources"]] == [
+            (slot, 1),
+        ]
