@@ -316,7 +316,10 @@ def tracked_application_keys(run_id):
             if not (lead := ats_lead(job["url"])) or (source_id := watched.get(lead[0]["url"])) is None:
                 continue
             key = posting_key(lead[0]["kind"], lead[0]["url"], lead[1])
-            keys[source_id].add(key)
+            board = ats_identity_key(posting_key(lead[0]["kind"], lead[0]["url"], ""))
+            # Replacement requisitions stay tracked even after the board stopped listing the first one.
+            keys[source_id].update([key, *(alias.removeprefix("ats:") for alias in job["identity_keys"] or ()
+                                           if alias.startswith(board))])
             links.append((job["id"], source_id))
             if ats_identity_key(key) not in (job["identity_keys"] or ()):
                 remember_identities(conn, job["id"], [ats_identity_key(key)])

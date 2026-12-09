@@ -24,7 +24,7 @@ Use **Settings → Schedule** to pick daily times or weekly days in your time zo
 
 ### Model assessment and discovery
 
-Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let source discovery look for new boards and careers sites and to let screening research employers. The models and budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
+Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` and a positive `SOURCE_DISCOVERY_DAILY_USD` in `.env` to let source discovery look for new boards and careers sites, including preferred employers' pages. Discovery stays off while that budget is empty. Screening research needs only `EXA_API_KEY`. The models and budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
 
 Rolewatch matches the whole job index even when you list preferred employers; preferring an employer only makes source discovery look up its careers page first. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 

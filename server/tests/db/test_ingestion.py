@@ -13,7 +13,7 @@ from tests.search_fixtures import claim_test_assessments, expire_claims, process
 
 from rolewatch import screening_runs
 from rolewatch import worker
-from rolewatch.boards import ats_lead, posting_key, workday
+from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
     digest, enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
@@ -301,6 +301,25 @@ def test_partial_read_keeps_an_application_open_until_every_known_requisition_cl
     assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] is None
     assert record_requisition_absences(conn, source, {"jr1", "jr2"}) == 1
     assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
+
+
+def test_an_off_board_application_keeps_its_replacement_requisition_tracked(search_stack, conn, profile):
+    from rolewatch.store import add_source
+
+    client, _ = search_stack
+    jr1, jr2 = [{**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
+                 "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"} for n in (1, 2)]
+    run = enqueue_run(conn, "live")
+    job_id, _, _ = ingest_posting(conn, jr1, profile, run)
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
+    board, _ = ats_lead(jr1["url"])
+    source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)", (job_id, source["id"]))
+
+    # Title triage may skip JR2's detail read, so the refresh must already know it belongs to the application.
+    replacement = ats_identity_key(posting_key(board["kind"], board["url"], "JR2")).removeprefix("ats:")
+    assert replacement in worker.tracked_application_keys(run)[source["id"]]
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
