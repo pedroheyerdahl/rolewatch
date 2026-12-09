@@ -1576,13 +1576,17 @@ def test_skipped_extractor_generation_does_not_supersede_the_claimed_read(dispos
 
 def test_pending_extractor_keeps_fresh_alternatives_to_its_expired_sample(disposable_database):
     root = "https://careers.acme.com/"
-    expired = [root + f"jobs/{i}" for i in range(index_store.EXTRACTOR_SAMPLE_URLS)]
+    limit = index_store.EXTRACTOR_SAMPLE_URLS
+    expired = [root + f"jobs/{i}" for i in range(2 * limit)]
     fresh = root + "jobs/new"
     with store.db(control=True) as conn:
         index_store.record_harvested_board(conn, "discovery", {"kind": "jsonld", "url": root.rstrip("/")},
                                           "invalid", "discovery")
         old_misses = [{"url": job, "employer": "Acme"} for job in expired]
         assert index_store.queue_extractors(conn, old_misses) == 1
-        assert index_store.queue_extractors(conn, [*old_misses, {"url": fresh, "employer": "Acme"}]) == 0
+        misses = [*old_misses, {"url": fresh, "employer": "Acme"}]
         source_id = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (root,)).fetchone()["id"]
-        assert index_store.extractor_state(conn, source_id)["sample_urls"] == [fresh, *expired[:-1]]
+        assert index_store.queue_extractors(conn, misses) == 0
+        assert index_store.extractor_state(conn, source_id)["sample_urls"] == expired[limit:]
+        assert index_store.queue_extractors(conn, misses) == 0
+        assert index_store.extractor_state(conn, source_id)["sample_urls"] == [fresh, *expired[:limit - 1]]

@@ -231,7 +231,7 @@ def queue_extractors(conn, misses):
         WHERE kind='jsonld' AND reason='invalid' AND rejected_at>now()-%s
     """, (SITE_REJECTION_DAYS,))}
     known = conn.execute("""
-        SELECT s.id,s.url,s.employer,x.sample_urls
+        SELECT s.id,s.url,s.employer,x.sample_urls,x.generate_after<=now() AS generation_due
         FROM rolewatch_index.sources s LEFT JOIN rolewatch_index.extractors x
           ON x.source_id=s.id AND x.spec IS NULL AND s.state='active'
     """).fetchall()
@@ -257,13 +257,18 @@ def queue_extractors(conn, misses):
     queued = 0
     for (host, employer_key), (root_url, employer, urls) in evidence.items():
         if source := pending.get((host, employer_key)):
+            if not source["generation_due"]:
+                continue
             saved = source["sample_urls"]
-            # Earlier misses can keep expired URLs. Give newly found details a turn ahead of them.
-            new = [url for url in urls if url not in saved]
-            samples = [*new, *saved][:EXTRACTOR_SAMPLE_URLS]
+            candidates = list(urls)
+            # Start after the previous batch so earlier misses cannot starve a later URL.
+            start = candidates.index(saved[-1]) + 1 if saved and saved[-1] in urls else 0
+            fresh = [url for url in candidates[start:] + candidates[:start] if url not in saved]
+            samples = [*fresh, *saved][:EXTRACTOR_SAMPLE_URLS]
             if samples != saved:
                 conn.execute("""
-                    UPDATE rolewatch_index.extractors SET sample_urls=%s WHERE source_id=%s AND spec IS NULL
+                    UPDATE rolewatch_index.extractors SET sample_urls=%s
+                    WHERE source_id=%s AND spec IS NULL AND generate_after<=now()
                 """, (samples, source["id"]))
             continue
         if queued == EXTRACTOR_QUEUE_BATCH or host in hosts or employer_key in employers:
