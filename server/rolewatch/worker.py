@@ -45,6 +45,8 @@ CONCURRENT_RUNS = 6
 WORKER_POOL_SIZE = 20 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
+# On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
+SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
@@ -686,7 +688,7 @@ def main():
         validate_pilot_limits()
     facts_budget = index_facts_daily_usd()
     logging.basicConfig(level=logging.WARNING)
-    require_database_schema(local=local)
+    require_database_schema(local=local, wait_seconds=0 if local else SCHEMA_WAIT_SECONDS)
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
