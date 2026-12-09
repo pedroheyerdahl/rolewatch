@@ -15,7 +15,7 @@ from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
-from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call
+from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
@@ -99,7 +99,7 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
             store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
 
 
-def test_the_admin_account_takes_no_seat_share_of_a_daily_provider_limit(disposable_database, monkeypatch):
+def test_admin_and_system_work_take_no_seat_share_of_a_daily_provider_limit(disposable_database, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_admin")
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "10")
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "5")  # Two calls a seat.
@@ -112,7 +112,9 @@ def test_the_admin_account_takes_no_seat_share_of_a_daily_provider_limit(disposa
             reserve_call("openai", Decimal("0.01"))
         with pytest.raises(PaidUsageLimit) as error:
             reserve_call("openai", Decimal("0.01"))
-    assert error.value.reason == "account_openai"
+        assert error.value.reason == "account_openai"
+        with system_work():  # A re-screen takes no share, though the shared limit still counts it.
+            reserve_call("openai", Decimal("0.01"))
 
 
 def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database, monkeypatch, token):

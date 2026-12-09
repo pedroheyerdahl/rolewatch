@@ -112,6 +112,18 @@ class PaidUsageLimit(Exception):
 
 
 _provider_claim_check = ContextVar("provider_claim_check", default=None)
+_system_work = ContextVar("system_work", default=False)
+
+
+@contextmanager
+def system_work():
+    """Calls inside are work Rolewatch re-runs on existing jobs, such as a re-screen. They count toward the shared
+    daily limit but take no user's share of it."""
+    token = _system_work.set(True)
+    try:
+        yield
+    finally:
+        _system_work.reset(token)
 
 
 @contextmanager
@@ -197,8 +209,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
                 {"workspace": workspace, "index_workspace": INDEX_WORKSPACE_ID, "provider": provider, "day": day}).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] + count > limit
-            # Global work and the admin's own account hold no seat, so only the shared limit bounds them.
-            seat_limit_reached = lifetime_limited and usage["workspace_calls"] + count > max(1, limit // seats)
+            # Global work, system work and the admin's own account hold no seat, so only the shared limit bounds them.
+            seat_limit_reached = (lifetime_limited and not _system_work.get()
+                                  and usage["workspace_calls"] + count > max(1, limit // seats))
             if shared_limit_reached or seat_limit_reached:
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(
