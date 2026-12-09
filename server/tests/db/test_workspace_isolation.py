@@ -713,7 +713,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         final, = screening_runs.claim_assessments(conn, second_worker)
         assert final["workspace_id"] == busy
         assert final["attempts"] == screening_runs.MAX_ATTEMPTS - 1
-        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == 5
+        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == screening_runs.CONCURRENT_ASSESSMENTS + 1
     with store.bind_workspace(busy), store.db() as conn:
         assert screening_runs.start_final_attempt(conn, final)
 

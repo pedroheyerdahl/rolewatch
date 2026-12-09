@@ -616,7 +616,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
 def test_search_limits_rechecks_without_delaying_new_postings(workspace_database, monkeypatch):
     sample = next(job for job in screening_postings() if job["key"] == "agent")
     postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}", "description": f"{sample['description']} Team {i}."}
-                for i in range(6)]
+                for i in range(screening_runs.CONCURRENT_ASSESSMENTS + 2)]
     with screening_replay(monkeypatch, postings) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         while process_next(pool):
@@ -633,7 +633,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
 
         monkeypatch.setattr(graph, "assess_fit", screen)
         # A recheck reads both groups of its changed description, then runs the fit step.
-        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 3)
+        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", screening_runs.CONCURRENT_ASSESSMENTS - 1)
         run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
         assert process_next(pool)
         assert process_next(pool)
