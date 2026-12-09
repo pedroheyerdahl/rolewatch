@@ -17,7 +17,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery
+from . import employer, graph, index_crawl, index_harvest, index_store, screening_runs, source_discovery
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, index_facts_daily_usd,
@@ -35,7 +35,8 @@ from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_conne
                     check_run_cancelled, claim_posting_facts, connection_pool, db, digest,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    save_posting_facts, saved_criteria, saved_posting_facts, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    save_employer_pages, save_posting_facts, saved_criteria, saved_employer_pages, saved_posting_facts,
+                    search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -356,6 +357,11 @@ def process_assessment(task, graph, *, attempt):
         screening_runs.record_assessment_result(conn, task, output["result"], issues=output.get("screening_issues", ()))
 
 
+EMPLOYER_PAGES = employer.PageStore(
+    lambda key: saved_employer_pages(key, employer.EMPLOYER_PAGES_DAYS), save_employer_pages,
+    lambda key: claim_posting_facts("employer_pages", key))
+
+
 def assess(task, graph):
     if task["attempts"] < task["attempt"]:
         with db() as conn:
@@ -366,7 +372,8 @@ def assess(task, graph):
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
                                saved_facts=FactStore(saved_posting_facts, save_posting_facts,
-                                                                     claim_posting_facts))
+                                                                     claim_posting_facts),
+                               research=partial(employer.research, pages=EMPLOYER_PAGES))
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
