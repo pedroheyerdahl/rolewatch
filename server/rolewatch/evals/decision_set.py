@@ -17,6 +17,7 @@ from .recordings import Recorder, private_path
 DECISIONS_VERSION = "screening-decisions-v1"
 PROD_SQL = Path(__file__).resolve().parents[3] / "ops" / "prod-sql.sh"
 GOOD, BAD = "consider", "skip"
+JSON_COLUMNS = {"posting", "data", "board_employment"}
 
 STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
@@ -58,9 +59,9 @@ def prod_rows(query, workspace):
         raise ValueError(f"Production read failed: {(result.stderr or result.stdout).strip()}")
     rows = json.loads(result.stdout)
     for row in rows:
-        for key, value in row.items():
-            if isinstance(value, str) and value[:1] in "{[" and key in ("posting", "data", "board_employment"):
-                row[key] = json.loads(value)
+        # The gateway returns jsonb columns as text.
+        for key in JSON_COLUMNS.intersection(row):
+            row[key] = json.loads(row[key])
     return rows
 
 
