@@ -1,0 +1,95 @@
+# idx-4g. Workday daily dataset
+
+| | |
+|---|---|
+| Pull request title | Starts with `idx-4g - ` |
+| Batch | idx-4. Follows idx-4e. |
+| Starts after | idx-4e is merged (it is, as PR 396). Build step 0 runs before any code. |
+| Class | Neutral for users |
+| Paid runs | None. The location reads for new openings run under the existing index facts budget. |
+| Needs the owner | Storage decision before the first full import, merge |
+
+## Goal
+
+Hold Workday openings at the [coverage gate](README.md#coverage-gate) by importing a free daily Workday dataset as the base. Our own Workday crawl only fills what the dataset lacks.
+
+## Why
+
+idx-4e's rolling crawl (PR 396) did not raise recall. After deploy on 2026-12-09, 2 of 5,615 Workday sites finished in 44 minutes. The 429s are Cloudflare managed challenges (`cf-mitigated: challenge`), not rate limits. They came at about one request per 30 seconds per IP, and even from a home IP. Pacing cannot fix them. Disguising the client as a browser is out of scope (rule 8, polite crawling).
+
+On 2026-12-09 we tested the alternatives:
+
+| Route | Result |
+|---|---|
+| [Stapply's Workday dataset](https://data.stapply.ai/sources/workday) (CC0, daily Parquet) | 1.09M postings from 5,388 companies, 99.9% with descriptions. It held 437 of the 651 Workday openings users found (67%), all with descriptions. Our index held 1.8%. 161 of the 174 boards behind those finds are in it. |
+| Public job pages (JSON-LD) | 43% challenged, against 53% for the listing API, from the same IP. Pages also can't find jobs, because each needs a job link from the listing first. |
+| Exa contents | 17% of 100 recent Workday pages returned text (pages render in JavaScript). |
+| TheirStack | More jobs than ours, but about \$1,100 a month for all of Workday, and its location tags are not where a job hires. |
+
+## Read first
+
+- [idx-4e](idx-4e-workday-coverage.md), `server/rolewatch/boards/workday.py`, the Workday run in `index_crawl.py`, and `index_store.py`.
+- `workday_` in `server/rolewatch/boards/facts.py`.
+- Rules 6 (closures need a complete read) and 7 (aggregators are leads) in the [README](README.md#what-every-prompt-assumes).
+- Stapply's manifest and field list at `data.stapply.ai/sources/workday`.
+
+## Build
+
+0. **Evidence before code.** Download two consecutive daily files, and report:
+   - **Closures.** The whole file is one snapshot: every row's `fetched_at` falls in the same two hours. `is_stale` means posted over a year ago, not closed. So the only closure signal is a row that drops out of the next file. Sample 100 dropped rows across tenants and check each on Workday, where reachable. Report how many are closed.
+   - **Churn and timing.** Report rows added and dropped per day, and when each file is published.
+   - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself.
+
+   Stop and report if dropped rows are mostly still open.
+1. **Feed source.** Add one dataset source that is read once a day, after each new file is published.
+   - **Reading.** Stream the file in row groups, so the worker never holds 650 MB in memory. Add one Parquet reader dependency.
+   - **Rows become Workday postings.** Each row's URL is the employer's own Workday posting, so the row is that posting, read through the dataset. The dataset is not its publisher. Key the row by the same identity as the Workday adapter (host, site, requisition), so the dataset and our crawl update one opening, never two.
+   - **Saving.** Store `raw` in the shape `workday_` in `boards/facts.py` reads, from Workday-origin fields only.
+   - **Registration.** Register every Workday site in the file that the registry lacks, through the existing registry path.
+   - **Writes.** Writes go through `index_store`.
+2. **Closures.** A file is a complete read of each Workday site present in it.
+   - A requisition missing from the next file closes under the existing drop-threshold rule.
+   - A site absent from the whole file was not read: keep its last known state.
+   - An unchanged or missing file closes nothing.
+3. **Complement crawl.** Our Workday run keeps its pacing and reads only what the file lacks:
+   - Sites missing from the latest file, read in full.
+   - Sites in the file, read for one listing page per day, newest first. Details are fetched only for requisitions the index doesn't hold, to catch jobs posted after the snapshot.
+   - Log the requests per day and the challenge rate per IP.
+
+   Leave Workday boards that users add alone.
+4. **Stops.** The feed registers with the stops register (`workday_feed_stale`) when no new file arrives for 48 hours, or when a file shrinks by more than the drop threshold. It never fails silently.
+5. **Bench.** Add a `workday_feed` eval target that anyone can rerun on a later file or a later source change. It takes a dataset file and, optionally, the next day's file, plus the latest `user_finds` Workday references. It reports:
+   - Recall, and the share of matches that carry a description.
+   - Boards covered.
+   - Churn between the two files, and the checked closure sample.
+   - Freshness: hours from a Workday posting date to first seen in the index, by path (file or complement crawl).
+
+   It needs a committed synthetic fixture for its unit test. Real files and `user_finds` stay under `data/evals/`.
+6. **Docs.** Describe the feed, its stop, and its rollback in OPERATIONS, and add Stapply to the job index section of the architecture doc.
+
+## Leave alone
+
+- Other source kinds, the Workday adapter's parsing, and Workday boards that users add.
+
+## Done when
+
+- The two-file evidence from step 0 is in the pull request.
+- `workday_feed` runs on the fixture in the unit suite, and on the real files with its report attached.
+- Two consecutive `user_finds` scorecards after deploy show Workday recall, separately for the file and the complement crawl.
+
+## Owner actions
+
+**Before merge**
+
+- Decide storage for about 650k new Workday openings (about 2.6 GB at 4 KB each). This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
+- Approve the one-time location reads for the new openings, under the existing `INDEX_FACTS_DAILY_USD`. At idx-4d's read cost, about \$60 to \$75 in all, spread over several days.
+
+**At deploy**
+
+- The migration, if one is added. The rollback is pausing the dataset source, which returns the Workday run to full reads.
+
+## Stop and report if
+
+- Step 0 shows dropped rows are mostly still open, or the file stops updating daily.
+- The dataset's license changes from CC0, or its terms forbid this use.
+- The complement crawl's daily reads don't finish under the challenge rate. Report the throughput. Don't buy egress without the owner.
