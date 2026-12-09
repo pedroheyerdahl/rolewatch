@@ -3,7 +3,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -275,68 +275,93 @@ def description_coverage(counts):
     }
 
 
-def run_index_facts(budget, *, announce=None, crawl_id=None):
-    """Submit after a crawl and collect asynchronously without holding a database connection."""
+@contextmanager
+def facts_claim(announce=None):
+    """The description-facts lease and an OpenAI client, or None when another process holds the lease. Hold it only
+    around provider work: the scan between collecting and submitting can outlast the lease."""
+    claim_id = uuid4()
+    with db(control=True) as conn:
+        claimed = index_store.claim_description_facts(conn, claim_id)
+    if not claimed:
+        if announce:
+            announce("Another process is processing index description facts.")
+        yield None
+        return
+    try:
+        with OpenAI(timeout=60, max_retries=0) as client:
+            yield client, claim_id
+    finally:
+        with db(control=True) as conn:
+            index_store.release_description_facts(conn, claim_id)
+
+
+def run_index_facts(budget, *, announce=None, crawl_id=None, scan=False):
+    """Collect a settled batch, report coverage and submit the next one. It runs after a crawl and on the worker's
+    hourly scan (`scan`), so reads never wait for a crawl to finish. Returns None when it had nothing to do or
+    another process held the lease."""
     step = description_facts.LOCATION_STEP
     step_digest = ai_steps.digests((step,))[step]
     collecting = model_configured() and (budget > 0 or announce is None)
     if announce and budget > 0 and not collecting:
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
-    claim_id = uuid4() if collecting else None
     with db(control=True) as conn:
         job = index_facts_batch.pending(conn) if collecting else None
-        if not (job or announce or crawl_id):
-            return
-        if claim_id and not index_store.claim_description_facts(conn, claim_id):
-            if announce:
-                announce("Another process is processing index description facts.")
-            return
-
-    try:
-        with OpenAI(timeout=60, max_retries=0) if claim_id else nullcontext() as client:
-            settled = job and index_facts_batch.collect(client, job, claim_id)
-            if settled:
-                crawl_id = crawl_id or job["crawl_id"]
-            if not (settled or announce or crawl_id):
+        if scan and collecting and not job:
+            with paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
+                scan = paid_usage.remaining_index_budget(conn) >= DESCRIPTION_FACTS_COST
+        else:
+            scan = False
+    settled = None
+    if job:
+        with facts_claim(announce) as claim:
+            if claim is None:
                 return
-            queue = budget > 0 and client is not None and (not job or settled == "completed")
-            with db(control=True) as conn:
-                counts, backlogs = scan_index_facts(conn, step_digest, queue=bool(queue or announce))
-            if announce:
-                count = sum(map(len, backlogs))
-                announce(f"{count:,} location reads due. Estimated full cost "
-                         f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
-            with db(control=True) as conn:
-                usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
-                    WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
-                    (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
-                report = {
-                    **description_coverage(sum(counts.values(), Counter())),
-                    "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
-                    "daily_spend_usd": float(usage["spent_dollars"]) if usage else 0.0,
-                }
-                if crawl_id:
-                    index_store.record_crawl_facts(conn, crawl_id, report)
-            if queue and any(backlogs):
+            client, claim_id = claim
+            settled = index_facts_batch.collect(client, job, claim_id)
+        if settled:
+            crawl_id = crawl_id or job["crawl_id"]
+    if not (settled or announce or crawl_id or scan):
+        return
+    queue = collecting and budget > 0 and (not job or settled == "completed")
+    with db(control=True) as conn:
+        counts, backlogs = scan_index_facts(conn, step_digest, queue=bool(queue or announce))
+    if announce:
+        count = sum(map(len, backlogs))
+        announce(f"{count:,} location reads due. Estimated full cost "
+                 f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
+    with db(control=True) as conn:
+        usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
+            WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
+            (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
+        report = {
+            **description_coverage(sum(counts.values(), Counter())),
+            "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
+            "daily_spend_usd": float(usage["spent_dollars"]) if usage else 0.0,
+        }
+        if crawl_id:
+            index_store.record_crawl_facts(conn, crawl_id, report)
+    if queue and any(backlogs):
+        with facts_claim(announce) as claim:
+            if claim is not None:
+                client, claim_id = claim
                 with paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
                     try:
                         index_facts_batch.submit(client, step_digest, backlogs, crawl_id, claim_id)
                     except paid_usage.PaidUsageLimit:
                         # The reservation rechecks the dollar budget after sizing.
-                        pass
-            return report
-    finally:
-        if claim_id:
-            with db(control=True) as conn:
-                index_store.release_description_facts(conn, claim_id)
+                        event("index_facts_idle", level="warn", reason="budget")
+    return report
 
 
-def record_index_facts(crawl_id, budget):
+def record_index_facts(crawl_id, budget, scan=False):
+    """Returns the crawl id when the work has to be tried again."""
     try:
-        if run_index_facts(budget, crawl_id=crawl_id) is None:
+        if run_index_facts(budget, crawl_id=crawl_id, scan=scan) is None:
             return crawl_id
     except CancelledError:
-        return
+        # A lost lease or a stopping worker. The next poll retries.
+        event("index_facts_cancelled", level="warn")
+        return crawl_id
     except Exception as exc:
         event("index_facts_failed", level="warn", reason=failure_reason(exc))
 

@@ -53,6 +53,7 @@ def submit(client, step_digest, backlogs, crawl_id, claim_id):
             if len(items) == MAX_REQUESTS:
                 break
     if not items:
+        event("index_facts_idle", level="warn", reason="nothing_fit")
         return
     file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch", expires_after=EXPIRY).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:

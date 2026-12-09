@@ -1371,6 +1371,20 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(facts_
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
 
 
+def test_index_reads_start_on_the_hourly_scan_without_a_crawl_finishing(facts_boards, location_batch):
+    facts_boards.rows[BOARD] = [listing(1), listing(2)]
+    assert crawl() is not None
+    assert not location_batch.requests
+    # A scan with no budget room does nothing, and one without the flag waits for a crawl.
+    assert index_crawl.record_index_facts(None, Decimal(0), scan=True) is None
+    index_crawl.record_index_facts(None, Decimal(1))
+    assert not location_batch.requests
+    # The lease is free while the scan reads the index, so a long scan cannot lose it before the batch goes out.
+    index_crawl.record_index_facts(None, Decimal(1), scan=True)
+    assert len(location_batch.requests) == 2
+    assert len(index_rows("SELECT 1 FROM rolewatch_index.description_batches")) == 1
+
+
 def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand(disposable_database, location_batch):
     cases = json.loads((Path(__file__).parents[1] / "fixtures/posting_facts_eval.json").read_text())["cases"]
     payloads = {row["id"]: row["posting"]["board"]["payload"] for row in cases if row["posting"].get("board")}
