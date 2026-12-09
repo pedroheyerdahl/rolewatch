@@ -13,8 +13,9 @@ LOCATION_EXCLUSIONS = f"""
     WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND a.state='complete'
       AND ((a.result->>'screening_stage'='eligibility' AND (a.result->>'outcome'='excluded' OR {LOCATION_SCOPE}='excluded'))
            OR (a.result->>'screening_stage'='assessment' AND {LOCATION_SCOPE}='excluded'))"""
-# A job that passes `check` reads its description and runs the fit step: at most two calls before confirmations.
-CALLS_PER_JOB = 2
+# A job that passes `check` usually reads its application form and description and runs the fit step. Research and
+# confirmations add calls on a few jobs, so the preview is an estimate, not a bound.
+CALLS_PER_JOB = 3
 USAGE_DAYS = 14
 
 
@@ -41,7 +42,7 @@ def rescreen_location_exclusions(apply):
         if jobs:
             print(f"{workspace}: {len(jobs)} jobs" + (" queued" if apply else ""))
         total += len(jobs)
-    estimate = (f"at most ${Decimal(total * CALLS_PER_JOB) * per_call:.2f} at the last {USAGE_DAYS} days' "
+    estimate = (f"about ${Decimal(total * CALLS_PER_JOB) * per_call:.2f} at the last {USAGE_DAYS} days' "
                 f"OpenAI cost per call" if per_call is not None else "no recent OpenAI usage to price it")
     print(f"{total} jobs in {len(workspaces)} workspaces, {estimate}."
           + ("" if apply else " Pass --apply to queue them."))

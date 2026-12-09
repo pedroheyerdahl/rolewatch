@@ -270,9 +270,10 @@ def cases(args):
                "report_fields": report_fields(row), **({"pairing_input": frozen(envelope)} if envelope else {})}
 
 
-# The issue a fixture's deferred research raises. Its expectation scores the result, so the issue does not make the
-# run incomplete; any other issue, such as a failed read, does.
+# The issue a fixture's deferred research raises, and the one its saved failed form raises. Its expectation scores
+# the result, so these issues do not make the run incomplete; any other issue, such as a failed model read, does.
 FIXTURE_DEFERRAL = "shared_exa"
+FIXTURE_ISSUES = {FIXTURE_DEFERRAL, "application_facts_unavailable"}
 
 
 def fixture_attempt(posting):
@@ -313,7 +314,7 @@ def score(case, output):
     item = {"result": decision}
     if issues := output.get("screening_issues"):
         item["screening_issues"] = issues
-    if set(issues or ()) - ({FIXTURE_DEFERRAL} if case.get("fixture") else set()):
+    if set(issues or ()) - (FIXTURE_ISSUES if case.get("fixture") else set()):
         status = "incomplete"
     elif not decision or decision.get("outcome") not in OUTCOMES:
         status = "unavailable"
@@ -355,10 +356,23 @@ def summary(rows):
             "primary_errors": len(false_drops), "secondary_errors": len(missed_conflicts),
             "primary_denominator": len(usable), "secondary_denominator": len(usable),
             "cases_missing_expected_evidence": sum("evidence" in checks for checks in failures.values()),
-            "unknowns": {"expected": sum(value == "unknown" for row in rows
-                                        for value in row["expected"].values()),
-                         "preserved": sum(value == "unknown" and (row.get("result") or {}).get(field) == "unknown"
-                                          for row in rows for field, value in row["expected"].items())}}
+            "unknowns": {"expected": sum(expected_unknowns(row) for row in rows),
+                         "preserved": sum(preserved_unknowns(row) for row in rows)}}
+
+
+def expected_unknowns(row):
+    """Legacy panels mark a field `unknown`. Incident rows list each setting with its state or unread cause."""
+    expected = row["expected"]
+    return sum(value == "unknown" for value in expected.values()) + len(expected.get("unknowns", ()))
+
+
+def preserved_unknowns(row):
+    expected, result = row["expected"], row.get("result") or {}
+    scalar = sum(value == "unknown" and result.get(field) == "unknown" for field, value in expected.items())
+    if not (listed := expected.get("unknowns")) or not result:
+        return scalar
+    problem = unknown_mismatches(listed, result.get("unknowns"))
+    return scalar + len(listed) - len(problem["missing"] if problem else ())
 
 
 def main(argv=None):

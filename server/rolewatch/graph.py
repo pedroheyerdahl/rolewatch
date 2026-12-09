@@ -192,12 +192,11 @@ def next_stage(state, result: Check):
 
 
 def unconfirmed_rules(state):
-    """The rules whose exclusion the description could overturn, when the description failed to read."""
-    description = state.get("stages", {}).get(FIT_INPUT_STAGE)
-    cause = description and description.pay.unread_cause
-    if cause not in ("read_failed", "deferred"):
+    """The rules whose exclusion the description could overturn, when the description failed to read their fact."""
+    if (description := state.get("stages", {}).get(FIT_INPUT_STAGE)) is None:
         return {}
-    return {rule: (fact, cause) for rule, fact in DESCRIPTION_RULES.items()}
+    causes = {rule: (fact, getattr(description, fact).unread_cause) for rule, fact in DESCRIPTION_RULES.items()}
+    return {rule: (fact, cause) for rule, (fact, cause) in causes.items() if cause in ("read_failed", "deferred")}
 
 
 def check_node(state: State) -> Command[Literal["application_facts", "description_facts", "research_facts", "fit",
@@ -269,7 +268,9 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
         reader = runtime.context.read_form if runtime.context is not None else read_form
         form = reader(posting.get("application_url") or posting["url"])
         if form.state != "read" or not form.questions:
-            return application_facts.application_facts(form), 0, []
+            # A form that failed to load is an outage on the run. A board with no reader and an empty form are not.
+            return application_facts.application_facts(form), 0, ["application_facts_unavailable"] * (
+                form.state == "read_failed")
         return saved_read(runtime, application_facts.STEP, application_facts.read_key(form),
                           lambda: application_facts.application_facts(form))
 

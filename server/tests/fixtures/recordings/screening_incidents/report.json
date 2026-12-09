@@ -629,6 +629,13 @@
             "disagreement": false
           },
           {
+            "criterion": "work_arrangements",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "read_failed",
+            "disagreement": false
+          },
+          {
             "criterion": "residence",
             "fact": "work_options",
             "state": "unread",
@@ -660,7 +667,8 @@
           "unexpected": [
             "authorized",
             "employment_types",
-            "salary_minimum"
+            "salary_minimum",
+            "work_arrangements"
           ]
         }
       },
@@ -706,7 +714,10 @@
       "path": "description_facts → screening_fit",
       "cost_usd": 0.00050284,
       "latency_ms": 7618.2804470008705,
-      "elapsed_ms": 7634.545
+      "elapsed_ms": 7634.545,
+      "screening_issues": [
+        "application_facts_unavailable"
+      ]
     },
     {
       "version": "incident-smartrecruiters-remote-flag-hybrid-role-type",
@@ -6605,6 +6616,13 @@
             "disagreement": false
           },
           {
+            "criterion": "work_arrangements",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "read_failed",
+            "disagreement": false
+          },
+          {
             "criterion": "residence",
             "fact": "work_options",
             "state": "unread",
@@ -6636,7 +6654,8 @@
           "unexpected": [
             "authorized",
             "employment_types",
-            "salary_minimum"
+            "salary_minimum",
+            "work_arrangements"
           ]
         }
       },
@@ -6682,7 +6701,10 @@
       "path": "description_facts → screening_fit",
       "cost_usd": 0.00036725,
       "latency_ms": 5321.812555999713,
-      "elapsed_ms": 5339.121
+      "elapsed_ms": 5339.121,
+      "screening_issues": [
+        "application_facts_unavailable"
+      ]
     },
     {
       "version": "incident-smartrecruiters-remote-flag-hybrid-role-type",
@@ -12593,6 +12615,13 @@
             "disagreement": false
           },
           {
+            "criterion": "work_arrangements",
+            "fact": "application_requirements",
+            "state": "unread",
+            "unread_cause": "read_failed",
+            "disagreement": false
+          },
+          {
             "criterion": "residence",
             "fact": "work_options",
             "state": "unread",
@@ -12624,7 +12653,8 @@
           "unexpected": [
             "authorized",
             "employment_types",
-            "salary_minimum"
+            "salary_minimum",
+            "work_arrangements"
           ]
         }
       },
@@ -12670,7 +12700,10 @@
       "path": "description_facts → screening_fit",
       "cost_usd": 0.00054725,
       "latency_ms": 7847.119107000253,
-      "elapsed_ms": 7866.823
+      "elapsed_ms": 7866.823,
+      "screening_issues": [
+        "application_facts_unavailable"
+      ]
     },
     {
       "version": "incident-smartrecruiters-remote-flag-hybrid-role-type",
@@ -18051,7 +18084,8 @@
           "unexpected": [
             "authorized",
             "employment_types",
-            "salary_minimum"
+            "salary_minimum",
+            "work_arrangements"
           ]
         }
       },
@@ -18350,7 +18384,8 @@
           "unexpected": [
             "authorized",
             "employment_types",
-            "salary_minimum"
+            "salary_minimum",
+            "work_arrangements"
           ]
         }
       },
@@ -18650,7 +18685,8 @@
           "unexpected": [
             "authorized",
             "employment_types",
-            "salary_minimum"
+            "salary_minimum",
+            "work_arrangements"
           ]
         }
       },
@@ -18922,8 +18958,8 @@
     "secondary_denominator": 177,
     "cases_missing_expected_evidence": 0,
     "unknowns": {
-      "expected": 0,
-      "preserved": 0
+      "expected": 39,
+      "preserved": 9
     },
     "groups": 29
   },

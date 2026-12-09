@@ -250,8 +250,10 @@ python -m rolewatch.pilot rescreen-location-exclusions
 python -m rolewatch.pilot rescreen-location-exclusions --apply
 ```
 
-Each costs at most a description read, shared with every workspace that has the
-posting, and the fit step for jobs that pass every check. Saved
+Each usually costs an application form read and a description read, both shared
+with every workspace that has the posting, and the fit step for jobs that pass
+every check. Employer research and conflict confirmations add calls on a few jobs,
+so the printed cost is an estimate, not a bound. Saved
 application decisions stay. Remove `ROLEWATCH_SCREENING_ENGINE` from the API and the
 worker if it is still set.
 

@@ -184,6 +184,12 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     assert summary(board_facts("breezy", raw, POSTING))["work_options"] == [("remote", None, ["Toronto, CA"])]
 
 
+def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
+    facts = board_facts("rippling", {"locations": [], "workLocations": ["Austin, Texas"]}, POSTING)
+    assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
+                                                                                         "workLocations[0]")]
+
+
 def test_a_malformed_field_fails_only_the_facts_that_read_it():
     facts = board_facts("lever", {"workplaceType": "remote", "categories": "Remote"}, POSTING)
     assert summary(facts) == {"employer": ["Acme"], "work_options": "read_failed", "employment_types": "read_failed"}

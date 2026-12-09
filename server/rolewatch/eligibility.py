@@ -21,6 +21,8 @@ UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text(
 PERIODS_PER_YEAR = {"annual": 1, "monthly": 12}
 # Causes after which a later stage can still read the fact.
 PENDING_CAUSES = ("deferred", "not_run")
+# A form that exists but was not read can still state what a setting needs. A board with no form reader has none.
+FORM_UNREAD = (*PENDING_CAUSES, "read_failed")
 RULE_FACTS = {rule: fields for rule, fields in SETTING_FACTS.values() if rule not in NON_FUNNEL_OWNERS}
 
 
@@ -152,11 +154,12 @@ def allowed_modes(settings):
 def described_options(facts):
     """Option claims, and the requirements that remove the remote option."""
     # Office days quoted from the passage that offers a hybrid or on-site option, such as "or hybrid from our NYC office,
-    # 3 days a week", belong to that option and leave a remote option beside it.
-    offices = [claim.quote for claim in facts.work_options.claims if claim.value.mode in ("hybrid", "onsite")]
+    # 3 days a week", belong to that option and leave a remote option beside it. A form question is its own source.
+    offices = [claim for claim in facts.work_options.claims if claim.value.mode in ("hybrid", "onsite")]
     attendance = [claim for claim in facts.application_requirements.claims
                   if claim.value.kind == "onsite_attendance"
-                  and not any(claim.quote in office or office in claim.quote for office in offices)]
+                  and not any(claim.source == office.source and (claim.quote in office.quote or office.quote in claim.quote)
+                              for office in offices)]
     options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
     return options, attendance
 
@@ -169,7 +172,7 @@ def work_arrangements(facts, settings):
     remote_only = allowed == ["remote"]
     if any(claim.value.mode in allowed for claim in options):
         # Attendance that a source not read yet states removes the remote option, so a remote-only search waits for it.
-        if remote_only and facts.application_requirements.unread_cause in PENDING_CAUSES:
+        if remote_only and facts.application_requirements.unread_cause in FORM_UNREAD:
             return [], [gap("work_arrangements", "application_requirements", facts.application_requirements)]
         return CLEAR
     # A location whose mode no source states may be worked on-site or hybrid, but it never says the posting has no
@@ -289,7 +292,7 @@ def authorized(facts, settings):
         return [], [inconclusive("authorized", "application_requirements", requirements, citizenships)]
     unplaced = any(not place.areas and not place.implied for place in places)
     # A citizenship requirement that a source not read yet states can rule out a candidate who saved authorizations.
-    if unplaced and requirements.unread_cause or settings.authorized and requirements.unread_cause in PENDING_CAUSES:
+    if unplaced and requirements.unread_cause or settings.authorized and requirements.unread_cause in FORM_UNREAD:
         return [], [gap("authorized", "application_requirements", requirements)]
     return CLEAR
 

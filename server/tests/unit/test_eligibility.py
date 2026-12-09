@@ -166,13 +166,15 @@ def test_a_hybrid_board_label_excludes_a_remote_only_search():
     assert (result.outcome, result.criterion) == ("excluded", "work_arrangements")
 
 
-def test_office_days_of_a_hybrid_option_leave_the_remote_option_beside_it():
+@pytest.mark.parametrize("source, outcome", [("description", "continue"), ("application_form", "excluded")])
+def test_office_days_of_a_hybrid_option_leave_the_remote_option_beside_it(source, outcome):
+    """Only the passage that offers the hybrid option scopes its office days. A form asks every applicant."""
     offer = "Remote, or hybrid from our NYC office 3 days a week."
     result = decide(REMOTE_BR,
                     work_options=fact(option("remote", "description", offer), option("hybrid", "description", offer)),
-                    application_requirements=fact(claim({"kind": "onsite_attendance", "country": None}, "description",
+                    application_requirements=fact(claim({"kind": "onsite_attendance", "country": None}, source,
                                                         "hybrid from our NYC office 3 days a week")))
-    assert result.outcome == "continue"
+    assert result.outcome == outcome
 
 
 def test_a_residency_rule_quoted_inside_a_hybrid_option_leaves_the_remote_option_open():

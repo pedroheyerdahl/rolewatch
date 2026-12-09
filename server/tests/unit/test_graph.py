@@ -135,6 +135,15 @@ def test_a_board_pay_conflict_stays_unknown_when_the_last_description_read_fails
                                                  for unknown in result["unknowns"]}
 
 
+def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, reads):
+    """Only the fact the description failed to read waits. Its other facts still exclude."""
+    reads["facts"] = PostingFacts.model_validate({
+        "work_options": claim({"mode": "onsite", "worksites": ["Austin"]}, "On-site in Austin."),
+        "pay": {"unread_cause": "read_failed"}})
+    result = screen(opening({}), final=True)["result"]
+    assert (result["outcome"], result["screening_criterion"]) == ("excluded", "work_arrangements")
+
+
 def test_an_employment_type_conflict_stays_unknown_when_the_last_description_read_fails(model, reads):
     reads["facts"] = OSError("Luna connection lost")
     profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "employment_types": ["full-time"]}}
@@ -143,6 +152,15 @@ def test_an_employment_type_conflict_stays_unknown_when_the_last_description_rea
     assert result["outcome"] != "excluded"
     assert ("employment_types", "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
                                                   for unknown in result["unknowns"]}
+
+
+def test_a_remote_label_stays_unconfirmed_for_a_remote_only_search_when_its_form_fails(model, reads):
+    output = screen(opening({"workplaceType": "remote", "categories": {"location": "Remote, Brazil"}}),
+                    read_form=lambda _url: Form(state="read_failed"))
+    result = output["result"]
+    assert "application_facts_unavailable" in output["screening_issues"]
+    assert ("work_arrangements", "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
+                                                    for unknown in result["unknowns"]}
 
 
 def test_a_remote_label_waits_for_the_form_of_a_remote_only_search(monkeypatch, model, reads):
