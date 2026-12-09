@@ -36,7 +36,7 @@ DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
 JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
 REASONS = """
-SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
+SELECT DISTINCT ON (job_id) job_id AS id, id AS decision, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
 """
 # Older assessments saved the scope on the posting in their input, and an unplaced scope is unclear.
@@ -97,7 +97,7 @@ def refresh(path, workspace):
         frozen = {case["id"]: case for case in data["cases"]}
     profile = prod_rows(PROFILE, workspace)[0]["data"]
     jobs = prod_rows(JOBS, workspace)
-    reasons = {row["id"]: row["reason"] for row in prod_rows(REASONS, workspace)}
+    skips = {row["id"]: row for row in prod_rows(REASONS, workspace)}
     scopes = {row["id"]: row["scope"] for row in prod_rows(SCOPES, workspace)}
     indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
     cases, missing_text = [], 0
@@ -108,13 +108,15 @@ def refresh(path, workspace):
         if posting is None:
             missing_text += 1
             continue
-        label, reason = labeled(job["status"], reasons.get(job["id"]), scopes.get(job["id"]))
+        skip = skips.get(job["id"], {})
+        label, reason = labeled(job["status"], skip.get("reason"), scopes.get(job["id"]))
+        decision = {"status": job["status"], "decision": skip.get("decision")}
         # The scope behind a location flag comes from the current screening, which later screening changes move.
-        # A decision that stands keeps the label it was frozen with, so a rebuilt set still pairs with older reports.
-        # Sets saved before statuses were kept compare the reason alone.
-        if kept and kept["reason"] == reason and kept.get("status", job["status"]) == job["status"]:
+        # The same decision keeps the label it was frozen with, so a rebuilt set still pairs with older reports. A new
+        # skip, even with the same reason, is labeled afresh. Sets saved before decisions were kept compare the reason.
+        if kept and kept["reason"] == reason and all(kept.get(key, value) == value for key, value in decision.items()):
             label = kept["label"]
-        cases.append({"id": job["id"], "status": job["status"], "posting": posting, "label": label, "reason": reason,
+        cases.append({"id": job["id"], **decision, "posting": posting, "label": label, "reason": reason,
                       "application": kept.get("application")})
     with ThreadPoolExecutor(max_workers=FORM_READERS) as pool:
         forms = pool.map(lambda case: frozen_form(case["posting"], case["application"]), cases)

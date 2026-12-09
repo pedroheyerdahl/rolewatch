@@ -153,10 +153,11 @@ def sampled(cases, size):
 
 
 def source_digest(dataset):
-    """The frozen cases a private set holds, whatever code later derives from them."""
+    """The frozen cases and profile a private set holds, whatever code later derives from them."""
     for name in DATASET_FILES:
         if dataset is not None and (path := dataset / name).is_file():
-            return digest(read_json(path)["cases"])
+            data = read_json(path)
+            return digest({"profile": data.get("profile"), "cases": data["cases"]})
     return None
 
 

@@ -120,10 +120,10 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
             {"id": "clear", "status": "Decided not to apply", "posting": posting},
             {"id": "skills", "status": "Decided not to apply", "posting": posting}]
     answers = {decision_set.JOBS: jobs, decision_set.SCOPES: [{"id": "unclear", "scope": "unknown"}, {"id": "clear", "scope": "eligible"}],
-               decision_set.REASONS: [{"id": "declined", "reason": "local-employer"},
-                                      {"id": "unclear", "reason": "country-restriction"},
-                                      {"id": "clear", "reason": "country-restriction"},
-                                      {"id": "skills", "reason": "missing-skills"}],
+               decision_set.REASONS: [{"id": "declined", "decision": 1, "reason": "local-employer"},
+                                      {"id": "unclear", "decision": 2, "reason": "country-restriction"},
+                                      {"id": "clear", "decision": 3, "reason": "country-restriction"},
+                                      {"id": "skills", "decision": 4, "reason": "missing-skills"}],
                decision_set.INDEXED: [{"id": "imported", "posting": posting}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
@@ -143,12 +143,15 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
     answers[decision_set.SCOPES] = [{"id": "unclear", "scope": "eligible"}]
     saved = json.loads((tmp_path / "decisions.json").read_text())
     for case in saved["cases"]:
-        del case["status"]  # as a set saved before statuses were kept
+        del case["status"], case["decision"]  # as a set saved before decisions were kept
     (tmp_path / "decisions.json").write_text(json.dumps(saved))
     again = decision_set.refresh(tmp_path, workspace)
     assert len(reads) == len(first["cases"]) + 1
     assert [case["label"] for case in again["cases"]] == [case["label"] for case in first["cases"]]
     assert all(case["application"]["state"] == "read" for case in again["cases"])
+    # A new skip with the same reason is labeled afresh.
+    answers[decision_set.REASONS][1] = {"id": "unclear", "decision": 5, "reason": "country-restriction"}
+    assert {case["id"]: case["label"] for case in decision_set.refresh(tmp_path, workspace)["cases"]}["unclear"] == "skip"
     # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
     answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
     answers[decision_set.JOBS][0]["status"] = "Decided not to apply"
@@ -175,8 +178,9 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
         cli.main([*run[:-2], "--baseline", str(tmp_path / "reports" / "full.json"),
                   "--out", str(tmp_path / "reports" / "other.json")])
     assert "another sample" in capsys.readouterr().err
-    # A baseline from another copy of the set is refused instead of pairing only the cases that happen to agree.
-    answers[decision_set.JOBS][1]["status"] = "Submitted"
+    # A baseline from another copy of the set, even one with only a new profile, is refused instead of pairing only
+    # the cases that happen to agree.
+    answers[decision_set.PROFILE] = [{"data": {**DEMO_PROFILE, "headline": "Changed"}}]
     decision_set.refresh(tmp_path, workspace)
     with pytest.raises(SystemExit):
         cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"), "--out", str(tmp_path / "reports" / "other.json")])
