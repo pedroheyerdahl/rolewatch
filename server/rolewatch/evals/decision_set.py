@@ -1,0 +1,126 @@
+"""Freeze a private set of one workspace's real decisions as a screening gate.
+
+Applied and restored openings must stay visible. Openings the user declined must be screened out.
+The build reads production through ops/prod-sql.sh. Running it again follows the decisions as they stand: it adds new
+ones, updates labels, and drops withdrawn ones, while a frozen case keeps its posting. A decision with no posting text,
+in the job or the job index, is counted but not frozen.
+"""
+import argparse
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID
+
+from ..queues import CANONICAL_JOB
+from ..store import APPLIED_STATUSES, PROFILE_DATA, screening_profile, with_board_facts
+from .recordings import Recorder, private_path
+
+DECISIONS_VERSION = "screening-decisions-v1"
+PROD_SQL = Path(__file__).resolve().parents[3] / "ops" / "prod-sql.sh"
+GOOD, BAD = "consider", "skip"
+JSON_COLUMNS = {"posting", "data"}
+
+STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
+DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {CANONICAL_JOB}
+  AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)"""
+# Small queries joined here: one query with correlated lookups resets the gateway connection.
+JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
+REASONS = """
+SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
+WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
+"""
+# Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
+INDEXED = f"""
+SELECT DISTINCT ON (j.id) j.id, pv.posting
+FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
+JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
+WHERE {DECIDED_JOBS}
+  AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
+  AND NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
+ORDER BY j.id, o.last_seen DESC
+"""
+PROFILE = f"{PROFILE_DATA} WHERE workspace_id=%(workspace)s"
+
+
+def prod_rows(query, workspace):
+    result = subprocess.run([str(PROD_SQL)], input=query.replace("%(workspace)s", f"'{workspace}'"),
+                            capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ValueError(f"Production read failed: {(result.stderr or result.stdout).strip()}")
+    rows = json.loads(result.stdout)
+    for row in rows:
+        # The gateway returns jsonb columns as text.
+        for key in JSON_COLUMNS.intersection(row):
+            row[key] = json.loads(row[key])
+    return rows
+
+
+def labeled(status, reason):
+    # The query selects applied, declined and restored jobs. A decline outlasts an earlier restore.
+    if status != "Decided not to apply":
+        return GOOD, None
+    # Saved reasons are codes such as country-restriction. Free text from older screening is one group.
+    return BAD, "none" if not reason else "other" if " " in reason else reason
+
+
+def refresh(path, workspace):
+    """Return the set at `path` rebuilt from production, keeping the postings already frozen."""
+    path = private_path(path)
+    saved = path / "decisions.json"
+    frozen = {}
+    if saved.exists():
+        data = json.loads(saved.read_text(encoding="utf-8"))
+        if data.get("version") != DECISIONS_VERSION or data["workspace"] != str(workspace):
+            raise ValueError("The saved decision set is for another workspace or version.")
+        frozen = {case["id"]: case["posting"] for case in data["cases"]}
+    profile = prod_rows(PROFILE, workspace)[0]["data"]
+    jobs = prod_rows(JOBS, workspace)
+    reasons = {row["id"]: row["reason"] for row in prod_rows(REASONS, workspace)}
+    indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
+    cases, missing_text = [], 0
+    for job in jobs:
+        posting = frozen.get(job["id"]) or (
+            job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"]))
+        if posting is None:
+            missing_text += 1
+            continue
+        label, reason = labeled(job["status"], reasons.get(job["id"]))
+        cases.append({"id": job["id"], "posting": posting, "label": label, "reason": reason})
+    data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
+            "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
+            "profile": screening_profile(profile), "cases": cases}
+    Recorder.save(saved, data, replace=True)
+    return data
+
+
+def decision_rows(path):
+    data = json.loads((path / "decisions.json").read_text(encoding="utf-8"))
+    if data.get("version") != DECISIONS_VERSION:
+        raise ValueError("Unsupported decision set version.")
+    rows = []
+    for case in data["cases"]:
+        # As versioning saves a posting: current code reads the facts its board payload states.
+        posting = with_board_facts({key: value for key, value in case["posting"].items() if key != "raw"}, case["posting"])
+        rows.append({"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": None,
+                     "private": True, "group": posting.get("company") or case["id"],
+                     "input": {"posting": posting, "profile": data["profile"]}})
+    return rows
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True, metavar="DIR", help="Under data/evals/.")
+    parser.add_argument("--workspace", type=UUID, required=True)
+    args = parser.parse_args(argv)
+    try:
+        data = refresh(args.out, args.workspace)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    counts = {label: sum(case["label"] == label for case in data["cases"]) for label in (GOOD, BAD)}
+    print(json.dumps({"cases": len(data["cases"]), **counts, "without_text": data["missing_text"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

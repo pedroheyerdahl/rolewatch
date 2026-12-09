@@ -753,12 +753,23 @@ def test_a_required_question_without_text_is_a_cached_failed_read(monkeypatch):
     assert len(reads) == 1
 
 
-def test_lever_does_not_treat_one_valid_template_as_a_complete_read(monkeypatch):
-    url = "https://jobs.lever.co/partial/d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
-    html = """<input name="cards[first][baseTemplate]" value='{"fields":[]}'>
-              <input name="cards[other][baseTemplate]" value="invalid">"""
+# Trimmed from a public Lever apply page with no custom questions.
+_LEVER_STANDARD_FORM = """<form id="application-form" method="POST"><input type="file" name="resume">
+    <input name="name"><input name="email"><input name="urls[LinkedIn]">{}</form>"""
+
+
+@pytest.mark.parametrize(("board", "html", "state"), [
+    ("standard", _LEVER_STANDARD_FORM.format(""), "read"),
+    ("untemplated", _LEVER_STANDARD_FORM.format('<textarea name="cards[a][field0]"></textarea>'), "read_failed"),
+    ("partial", """<input name="cards[first][baseTemplate]" value='{"fields":[]}'>
+                   <input name="cards[other][baseTemplate]" value="invalid">""", "read_failed"),
+    ("not-a-form", "<h1>Something went wrong</h1>", "read_failed"),
+])
+def test_lever_reads_a_form_only_when_its_custom_questions_are_complete(monkeypatch, board, html, state):
+    url = f"https://jobs.lever.co/{board}/d8b8eb1d-e278-4cac-b87d-32520b7e10a8"
     monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
-    assert application.read_form(url).state == "read_failed"
+    form = application.read_form(url)
+    assert (form.state, form.questions) == (state, [])
 
 
 
