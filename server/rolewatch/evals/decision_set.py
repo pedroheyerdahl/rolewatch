@@ -37,7 +37,7 @@ DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
 JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
 REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, id AS decision, reason FROM decision_feedback
-WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
+WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, decision_feedback.id DESC
 """
 # Older assessments saved the scope on the posting in their input, and an unplaced scope is unclear.
 SCOPES = f"""SELECT j.id, COALESCE({queues.LOCATION_SCOPE}, a.input->'posting'->>'location_scope', 'unknown') AS scope
