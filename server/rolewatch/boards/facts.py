@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
-from ..countries import COUNTRIES, country_code
+from ..countries import COUNTRIES, STATE_NAMES, country_code
 from .. import criteria
 from ..criteria import WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
@@ -22,22 +22,21 @@ EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contrac
 # A mode field's value, compared by its letters: the mode words, plus the terms boards use in mode fields.
 _MODE_TERMS = {
     **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in criteria.MODE_WORDS.items() for word in words},
-    "home": "remote", "partiallyremote": "hybrid", "office": "onsite",
+    "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
 # and has one way to match, so a long label from a board costs linear time.
+# Labels also name remote work in words a sentence uses otherwise, such as `Virtual - Chicago`.
 _MODE_WORD = "|".join(sorted({re.escape(word).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
-                               for words in criteria.MODE_WORDS.values() for word in words}, key=len, reverse=True))
+                               for words in [*criteria.MODE_WORDS.values(), ("virtual", "distributed")]
+                               for word in words}, key=len, reverse=True))
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
-# Country names that are also US states.
-_STATE_NAMES = frozenset({"georgia"})
-# A word that may say the work is remote, left in a place the label parser could not split, as in `100% Remote, Brazil`
-# or `Trabajo remoto - Bogotá`: such a place is in no known country, so it never rules out remote work.
-_REMOTE_STEM = re.compile(r"\b(?:remot|distan|home|tele|wfh|anywhere|distribut|flex|virtual)", re.I)
+# A mode word left inside a place the label parser could not split, as in `100% Remote, Brazil`.
+_MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
@@ -135,7 +134,7 @@ def code(country):
 def country_named(name):
     """A country given by its name. Boards write `and` where the country list writes `&`, as in Bosnia and
     Herzegovina. A name that is also a US state, such as Georgia, names no country for certain."""
-    if name.strip().casefold() in _STATE_NAMES:
+    if name.strip().casefold() in STATE_NAMES:
         return None
     return country_code(name, allow_iso_code=False) or country_code(name.replace(" and ", " & "), allow_iso_code=False)
 
@@ -145,19 +144,21 @@ def country_named(name):
 
 @dataclass(frozen=True)
 class Mode:
-    mode: str
+    mode: str | None
     ref: str
     quote: str
 
 
-def mode(ref, value):
-    """The mode a field states. An absent field states none, and a field that is not text fails the fact."""
+def mode(ref, value, fallback=None):
+    """The mode a field states. An absent field states none, a field that is not text fails the fact, and text no
+    term reads, such as `Hybrid/Remote`, is a mode of None, which keeps the posting's places out of known countries.
+    The fallback, such as a remote flag, stands in for an absent or unread field."""
     if value is None or value == "":
-        return None
+        return fallback
     if not isinstance(value, str):
         raise Malformed(ref)
     term = mode_term(value)
-    return Mode(term, ref, plain(value)) if term else None
+    return Mode(term, ref, plain(value)) if term else fallback or Mode(None, ref, plain(value))
 
 
 def flagged(container, key, term, prefix=""):
@@ -276,13 +277,16 @@ def located(where, country):
     # a worksite. Codes are left out of the names, since `LA, CA, US` is Los Angeles, not Laos and Canada, and so are
     # names that are also US states, since `Georgia, US` is one place.
     if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or joined
-                       or len(listed) > 1 and all(map(country_named, listed))):
+                       or len({country_named(piece) for piece in listed} - {None}) == len(listed) > 1):
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
-    # Only the last piece can name the country, as in `Atlanta, Georgia` it names a state.
-    reached = [country] if country else [named] if len(pieces) > 1 and (named := country_named(pieces[-1])) else []
+    # Only the last piece can name the country, and only when no other piece names another one or a state, as in
+    # `Georgia, Armenia`.
+    others = {country_named(piece) or piece.casefold() in STATE_NAMES for piece in pieces[:-1]} - {None, False}
+    reached = [country] if country else [named] if len(pieces) > 1 and (named := country_named(pieces[-1])) \
+        and others <= {named} else []
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 
@@ -292,7 +296,7 @@ def entries(location, labelled):
     cite = list(location.cites)
     placeless = [mode for modes, where in parts if not where for mode in modes]
     groups = {}
-    if location.mode:
+    if location.mode and location.mode.mode:
         # The location's own mode field wins over words in its label.
         wheres = [where for _, where in parts if where]
         found = [Entry(location.mode.mode, wheres, [(location.mode.ref, location.mode.quote), *cite], bare=not wheres)]
@@ -308,11 +312,13 @@ def entries(location, labelled):
         if shared and labelled and not groups:
             # A label that names only a mode, such as `Hybrid`, states that mode at no named place.
             found.append(Entry(shared, [], cite))
-    # A board's one country field, as Lever's, cannot say which place it is for, so a place that names another
-    # country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
+    # A place is in a known country only when it reads cleanly: no mode word left inside it and no mode field that no
+    # term reads. A board's one country field, as Lever's, cannot say which place it is for, so a place that names
+    # another country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
+    unread = location.mode is not None and location.mode.mode is None
     for entry in found:
         for where in entry.where:
-            if _REMOTE_STEM.search(where):
+            if unread or _MODE_INSIDE.search(where):
                 entry.sites.append(where)
                 entry.unplaced = True
                 continue
@@ -367,8 +373,13 @@ def work_options(places, modes=(), applicants=None):
     them names a place that is not a country. A location list that holds a Remote entry with no place, or an
     applicant-location field, leaves the other locations out of the remote option's hiring area.
     """
-    modes, places = [item for item in modes if item], [location for location in places if location]
+    places = [location for location in places if location]
+    # A mode field no term reads states no mode, and its places are in no known country.
+    unread = any(item and item.mode is None for item in modes)
+    modes = [item for item in modes if item and item.mode]
     found = [entry for location in places for entry in entries(location, not modes and not applicants)]
+    for entry in found:
+        entry.unplaced = entry.unplaced or unread
     if not modes and not applicants:
         return by_mode(found)
     remote_area = applicants is not None or any(entry.bare for entry in found)
@@ -388,7 +399,7 @@ def work_options(places, modes=(), applicants=None):
     # type, is another option of its own.
     stated = {item.mode for item in modes if item}
     other = [entry for location in places for entry in entries(location, True)
-             if entry.mode and entry.mode not in stated and entry.where]
+             if entry.mode and entry.mode not in stated and (entry.where or entry.bare)]
     return claims + ([] if attached else by_mode(sited)) + by_mode(other)
 
 
@@ -495,8 +506,8 @@ def ashby(raw):
         return found
 
     return {
-        "work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"))
-                                                           or flagged(raw, "isRemote", "remote")]),
+        "work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"),
+                                                                flagged(raw, "isRemote", "remote"))]),
         "employment_types": lambda: employment("employmentType", raw.get("employmentType")),
         "pay": compensation,
     }
@@ -554,8 +565,8 @@ def workable(raw):
             yield composed(*(source(item, key, path) for key in ("city", "region", "country")),
                            country=first(source(item, "countryCode", path), source(item, "country", path)))
 
-    return {"work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"))
-                                                               or flagged(raw, "telecommuting", "remote")])}
+    return {"work_options": lambda: work_options(locations(), [mode("workplaceType", raw.get("workplaceType"),
+                                                                    flagged(raw, "telecommuting", "remote"))])}
 
 
 def workday_(raw):

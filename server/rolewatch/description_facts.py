@@ -6,7 +6,7 @@ and currencies, and verifies pay terms. `check` in `eligibility.py` applies the 
 import json
 import re
 from collections import Counter
-from itertools import chain
+from functools import lru_cache
 from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -422,10 +422,11 @@ def amount(text):
     return None
 
 
-def opens_with_amount(text):
-    """The text starts with an amount, after only the colon or dash that ends a label."""
+def pay_line(text):
+    """The text is a line of pay: an amount after at most a label of pay and its colon, such as `Base salary range:`."""
     found = amount(text)
-    return bool(found) and not text[:found[0]].strip(" \t:-–—")
+    label = text[:found[0]].strip(" \t-–—") if found else ""
+    return found is not None and (not label or label.endswith(":") and one_label(label[:-1], pay=True))
 
 
 def statements(text):
@@ -446,22 +447,23 @@ def statements(text):
 
 def pay_label(statement, below=""):
     """A statement that only states pay: an amount alone, an amount after a short label and its colon, as
-    `Remote (U.S. only): $100,000–$120,000` is, or a short label and its colon above a line that opens with an
-    amount, as `Remote, Canada:` is. A few words may follow the amount, such as `per year`."""
+    `Remote (U.S. only): $100,000–$120,000` is, or a short label and its colon above a line of pay, as `Remote,
+    Canada:` is. A few words may follow the amount, such as `per year`."""
     found = amount(statement)
     if found is None:
-        return statement.endswith(":") and one_label(statement[:-1]) and opens_with_amount(below)
+        return statement.endswith(":") and one_label(statement[:-1]) and pay_line(below)
     label, after = statement[:found[0]].strip(), statement[found[1]:].split()
     return len(after) <= LABEL_WORDS and (not label or label.endswith(":") and one_label(label[:-1]))
 
 
-def one_label(text):
+def one_label(text, pay=False):
     """A few words that name one thing: no other field separator, no finished sentence, though initials such as
-    `U.S.` may stop with a period, and no pay word, since `Remote within the U.S. Salary` is a mode and a field."""
+    `U.S.` may stop with a period, and no pay word unless it labels pay, since `Remote within the U.S. Salary` is a
+    mode and a field."""
     words = text.split()
     return len(words) <= LABEL_WORDS and not re.search(r"[:|;]", text) \
         and not any(word.endswith((".", "!", "?")) and not initial(word) for word in words) \
-        and not any(in_quote(word, text) for word in PAY_HEADINGS)
+        and (pay or not any(in_quote(word, text) for word in PAY_HEADINGS))
 
 
 def initial(word):
@@ -496,33 +498,42 @@ def without_pay(quote, description, base):
 
 
 def under_pay_heading(quote, description, base):
-    """The quote at that place sits under a heading of pay alone, such as Compensation or Salary Range."""
-    first = next(iter(quote.strip().splitlines()), "")
-    source = first.strip()
-    # The nearest heading decides. A quote that opens with a line of its own heading, such as "Work Schedule:", sits
-    # under it.
-    own = [source] if source.endswith(":") else []
-    seen = False
-    for line in chain(own, lines_before(description, base)):
-        line = line.strip()
-        # A blank line above other text ends its section, so a heading beyond it holds another section.
-        if not line and seen:
-            return False
-        seen = seen or bool(line)
-        # A heading is a short line without sentence punctuation or an amount.
-        if line and len(line.split()) <= LABEL_WORDS and line[0] not in "-•*" and line[-1] not in ".!?,;" \
-                and not amount(line):
-            words = re.findall(r"[\w&]+", line.casefold())
-            return any(word in PAY_HEADINGS for word in words) and all(word in PAY_HEADING_WORDS for word in words)
-    return False
+    """The quote at that place sits under a heading of pay alone, such as Compensation or Salary Range: the nearest
+    heading above it in its section decides. A quote that opens with a heading line of its own, such as "Work
+    Schedule:", sits under that one."""
+    lines = quote.strip().splitlines()
+    if len(lines) > 1 and (own := heading(lines[0])) is not None:
+        return own
+    start = description.rfind("\n", 0, max(base, 0)) + 1
+    if (prefix := heading(description[start:max(base, 0)])) is not None:
+        return prefix
+    return pay_sections(description)[description.count("\n", 0, start)]
 
 
-def lines_before(text, end):
-    """The lines before a place in the text, nearest first, starting with the text before it on its own line."""
-    while end > 0:
-        start = text.rfind("\n", 0, end) + 1
-        yield text[start:end]
-        end = start - 1
+def heading(line):
+    """None when the line is no heading, else whether it heads pay alone. A heading is a short line without sentence
+    punctuation or an amount."""
+    line = line.strip()
+    if not line or len(line.split()) > LABEL_WORDS or line[0] in "-•*" or line[-1] in ".!?,;" or amount(line):
+        return None
+    words = re.findall(r"[\w&]+", line.casefold())
+    return any(word in PAY_HEADINGS for word in words) and all(word in PAY_HEADING_WORDS for word in words)
+
+
+@lru_cache(maxsize=8)
+def pay_sections(description):
+    """For each line, whether the nearest heading above it in its section heads pay alone. Text after a blank line
+    starts a new section, so a heading beyond it does not count."""
+    found, nearest, across = [], False, False
+    for line in description.split("\n"):
+        found.append(nearest)
+        if (pay := heading(line)) is not None:
+            nearest = across = pay
+        elif line.strip():
+            across = False
+        else:
+            nearest = across
+    return found
 
 
 def zone_range(words, quote):
@@ -562,19 +573,11 @@ def work_option(reading: WorkOptionReading, quote, description):
                               worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
                               attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
                               located_utc_range=zone_range(reading.zone_words, kept))
-        # A quote that states its mode in words the table lacks, such as `zu 100% im Homeoffice`, is uncertain too;
-        # one in another mode's words is a misread.
-        if uncertain is None and (text := mixed if states(words, mixed) else kept or mixed) \
-                and (states(words, text) or not any(states(row, text) for row in criteria.MODE_WORDS.values())):
-            uncertain = text
+        if uncertain is None and states(words, mixed):
+            uncertain = mixed
     if uncertain is None:
         return None
-    return uncertain_option(reading, uncertain)
-
-
-def uncertain_option(reading, text):
-    """An option that keeps a posting its mode and hiring area could fit, and never rules one out."""
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, text), parts=True),
+    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, uncertain), parts=True),
                       uncertain=True)
 
 

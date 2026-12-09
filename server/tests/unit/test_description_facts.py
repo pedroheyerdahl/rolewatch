@@ -451,15 +451,13 @@ def test_target_scores_the_incident_set_and_run_agreement_through_the_cli(tmp_pa
     assert result["coverage"]["completed"] == 3 * len(fixture["cases"])
     # The references state some facts the quote cannot back: a country the quote spells in another language
     # ("Brasil"), a country named in another sentence than the declined sponsorship, and modes the quote only implies
-    # ("You can live between UTC-8 and UTC-6"). Code leaves the first two unstated, so they read as missed and as a
-    # wrong value where the reference has a country, and reads the implied modes as uncertain options with no range,
-    # which differ from the reference.
-    assert quality["primary_errors"] == 9
+    # ("You can live between UTC-8 and UTC-6"). Code leaves those unstated, so they read as missed, and the first two
+    # as a wrong value where the reference has a country.
+    assert quality["primary_errors"] == 3
     assert {case.partition("#")[0] for case in quality["cases_with_wrong_fact"]} == {
-        "rule-sponsorship-declined-in-description", "rule-residence-time-zone-outside",
-        "rule-residence-time-zone-inside"}
+        "rule-sponsorship-declined-in-description"}
     assert {name for name, field in quality["by_field"].items() if field["wrong"]} == {
-        "application_requirements", "work_options"}
+        "application_requirements"}
     assert quality["by_field"]["primary_work"]["dropped_quotes"] == 3
     assert quality["agreement"]["duties_and_skills"]["differing"] == ["rule-declined-duty-optional"]
     assert quality["agreement"]["work_options"]["share"] == 1

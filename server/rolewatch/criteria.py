@@ -18,8 +18,8 @@ WORK_ARRANGEMENTS = get_args(WorkArrangement)
 MODE_WORDS = {
     "remote": ("remote", "remotely", "fully remote", "remoto", "remota", "teletrabajo", "teletrabalho", "télétravail",
                "teletravail", "à distance", "a distancia", "home office", "homeoffice", "home-office", "home-based",
-               "home based", "homeworking", "work from home", "work-from-home", "work at home", "work from anywhere",
-               "wfh", "telecommute", "telework", "teleworking", "virtual"),
+               "home based", "homeworking", "work from home", "work-from-home", "work from anywhere", "wfh",
+               "telecommute", "telework"),
     "hybrid": ("hybrid", "híbrido", "híbrida", "hibrido", "hibrida"),
     "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
                "presencial", "at our office", "from the office"),
