@@ -324,7 +324,9 @@ def run_index_facts(budget, *, announce=None, select=False):
             room = not in_flight and budget > 0 and client is not None and \
                 paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or a batch in flight, each new crawl gets the coverage report.
-            report_due = index_store.crawl_facts_due(conn)
+            # The scan's counts go on the crawl chosen before it, so a crawl ending mid-scan stays due.
+            crawl = index_store.latest_crawl(conn)
+        report_due = crawl is not None and not crawl["reported"]
         if not (room or settled or announce or report_due):
             if not in_flight and budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
@@ -340,7 +342,8 @@ def run_index_facts(budget, *, announce=None, select=False):
                 WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
                 (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
             report["daily_spend_usd"] = float(usage["spent_dollars"]) if usage else 0.0
-            index_store.record_crawl_facts(conn, report)
+            if crawl is not None:
+                index_store.record_crawl_facts(conn, crawl["id"], report)
         if announce:
             count = sum(map(len, backlogs))
             announce(f"{count:,} location reads due. Estimated full cost "

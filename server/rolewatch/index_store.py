@@ -187,19 +187,16 @@ def finish_crawl(conn, run, state, summary=None):
                     WHERE id=%s""", (state, None if summary is None else Jsonb(summary), run["id"]))
 
 
-def record_crawl_facts(conn, report):
-    """Save the index's description coverage on the latest complete full crawl."""
+def latest_crawl(conn):
+    """The latest complete full crawl, which carries the index's description coverage report, or None."""
+    return conn.execute("""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
+                           WHERE state='complete' AND source_ids IS NULL ORDER BY finished_at DESC LIMIT 1""").fetchone()
+
+
+def record_crawl_facts(conn, run_id, report):
     conn.execute("""UPDATE rolewatch_index.crawl_runs
                     SET summary=summary || jsonb_build_object('description_facts',%s::jsonb)
-                    WHERE id=(SELECT id FROM rolewatch_index.crawl_runs WHERE state='complete' AND source_ids IS NULL
-                              ORDER BY finished_at DESC LIMIT 1)""", (Jsonb(report),))
-
-
-def crawl_facts_due(conn):
-    """Whether the latest complete full crawl lacks its description coverage report."""
-    latest = conn.execute("""SELECT summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
-                             WHERE state='complete' AND source_ids IS NULL ORDER BY finished_at DESC LIMIT 1""").fetchone()
-    return latest is not None and not latest["reported"]
+                    WHERE id=%s""", (Jsonb(report), run_id))
 
 
 def claim_description_facts(conn, claim_id):
