@@ -1251,6 +1251,8 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     monkeypatch.setattr(source_discovery, "run_day", discovered)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # The crawl would otherwise dedup and embed for real.
+    settled = []
+    monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: settled.append(check) or {})
     snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
         {"sample": "user_finds", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
          "title": "Planner", "location": "", "found_at": "2026-11-20T00:00:00+00:00"},
@@ -1261,3 +1263,4 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
         "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
         "misses_covered": {"user_finds": {"references": 2, "covered": 1}}}
+    assert len(settled) == 1  # The eval ends its subset crawl with the dedup a full crawl ends with.

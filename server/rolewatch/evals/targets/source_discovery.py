@@ -41,14 +41,14 @@ def _seed(conn, snapshot):
 
 
 def _crawl(source_ids):
-    """One crawl of the discovered sources through the worker's own path, lease renewal included, so openings are
-    counted as the index saves them: deduplicated, with aggregator ads kept as leads."""
+    """One crawl of the discovered sources through the worker's own path, lease renewal included, then the
+    deduplication and embedding a full crawl ends with, so openings and spend are counted as the index saves them."""
     if not source_ids:
         return {}
     run, totals = index_crawl.crawl_subset(source_ids=source_ids)
     if totals is None:
         raise RuntimeError(f"The crawl of the discovered sources failed (run {run['id']}).")
-    return totals
+    return totals | index_crawl.settle_openings(lambda: None)
 
 
 def run(case):
