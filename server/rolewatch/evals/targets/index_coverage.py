@@ -27,6 +27,11 @@ MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
 AUDIT_MAX_USD = Decimal("25")
+# The idx-6 coverage gate: consecutive weekly user_finds scorecards that each meet the bar.
+GATE_WEEKS = 4
+GATE_MIN_REFERENCES = 500
+GATE_RECALL = 0.95
+GATE_KIND_MIN_REFERENCES = 50
 # Weekly by default. user_finds runs after every crawl.
 AUDIT_INTERVAL = timedelta(days=7)
 AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "IN", "IT", "MX", "NL", "NZ", "PL",
@@ -76,33 +81,48 @@ def _open_when_found(match, found_at):
                                                                 or match["closed_at"] >= found_at)
 
 
-def lookup(conn, ref):
-    """Find the reference in the index by identity keys, then by employer, title, and location.
+def lookup_all(conn, refs):
+    """Find each reference in the index by identity keys, then by employer, title, and location.
 
     A reference with a find time counts as found only if any match, such as a repost under a new requisition, was open
-    within FOUND_WINDOW of it."""
-    keys, _ = reference_keys(ref)
-    matches = [(row, "identity") for row in conn.execute(
-        """SELECT id,state,first_seen,closed_at FROM rolewatch_index.openings
-           WHERE identity_keys && %s AND state<>'merged' ORDER BY id""", (keys,))] if keys else []
-    if not matches or ref.get("found_at"):
-        candidates = conn.execute("""
-            SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location
-            FROM rolewatch_index.openings o
+    within FOUND_WINDOW of it. One query per match kind serves every reference."""
+    keys = [reference_keys(ref)[0] for ref in refs]
+    held = conn.execute("""SELECT id,state,first_seen,closed_at,identity_keys FROM rolewatch_index.openings
+                           WHERE identity_keys && %s AND state<>'merged' ORDER BY id""",
+                        (sorted({key for ref_keys in keys for key in ref_keys}),)).fetchall()
+    matches = [[(row, "identity") for row in held if ref_keys and set(row["identity_keys"]) & set(ref_keys)]
+               for ref_keys in keys]
+    # A find time asks for every opening of the employer and title, since a repost may have been the open one.
+    wanted = {(ref["employer"], ref["title"]) for ref, found in zip(refs, matches) if not found or ref.get("found_at")}
+    titled = defaultdict(list)
+    if wanted:
+        employers, titles = zip(*wanted)
+        # Return each reference's own employer and title, so the match uses PostgreSQL's lower() on both sides.
+        for row in conn.execute("""
+            SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location,w.e AS employer,w.t AS title
+            FROM unnest(%s::text[],%s::text[]) AS w(e,t)
+            JOIN rolewatch_index.openings o ON lower(o.employer)=lower(w.e) AND lower(o.title)=lower(w.t)
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE lower(o.employer)=lower(%s) AND lower(o.title)=lower(%s) AND o.state<>'merged' ORDER BY o.id
-        """, (ref["employer"], ref["title"])).fetchall()
-        matched = {row["id"] for row, _ in matches}
-        matches += [(row, "employer_title") for row in candidates
-                    if row["id"] not in matched and _location_agrees(ref["location"], row["location"])]
-    if not matches:
-        return {"found": False}
-    if found_at := ref.get("found_at"):
-        matches = [(row, by) for row, by in matches if _open_when_found(row, datetime.fromisoformat(found_at))]
-        if not matches:
-            return {"found": False, "reason": "not_open_when_found"}
-    row, matched_by = matches[0]
-    return {"found": True, "matched_by": matched_by, "index_state": row["state"]}
+            WHERE o.state<>'merged' ORDER BY o.id
+        """, (list(employers), list(titles))):
+            titled[row["employer"], row["title"]].append(row)
+    results = []
+    for ref, found in zip(refs, matches):
+        if not found or ref.get("found_at"):
+            matched = {row["id"] for row, _ in found}
+            found += [(row, "employer_title") for row in titled[ref["employer"], ref["title"]]
+                      if row["id"] not in matched and _location_agrees(ref["location"], row["location"])]
+        if not found:
+            results.append({"found": False})
+            continue
+        if found_at := ref.get("found_at"):
+            found = [(row, by) for row, by in found if _open_when_found(row, datetime.fromisoformat(found_at))]
+            if not found:
+                results.append({"found": False, "reason": "not_open_when_found"})
+                continue
+        row, matched_by = found[0]
+        results.append({"found": True, "matched_by": matched_by, "index_state": row["state"]})
+    return results
 
 
 def write_miss(ref):
@@ -129,7 +149,7 @@ def cases(args):
 def run(case):
     ref = case["input"]
     with store.db(control=True) as conn:
-        found = lookup(conn, ref)
+        found = lookup_all(conn, [ref])[0]
     if not found["found"]:
         write_miss(ref)
     return found
@@ -243,7 +263,7 @@ def summary(rows):
 
 def score_references(conn, references):
     """The scorecard the worker stores, with each miss as a lead."""
-    found = [lookup(conn, ref) for ref in references]
+    found = lookup_all(conn, references)
     rows = [score({"input": ref}, result) for ref, result in zip(references, found)]
     misses = [{"employer": ref["employer"], "url": ref["url"]}
               for ref, result in zip(references, found) if not result["found"]]
@@ -446,13 +466,53 @@ def after_crawl(run_id):
         index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
 
 
+def week_failures(scorecard):
+    """Why one weekly user_finds scorecard misses the coverage bar. An empty list means it holds."""
+    recall = scorecard["recall"]
+    if recall["references"] < GATE_MIN_REFERENCES:
+        return [f"only {recall['references']} verified openings, need {GATE_MIN_REFERENCES}"]
+    failures = [f"total {recall['recall']:.1%}"] if recall["recall"] < GATE_RECALL else []
+    failures += [f"{kind} {cell['recall']:.1%} of {cell['references']}"
+                 for kind, cell in scorecard["recall_by"]["source_kind"].items()
+                 if cell["references"] >= GATE_KIND_MIN_REFERENCES and cell["recall"] < GATE_RECALL]
+    return failures
+
+
+def gate(conn):
+    """The last GATE_WEEKS completed weeks, newest first, with what failed in each. A week with no scorecard fails.
+
+    A week's scorecard is the last user_finds one stored in it. The streak counts passing weeks from the newest."""
+    newest = conn.execute("SELECT date_trunc('week', now())::date - 7 AS week").fetchone()["week"]
+    stored = {row["week"]: row["scorecard"] for row in conn.execute("""
+        SELECT DISTINCT ON (week) date_trunc('week', created_at)::date AS week, scorecard
+        FROM rolewatch_index.coverage_scorecards WHERE sample='user_finds' AND created_at >= %s
+        ORDER BY week DESC, created_at DESC""", (newest - timedelta(weeks=GATE_WEEKS - 1),))}
+    weeks = []
+    for age in range(GATE_WEEKS):
+        week = newest - timedelta(weeks=age)
+        weeks.append({"week": week.isoformat(),
+                      "failures": week_failures(stored[week]) if week in stored else ["no scorecard"]})
+    streak = 0
+    for week in weeks:
+        if week["failures"]:
+            break
+        streak += 1
+    return {"streak": streak, "needed": GATE_WEEKS, "holds": streak == GATE_WEEKS, "weeks": weeks}
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/.")
-    parser.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"), required=True)
+    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/, or check the gate.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"))
+    mode.add_argument("--gate", action="store_true", help="Print the weekly coverage streak and what failed.")
     parser.add_argument("--cache", type=Path, default=PRIVATE_EVALS / "index-coverage-cache", metavar="DIR")
     parser.add_argument("--max-usd", default=str(AUDIT_MAX_USD))
     parser.add_argument("--max-calls", type=int)
     args = parser.parse_args(argv)
+    if args.gate:
+        with store.db(control=True) as conn:
+            print(json.dumps(gate(conn), indent=2))
+        return
     sample, destination = args.build
     if sample not in SAMPLES:
         parser.error(f"Choose a sample from {', '.join(SAMPLES)}.")

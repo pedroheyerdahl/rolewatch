@@ -9,7 +9,7 @@ from decimal import Decimal
 from ... import config, index_crawl, index_store, source_discovery, store
 from ..scorecard import completed
 from .discovery_run import disposable_database
-from .index_coverage import lookup
+from .index_coverage import lookup_all
 
 HAS_IMPACT_GATE = False
 # The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
@@ -74,7 +74,8 @@ def run(case):
                                                AS yielding
                                     FROM rolewatch_index.openings WHERE state='open'""").fetchone()
             # The index here is a day old, so a find from earlier in the bench window counts if discovery now holds it.
-            covered = [ref for ref in snapshot["references"] if lookup(conn, ref | {"found_at": None})["found"]]
+            found = lookup_all(conn, [ref | {"found_at": None} for ref in snapshot["references"]])
+            covered = [ref for ref, result in zip(snapshot["references"], found) if result["found"]]
     by_sample = {}
     for ref in snapshot["references"]:
         cell = by_sample.setdefault(ref["sample"], {"references": 0, "covered": 0})

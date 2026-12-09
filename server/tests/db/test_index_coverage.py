@@ -7,6 +7,7 @@ import pytest
 from rolewatch import index_crawl, index_dedup, index_store, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
+from rolewatch.evals import location_bench
 from rolewatch.evals.targets import index_coverage
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
@@ -86,7 +87,7 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
 
         def lookup(found_at):
             find = index_coverage.reference("user_finds", f"{JOBS}/1", "Acme", "Engineer 1", found_at=found_at)
-            return index_coverage.lookup(conn, find)
+            return index_coverage.lookup_all(conn, [find])[0]
 
         assert lookup(first_seen - timedelta(hours=20))["found"]
         assert lookup(first_seen - timedelta(hours=30)) == {"found": False, "reason": "not_open_when_found"}
@@ -197,3 +198,68 @@ def test_a_fully_failed_audit_is_not_saved_so_the_next_crawl_retries(disposable_
     index_coverage.after_crawl(None)
     with store.db(control=True) as conn:
         assert conn.execute("SELECT 1 FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchone() is None
+
+
+def weekly_scorecard(references, recall, kinds=()):
+    return {"recall": {"found": round(references * recall), "references": references, "recall": recall},
+            "recall_by": {"source_kind": {kind: {"references": count, "recall": share} for kind, count, share in kinds}}}
+
+
+def test_the_gate_counts_consecutive_completed_weeks_that_meet_the_bar_and_names_what_failed(disposable_database):
+    now = datetime.now(UTC)
+    good = weekly_scorecard(600, 0.97, [("workday", 40, 0.1), ("greenhouse", 300, 0.98)])
+    weak = weekly_scorecard(600, 0.97, [("workday", 60, 0.5)])
+
+    def store_weeks(*weeks_ago):
+        with store.db(control=True) as conn:
+            conn.execute("DELETE FROM rolewatch_index.coverage_scorecards")
+            for age, scorecard in weeks_ago:
+                conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
+                                VALUES ('user_finds',%s,%s)""", (index_store.Jsonb(scorecard), now - timedelta(weeks=age)))
+            return index_coverage.gate(conn)
+
+    # Workday's 40 references are under the kind minimum, so it does not fail the week.
+    result = store_weeks((1, good), (2, good), (3, good), (4, good), (5, weak))
+    assert (result["streak"], result["holds"]) == (4, True)
+    result = store_weeks((1, good), (2, weak), (3, good), (4, good))
+    assert [week["failures"] for week in result["weeks"]] == [[], ["workday 50.0% of 60"], [], []]
+    assert (result["streak"], result["holds"]) == (1, False)
+    # Passing weeks that are not the latest completed ones do not carry the streak.
+    result = store_weeks((4, good), (5, good), (6, good), (7, good))
+    assert (result["streak"], result["holds"], result["weeks"][0]["failures"]) == (0, False, ["no scorecard"])
+    assert index_coverage.week_failures(weekly_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
+
+
+def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_and_postgres(disposable_database, monkeypatch):
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "title": "İş Analisti"}]})
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    find = index_coverage.reference("user_finds", "https://aggregator.example/1", "Acme", "İş Analisti", "Remote")
+    with store.db(control=True) as conn:
+        assert index_coverage.lookup_all(conn, [find])[0]["matched_by"] == "employer_title"
+
+
+def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_its_labeled_quote(
+        disposable_database, monkeypatch, tmp_path):
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "content": "This is a hybrid role."}]})
+    monkeypatch.setattr(location_bench, "private_path", lambda path: path)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    with store.db(control=True) as conn:
+        opening = conn.execute("SELECT id FROM rolewatch_index.openings").fetchone()["id"]
+    claim = {"value": {"mode": "hybrid", "hiring_area": None, "worksites": [], "attendance": None,
+                       "located_utc_range": None}, "source": "description", "ref": "description", "quote": "This is a hybrid role"}
+    labels = tmp_path / "labels.json"
+    case = {"id": f"prod:{opening}", "group": "g", "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
+    labels.write_text(json.dumps({"version": "v", "steps": ["description_location"], "cases": [case]}))
+    monkeypatch.setattr(location_bench, "LABELS", labels)
+    with store.db(control=True) as conn:
+        assert location_bench.build(conn, tmp_path / "panel.json") == 1
+        panel = json.loads((tmp_path / "panel.json").read_text())
+        assert panel["cases"][0]["posting"]["description"] == "This is a hybrid role."
+        claim["quote"] = "This is a remote role"
+        labels.write_text(json.dumps({"version": "v", "cases": [case]}))
+        with pytest.raises(ValueError, match="no longer holds"):
+            location_bench.build(conn, tmp_path / "other.json")
