@@ -19,7 +19,7 @@ from rolewatch.boards.facts import board_facts
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
-from rolewatch.posting_facts import PostingFacts
+from rolewatch.posting_facts import PostingFacts, merge
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -1184,14 +1184,16 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     greenhouse = payloads["incident-greenhouse-worksites-attendance-form"]
     lever = payloads["incident-lever-remote-form-without-location-questions"]
     ashby = payloads["kept-ashby-remote-country-brazil"]
+    ashby_url = "https://api.ashbyhq.com/posting-api/job-board/acme"
     description = "This position is remote anywhere in the United States or Brazil."
     settings = Settings(residence="BR", work_arrangements=["remote"])
     examples = [
         ("greenhouse", BOARD, {**greenhouse, "location": {"name": ""}}, False),
         ("lever", "https://api.lever.co/v0/postings/acme", lever, False),
         ("greenhouse", BOARD, {**greenhouse, "location": {"name": "Onsite - Austin, TX"}}, True),
-        ("ashby", "https://api.ashbyhq.com/posting-api/job-board/acme",
+        ("ashby", ashby_url,
          {**ashby, "location": "United States", "address": {"postalAddress": {"addressCountry": "United States"}}}, True),
+        ("ashby", ashby_url, ashby, False),
     ]
     with store.db(control=True) as conn:
         for number, (kind, url, raw, would_exclude) in enumerate(examples, 1):
@@ -1201,14 +1203,13 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
             facts = board_facts(kind, raw, posting)
             if would_exclude:
                 assert check(facts, settings).outcome == "excluded"
-                deferred = index_store.index_posting_facts(facts, None)
-                assert check(deferred, settings).outcome == "continue"
-                assert deferred.work_options.unread_cause == "deferred"
 
     calls = []
 
     def extract(posting):
         calls.append(posting["title"])
+        if posting["title"] == "Engineer 5":
+            return PostingFacts()
         return PostingFacts.model_validate({"work_options": {"claims": [
             {"value": {"mode": "remote", "hiring_area": ["US", "BR"]},
              "source": "description", "ref": "description", "quote": posting["description"]}
@@ -1217,13 +1218,15 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     monkeypatch.setattr(index_crawl, "INDEX_FACTS_CONCURRENCY", 1)
     monkeypatch.setattr(description_facts, "extract", extract)
     summary = index_crawl.run_index_facts(Decimal(1))
-    assert calls == ["Engineer 2", "Engineer 1", "Engineer 4", "Engineer 3"]
-    assert summary["flagged_share"] == 0
+    assert calls == ["Engineer 2", "Engineer 1", "Engineer 5", "Engineer 4", "Engineer 3"]
+    assert summary["unread_share"] == 0
+    assert summary["silent_share"] == 1 / 5
+    assert summary["by_source_kind"]["ashby"]["silent_share"] == 1 / 2
     with store.db(control=True) as conn:
         for _, board, saved in index_store.index_facts_rows(
             conn, index_crawl.ai_steps.digests((description_facts.STEP,))[description_facts.STEP]
         ):
-            assert check(index_store.index_posting_facts(board, saved), settings).outcome == "continue"
+            assert check(merge(board, saved), settings).outcome == "continue"
 
 
 def test_crawl_caps_concurrent_description_reads_using_only_step_spend(facts_boards, monkeypatch):
@@ -1262,5 +1265,6 @@ def test_crawl_caps_concurrent_description_reads_using_only_step_spend(facts_boa
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
     assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 2
     assert row["summary"]["description_facts"]["unread_share"] == 2 / 3
+    assert row["summary"]["description_facts"]["silent_share"] == 1
     crawl_with_facts(12, budget)
     assert calls == ["Workplace missing."]

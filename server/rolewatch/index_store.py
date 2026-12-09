@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
 from .boards.facts import board_facts
-from .posting_facts import Fact, PostingFacts, WorkOption, merge
+from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
 from .store import check_worker_stopping, db, digest, identity_keys
@@ -709,20 +709,13 @@ def needs_description_facts(facts: PostingFacts) -> bool:
     return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
 
 
-def index_posting_facts(board: PostingFacts, description: PostingFacts | None) -> PostingFacts:
-    """Board work options are provisional until the description can confirm or expand them."""
-    if description is None:
-        return board.model_copy(update={"work_options": Fact[WorkOption](unread_cause="deferred")})
-    return merge(board, description)
-
-
-def index_facts_rows(conn, step_digest):
+def index_facts_rows(conn, step_digest, *, with_board=True):
     """Stream the open index's current versions and the matching reads in newest-version order."""
     with conn.cursor("index_facts_rows") as cursor:
         # Match description_facts.read_key, including the separator between the two JSON strings.
         # Probe the cache key once per posting. A plain join can rehash each posting for every cached row.
         cursor.execute("""
-            SELECT v.opening_id,v.version,s.kind,v.posting-'description' AS posting,
+            SELECT v.opening_id,v.version,s.kind,CASE WHEN %s THEN v.posting-'description' END AS posting,
                    content.read_digest,f.facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
@@ -735,10 +728,10 @@ def index_facts_rows(conn, step_digest):
             ) f ON true
             WHERE o.state='open'
             ORDER BY v.seen_at DESC,v.opening_id DESC
-        """, (step_digest,))
+        """, (with_board, step_digest))
         for row in cursor:
             posting = row["posting"]
-            board = board_facts(row["kind"], posting.get("raw"), posting)
+            board = board_facts(row["kind"], posting.get("raw"), posting) if with_board else None
             try:
                 description = PostingFacts.model_validate(row["facts"]) if row["facts"] is not None else None
             except ValidationError:

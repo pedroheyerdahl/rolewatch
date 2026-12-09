@@ -247,23 +247,30 @@ def read_changes(run, source):
 
 
 def scan_index_facts(conn, step_digest, *, queue=False):
-    counts = defaultdict(lambda: Counter(open=0, flagged=0, unread=0))
+    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
     undetermined, board_tagged = {}, {}
-    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest)):
+    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest, with_board=queue)):
         if number % 500 == 0:
             store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
         count["unread"] += description is None
-        count["flagged"] += index_store.needs_description_facts(
-            index_store.index_posting_facts(board, description)
-        )
+        count["silent"] += description is not None and index_store.needs_description_facts(description)
         if queue and description is None:
             # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
             target = undetermined if index_store.needs_description_facts(board) else board_tagged
             target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
     return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
                                    if key not in undetermined})
+
+
+def description_coverage(counts):
+    read = counts["open"] - counts["unread"]
+    return {
+        **counts,
+        "unread_share": counts["unread"] / counts["open"] if counts["open"] else None,
+        "silent_share": counts["silent"] / read if read else None,
+    }
 
 
 def read_index_facts(step_digest, backlogs, check_cancelled):
@@ -334,13 +341,9 @@ def run_index_facts(budget, *, announce=None):
                 counts, _ = scan_index_facts(conn, step_digest)
         with db(control=True) as conn:
             spend = paid_usage.step_spend(conn, INDEX_WORKSPACE_ID, step)
-        total = sum(counts.values(), Counter())
         return {
-            "flagged_share": total["flagged"] / total["open"] if total["open"] else None,
-            "unread_share": total["unread"] / total["open"] if total["open"] else None,
-            "by_source_kind": {kind: dict(count, flagged_share=count["flagged"] / count["open"],
-                                         unread_share=count["unread"] / count["open"])
-                               for kind, count in counts.items()},
+            **description_coverage(sum(counts.values(), Counter())),
+            "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
             "daily_spend_usd": float(spend),
         }
     finally:

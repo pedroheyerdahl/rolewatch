@@ -1,6 +1,6 @@
 # idx-4c validation
 
-**Rollout held.** A full reread of the restored index projects to $82.23, above the $35 available in one week at $5 a day. The manual sample also found at least three work options the description did not offer as separate arrangements, above the stop threshold of two in 100. [Rollout criteria](../idx-4c-index-facts.md)
+This change uses the existing 6c reader under `INDEX_FACTS_DAILY_USD`, with a proposed $5 a day. A full reread of the restored index projects to $82.23 at the sampled rate, above the $35 available in one week. The separate reader benchmark covers cost and extraction quality. [Rollout criteria](../idx-4c-index-facts.md)
 
 ## Cost and coverage
 
@@ -8,24 +8,26 @@ The restored copy held 79,836 open openings and 69,677 distinct reads. A seeded 
 
 A separate production read-only snapshot on December 8 counted 291,370 open openings and 260,559 distinct inputs. At the sample rate, a full reread of that snapshot projects to $307.49, or 62 daily budgets rounded up. The snapshot includes the index rollout's initial population. It gives the reread size and does not establish a steady-state daily arrival rate.
 
-| Source | Open | Flagged before | Flagged after 100 reads | Still unread |
-| --- | ---: | ---: | ---: | ---: |
-| AgileEngine | 52 | 52 | 52 | 52 |
-| Ashby | 19,376 | 19,376 | 19,361 | 19,353 |
-| Breezy | 232 | 232 | 232 | 232 |
-| Codelitt | 6 | 6 | 6 | 6 |
-| Greenhouse | 20,615 | 20,615 | 20,609 | 20,582 |
-| Howdy | 14 | 14 | 14 | 14 |
-| Lever | 4,101 | 4,101 | 4,099 | 4,099 |
-| SmartRecruiters | 29,327 | 29,327 | 29,323 | 29,279 |
-| Strider | 8 | 8 | 8 | 8 |
-| Teamtailor | 3,496 | 3,496 | 3,496 | 3,492 |
-| Workable | 2,609 | 2,609 | 2,608 | 2,606 |
-| **Total** | **79,836** | **79,836 (100%)** | **79,808 (99.96%)** | **79,723** |
+| Source | Open postings | Unread after the sample | Silent among read |
+| --- | ---: | ---: | ---: |
+| AgileEngine | 52 | 52 (100.00%) | No reads |
+| Ashby | 19,376 | 19,353 (99.88%) | 17/23 (73.91%) |
+| Breezy | 232 | 232 (100.00%) | No reads |
+| Codelitt | 6 | 6 (100.00%) | No reads |
+| Greenhouse | 20,615 | 20,582 (99.84%) | 29/33 (87.88%) |
+| Howdy | 14 | 14 (100.00%) | No reads |
+| Lever | 4,101 | 4,099 (99.95%) | 1/2 (50.00%) |
+| SmartRecruiters | 29,327 | 29,279 (99.84%) | 48/48 (100.00%) |
+| Strider | 8 | 8 (100.00%) | No reads |
+| Teamtailor | 3,496 | 3,492 (99.89%) | 4/4 (100.00%) |
+| Workable | 2,609 | 2,606 (99.89%) | 1/3 (33.33%) |
+| **Total** | 79,836 | 79,723 (99.86%) | 100/113 (88.50%) |
 
-The 100 reads covered 113 openings with shared content and left 79,723 of 79,836 open postings unread (99.86%). They resolved mode and hiring area for 28 openings. The other 85 sampled openings still had an unknown work option after the read. The under-5% gate measures unread descriptions. Unresolved work options are tracked separately and remain visible to matching.
+All 79,836 openings were unread before the sample. The 100 distinct reads covered 113 openings with shared content. Combining those reads with the board data resolved work mode and hiring area for 28 openings. The gate is under 5% unread. A silent description counts as read and remains eligible for matching when the relevant facts are unknown.
 
-The sample returned 36 work options. Manual review found a remote option inferred from two work-from-home days and a temporary work-from-anywhere benefit. Two postings returned a separate onsite option from a temporary onsite onboarding period before the role became hybrid. A fourth posting returned a remote option from general language about where hybrid staff can work. These claims came from the existing 6c step.
+### 6c follow-up
+
+The sample returned 36 work options. Manual review found three unsupported options above the stop threshold of two in 100 reads. One was a remote option inferred from two work-from-home days and a temporary work-from-anywhere benefit. Two were separate onsite options inferred from temporary onsite onboarding before the roles became hybrid. A fourth posting returned a remote option from general language about where hybrid staff can work. Keep these cases in the reader benchmark.
 
 ## Input comparison
 
