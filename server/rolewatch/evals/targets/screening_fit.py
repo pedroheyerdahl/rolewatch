@@ -1,7 +1,6 @@
 """Evaluate the fit step alone on the screening panel's cases that it decides.
 
-The description stage runs first, as it does before the fit step in the funnel. `check` decides nothing here: a case
-whose expected exclusion is a setting `check` decides is not a fit case.
+Facts and `check` are left out: a case whose expected exclusion is a setting `check` decides is not a fit case.
 """
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,15 +28,12 @@ def cases(args):
         if fit_case(row["expected"]):
             expected = {field: row["expected"][field] for field in FIT_FIELDS if field in row["expected"]}
             yield {"id": row["version"], "group": row["group"] or row["version"], "split": row["split"] or "development",
-                   "panel": panel, "input": row["input"], "expected": expected,
-                   "steps": ("description_location", "description_facts", *FIT_STEPS),
+                   "panel": panel, "input": row["input"], "expected": expected, "steps": FIT_STEPS,
                    "providers": ("openai",), "report_fields": {"current": "unavailable"}}
 
 
 def run(case):
-    # The fit step follows the description stage, whose statements it can read in place of the description.
     state = {"input": case["input"], "stages": {}}
-    state |= graph.description_stage(state, SimpleNamespace(context=None)).update
     state["check"] = check(graph.facts_of(state), graph.settings(case["input"]))
     update = graph.fit(state, SimpleNamespace(context=None)).update
     return graph.card({**state, **update}, update["fit"])

@@ -337,33 +337,6 @@ def test_fit_evidence_matches_across_case_and_whitespace_and_drops_bad_citations
     assert card["evidence"] == [{"quote": duty, "fact_ids": ["context"]}]
 
 
-def test_a_fit_reading_facts_sees_only_the_quoted_statements_and_cites_one_whole(monkeypatch, model, reads):
-    monkeypatch.setattr(graph, "FIT_CONTEXT", "facts")
-    skill, unlisted = "Python experience is required.", "Ship features across the stack."
-    reads["facts"] = PostingFacts.model_validate({"primary_work": claim({"text": DUTY}, DUTY),
-                                                  "required_skills": claim({"text": skill}, skill)})
-    model.reply = fit_reply(central_duty="own production agent orchestration", evidence=[
-        {"quote": "own production agent orchestration", "fact_ids": ["agents"]},
-        {"quote": unlisted, "fact_ids": ["agents"]}, {"quote": f"{DUTY} {skill}", "fact_ids": ["agents"]}])
-    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
-                            description=f"{DUTY}\n{unlisted}\n{skill}"))["result"]
-    (_step, payload), = model.calls
-    assert "description" not in payload
-    assert payload["description_statements"] == {"primary_work": [DUTY], "mandatory_duties": [],
-                                                  "required_skills": [skill], "preferred_skills": [],
-                                                  "required_languages": []}
-    # A quote of part of a statement cites the whole statement. One outside the statements, or across two, is dropped.
-    assert (result["central_duty"], result["evidence"]) == (DUTY, [{"quote": DUTY, "fact_ids": ["agents"]}])
-
-
-def test_a_fit_reading_facts_reads_the_description_its_fact_stage_failed_to_read(monkeypatch, model, reads):
-    monkeypatch.setattr(graph, "FIT_CONTEXT", "facts")
-    reads["facts"] = ValueError("unreadable reply")
-    screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}))
-    (_step, payload), = model.calls
-    assert payload["description"] == DUTY and "description_statements" not in payload
-
-
 @pytest.mark.parametrize(("kind", "preference", "quote", "confirmed", "expected"), [
     # A skill you said you lack is flagged on a visible card, never confirmed or excluded.
     ("missing_skill", "cloud platform", "Proficiency with Cloud Platform pipelines is required.", True, "plausible"),

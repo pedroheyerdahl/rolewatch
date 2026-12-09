@@ -65,7 +65,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     seen = []
     workspace = store.current_workspace_id()
 
-    def assess_fit(envelope, _facts, _context):
+    def assess_fit(envelope, _facts):
         seen.append((store.current_workspace_id(), envelope["posting"]["description"]))
         if len(seen) > 1:
             raise TimeoutError("private provider detail")
