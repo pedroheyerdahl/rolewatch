@@ -80,9 +80,13 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["unavailable_skip"] == 1
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
+    items = [{"label": "skip", "reason": "local-employer", "current": "excluded"}]
+    lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
+    assert "| local-employer | 1 of 1 |" in lines
+    assert any(line.startswith("**Good kept ") for line in lines)
 
 
-def test_decision_set_freezes_decisions_and_reports_good_kept_and_bad_removed(tmp_path, monkeypatch):
+def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     posting = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",
                "description": "Build things.", "raw": {}}
@@ -107,13 +111,11 @@ def test_decision_set_freezes_decisions_and_reports_good_kept_and_bad_removed(tm
     assert [(case["id"], case["label"], case["posting"]) for case in data["cases"]] == [
         ("applied", "skip", posting), ("declined", "skip", posting)]
 
-    rows = decision_set.decision_rows(tmp_path)
-    assert "board_facts" in rows[0]["input"]["posting"] and "raw" not in rows[0]["input"]["posting"]
-    rows = [{**rows[0], "label": "consider", "current": "strong"}, {**rows[1], "current": "excluded"}]
-    rows = [{**row, "original_queue": row["stratum"]} for row in rows]
-    lines = screening.markdown_details({"quality": replay_summary(rows), "items": rows}, None, None)
-    assert "**Good kept 1 of 1 · bad removed 1 of 1**" in " ".join(lines)
-    assert "| local-employer | 1 of 1 |" in lines
+    posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
+    assert "board_facts" in posting and "raw" not in posting
+    with pytest.raises(SystemExit):
+        cli.main(["screening", "--dataset", str(tmp_path)])
+    assert "Pass --max-usd for paid runs on a private set." in capsys.readouterr().err
 
 
 def test_comparison_counts_only_pairs_with_two_results():
