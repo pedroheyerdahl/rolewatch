@@ -633,7 +633,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
 
         monkeypatch.setattr(graph, "assess_fit", screen)
         # A recheck reads both groups of its changed description, then runs the fit step.
-        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", screening_runs.CONCURRENT_ASSESSMENTS - 1)
+        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 3)
         run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
         assert process_next(pool)
         assert process_next(pool)
