@@ -73,6 +73,7 @@ On 2026-12-09 we tested the alternatives:
 ## Done when
 
 - The two-file evidence from step 0 is in the pull request.
+- Tests extend the existing Workday read and closure cases in `tests/db/test_job_index.py` with a file read, including a site absent from the file. Add no parallel closure suite, because closures reuse the save path.
 - `workday_feed` runs on the fixture in the unit suite, and on the real files with its report attached.
 - Two consecutive `user_finds` scorecards after deploy show Workday recall and freshness from `index_coverage`, separately for the file and the complement crawl.
 
