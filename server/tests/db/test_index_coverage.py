@@ -233,7 +233,7 @@ def test_user_finds_count_only_since_the_first_crawl_and_at_their_latest_find(di
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,started_at,scope)
                         VALUES (now() - interval '3 days','complete',now() - interval '3 days','boards')""")
     with store.bind_workspace(workspace), store.db() as conn:
-        for number, ages in ((1, (5, 2, 1)), (2, (5,))):
+        for number, ages in ((1, (5, 1)), (2, (5,))):
             url = f"{JOBS}/{number}"
             conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
                             VALUES (%s,%s,'Acme',%s,'v',%s)""",
