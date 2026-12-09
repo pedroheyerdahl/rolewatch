@@ -381,7 +381,7 @@ def description_facts_claim():
 
 def run_index_facts(budget, *, announce=None, select=False):
     """Collect the batch in flight. Then, when selecting or when that batch completed, submit the next batch of unread
-    versions the day's budget fits, and save the coverage on the latest crawl when it is due or a batch settled.
+    versions the day's budget fits, and save the coverage on the latest crawl.
 
     Selection and coverage read stored keys, not posting text, so they take seconds and hold no lease. Only the
     provider steps hold the facts lease."""
@@ -427,21 +427,19 @@ def run_index_facts(budget, *, announce=None, select=False):
                 backlogs = unread_backlogs(conn, step_digest)
         if submit and any(backlogs):
             submit_reads(client, step_digest, backlogs, announce)
-        report = None
-        if report_due or settled or announce:
-            with db(control=True) as conn:
-                counts = coverage_counts(conn, step_digest)
-            report = {
-                **description_coverage(sum(counts.values(), Counter())),
-                "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
-            }
-            with db(control=True) as conn:
-                usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
-                    WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
-                    (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
-                report["daily_spend_usd"] = float(usage["spent_dollars"]) if usage else 0.0
-                if crawl is not None:
-                    index_store.record_crawl_facts(conn, crawl["id"], report)
+        with db(control=True) as conn:
+            counts = coverage_counts(conn, step_digest)
+        report = {
+            **description_coverage(sum(counts.values(), Counter())),
+            "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
+        }
+        with db(control=True) as conn:
+            usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
+                WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
+                (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
+            report["daily_spend_usd"] = float(usage["spent_dollars"]) if usage else 0.0
+            if crawl is not None:
+                index_store.record_crawl_facts(conn, crawl["id"], report)
         if announce:
             count = sum(map(len, backlogs))
             announce(f"{count:,} location reads due. Estimated full cost "
