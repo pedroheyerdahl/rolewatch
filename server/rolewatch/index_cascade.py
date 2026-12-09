@@ -489,10 +489,14 @@ def _run_next_shadow(conn, title_filter, screening_graph):
     finally:
         graph.screening_call_guard.reset(guard)
     ranked = report.pop("ranked_openings", None)
+    exhausted = report["state"] == "budget_exhausted"
     with conn.transaction():
-        if report["state"] == "budget_exhausted":
+        if exhausted:
             stop_total_budget(conn, INDEX_WORKSPACE_ID, INDEX_SHADOW_BUDGET)
         conn.execute(f"""UPDATE index_matches SET report=%s,ranked_openings=COALESCE(%s,ranked_openings),
                          retry_day=CASE WHEN %s THEN {store.SCREENING_DAY} + 1 END
                          WHERE (workspace_id,run_id)=(%s,%s)""",
                      (Jsonb(report), ranked, report["state"] == "pending_screening", workspace, run_id))
+    if exhausted:
+        event("index_shadow_budget_exhausted", level="warn", reason=SHADOW_CAP,
+              workspace_id=str(workspace), run_id=str(run_id))

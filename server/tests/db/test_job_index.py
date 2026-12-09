@@ -1983,7 +1983,7 @@ def test_shadow_checks_the_origin_workspace_at_provider_reservation(match_search
     assert index_rows("SELECT * FROM rolewatch_control.provider_usage") == []
 
 
-def test_shadow_stops_at_the_total_cap_across_utc_days(match_search, monkeypatch):
+def test_shadow_stops_at_the_total_cap_across_utc_days(match_search, monkeypatch, capsys):
     run, _, _ = match_search
     monkeypatch.setattr(index_cascade, "INDEX_SHADOW_TOTAL_USD", Decimal("0.002"))
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
@@ -2009,6 +2009,11 @@ def test_shadow_stops_at_the_total_cap_across_utc_days(match_search, monkeypatch
     ]
     assert index_rows("SELECT report FROM index_matches WHERE run_id=%s", pending) == [{"report": None}]
     assert index_rows("SELECT calls FROM rolewatch_control.provider_usage WHERE provider='embedding'") == [{"calls": 1}]
+    logs = (json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{"))
+    assert [log for log in logs if log.get("message") == "index_shadow_budget_exhausted"] == [{
+        "message": "index_shadow_budget_exhausted", "level": "warn", "reason": "budget_index_shadow",
+        "workspace_id": str(LOCAL_WORKSPACE_ID), "run_id": str(rejected),
+    }]
 
 
 def test_live_index_timeout_leaves_discovery_to_settle(match_search, monkeypatch):
