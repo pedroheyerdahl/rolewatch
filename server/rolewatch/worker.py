@@ -606,7 +606,7 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
     facts = None
-    select_reads = True
+    retry_reads = False
     last_tick = last_facts_poll = last_reads_selection = None
     while True:
         for active in (active_runs, active_assessments):
@@ -632,13 +632,12 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
             # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
             # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
-            reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
-            select_reads = select_reads or reads_selection != last_reads_selection
             if facts_poll != last_facts_poll and (facts is None or facts.done()):
                 if facts is not None:
-                    select_reads = facts.result() or select_reads
-                facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget, select=select_reads)
-                select_reads = False
+                    retry_reads = facts.result()
+                reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
+                facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget,
+                                    select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
             if harvest is None or harvest.done():
                 if harvest is not None:
