@@ -33,7 +33,7 @@ All of this was measured on 2026-12-09, before idx-4g was written. Every check w
 On public pages against the API:
 - **Challenges vary within a tenant.** The same tenant passed and failed within minutes. Both routes passed on 10 URLs and both failed on 9.
 - **Two tenants aren't behind Cloudflare.** Those answered 3 of 3 on both routes.
-- **Pages don't solve discovery.** A page needs the job's link first, and that link comes from the listing API.
+- **Pages need a job's link first.** The listing API gives links, and so do advertised sitemaps. The owner's check found readable sitemaps at 8 of 9 employers, including Kyndryl, which the file lacks. Seven of those sitemaps listed only 100 links, so sitemaps are often partial.
 
 ## 4. Stapply's Workday dataset
 
@@ -54,7 +54,7 @@ On public pages against the API:
 - **`application_deadline`.** It appears on 158,464 rows, many of them placeholders such as 9999-12-31.
 - **Closures.** No field marks a closed job, so the only signal is a row that drops out of the next file. This test couldn't confirm that signal: the two-day oldest rows were mostly challenged or blank on Workday. idx-4g's step 0 checks it on two consecutive files.
 
-### Recall on users' Workday finds
+### Membership of users' Workday finds
 
 - **Matched:** 437 of 651 (67%), by host, site and requisition, allowing a revision suffix. Every match had a description.
 - **Boards:** the finds came from 174 boards. 161 are in the file, and 125 had at least one match.
@@ -74,9 +74,33 @@ Largest boards, by finds matched:
 
 Boards missing from the file include AB InBev, BP, Havas, Mars, Kyndryl Professional, WFP and Diligent.
 
+### Membership is not recall
+
+- **What 67% measures.** It is file membership. The owner reproduced it (438 of 651) and accepts it as a coverage signal.
+- **Why it isn't a recall figure.** The 1.8% figure counts a find only if the index held the job open around when the user found it. A Dec 9 file can hold a job that would have arrived too late, and can lack one that has since closed.
+- **The real comparison.** Dated, hash-pinned files against the same found-time window, with feed-only, crawl-only, both and union on one denominator. idx-4g's bench measures that.
+
+### Closures: the owner's two-file check (Dec 8 to Dec 9)
+
+- **Drops.** About 29k host, site and requisition sets dropped from sites still in the Dec 9 file.
+- **The sample.** 100 dropped requisitions were checked, one per host, all on sites at or below the 50% closure guard:
+  - 93 had closure signals,
+  - 5 still accepted applications (`canApply=true`),
+  - 2 couldn't be checked because robots rules excluded them.
+- **The 5 live jobs.** 3 had moved to another site on the same host. The other 2 were missing from the employer's whole file and were still live.
+- **What follows.** A drop is a reason to check a posting, never a closure. Closing on drops would remove live jobs, even though most drops are real closures.
+- **Older misses.** Of 30 misses on covered boards the owner sampled, Workday showed closure signals for 26, and 4 stayed unresolved.
+
+### Import size
+
+- **Rows.** The Dec 9 file has 1,065,447 distinct host and requisition pairs with IDs.
+- **Registered or not.** 660,395 rows sit on boards we already register, and 424,929 on boards we don't.
+- **Our current Workday data.** Production holds 30,980 openings with a Workday ID.
+- **What that means.** The earlier 650k and 2.6 GB estimate covered only registered boards. idx-4g prices the import from a dry run of the full file.
+
 ## 5. What this supports
 
 - **The file as the Workday base.** It is free and open, has descriptions, and already holds 67% of finds, against 1.8% for our crawl.
-- **Our crawl as the complement.** Its daily load shrinks to the boards the file lacks plus one newest-first page on covered boards. That load can finish at today's challenge rate.
-- **No public-page reader.** Pages are challenged about as often as the API, and they can't find jobs.
-- **Still unproven:** closures from dropped rows, and why the 199 unmatched finds on covered boards are missing. Step 0 and the `workday_feed` bench measure both.
+- **Our reads stay authoritative for closures.** File drops become candidates that our reads check, and unchecked candidates stay open.
+- **The gap reader is still open.** The candidates are one newest-first listing page, advertised sitemaps, and full reads, and each is measured in verified openings per worker-hour. 3,203 registered boards sat outside the Dec 9 file, so a daily finish is unproven.
+- **Still unproven:** real recall under the found-time window, and the full import's size and cost. idx-4g's step 0 and bench measure both.
