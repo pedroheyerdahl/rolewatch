@@ -21,7 +21,7 @@ def cases(args):
         raise ValueError("source_discovery runs live with --dataset and --max-usd. A reply cache would skip the "
                          "budget's reservations, so every arm pays for its own searches.")
     if not (config.model_configured() and config.exa_configured()):
-        raise ValueError("Set OPENAI_API_KEY and ROLEWATCH_EVAL_EXA_API_KEY.")
+        raise ValueError("Set OPENAI_API_KEY and EXA_API_KEY.")
     snapshot = json.loads(args.dataset.read_text(encoding="utf-8"))
     for budget in snapshot["budgets"]:
         yield {"id": f"budget-{budget}", "group": "budget", "split": "test", "expected": {},
