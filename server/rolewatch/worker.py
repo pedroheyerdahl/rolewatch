@@ -41,9 +41,11 @@ from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_conne
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-# Workspace runs and assessments, plus the crawl's writers and known-posting reads (index_crawl), plus one connection
-# per assessment that holds its fact-read claim.
-WORKER_POOL_SIZE = 20 + screening_runs.CONCURRENT_ASSESSMENTS
+# Maintenance, email delivery, the boards crawl, the Workday crawl, the harvest, source discovery and the facts poll.
+BACKGROUND_TASKS = 7
+# Workspace runs and assessments, plus the boards and Workday crawls' writers and known-posting reads (index_crawl),
+# plus one connection per assessment that holds its fact-read claim.
+WORKER_POOL_SIZE = 24 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
 READS_SELECTION_SECONDS = 3600
@@ -631,7 +633,7 @@ def deliver_emails(invite_admin):
 def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_budget, *, shadows=None):
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
+    maintenance = email_delivery = crawl = workday_crawl = harvest = discovery = final_attempt = None
     facts = shadow = None
     retry_reads = False
     last_tick = last_facts_poll = last_reads_selection = None
@@ -655,7 +657,12 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
             if crawl is None or crawl.done():
                 if crawl is not None:
                     crawl.result()
-                crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id)
+                crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, "boards")
+            # Workday reads at its own pace in a run of its own, so it never holds up the other boards.
+            if workday_crawl is None or workday_crawl.done():
+                if workday_crawl is not None:
+                    workday_crawl.result()
+                workday_crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, "workday")
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
             # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
             # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
@@ -724,7 +731,7 @@ def main():
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE + shadow_connections) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 6) as runs,
+              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
               (ThreadPoolExecutor(max_workers=1) if mode == "shadow" else nullcontext()) as shadows,
               stop_worker_work_on_exit()):
             worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget, shadows=shadows)

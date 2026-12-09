@@ -61,7 +61,7 @@ def boards(disposable_database, monkeypatch):
 
 
 def crawl(hours=0):
-    index_crawl.crawl_tick(uuid4(), now=SLOT + timedelta(hours=hours))
+    index_crawl.crawl_tick(uuid4(), "boards", now=SLOT + timedelta(hours=hours))
 
 
 def index_rows(sql, *args):
@@ -295,6 +295,46 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
+def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_slot(boards, monkeypatch):
+    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(3)]
+    with store.db(control=True) as conn:
+        for number, url in enumerate(sites):
+            index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
+        # Site 1 was never read, site 2 was read before site 0.
+        conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=CASE url WHEN %s THEN now()-interval '1 hour'
+                            WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
+    ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
+    due, reads, hand_over_after = [SLOT], [], [1]
+
+    def read(source, *, crawl_slot=None, outcomes=None):
+        outcomes.setdefault("started", datetime.now(UTC))
+        reads.append(source["url"])
+        if sum(url in sites for url in reads) == hand_over_after[0]:
+            due[0] += timedelta(hours=12)  # The next slot comes during this read.
+        return []
+
+    monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
+    monkeypatch.setattr(index_crawl, "read_source", read)
+    monkeypatch.setattr(index_crawl, "WORKDAY_LANE_CONCURRENCY", 1)
+    monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # One lane, so the reads go in queue order.
+
+    index_crawl.crawl_tick(uuid4(), "workday")
+    assert reads == [sites[1]]
+    run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
+    assert run["state"] == "complete" and run["summary"]["left_unread"] == 2
+    assert [row["source_id"] for row in index_rows("SELECT source_id FROM rolewatch_index.crawl_steps")] == [
+        ids[sites[1]]]
+    # The boards run reads every other board.
+    reads.clear()
+    index_crawl.crawl_tick(uuid4(), "boards")
+    assert sorted(reads) == sorted([BOARD, OTHER_BOARD])
+    # The next slot's Workday run reads the sites the last one left first, the least recently read first.
+    reads.clear()
+    hand_over_after[0] = None
+    index_crawl.crawl_tick(uuid4(), "workday")
+    assert reads == [sites[2], sites[0], sites[1]]
+
+
 def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
@@ -306,8 +346,8 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     with store.db(control=True) as conn:
         assert index_store.index_summary(conn)["new_on_last_crawl"] == 0
         # A subset of one paces its reads as the full crawl does.
-        assert [source["platform"] for source in index_store.crawl_sources(conn, {"id": 0, "source_ids": None})] == [
-            True, True]
+        run = {"id": 0, "source_ids": None, "scope": "boards"}
+        assert [source["platform"] for source in index_store.crawl_sources(conn, run)] == [True, True]
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
@@ -1057,8 +1097,8 @@ LINKS = """SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.p
 
 def claim(slot):
     with store.db(control=True) as conn:
-        index_store.queue_crawl(conn, slot)
-        return index_store.claim_crawl(conn, uuid4())
+        index_store.queue_crawl(conn, slot, "boards")
+        return index_store.claim_crawl(conn, uuid4(), "boards")
 
 
 def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):

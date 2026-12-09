@@ -10,7 +10,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
-| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
+| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
@@ -512,13 +512,25 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
-The worker crawls every active index source at 05:00 and 17:00 UTC. Board
-sources read in lanes: each Workday proxy IP, each platform host (a host with
-at least 20 active sources, such as Greenhouse's API, read eight requests at a
-time) and one shared lane for employers' own sites. A host that answers 429 or
-503 backs off and halves its requests in flight until it recovers. Four writers
-save the reads as they finish, and a posting unchanged since its last read only
-refreshes its sighting. Change feeds read after the boards.
+The worker crawls every active index source at 05:00 and 17:00 UTC, in two runs per slot (`crawl_runs.scope`).
+The boards run reads every source but Workday's in lanes: each platform host (a host with at least 20 active
+sources, such as Greenhouse's API, read eight requests at a time), employer sites with extractors, and one shared
+lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
+recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
+sighting. Change feeds read after the boards.
+
+The Workday run reads Workday sites alone, the least recently read first, in one lane per egress proxy IP. Workday
+throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue, up to
+30 minutes) and halves its request rate, and each success raises the rate a little. A resting IP sends nothing, and
+the run waits it out rather than failing the read. When the next slot comes, the run ends with what it saved
+(`summary->'left_unread'` counts the sites it did not reach) and the next run starts with those, so every site is
+read about every 12 hours however slowly Workday answers. The worker logs `workday_pace` per IP every five minutes
+with its successes, 429s, request interval and rest; this shows the rate each IP settled at:
+
+```sh
+ops/prod-sql.sh --csv "SELECT id, slot, state, summary->'sources' AS read, summary->'left_unread' AS left_unread
+  FROM rolewatch_index.crawl_runs WHERE scope='workday' ORDER BY slot DESC LIMIT 4"
+```
 
 Each `crawl_steps` row records the read time (`duration_ms`, including waits
 for request slots) and the save time (`write_ms`), so this shows where a run's

@@ -54,8 +54,10 @@ def _throttled(source, cause):
     return source["kind"] in ENTERPRISE_KINDS and isinstance(cause, HTTPError) and cause.code in (429, 503)
 
 
-def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4):
-    """Read boards in order with up to concurrency in flight, then give throttled enterprise boards a second pass."""
+def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4, workday_wait=workday.INLINE_WAIT):
+    """Read boards in order with up to concurrency in flight, then give throttled enterprise boards a second pass.
+
+    A Workday request waits up to workday_wait seconds for its egress lane, or as long as the lane rests when None."""
     deferred, pending, fetching = [], iter(checks), {}
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         while True:
@@ -64,7 +66,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
                 check_cancelled()
             for source, options in starting:
                 if check_cancelled and source["kind"] == "workday":
-                    call_context = workday.request_context(check_cancelled)
+                    call_context = workday.request_context(check_cancelled, max_wait=workday_wait)
                 else:
                     call_context = copy_context()
                 future = pool.submit(call_context.run, collect_board, source, **options)
@@ -82,8 +84,8 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
 
-        retry = workday.request_context(check_cancelled, retry=True)
-        # Check boards that were blocked by the shared cooldown before retrying its cause.
+        retry = workday.request_context(check_cancelled, max_wait=workday.RETRY_WAIT)
+        # Check boards that found their lane resting before retrying the boards that drew the 429.
         for _, source, options, started, earlier, closed in sorted(deferred, key=lambda item: item[0]):
             if check_cancelled:
                 check_cancelled()

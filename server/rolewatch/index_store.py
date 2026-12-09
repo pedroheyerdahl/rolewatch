@@ -137,27 +137,28 @@ def due_slot(now):
     return max(slot for slot in slots if slot <= now)
 
 
-def queue_crawl(conn, slot):
-    conn.execute("INSERT INTO rolewatch_index.crawl_runs (slot) VALUES (%s) ON CONFLICT (slot) DO NOTHING", (slot,))
+def queue_crawl(conn, slot, scope):
+    conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,scope) VALUES (%s,%s)
+                    ON CONFLICT (slot,scope) DO NOTHING""", (slot, scope))
 
 
-def claim_crawl(conn, worker_id):
-    """Claim the oldest queued crawl, or resume one whose worker lost its lease."""
+def claim_crawl(conn, worker_id, scope):
+    """Claim the scope's oldest queued crawl, or resume one whose worker lost its lease. Each scope runs one at once."""
     # Workers overlap during a deploy. Serialize claims so the running check sees every committed claim.
     conn.execute("SELECT pg_advisory_xact_lock(111922)")
     return conn.execute("""
         WITH candidate AS (
             SELECT id FROM rolewatch_index.crawl_runs
-            WHERE state='queued' OR (state='running' AND lease_expires_at<=clock_timestamp())
+            WHERE scope=%(scope)s AND (state='queued' OR (state='running' AND lease_expires_at<=clock_timestamp()))
             ORDER BY slot LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE rolewatch_index.crawl_runs r SET state='running',started_at=COALESCE(r.started_at,now()),
-            worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
+            worker_id=%(worker)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
         FROM candidate WHERE r.id=candidate.id
-          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running'
+          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running' AND a.scope=r.scope
                           AND a.id<>r.id AND a.lease_expires_at>clock_timestamp())
         RETURNING r.*
-    """, (worker_id, LEASE_DURATION)).fetchone()
+    """, {"scope": scope, "worker": worker_id, "lease": LEASE_DURATION}).fetchone()
 
 
 def renew_crawl_lease(conn, worker_id):
@@ -195,7 +196,8 @@ def finish_crawl(conn, run, state, summary=None):
 def latest_crawl(conn):
     """The latest complete full crawl, which carries the index's description coverage report, or None."""
     return conn.execute("""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
-                           WHERE state='complete' AND source_ids IS NULL ORDER BY finished_at DESC LIMIT 1""").fetchone()
+                           WHERE state='complete' AND source_ids IS NULL AND scope='boards'
+                           ORDER BY finished_at DESC LIMIT 1""").fetchone()
 
 
 def record_crawl_facts(conn, run_id, report):
@@ -311,7 +313,8 @@ def claim_extractor_generation(conn, source_id, revision):
 
 
 def crawl_sources(conn, run, *, generate_extractors=False):
-    """The run's active sources it has not finished. A source is on a platform host when that host lists at least
+    """The run's active sources it has not finished, the least recently read first. A scheduled run reads its scope's
+    kinds: Workday alone, or every other board. A source is on a platform host when that host lists at least
     PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""
     return conn.execute("""
         WITH active AS (
@@ -319,13 +322,16 @@ def crawl_sources(conn, run, *, generate_extractors=False):
             FROM rolewatch_index.sources s WHERE s.state='active'
         )
         SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
-               a.host_sources>=%s AS platform
+               a.host_sources>=%(platform)s AS platform
         FROM active a LEFT JOIN rolewatch_index.extractors x ON x.source_id=a.id
-        WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%s AND x.generate_after<=now()))
-          AND (%s::bigint[] IS NULL OR a.id=ANY(%s)) AND NOT EXISTS (
-            SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%s AND c.source_id=a.id)
-        ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST, a.id
-    """, (PLATFORM_HOST_SOURCES, generate_extractors, run["source_ids"], run["source_ids"], run["id"])).fetchall()
+        WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
+          AND CASE WHEN %(ids)s::bigint[] IS NULL THEN (a.kind='workday')=(%(scope)s='workday')
+                   ELSE a.id=ANY(%(ids)s) END
+          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
+        ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
+                 a.read_started_at NULLS FIRST, a.id
+    """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
+          "scope": run["scope"], "run": run["id"]}).fetchall()
 
 
 def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=None):
@@ -819,7 +825,7 @@ def index_summary(conn):
                (SELECT count(*) FROM rolewatch_index.openings WHERE state='open') AS open_openings,
                (SELECT COALESCE(sum(s.new_openings),0) FROM rolewatch_index.crawl_steps s
                 WHERE s.run_id=(SELECT id FROM rolewatch_index.crawl_runs WHERE state='complete' AND source_ids IS NULL
-                                ORDER BY slot DESC LIMIT 1))::int AS new_on_last_crawl
+                                AND scope='boards' ORDER BY slot DESC LIMIT 1))::int AS new_on_last_crawl
     """).fetchone()
 
 

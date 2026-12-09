@@ -1,8 +1,8 @@
 """Workday listings, opening details, and shared request pacing."""
 import json
 import re
-from collections import defaultdict
 from contextvars import ContextVar, copy_context
+from dataclasses import dataclass, field
 from threading import Lock
 from time import monotonic, sleep
 from urllib.error import HTTPError
@@ -17,64 +17,109 @@ _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({SITE_SLUG})(/job/(?:[^/?#]+/)*[^/?#]+)")
 
-# Tenants and workspace workers share one Workday request slot per egress IP. A 429 cools down only its tenant:
-# with dedicated proxy IPs Workday throttles single tenants, and a lane-wide cooldown let one stall every other.
-_WORKDAY_LOCKS = {}
-_WORKDAY_INTERVAL = 0.5
-_WORKDAY_INLINE_RETRY = 15
-_WORKDAY_COOLDOWN = 60
-_WORKDAY_RETRY_WINDOW = 60  # One cooldown: production retries after a second one never succeeded.
-_workday_retry_until = ContextVar("workday_retry_until", default=0.0)
+# Workday throttles each egress IP as a whole. In production, once an IP drew 429s, every tenant read through it kept
+# drawing them for as long as the crawl kept asking, so cooling down only the throttled tenant left the IP no rest.
+# Each IP (lane) therefore paces itself: a 429 makes it rest, longer while 429s continue, and halves its pace, and
+# each success quickens the pace a little. An IP settles just under the rate Workday allows it and sends nothing
+# while it rests. Index crawls and workspace runs in one process share these lanes.
+_MIN_INTERVAL = 0.5
+_START_INTERVAL = 2.0  # A new process starts slow, as it does not know how long its IPs have rested.
+_MAX_INTERVAL = 30.0
+_SPEEDUP = 0.97  # Interval multiplier per success: about 23 successes double the pace.
+_REST = 60.0
+_MAX_REST = 30 * 60.0
+INLINE_WAIT = 15  # How long a workspace read waits for its lane before deferring the board to a later pass.
+RETRY_WAIT = 60  # A deferred board's second pass waits out one rest.
+_PACE_REPORT_SECONDS = 300
+_max_wait = ContextVar("workday_max_wait", default=INLINE_WAIT)  # None waits as long as the lane rests.
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
-_lane_ready_at = defaultdict(float)  # Keyed by egress lane, and written only under that lane's lock.
-_workday_ready_at = defaultdict(float)  # Keyed by tenant host (None for direct reads), and written only under its lane's lock.
+
+
+@dataclass
+class _Lane:
+    lock: Lock = field(default_factory=Lock)
+    interval: float = _START_INTERVAL
+    ready_at: float = 0.0
+    rest: float = 0.0
+    ok: int = 0
+    throttled: int = 0
+    reported_at: float = 0.0
+
+
+_lanes = {}
+_lanes_lock = Lock()
+
+
+def _lane(lane_id):
+    with _lanes_lock:
+        return _lanes.setdefault(lane_id, _Lane())
 
 
 class WorkdayRateLimited(HTTPError):
     def __init__(self, url, remaining, *, attempted):
-        self.attempted = attempted
+        self.attempted = attempted  # Whether this request drew a 429, rather than finding its lane already resting.
         super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
 
 
+def _report(lane, lane_id, now):
+    """Log a lane's pace every few minutes while it sends requests, so its settled rate can be read from the logs."""
+    if now - lane.reported_at >= _PACE_REPORT_SECONDS:
+        event("workday_pace", lane=lane_id, ok=lane.ok, throttled=lane.throttled,
+              interval_s=round(lane.interval, 2), rest_s=round(lane.rest))
+        lane.ok = lane.throttled = 0
+        lane.reported_at = now
+
+
 def _fetch_workday(request, timeout):
-    lane = source_http.egress_lane(request.full_url)
-    host = urlsplit(request.full_url).hostname
-    # Proxied IPs are throttled per tenant, but a direct read shares one IP, so every tenant cools down together.
-    cooling = host if lane is not None else None
-    check_cancelled = _check_cancelled.get()
-    retrying = False
+    lane_id = source_http.egress_lane(request.full_url)
+    lane, host = _lane(lane_id), urlsplit(request.full_url).hostname
+    check_cancelled, max_wait = _check_cancelled.get(), _max_wait.get()
+    deadline = None if max_wait is None else monotonic() + max_wait
+    attempted = False
     while True:
-        with _WORKDAY_LOCKS.setdefault(lane, Lock()):  # setdefault is atomic, so a lane gets one lock.
+        with lane.lock:
             if check_cancelled:
                 check_cancelled()
-            wait = max(_lane_ready_at[lane], _workday_ready_at[cooling]) - monotonic()
-            inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
+            now = monotonic()
+            wait = lane.ready_at - now
             if wait <= 0:
-                _lane_ready_at[lane] = monotonic() + _WORKDAY_INTERVAL
-                # This pacing owns the backoff, so the crawl's per-host slot must not also sleep under the lane lock.
-                slot = source_http.request_slot.set(None)
-                try:
-                    return source_http.read_response(request, timeout)
-                except HTTPError as error:
-                    if error.code not in (429, 503):
-                        raise
-                    event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code,
-                          host=host, lane=lane)
-                    with error:
-                        delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
-                    wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
-                    _workday_ready_at[cooling] = monotonic() + wait
-                    if retrying:
-                        break
-                    retrying = True
-                    continue
-                finally:
-                    source_http.request_slot.reset(slot)
-            if wait > inline_wait and (retrying or monotonic() + wait > _workday_retry_until.get()):
-                break
-        # Release the shared request slot while waiting and allow a cancelled run to leave early.
-        sleep(min(wait, 1) if check_cancelled else wait)
-    raise WorkdayRateLimited(request.full_url, wait, attempted=retrying)
+                lane.ready_at = now + lane.interval
+        if wait > 0:
+            if deadline is not None and now + wait > deadline:
+                raise WorkdayRateLimited(request.full_url, wait, attempted=attempted)
+            # Waiting holds no lock, and a cancelled run leaves within a second.
+            sleep(min(wait, 1) if check_cancelled else wait)
+            continue
+        # This pacing owns the backoff, so the crawl's per-host slot must not also back off.
+        slot = source_http.request_slot.set(None)
+        try:
+            body = source_http.read_response(request, timeout)
+        except HTTPError as error:
+            if error.code not in (429, 503):
+                raise
+            with error:
+                retry_after = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
+            event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code,
+                  host=host, lane=lane_id)
+            attempted = True
+            with lane.lock:
+                now = monotonic()
+                lane.throttled += 1
+                # Requests already in flight when the lane began to rest draw 429s too. Only the first one slows it.
+                if lane.ready_at <= now + lane.interval:
+                    lane.rest = min(_MAX_REST, max(_REST, lane.rest * 2))
+                    lane.interval = min(_MAX_INTERVAL, lane.interval * 2)
+                lane.ready_at = max(lane.ready_at, now + max(lane.rest, retry_after))
+                _report(lane, lane_id, now)
+            continue
+        finally:
+            source_http.request_slot.reset(slot)
+        with lane.lock:
+            lane.ok += 1
+            lane.interval = max(_MIN_INTERVAL, lane.interval * _SPEEDUP)
+            lane.rest /= 2
+            _report(lane, lane_id, monotonic())
+        return body
 
 
 def fetch_json(url, payload=None, *, timeout=25):
@@ -82,11 +127,12 @@ def fetch_json(url, payload=None, *, timeout=25):
     return json.loads(_fetch_workday(request, timeout))
 
 
-def request_context(check_cancelled, *, retry=False):
+def request_context(check_cancelled, *, max_wait=INLINE_WAIT):
+    """A context whose Workday requests check check_cancelled and wait up to max_wait seconds (None: as long as it
+    takes) for their lane, raising WorkdayRateLimited past that."""
     context = copy_context()
     context.run(_check_cancelled.set, check_cancelled)
-    if retry:
-        context.run(_workday_retry_until.set, monotonic() + _WORKDAY_RETRY_WINDOW)
+    context.run(_max_wait.set, max_wait)
     return context
 
 
@@ -125,8 +171,8 @@ def tenant_sites(urls):
     hosts = dict.fromkeys(host for url in urls if (host := urlsplit(url).hostname) and _WORKDAY_HOST.fullmatch(host))
     for host in hosts:
         try:
-            # A tenant the crawl left cooling down is waited out within the retry window, not skipped.
-            robots = request_context(None, retry=True).run(
+            # A lane the crawl left resting is waited out for one rest, not skipped.
+            robots = request_context(None, max_wait=RETRY_WAIT).run(
                 _fetch_workday, source_http.build_request(f"https://{host}/robots.txt", "text/plain"), 25)
         except (OSError, ValueError):
             yield host, []  # A tenant that is gone, throttled or unreadable registers nothing this harvest.

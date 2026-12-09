@@ -26,6 +26,8 @@ from .evals.targets import index_coverage
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
+# How often a run's reads recheck that the run still holds its claim. Workday reads can wait minutes for a resting lane.
+CLAIM_CHECK_SECONDS = 5
 # Sources read at once outside the platform and Workday lanes. Each of their hosts lists only a few sources.
 CRAWL_CONCURRENCY = 32
 # Requests in flight on a host that lists only a few sources: an employer's own site.
@@ -100,6 +102,11 @@ class HostSlots:
                 if not state["in_flight"] and state["limit"] == cap and state["ready_at"] <= monotonic():
                     del self._hosts[host]
                 self._changed.notify_all()
+
+
+class HandedOver(CancelledError):
+    """The next slot came while a Workday run was reading. The run ends with what it saved, and the next slot's run
+    reads first the sites it left."""
 
 
 # The harvest's slots. Each crawl makes its own, with its platform hosts' caps.
@@ -224,7 +231,9 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled):
     def produce(sources, concurrency):
         checks = [(source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources]
         try:
-            for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency):
+            # Workday reads wait out a resting lane rather than leave a board for a later pass.
+            for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency,
+                                         workday_wait=None):
                 put(result)
             put(None)
         except BaseException as error:  # The consumer raises it and stops every lane.
@@ -440,15 +449,27 @@ def poll_index_facts(budget, *, select):
 def run_crawl(run):
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
-    Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save."""
-    def check_cancelled():
-        with db(control=True) as conn:
-            index_store.check_crawl_claim(conn, run)
+    Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save.
+    A scheduled Workday run reads until the next slot comes and then ends with what it saved, so each site is read
+    about every 12 hours, the least recently read first, however long Workday takes to answer."""
+    full = run["source_ids"] is None
+    rolling = full and run["scope"] == "workday"
+    checked = [0.0]
 
-    generate = bool(extractor_writer_daily_usd() and model_configured())
+    def check_cancelled():
+        store.check_worker_stopping()
+        if rolling and index_store.due_slot(datetime.now(timezone.utc)) > run["slot"]:
+            raise HandedOver
+        if monotonic() - checked[0] >= CLAIM_CHECK_SECONDS:
+            with db(control=True) as conn:
+                index_store.check_crawl_claim(conn, run)
+            checked[0] = monotonic()
+
+    generate = bool(extractor_writer_daily_usd() and model_configured()) and run["scope"] == "boards"
     with db(control=True) as conn:
-        index_store.register_feeds(conn)
-        if generate and run["source_ids"] is None:
+        if run["scope"] == "boards":
+            index_store.register_feeds(conn)
+        if generate and full:
             index_store.check_crawl_claim(conn, run, lock=True)
             index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("user_finds", "audit")))
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
@@ -465,14 +486,22 @@ def run_crawl(run):
         with (paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)),
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
             writing = set()
-            for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled):
-                if len(writing) >= INDEX_WRITERS:
-                    # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
-                    done, writing = wait(writing, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        _add_step(totals, future.result())
-                writing.add(writers.submit(copy_context().run, save_read, run, source, duration_ms, postings, failure,
-                                           outcomes.pop(source["id"])))
+            try:
+                for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes,
+                                                                         check_cancelled):
+                    if isinstance(failure, HandedOver):
+                        continue  # A read cut short by the handover is the next run's to read.
+                    if len(writing) >= INDEX_WRITERS:
+                        # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
+                        done, writing = wait(writing, return_when=FIRST_COMPLETED)
+                        for future in done:
+                            _add_step(totals, future.result())
+                    writing.add(writers.submit(copy_context().run, save_read, run, source, duration_ms, postings,
+                                               failure, outcomes.pop(source["id"])))
+            except HandedOver:
+                pass  # The reads saved so far stand. The writers finish them below.
+            if rolling:
+                totals["left_unread"] = len(outcomes)
             for future in writing:
                 _add_step(totals, future.result())
         for source in feeds:
@@ -480,8 +509,8 @@ def run_crawl(run):
             _add_step(totals, read_changes(run, source))
     finally:
         source_http.request_slot.reset(slots)
-    if run["source_ids"] is not None:
-        return dict(totals)  # A chosen subset leaves deduplication and embedding to the next full crawl.
+    if not full or rolling:
+        return dict(totals)  # Deduplication and embedding run as the next full boards crawl ends.
     totals.update(settle_openings(check_cancelled))
     return dict(totals)
 
@@ -507,12 +536,12 @@ def _add_step(totals, step):
         totals[field] += step.get(field, 0)
 
 
-def crawl_tick(worker_id, *, now=None):
-    """Queue the latest slot's crawl and run any crawl this worker can claim."""
+def crawl_tick(worker_id, scope, *, now=None):
+    """Queue the latest slot's crawl of the scope ('boards' or 'workday') and run any one this worker can claim."""
     now = now or datetime.now(timezone.utc)
     with db(control=True) as conn:
-        index_store.queue_crawl(conn, index_store.due_slot(now))
-        run = index_store.claim_crawl(conn, worker_id)
+        index_store.queue_crawl(conn, index_store.due_slot(now), scope)
+        run = index_store.claim_crawl(conn, worker_id, scope)
     if run is not None:
         finish(run)
 
@@ -535,8 +564,8 @@ def finish(run):
     if totals is None:
         return None
     totals["duration_ms"] = round((monotonic() - started) * 1000)
-    event("index_crawl_completed", **totals)
-    if run["source_ids"] is None:
+    event("index_crawl_completed", scope=run["scope"], **totals)
+    if run["source_ids"] is None and run["scope"] == "boards":
         try:
             index_coverage.after_crawl(run["id"])
         except Exception as exc:
