@@ -681,6 +681,17 @@ def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database
     assert len(exa_transport.requests) == 2
 
 
+def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monkeypatch, exa_transport):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Payment Required", {}, None)
+    with daily_budget("source_discovery", Decimal("1")), pytest.raises(exa_client.ExaError):
+        exa.search("private job search", step="discovery_search")
+    with store.db() as conn:
+        budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
+            WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
+        assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
+
+
 @pytest.mark.parametrize(("model_name", "expected_cost"), [("gpt-6.1-terra", 0.0249), ("gpt-6-luna", 0.00253)])
 def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     pilot_client, token, monkeypatch, exa_transport, capsys, model_name, expected_cost,
