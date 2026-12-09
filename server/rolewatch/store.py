@@ -1149,13 +1149,20 @@ def record_absences(conn, source_id: str, seen_ids: list[str] | None = None) -> 
 
 
 def record_requisition_absences(conn, board, missing):
+    """Close the links of jobs whose requisitions a partial read confirmed closed.
+
+    An application also known by another requisition on this board keeps its link until that one is confirmed closed
+    too: a partial read says nothing about the requisitions it did not reach."""
     keys = [posting_key(board["kind"], board["url"], req) for req in missing]
     rows = conn.execute("""SELECT j.id,j.url,(j.id=ANY(%(ids)s) OR j.identity_keys && %(keys)s) AS linked
         FROM job_sources s JOIN jobs j ON j.id=s.job_id
         WHERE s.source_id=%(source_id)s AND j.duplicate_of IS NULL
-          AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)""",
+          AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)
+          AND NOT (j.status=ANY(%(tracked)s) AND EXISTS (SELECT FROM unnest(j.identity_keys) k
+                   WHERE starts_with(k, %(board_key)s) AND k<>ALL(%(keys)s)))""",
         {"ids": [posting_id({"key": key}) for key in keys], "keys": [ats_identity_key(key) for key in keys],
-         "source_id": board["id"]})
+         "source_id": board["id"], "tracked": list(APPLICATION_STAGES),
+         "board_key": ats_identity_key(posting_key(board["kind"], board["url"], ""))})
     absent = []
     for job in rows:
         # The current link wins when a live repost replaced the original requisition.

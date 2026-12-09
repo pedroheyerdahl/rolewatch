@@ -281,6 +281,28 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
         assert [(job["id"], job["posting_status"]) for job in jobs] == [(job_ids[0], "Closed")]
 
 
+def test_partial_read_keeps_an_application_open_until_every_known_requisition_closes(search_stack, conn, profile):
+    from rolewatch.store import add_source, record_requisition_absences
+
+    client, _ = search_stack
+    jr1, jr2 = [{**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
+                 "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"} for n in (1, 2)]
+    board, _ = ats_lead(jr1["url"])
+    run = enqueue_run(conn, "live")
+    job_id, _, _ = ingest_posting(conn, jr1, profile, run)
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    # A complete refresh links the repost to the same application.
+    assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
+    source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    record_presence(conn, source["id"], [job_id])
+
+    # A timed-out read confirmed JR1 closed but never reached JR2.
+    assert record_requisition_absences(conn, source, {"jr1"}) == 0
+    assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] is None
+    assert record_requisition_absences(conn, source, {"jr1", "jr2"}) == 1
+    assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
+
+
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
     from rolewatch.store import ingest_posting, posting_id
 

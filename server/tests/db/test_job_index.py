@@ -789,14 +789,19 @@ def test_discovery_looks_up_preferred_employers_no_source_names_first(boards, ex
     store.migrate(provision_local=True)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("""UPDATE profile SET data=jsonb_set(data,'{criteria}',%s)""",
-                     (Jsonb({"preferred_employers": ["Initech", "ACME"]}),))
-    initech = "https://boards-api.greenhouse.io/v1/boards/initech/jobs"
+                     (Jsonb({"preferred_employers": ["Initech", "ACME", "Newco"]}),))
+    with store.db(control=True) as conn:
+        index_store.save_coverage_scorecard(conn, "audit", {"misses": [
+            {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})
+    initech, newco = (f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs" for slug in ("initech", "newco"))
     boards.rows[initech] = [listing(7)]
+    boards.rows[newco] = [listing(3)]
     exa_search.results = [["https://job-boards.greenhouse.io/initech/jobs/7"]]
     source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
-    # The index already reads Acme's board, so only Initech costs a search.
+    # The index already reads Acme's board, and a miss names Newco's, so only Initech costs a search.
     assert exa_search.queries == ["Initech careers"]
-    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": initech}]
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery' ORDER BY url") == [
+        {"url": initech}, {"url": newco}]
     # A paused board is no longer read, so Acme needs a lookup to find its replacement.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE lower(employer)='acme'")

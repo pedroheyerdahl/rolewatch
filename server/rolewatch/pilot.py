@@ -3,11 +3,11 @@ import argparse
 from decimal import Decimal
 
 from .auth import local_workspace_id
-from .queues import (APPLICATIONS, AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INDEX_TRACKED, JOBS, LOCATION_SCOPE, NOT_BLOCKED,
-                     ON_BOARD, OPEN, TO_REVIEW)
+from .queues import (APPLICATIONS, AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
+                     LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, OPEN, TO_REVIEW)
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .index_store import WORKSPACE_OPENINGS
-from .store import POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
+from .store import APPLICATION_STAGES, POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
 
 # Open jobs that automatic screening excluded, under an earlier policy, on a rule that has since changed: on
 # location, by the old route or the funnel, on what employer research read, or on a skill the user lacks, which
@@ -71,8 +71,8 @@ def hand_over_postings(apply):
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute(
             "SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL ORDER BY id")]
-    totals = {"stay": 0, "closed_in_index": 0, "not_in_index": 0, "applications_closed": 0}
-    examples = {reason: [] for reason in ("closed_in_index", "not_in_index")}
+    totals = {"stay": 0, "closed_in_index": 0, "not_linked": 0, "applications_closed": 0}
+    examples = {reason: [] for reason in ("closed_in_index", "not_linked")}
     for workspace in workspaces:
         with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
             jobs = conn.execute(f"""
@@ -93,20 +93,20 @@ def hand_over_postings(apply):
             shown = {job["id"] for job in jobs if job["shown"]}
             for job in conn.execute(f"""
                 SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting, {ON_BOARD} AS open,
-                       {INDEX_TRACKED} AS tracked
-                FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", ([job["id"] for job in jobs],)):
-                reason = "closed_in_index" if job["tracked"] else "not_in_index"
-                if not job["awaiting"]:
+                       {INBOX_CANDIDATE} AS inbox, j.status=ANY(%s) AS applied, {INDEX_TRACKED} AS tracked
+                FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", (list(APPLICATION_STAGES), [job["id"] for job in jobs])):
+                reason = "closed_in_index" if job["tracked"] else "not_linked"
+                if job["applied"]:
                     totals["applications_closed"] += job["tracked"] and not job["open"]
-                elif job["id"] in shown:
-                    totals["stay" if job["open"] else reason] += 1
-                    if not job["open"] and len(examples[reason]) < HANDOVER_EXAMPLES:
+                elif job["awaiting"] and job["id"] in shown:
+                    totals["stay" if job["inbox"] else reason] += 1
+                    if not job["inbox"] and len(examples[reason]) < HANDOVER_EXAMPLES:
                         examples[reason].append(f"{job['title']} at {job['company']}")
             if apply:
                 mark_inbox_changed(conn)
             print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else ""))
     print(f"Inbox jobs that stay: {totals['stay']}. Leave the inbox, closed in the index: "
-          f"{totals['closed_in_index']}; not in the index: {totals['not_in_index']}. "
+          f"{totals['closed_in_index']}; not linked to one index opening: {totals['not_linked']}. "
           f"Applications shown as closed: {totals['applications_closed']}.")
     for reason, titles in examples.items():
         if titles:

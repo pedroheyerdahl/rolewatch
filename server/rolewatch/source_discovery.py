@@ -173,11 +173,13 @@ def due_employers():
                                "own": _own_source(miss["url"])})
     read = _read_by_index(candidate["own"] for candidate in candidates if candidate["own"])
     # Where the index reads a miss's own source, that miss is a crawl failure, not a missing source, so the
-    # employer's first other miss stands for it.
+    # employer's first other miss stands for it. A preferred employer keeps its place and takes the first miss's link.
     employers = {}
     for candidate in candidates:
         if not (candidate["own"] and candidate["own"]["url"] in read):
-            employers.setdefault(candidate["key"], candidate)
+            kept = employers.setdefault(candidate["key"], candidate)
+            if not kept["url"]:
+                kept.update(url=candidate["url"], own=candidate["own"])
     return list(employers.values())
 
 

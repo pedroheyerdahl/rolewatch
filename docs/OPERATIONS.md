@@ -453,8 +453,9 @@ python -m rolewatch.pilot hand-over-postings
 
 The report counts inbox jobs that stay open, jobs that leave the inbox because
 the index has their opening closed, jobs that leave because the index does not
-hold them, and applications that will show as closed, with examples. It
-changes nothing. With the owner's approval, run it again with `--apply`: each
+hold them under one opening, and applications that will show as closed, with examples. It
+changes nothing. With the owner's approval, run it again with `--apply` outside
+crawl windows, so no crawl publishes an opening between the read and the link: each
 application, and each job only those sightings kept open, that the index holds
 (by posting key, or as the one opening sharing its identity keys) is linked to
 that opening, and the untracked sightings stop counting as open. Applications
