@@ -1,1 +1,1 @@
-{"parsed": {"verdict": "different"}, "input_tokens": 735, "output_tokens": 42, "dollars": 9.45e-05, "latency_ms": 862.166041508317, "parsing_error": null, "raw": null, "raw_parsed_model": false, "raised": false}
+{"parsed":{"verdict":"different"},"input_tokens":735,"output_tokens":42,"dollars":9.45e-05,"latency_ms":862.166041508317,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

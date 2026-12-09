@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ... import index_dedup, index_store, store
 from ...queues import COMPANY_NAME_KEY_SQL
-from ..recordings import PRIVATE_EVALS, private_path, write_atomic
+from ..recordings import PRIVATE_EVALS, private_path, write_json
 from ..scorecard import completed
 from .profile_panel import read_panel
 
@@ -109,7 +109,7 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
     sample = build(args.per_band, args.seed)
-    write_atomic(private_path(args.out), lambda handle: json.dump(sample, handle, indent=1, ensure_ascii=False))
+    write_json(private_path(args.out), sample, rows=True)
     print(json.dumps(Counter(case["kind"] for case in sample["cases"])))
 
 

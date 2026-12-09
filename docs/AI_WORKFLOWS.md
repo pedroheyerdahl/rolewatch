@@ -397,6 +397,8 @@ Replies are saved by step and request digest, and the request is never stored. T
 
 Use a separate directory for `--record` and a shared reply cache. A cache run can reuse replies from a per-case recording while keeping the original recording format. A recording directory admits one writer at a time.
 
+Recordings, reports and committed evaluation datasets are written by one function, `dump_json` in `evals/recordings.py`: compact JSON, with reports and datasets putting each top-level key and list item on its own line so diffs stay readable. Do not pretty-print them.
+
 To replay a shared cache with the same providers and overrides, save the run's report as `report.json` in the cache directory or pass the report with `--baseline`.
 
 A scorecard's cost and latency count every call at the cost and latency saved with its reply, including calls served from a recording. An arm that runs second on a shared cache therefore does not look cheaper. What a run actually spent is reported separately. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
