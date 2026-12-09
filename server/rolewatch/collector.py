@@ -146,6 +146,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                 elif adapter.new_detail_limit is not None:
                     # The rest are new to the index, so leaving them for the next crawl closes nothing.
                     if new == adapter.new_detail_limit:
+                        if outcomes is not None:
+                            outcomes["unread_details"] = True
                         continue
                     new += 1
                 unread.append(target)

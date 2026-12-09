@@ -666,12 +666,18 @@ def cited(claims, posting):
     return list(found.values())
 
 
-def work_location(facts: PostingFacts, rules: Settings, posting):
-    claims = facts.work_options.claims
+def work_location(claims, rules: Settings, posting):
+    """The option the inbox shows, from the options screening counted."""
     options = [claim for claim in claims if claim.value.mode in allowed_modes(rules)] or claims
     if not options:
         return None
-    claim = next((claim for claim in options if claim.value.hiring_area), options[0])
+
+    def rank(claim):
+        # An option open to the residence first, then one that states where it hires.
+        area = claim.value.hiring_area or []
+        return area == "anywhere" or rules.residence in area, bool(area)
+
+    claim = max(options, key=rank)
     area = claim.value.hiring_area
     places = (["Anywhere"] if area == "anywhere" else [COUNTRIES["names"][code] for code in area] if area
               else claim.value.worksites)
@@ -714,8 +720,9 @@ def card(state, work) -> dict:
     decision["location_scope"] = location
     if location == "excluded":
         decision["remote_evidence"] = decision["evidence"][0]
-    if place := work_location(facts, rules, posting):
-        decision["work_location"] = place
+    # An explicit null tells the API that screening discarded the posting's options.
+    if facts.work_options.claims:
+        decision["work_location"] = work_location(result_of_check.work_options, rules, posting)
     if headquarters := facts.employer_hq_country.claims:
         decision.update(employer_hq_country=headquarters[0].value,
                         employer_evidence=cited(headquarters[:1], posting)[0])

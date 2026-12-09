@@ -14,8 +14,9 @@ from pydantic import create_model
 
 from rolewatch import description_facts, graph
 from rolewatch.boards.facts import board_facts
+from rolewatch.countries import COUNTRIES
 from rolewatch.eligibility import Settings
-from rolewatch.posting_facts import PostingFacts
+from rolewatch.posting_facts import Fact, PostingFacts
 
 Reading = create_model("Reading", **{name: (group.output, ...) for name, group in description_facts.GROUPS.items()})
 ANY = ["remote", "hybrid", "onsite"]
@@ -52,6 +53,8 @@ DESCRIPTIONS = {
     "pay-label-paren": ("Remote (U.S. only): $100,000–$120,000", [remote("Remote (U.S.", "U.S.")], []),
     "inline-remote-br": ("Fully remote within Brazil (salary $100,000–$120,000).",
                          [remote("Fully remote within Brazil", "Brazil")], [("remote", "BR", True)]),
+    "inline-remote-us": ("Location: Remote (US) | Salary: $150,000", [remote("Remote (US)", "US")],
+                         [("remote", "US", True)]),
     "inline-hybrid": ("Hybrid in Boston, 3 days a week, salary $150,000.",
                       [hybrid("Hybrid in Boston, 3 days a week")], [("hybrid", None, True)]),
     "mixed-options": ("Remote within the United States.\nHybrid in Boston, 3 days a week, salary $150,000.",
@@ -82,7 +85,7 @@ SEARCHES = {
 }
 
 
-def expected(board, description, search):
+def expected(board, description, search, uncertain=True):
     residence, modes = SEARCHES[search]
     allowed = modes or ANY
 
@@ -97,7 +100,7 @@ def expected(board, description, search):
         (mode, lent, uncertain) for mode, area, uncertain in DESCRIPTIONS[description][2]
         for lent in (places if area is None and not uncertain and places else [area])]
     # An uncertain option that could not fit the search is left out.
-    options = [(mode, area) for mode, area, uncertain in options if not uncertain or fits(mode, area)]
+    options = [(mode, area) for mode, area, unsure in options if not unsure or uncertain and fits(mode, area)]
     if not options:
         return "continue"
     # An option that names no place is the same option as one of its mode that does, which states where it hires.
@@ -105,40 +108,57 @@ def expected(board, description, search):
     return "continue" if any(fits(mode, area) for mode, area in options if area or mode not in placed) else "excluded"
 
 
-def run(board, raw, text, readings, residence, modes):
+def run(board, raw, text, readings, residence, modes, requirements=(), failed=(), pending=()):
+    """`failed` names description fields whose read failed, and `pending` the stages not run yet."""
     board_read = board_facts(board, raw, {})
     reading = Reading.model_validate({
         "work_options": [{"hiring_area": None, "worksites": [], "attendance": None, "zone_words": None} | item
                          for item in readings],
-        "application_requirements": [], "employment": {"employment_types": [], "local_payroll_only": None},
+        "application_requirements": list(requirements), "employment": {"employment_types": [], "local_payroll_only": None},
         "pay": [], "employer_hq_country": None, "required_languages": [], "role_level": None,
         "duties_and_skills": {"statements": []}, "primary_work": []})
     description_read, dropped = description_facts.ground(reading, text)
-    state = {"stages": {"board_facts": board_read, "application_facts": PostingFacts(),
-                        "description_facts": description_read, "research_facts": PostingFacts()}}
+    description_read = description_read.model_copy(update={field: Fact(unread_cause="read_failed") for field in failed})
+    stages = {"board_facts": board_read, "application_facts": PostingFacts(), "description_facts": description_read,
+              "research_facts": PostingFacts()}
+    state = {"stages": {name: read for name, read in stages.items() if name not in pending}}
     settings = Settings(residence=residence, work_arrangements=modes)
-    return graph.check(graph.facts_of(state), settings, graph.unconfirmed_rules(state)), board_read, description_read, \
-        dropped
+    result = graph.check(graph.facts_of(state), settings, graph.unconfirmed_rules(state))
+    envelope = {"posting": {"url": "https://jobs.example/1", "description": text},
+                "profile": {"criteria": settings.model_dump(exclude={"blocked_employers"})}}
+    published = graph.card({**state, "input": envelope, "check": result},
+                           None if result.outcome == "excluded" else graph.result("good", "Fits."))
+    return result, published, board_read, description_read, dropped, graph.next_stage(state, result)
 
 
 def screen(board, description, search):
     label, _ = BOARDS[board]
     text, readings, _ = DESCRIPTIONS[description]
-    result, board_read, description_read, dropped = run(
+    result, published, board_read, description_read, dropped, _ = run(
         "greenhouse", {"location": {"name": label}} if label else {}, text, readings, *SEARCHES[search])
     assert not dropped
-    return result, board_read, description_read
+    return result, published, board_read, description_read
 
 
 @pytest.mark.parametrize("board, description, search", list(itertools.product(BOARDS, DESCRIPTIONS, SEARCHES)))
 def test_a_posting_is_excluded_only_when_no_stated_option_fits_the_search(board, description, search):
-    result, board_read, description_read = screen(board, description, search)
+    result, published, board_read, description_read = screen(board, description, search)
     # The readers state the options the rule above is written against.
     assert [(claim.value.mode, (claim.value.hiring_area or [None])[0]) for claim in board_read.work_options.claims] \
         == BOARDS[board][1]
     assert [(claim.value.mode, (claim.value.hiring_area or [None])[0], claim.value.uncertain)
             for claim in description_read.work_options.claims] == DESCRIPTIONS[description][2]
     assert result.outcome == expected(board, description, search), result
+    # The inbox shows only certain options, and a posting only an uncertain option keeps is flagged.
+    certain = [(mode, area) for mode, area in BOARDS[board][1]] \
+        + [(mode, area) for mode, area, unsure in DESCRIPTIONS[description][2] if not unsure]
+    if place := published.get("work_location"):
+        assert any(place["arrangement"] == mode and (area is None or place["places"] == [COUNTRIES["names"][area]])
+                   for mode, area in certain), place
+    else:
+        assert not certain
+    if expected(board, description, search, uncertain=False) == "excluded" and result.outcome == "continue":
+        assert published["location_scope"] == "unknown", published
 
 
 # A description that states no way to work.
@@ -250,8 +270,58 @@ POSTINGS = {
 @pytest.mark.parametrize("name", POSTINGS)
 def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]
-    result, board_read, description_read, _ = run(*posting)
+    result, published, board_read, description_read, *_ = run(*posting)
     assert result.outcome == outcome, (result, board_read.work_options, description_read.work_options)
+
+
+# Postings whose card or next read once ignored an option screening removed: board, raw, text, readings, residence,
+# modes, then the outcome, the card's location and the stage screening reads next.
+REMOVED_OPTIONS = {
+    # Required office days remove the board's remote option, so the card shows the hybrid role.
+    "attendance-removes-remote": (
+        ("greenhouse", label("Remote, Brazil"),
+         "This is a hybrid role in São Paulo, Brazil. You must work from the office three days a week.",
+         [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", [],
+         [{"kind": "onsite_attendance", "country": None,
+           "quote": "You must work from the office three days a week."}]),
+        ("continue", ("hybrid", ["Brazil"]), "fit")),
+    # An uncertain option that fits keeps the posting, and a failed details read still leaves the form to read.
+    "uncertain-option-with-failed-details": (
+        ("greenhouse", label("Toronto, Ontario, Canada"), "Fully remote within Brazil (salary $100,000–$120,000).",
+         [remote("Fully remote within Brazil", "Brazil")], "BR", [], (), ("application_requirements",),
+         ("application_facts", "research_facts")),
+        ("continue", (None, ["Canada"]), "application_facts")),
+    # A stated requirement still applies when the mode in the same sentence is uncertain.
+    "required-office-days-beside-uncertain-mode": (
+        ("greenhouse", label("Remote - Brazil"),
+         "This is a hybrid role in Brazil, all employees must work from our office three days a week, "
+         "and salary is $150,000.",
+         [hybrid("This is a hybrid role in Brazil, all employees must work from our office three days a week",
+                 "Brazil")], "BR", ["remote"],
+         [{"kind": "onsite_attendance", "country": None,
+           "quote": "all employees must work from our office three days a week"}]),
+        ("excluded", None, "publish")),
+    "attendance-removes-only-option": (
+        ("greenhouse", label("Remote"), "You must work from our office three days a week.", [], "BR",
+         ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None,
+                                "quote": "You must work from our office three days a week."}]),
+        ("continue", None, "fit")),
+    # The card shows the option open to the residence, not another the residence rules out.
+    "option-open-to-the-residence": (
+        ("greenhouse", label("Remote - United States"), "This is a hybrid role in São Paulo, Brazil.",
+         [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", []),
+        ("continue", ("hybrid", ["Brazil"]), "fit")),
+}
+
+
+@pytest.mark.parametrize("name", REMOVED_OPTIONS)
+def test_the_card_and_the_next_read_follow_the_options_screening_keeps(name):
+    posting, (outcome, place, stage) = REMOVED_OPTIONS[name]
+    result, published, *_, route = run(*posting)
+    assert result.outcome == outcome, result
+    shown = published["work_location"]
+    assert ((shown["arrangement"], shown["places"]) if shown else None) == place, shown
+    assert route == stage
 
 
 def test_splitting_statements_takes_linear_time():

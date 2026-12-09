@@ -1664,7 +1664,8 @@ def test_index_location_batch_leaves_screening_call_capacity(facts_boards, locat
     ("missing_write_usage", Decimal("0.0000551")),
     ("legacy_chat", Decimal("0.000055")),
 ])
-def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch, settlement, spend):
+def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(
+        facts_boards, location_batch, settlement, spend, caplog):
     old_endpoint = settlement == "legacy_chat"
     first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
     facts_boards.rows[BOARD] = [listing(1, content=first), listing(2, content="Board-tagged.",
@@ -1710,6 +1711,9 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     index_crawl.run_index_facts(Decimal(0))
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": spend, "reserved_dollars": 0}
+    settled, = (event for event in caplog.records if event.message == "index_location_batch_finished")
+    assert (settled.reads, settled.paid_reads, settled.cache_hit_reads, settled.assumed_reads) == (1, 1, int(not old_endpoint), 0)
+    assert settled.cost_usd == float(spend)
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
     if old_endpoint:
         saved, = index_rows("SELECT step_digest,facts FROM rolewatch_index.saved_facts")
