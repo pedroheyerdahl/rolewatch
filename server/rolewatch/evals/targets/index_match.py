@@ -24,7 +24,7 @@ from ..scorecard import VISIBLE_OUTCOMES, completed, percentiles
 from .profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
-DEPTHS = index_match.RANK_DEPTHS
+DEPTHS = (5, 10, 50, *index_match.RANK_DEPTHS)
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
@@ -154,7 +154,8 @@ def summary(rows):
     for name in dict.fromkeys(name for row in rows for name in row["engines"]):
         arms = [row for row in rows if name in row["engines"]]
         depths = {}
-        for depth in map(str, DEPTHS):
+        # A saved baseline may predate newer depths, so compare only the depths every report holds.
+        for depth in (depth for depth in map(str, DEPTHS) if all(depth in row["engines"][name]["depths"] for row in arms)):
             counts = [row["engines"][name]["depths"][depth] for row in arms]
             hits = sum(count["hits"] for count in counts)
             negatives = sum(count["known_negatives"] for count in counts)
@@ -320,7 +321,7 @@ def score_shadow(records, labels, dismissed, canonical):
                    "eligible_position": eligibility.get(opening),
                    "candidate": opening in candidates, "stage": candidate.get("stage"),
                    "passed_title": opening in candidates and candidate.get("stage") not in ("title_dropped", "title_deferred"),
-                   "checked": bool(drop) or opening in eligibility or rank <= min(report["checked_through"], max(DEPTHS))
+                   "checked": bool(drop) or opening in eligibility or rank <= min(report["checked_through"], max(index_match.RANK_DEPTHS))
                    or opening in checked_beyond_cut,
                    "visible": candidate.get("outcome") in VISIBLE_OUTCOMES}
             observations[identity].append(row)
@@ -388,7 +389,7 @@ def score_shadow(records, labels, dismissed, canonical):
         "screening_incomplete_runs": run_count - complete_runs,
         "workspaces": len(workspaces), "positive_count": len(positives),
         "after_ranking": {str(depth): _recall(sum(row["rank"] <= depth for row in positives),
-                                             len(positives)) for depth in DEPTHS},
+                                             len(positives)) for depth in index_match.RANK_DEPTHS},
         "after_check": {**_recall(sum(not row["check_drop"] for row in checked), len(checked)),
                         "unchecked": len(positives) - len(checked)},
         "after_cut": cut,
@@ -477,7 +478,7 @@ def shadow_report(days, hand_labels):
                                 if int(opening) in wanted)
             checked = set(report["eligible_openings"]) | {int(opening) for opening in report["check_drops"]}
             for opening in checked & wanted:
-                row["ranks"].setdefault(opening, max(DEPTHS) + 1)
+                row["ranks"].setdefault(opening, max(index_match.RANK_DEPTHS) + 1)
             buckets[report["cut"]].append(row)
         cohort = sorted((row for rows in buckets.values() for row in rows), key=lambda row: row["created_at"])
         comparison = score_shadow(cohort, labels, dismissed, canonical)

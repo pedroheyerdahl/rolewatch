@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_match
-from rolewatch.evals.targets.index_match import score_shadow
+from rolewatch.evals.targets import index_match as match_target
 
 
 @pytest.mark.parametrize(("engine", "expected"), [
@@ -16,7 +16,7 @@ from rolewatch.evals.targets.index_match import score_shadow
 def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, expected):
     panel = json.loads((Path(__file__).parents[1] / "fixtures" / "index_match_eval.json").read_text())
     positives = panel["cases"][0]["positives"]
-    platform, analytics, archive, streaming = positives
+    platform, analytics, archive, streaming = positives[:4]
 
     def dense(limit):
         scores = [(analytics, .9), (streaming, .8), (platform, .7)] if engine == "dense_per_title" else [
@@ -25,7 +25,6 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
 
     result = index_match.rank_legs(engine, 10, dense, lambda: [analytics, archive])
     assert [opening_id for opening_id, _ in result] == expected
-
 
 
 def shadow_observation(run_id, stage, *, check_drop=None, dollars=0.1):
@@ -45,13 +44,13 @@ def shadow_observation(run_id, stage, *, check_drop=None, dollars=0.1):
 def test_partial_shadow_runs_do_not_count_towards_screening_or_cost():
     partial = shadow_observation("partial", "screening_deferred", dollars=0.01)
     labels = {"workspace": {1: None}}
-    score = score_shadow([partial], labels, {}, {})
+    score = match_target.score_shadow([partial], labels, {}, {})
     assert score["after_cut"]["hits"] == 1
     assert score["end_to_end_independent"]["recall"] is None
     assert score["spend_usd_per_run"]["first"] is None
 
     done = shadow_observation("done", "screened", dollars=0.2)
-    score = score_shadow([partial, done], labels, {}, {})
+    score = match_target.score_shadow([partial, done], labels, {}, {})
     assert score["screening_complete_runs"] == score["screening_incomplete_runs"] == 1
     assert score["end_to_end_independent"]["hits"] == 1
     assert score["spend_usd_per_run"]["first"] == 0.23
@@ -65,9 +64,22 @@ def test_shadow_audits_positive_drops_after_the_first_observation():
     records = [shadow_observation("first", "screened"),
                shadow_observation("title", "title_dropped"),
                shadow_observation("check", None, check_drop={"criterion": "employment_types"})]
-    score = score_shadow(records, {}, {}, {})
+    score = match_target.score_shadow(records, {}, {}, {})
     assert score["after_cut"]["hits"] == 1
     assert [row["run_id"] for row in score["title_triage_positive_drops"]] == ["title"]
     assert [row["run_id"] for row in score["check_drops"]] == ["check"]
     assert not score["gates"]["no_title_triage_positive_drops"]
     assert score["gates"]["review_check_drops"]
+
+
+def test_summary_reads_a_saved_report_that_predates_the_small_depths():
+    report = json.loads((Path(__file__).parents[1] / "fixtures/recordings/index_match/report.json").read_text())
+    for row in report["items"]:
+        for engine in row["engines"].values():
+            for depth in ("5", "10", "50"):
+                del engine["depths"][depth]
+
+    quality = match_target.summary(report["items"])
+
+    assert set(quality["engines"]["dense"]["depths"]) == {"300", "600", "1000", "2000", "5000"}
+    assert quality["recall_floor_passed"]
