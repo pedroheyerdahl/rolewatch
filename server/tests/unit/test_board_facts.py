@@ -188,6 +188,9 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
 @pytest.mark.parametrize("kind, raw", [
     ("lever", {"workplaceType": "remote", "categories": {"location": "LATAM, US", "allLocations": ["LATAM", "US"]}}),
     ("ashby", {"workplaceType": "Remote", "location": "Americas", "secondaryLocations": [{"location": "United States"}]}),
+    # A region list joined by `and` or `/`, as ClickHouse writes it.
+    ("ashby", {"workplaceType": "Remote", "location": "NAMER and LatAm"}),
+    ("ashby", {"workplaceType": "Remote", "location": "US/Brazil"}),
 ])
 def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw):
     """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""
@@ -218,6 +221,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("US Remote", [("remote", ["US"], [])]),
     ("Remote - Worldwide", [("remote", "anywhere", [])]),
     ("Remote - LATAM", [("remote", REGIONS["latam"], [])]),
+    # A comma separates entries when each names its own mode.
+    ("LATAM (Remote), US (Remote)", [("remote", [*REGIONS["latam"], "US"], [])]),
     ("Austin, TX; Denver, CO", [(None, None, ["Austin, TX", "Denver, CO"])]),
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
