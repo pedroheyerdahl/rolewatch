@@ -468,9 +468,11 @@ def pay_line(text):
 def statements(text):
     """The spans of the statements in the text: its lines, split again where a sentence ends. A sentence ends at a
     stop before a capital, a digit, or a currency sign, and never at an initial, so `U.S. Remote` and
-    `Remote (U.S. only)` stay whole."""
+    `Remote (U.S. only)` stay whole. A line that wraps onto the next stays one statement."""
     start = 0
     for end in re.finditer(r"\n|[.!?](?=\s+[A-Z0-9$€£]|\s*$)", text):
+        if end[0] == "\n" and wraps(text[start:end.start()], text[end.end():]):
+            continue
         word = end.start()
         while word > start and not text[word - 1].isspace():
             word -= 1
@@ -479,6 +481,11 @@ def statements(text):
         yield start, end.end()
         start = end.end()
     yield start, len(text)
+
+
+def wraps(line, below):
+    """The line runs on into the text below it: a parenthesis is still open, or the next line opens in lower case."""
+    return line.count("(") > line.count(")") or below.lstrip(" \t")[:1].islower()
 
 
 def pay_label(statement, below=""):
@@ -515,7 +522,11 @@ def without_pay(quote, description, base):
     either, so it is set apart rather than read or dropped."""
     text, base = (description, base) if base >= 0 else (quote, 0)
     first = text.rfind("\n", 0, base) + 1
+    while first and wraps(text[text.rfind("\n", 0, first - 1) + 1:first - 1], text[first:]):
+        first = text.rfind("\n", 0, first - 1) + 1
     last = text.find("\n", base + len(quote))
+    while last >= 0 and wraps(text[first:last], text[last + 1:]):
+        last = text.find("\n", last + 1)
     last = len(text) if last < 0 else last
     kept, mixed = [], []
     for start, end in statements(text[first:last]):
@@ -770,7 +781,8 @@ def readings(reading: LocationReading | DetailReading):
 
 
 def ground(reading: LocationReading | DetailReading, description: str) -> tuple[PostingFacts, Counter]:
-    """Keep the claims whose quote is in the description, and count the quotes dropped by field.
+    """Keep the claims whose quote is in the description, and count the quotes dropped by field. A work option whose
+    quote is not there is kept as uncertain, so it can keep a posting it fits but never rule one out.
 
     A pay range whose currency code cannot read is not a claim, because `PayRange` needs a currency.
     """
@@ -778,6 +790,10 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
     for name, item in readings(reading):
         if not (quote := matching_posting_quote(item.quote, description)):
             dropped[name] += 1
+            # A mode whose quote is not in the text may still be stated there in other words, so it stays uncertain.
+            if name == "work_options":
+                found[name].append(Claim(value=WorkOption(mode=item.mode, uncertain=True), source="description",
+                                         ref="description", quote=item.quote))
             continue
         if name in SENTENCES:
             quote = whole_sentence(quote, description)

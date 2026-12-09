@@ -163,6 +163,11 @@ POSTINGS = {
                      [remote("Remote Brazil", "Brazil")], "BR", ["remote"], "continue"),
     "no-residence": ("greenhouse", label("Pune, India"), "Fully remote within India (salary INR 3,000,000).",
                      [remote("Fully remote within India", "India")], None, ["remote"], "continue"),
+    "wrapped-line": ("greenhouse", label("Remote"), "Fully remote within Brazil (salary\n$100,000 per year).",
+                     [remote("Fully remote within Brazil", "Brazil")], "CA", ["remote"], "continue"),
+    # A mode whose quote is not in the text is uncertain too.
+    "quote-not-in-text": ("greenhouse", label("Pune, India"), BUILD, [remote("Remote across India")], "IN",
+                          ["remote"], "continue"),
     # A label tier above a line of pay is pay; a time or a 401k is no amount.
     "tier-above-labelled-amount": ("greenhouse", label("Remote"),
                                    "Remote (Canada):\nBase salary range: CAD 160,000 - 190,000",

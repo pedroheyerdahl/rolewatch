@@ -149,7 +149,9 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
 
     facts, dropped = description_facts.ground(reading, POSTING["description"])
 
-    [remote] = facts.work_options.claims
+    # The onsite option's quote is not in the description, so it is kept only as uncertain.
+    remote, onsite = facts.work_options.claims
+    assert (onsite.value.mode, onsite.value.uncertain, onsite.value.worksites) == ("onsite", True, [])
     assert remote.value.hiring_area == ["BR", "MX"]
     assert remote.quote == "Fully remote within Brazil or Mexico."
     assert (remote.source, remote.ref) == ("description", "description")
