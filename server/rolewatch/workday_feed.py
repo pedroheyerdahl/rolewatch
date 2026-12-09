@@ -35,7 +35,9 @@ COLUMNS = ("url", "title", "company", "description", "requisition_id", "fetched_
 CHECK_EVERY = timedelta(hours=1)
 STALE_AFTER = timedelta(hours=48)
 FEED_LOCK = 111941
-BATCH = 500
+# Postings per save transaction. A new opening holds an advisory lock per key until commit, and PostgreSQL's shared
+# lock table holds about 6,400 by default across connections, so a site's rows save in slices.
+BATCH = 200
 
 
 def latest_file():
@@ -162,9 +164,12 @@ def import_file(path, file, *, dry_run=False):
     def save(sites):
         counts = defaultdict(int)
         for source, batch in sites.values():
-            for field, count in index_store.save_feed_rows(source, [posting for posting, _ in batch],
-                                                           {posting["key"]: seen for posting, seen in batch}).items():
-                counts[field] += count
+            for start in range(0, len(batch), BATCH):
+                part = batch[start:start + BATCH]
+                saved = index_store.save_feed_rows(source, [posting for posting, _ in part],
+                                                   {posting["key"]: seen for posting, seen in part})
+                for field, count in saved.items():
+                    counts[field] += count
         return counts
 
     with ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers:
