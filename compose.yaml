@@ -59,7 +59,11 @@ services:
       timeout: 3s
       retries: 30
   worker:
-    image: rolewatch-server:local
+    image: rolewatch-worker:local
+    build:
+      context: ./server
+      args:
+        ROLEWATCH_WORKER_IMAGE: "1"
     restart: unless-stopped
     pull_policy: never
     command: ["python", "-m", "rolewatch.worker"]
@@ -78,6 +82,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       INDEX_EMBEDDING_DAILY_USD: ${INDEX_EMBEDDING_DAILY_USD:-1.00}
       SOURCE_DISCOVERY_DAILY_USD: ${SOURCE_DISCOVERY_DAILY_USD:-}
+      EXTRACTOR_WRITER_DAILY_USD: ${EXTRACTOR_WRITER_DAILY_USD:-0}
       INDEX_FACTS_DAILY_USD:
       EXA_API_KEY: ${EXA_API_KEY:-}
       SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}

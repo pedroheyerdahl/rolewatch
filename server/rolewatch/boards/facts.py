@@ -778,7 +778,7 @@ MAPPINGS = {
     "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
     "jobtech": jobtech_, "forem": forem_,
     # A page verified on an employer site, saved by web_postings.verify_pages with its employer and location.
-    "web": labels,
+    "web": labels, "extracted": labels,
 }
 
 

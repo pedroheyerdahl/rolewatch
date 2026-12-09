@@ -351,6 +351,17 @@ owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
 
 **Parameters to tune first.** The daily budget, `QUERIES_PER_PLAN`, and the share of `ats` and `web` searches the plan returns.
 
+### 5.13 Long-tail extractor writer
+
+`extractor_writer` reads one public listing and one detail page from the employer's site. It writes a typed CSS or
+JSON Pointer spec, or declines to write one. The crawler validates the spec against the public pages and verifies each
+opening's headline, employer, duty, and application control. The worker calls the model during onboarding and after
+drift, within a separate daily budget on the index workspace. Ordinary crawls run the accepted spec deterministically.
+
+The evaluation target runs the same interpreter over saved sites. Missing live openings are primary errors. Extracted
+non-openings are secondary errors. The checked-in recording contains scripted replies for offline regression coverage.
+The live panel and private real-site sample measure model quality and spend.
+
 ## 6. Tooling
 
 Each tool is assigned the job it does better than hand-written code.

@@ -1471,3 +1471,101 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
     assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
     assert row["summary"]["description_facts"]["silent_share"] == 1
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+
+def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(disposable_database, monkeypatch):
+    from rolewatch import extracted
+
+    root, employer = "https://acme-careers.com/", "Acme"
+    listing_url = root + "careers"
+    urls = [f"{listing_url}/{i}" for i in range(1, 4)]
+    pages = {url: f'<header>Acme</header><h1>Engineer {i}</h1><p>Build data tools.</p>'
+                  '<a class="apply" href="/apply">Apply</a>' for i, url in enumerate(urls, 1)}
+    original = '<ul>' + ''.join(f'<li><a href="{url}">Engineer {i}</a></li>'
+                                for i, url in enumerate(urls, 1)) + '</ul>'
+    pages[listing_url] = original
+    spec = extracted.ExtractorSpec.model_validate({
+        "listing_url": listing_url, "render": False,
+        "listing": {"format": "html", "script": None, "rows": "li", "url": "a", "title": "a", "next": None},
+        "detail": {"format": "html", "script": None, "title": "h1", "employer": "header", "location": None,
+                   "description": "p", "duty": "p", "apply": ".apply"},
+    })
+    calls = []
+
+    def write_spec(*args, **kwargs):
+        calls.append((args, kwargs))
+        return spec
+
+    def read_page(_site, url, _render=False):
+        if url in pages:
+            return extracted.Page(url, pages[url])
+        raise HTTPError(url, 404, "Gone", None, None)
+
+    monkeypatch.setattr(extracted.PublicSite, "read", read_page)
+    monkeypatch.setattr(extracted, "write_spec", write_spec)
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setenv("EXTRACTOR_WRITER_DAILY_USD", "1")
+    with store.db(control=True) as conn:
+        index_store.record_harvested_board(conn, "discovery", {"kind": "jsonld", "url": root.rstrip("/")},
+                                          "invalid", "discovery")
+        index_store.record_employer_lookups(conn, [{"key": "acme", "employer": employer, "url": urls[0]}], (1, 7))
+        assert index_store.queue_extractors(conn, []) == 1
+        assert index_store.queue_extractors(conn, []) == 0
+    row, = index_rows("SELECT id FROM rolewatch_index.sources WHERE kind='extracted'")
+    source_id = row["id"]
+
+    _, onboarded = index_crawl.crawl_subset(source_ids=[source_id])
+    assert onboarded["extractor_specs_accepted"] == 1
+    expected = {f"Engineer {i}": "open" for i in range(1, 4)}
+    assert openings() == expected
+    index_crawl.crawl_subset(source_ids=[source_id])
+    assert len(calls) == 1
+
+    pages[listing_url] = f'<ul><li><a href="{urls[0]}">Engineer 1</a></li></ul>'
+    _, drifted = index_crawl.crawl_subset(source_ids=[source_id])
+    assert (drifted["extractor_drifted"], drifted["closed"]) == (1, 0)
+    assert openings() == expected
+
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.extractors SET generate_after=now()")
+    _, rejected = index_crawl.crawl_subset(source_ids=[source_id])
+    assert (rejected["extractor_specs_accepted"], rejected["closed"], len(calls)) == (0, 0, 2)
+    assert openings() == expected
+    assert index_rows("SELECT spec,fixture,needs_generation FROM rolewatch_index.extractors") == [
+        {"spec": spec.model_dump(), "fixture": urls, "needs_generation": True}
+    ]
+
+    # A later read reconciles truly gone detail pages during regeneration.
+    pages.pop(urls[1])
+    pages.pop(urls[2])
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.extractors SET generate_after=now()")
+    _, replaced = index_crawl.crawl_subset(source_ids=[source_id])
+    assert (replaced["extractor_specs_accepted"], replaced["closed"]) == (1, 2)
+    assert openings() == {"Engineer 1": "open", "Engineer 2": "closed", "Engineer 3": "closed"}
+
+
+def test_skipped_extractor_generation_does_not_supersede_the_claimed_read(disposable_database):
+    root = "https://careers.acme.com/"
+    job_url = root + "jobs/1"
+    older, newer = datetime.now(UTC) - timedelta(seconds=1), datetime.now(UTC)
+    with store.db(control=True) as conn:
+        index_store.record_harvested_board(conn, "discovery", {"kind": "jsonld", "url": root.rstrip("/")},
+                                          "invalid", "discovery")
+        index_store.queue_extractors(conn, [{"url": job_url, "employer": "Acme"}])
+        source = conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE kind='extracted'").fetchone()
+        assert root not in index_store.employer_source_urls(conn)
+        first = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
+    with store.db(control=True) as conn:
+        second = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
+        assert index_store.claim_extractor_generation(conn, source["id"])
+        assert not index_store.claim_extractor_generation(conn, source["id"])
+
+    index_store.record_source_read(second, source, [], complete=False, started=newer, generation_deferred=True)
+    posting = {"key": "web:" + job_url, "url": job_url, "title": "Engineer", "company": "Acme",
+               "description": "Build data tools.", "raw": {}}
+    step = index_store.record_source_read(first, source, [posting], complete=True, started=older,
+                                          extractor_spec={"listing_url": root})
+    assert step["new_openings"] == 1
+    with store.db(control=True) as conn:
+        assert root in index_store.employer_source_urls(conn)

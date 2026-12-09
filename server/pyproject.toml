@@ -15,6 +15,12 @@ dependencies = [
   "publicsuffixlist>=1,<2",
   "pyjwt[crypto]>=2.12,<3",
   "protego>=0.4,<1",
+  "beautifulsoup4>=4.13,<5",
+]
+
+[project.optional-dependencies]
+worker = [
+    "playwright>=1.50,<2",
 ]
 
 [dependency-groups]
