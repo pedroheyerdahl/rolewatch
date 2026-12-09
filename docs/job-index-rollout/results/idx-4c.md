@@ -22,7 +22,7 @@ The final prompt recovered all seven labeled time-zone ranges and returned no wo
 
 The re-recorded 6c scorecard completed all 165 cases through the two-read route and replayed with zero changed cases. On that panel, work-option misses rose from 8 to 17 out of 108 references, and wrong work options fell from 3 to 0. The added misses were instances of the known unquoted worldwide-work sentence. The new Brazil alias recovered the three readings of Brasil. The live index smoke test submitted one public fixture to Batch under a $0.004 cap. It held $0.001381625 at submission, reported the description as unread while pending, then settled $0.0001018 and saved the quoted UTC−8 to UTC−6 range.
 
-The restored copy upgraded through migration 27 in the integration preview and reported 69,677 distinct location reads due across 79,836 open postings with spending disabled. The upstream screening migration needed a longer statement timeout on this copy to move profiles out of 55,864 assessment inputs. The idx-4c migration ran with the standard timeout.
+A restored copy upgraded from migration 26 to 27 on the final branch. The zero-budget backlog command reported 69,677 distinct location reads due across 79,836 open postings and $0 spent. The upstream screening migration needed a longer statement timeout on this copy to move profiles out of 55,864 assessment inputs. The idx-4c migration ran with the standard timeout.
 
 ## Full-reader baseline and restored coverage
 
