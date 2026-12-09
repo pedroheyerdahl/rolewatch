@@ -408,6 +408,33 @@ After the first crawl with embedding enabled, check the worker log for
 If rate limits repeatedly stop embedding early, add a bounded retry through
 the spend ledger so it can reserve each attempt.
 
+### Index matching shadow run
+
+Run migration 31 with `python -m rolewatch.pilot migrate`. Set
+`INDEX_MATCH_MODE=shadow` on the worker to queue rank and eligibility comparisons
+for full searches. The worker defaults to `off`; use it to pause comparisons.
+Shadow uses the Search Brief query embedding and checks through 5,000 eligible
+openings. Title triage, screening, and inbox publication belong to live mode.
+
+From the repository root, export the shadow scorecard or run the offline backtest:
+
+```sh
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/idx-5-backtest.json"
+```
+
+Run the backtest against a local restore. Pass `--recorded-queries` with a
+private shared provider-reply directory to replay exact query embeddings. The
+restore must hold the production posting embeddings for the matching model.
+The backtest reports missing embedding evidence and still checks each labeled
+opening. Pass `--decisions` with a private owner `decisions.json` to report that
+panel separately. Both commands accept `--labels` with a private JSON array of
+objects containing `workspace` and `opening_id`.
+
+The report counts strong positives with ranking evidence, recall and dismissed
+exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
+Keep reports and input files under `data/evals/`.
+
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds

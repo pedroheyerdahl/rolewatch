@@ -1,6 +1,9 @@
 """Compare index rankers on a frozen open index and saved Search Briefs."""
 import argparse
-from collections import Counter
+import json
+from collections import Counter, defaultdict
+from datetime import timedelta
+from functools import partial
 from itertools import batched
 from math import sqrt
 from pathlib import Path
@@ -10,18 +13,20 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import eligibility, index_match, store
+from ... import eligibility, index_cascade, index_match, index_store, store
 from ...boards.facts import board_facts
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
+from ...paid_usage import replay_provider_calls
 from ...source_http import retry_after_seconds
-from ..recordings import private_path, write_json
+from ..decision_set import BAD, DECISIONS_VERSION, GOOD
+from ..recordings import CaseCalls, Recorder, RecordingMissing, private_path, write_json
 from ..scorecard import completed, percentiles
 from ._profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
-DEPTHS = (5, 10, 50, 300, 600, 1000, 2000, 5000)
+DEPTHS = (5, 10, 50, *index_match.RANK_DEPTHS)
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
@@ -247,8 +252,8 @@ def build(workspace, *, filtered=False):
             FROM ({postings}) p ORDER BY id
         """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_match.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
         labels = conn.execute(f"""
-            WITH labeled AS (
-                SELECT j.identity_keys,
+            WITH workspace_jobs AS (
+                SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
                     CASE WHEN j.status = ANY(%s) THEN 'applied'
                          WHEN {SKIPPED} THEN 'negative'
                          WHEN {TO_REVIEW} AND {INBOX_ASSESSMENT} THEN 'visible' END AS label
@@ -259,7 +264,9 @@ def build(workspace, *, filtered=False):
                 bool_or(l.label = 'applied') AS applied,
                 bool_or(l.label = 'negative') AS dismissed,
                 bool_or(l.label = 'visible') AS visible
-            FROM labeled l JOIN rolewatch_index.openings o ON o.identity_keys && l.identity_keys
+            FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs l
+              ON (l.workspace_id,l.id)=(m.workspace_id,m.job_id)
+            JOIN rolewatch_index.openings o ON o.id=m.opening_id
             WHERE l.label IS NOT NULL AND o.state = 'open'
             GROUP BY o.id ORDER BY o.id
         """, (list(store.APPLIED_STATUSES) + [store.UNKNOWN_APPLICATION_STAGE],)).fetchall()
@@ -277,12 +284,159 @@ def build(workspace, *, filtered=False):
     return {"version": "index-match-private-v1", "private": True, "postings": postings, "cases": [row]}
 
 
+def score_audits(records, hand_labels):
+    """Measure every cut on the first available ranking for each labeled workspace/opening pair."""
+    positive_pairs = {(workspace, opening) for workspace, openings in hand_labels.items() for opening in openings}
+    dismissed_pairs = set()
+    positions, drops, checked = {}, {}, set()
+    latencies = []
+    for workspace, report in records:
+        positive = set(report["positive"]) | hand_labels.get(workspace, set())
+        dismissed = set(report["dismissed"]) - positive
+        positive_pairs.update((workspace, opening) for opening in positive)
+        dismissed_pairs.update((workspace, opening) for opening in dismissed)
+        checked.update((workspace, opening) for opening in report["positive"] + report["dismissed"])
+        for opening, drop in report["check_drops"].items():
+            key = workspace, int(opening)
+            drops.setdefault(key, {"workspace": workspace, "opening_id": int(opening), **drop})
+        if not report.get("embedded_pool"):
+            continue
+        latencies.append(report["latency_ms"])
+        eligible = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}
+        present = (set(report["ranked_openings"]) | set(report["ranked_labels"]) | eligible.keys()
+                   | {int(opening) for opening in report["check_drops"]})
+        for opening in (positive | dismissed) & present:
+            positions.setdefault((workspace, opening), eligible.get(opening))
+
+    dismissed_pairs -= positive_pairs
+    observed_positive = positive_pairs & positions.keys()
+    observed_dismissed = dismissed_pairs & positions.keys()
+    workspaces = len({workspace for workspace, _ in observed_positive})
+    sample_gate = workspaces >= 5 and len(observed_positive) >= 200
+    cuts = {}
+    for depth in index_match.SHADOW_CUTS:
+        kept = {pair for pair, position in positions.items() if position is not None and position <= depth}
+        recall = _recall(len(observed_positive & kept), len(observed_positive))
+        cuts[str(depth)] = {
+            "recall": recall, "dismissed_excluded": _recall(len(observed_dismissed - kept), len(observed_dismissed)),
+            "missed_positives": [{"workspace": workspace, "opening_id": opening}
+                                 for workspace, opening in sorted(observed_positive - kept)],
+            "recall_gate": sample_gate and recall["recall"] >= .90,
+        }
+    latency = percentiles(latencies)
+    return {
+        "runs": len(records), "positive_workspaces_with_ranking": workspaces,
+        "strong_positives": len(positive_pairs),
+        "strong_label_workspaces": len({workspace for workspace, _ in positive_pairs}),
+        "positives_with_ranking": len(observed_positive),
+        "positives_without_ranking": len(positive_pairs - observed_positive),
+        "dismissed_labels": len(dismissed_pairs), "dismissed_with_ranking": len(observed_dismissed),
+        "sample_gate": sample_gate,
+        "positive_check_drops": [drops[pair] for pair in sorted(positive_pairs & drops.keys())],
+        "positives_checked": len(positive_pairs & checked),
+        "dismissed_check_excluded": _recall(len(dismissed_pairs & drops.keys()), len(dismissed_pairs & checked)),
+        "cuts": cuts, "match_latency": latency,
+        "match_latency_gate": latency["p95_ms"] <= index_match.MATCH_P95_SECONDS * 1000 if latencies else None,
+    }
+
+
+def shadow_report(days, hand_labels):
+    with store.db(control=True, read_snapshot=True) as conn:
+        rows = conn.execute("""SELECT workspace_id,report FROM index_matches
+            WHERE created_at>=now()-%s ORDER BY created_at,run_id""", (timedelta(days=days),)).fetchall()
+        states = Counter((row["report"] or {}).get("state", "pending") for row in rows)
+        records = [(str(row["workspace_id"]), row["report"]) for row in rows
+                   if (row["report"] or {}).get("state") == "complete"]
+    return {"days": days, "states": dict(states), **score_audits(records, hand_labels)}
+
+
+def _decision_labels(conn, data):
+    if data.get("version") != DECISIONS_VERSION:
+        raise ValueError("Unsupported decision set version.")
+    cases = {case["id"]: case for case in data["cases"] if case["label"] in (GOOD, BAD)}
+    postings = [{"id": job_id, "posting_key": case["posting"]["key"],
+                 "identity_keys": store.identity_keys(case["posting"])} for job_id, case in cases.items()]
+    labels = {"positive": set(), "dismissed": set()}
+    for row in index_store.posting_openings(conn, postings):
+        label = "positive" if cases[row["job_id"]]["label"] == GOOD else "dismissed"
+        labels[label].add(row["opening_id"])
+    labels["dismissed"] -= labels["positive"]
+    return labels, len(cases)
+
+
+def backtest(hand_labels, decision_set=None, query_replies=None):
+    """Audit the current local index. Rank only with exact recorded query embeddings."""
+    with store.db(control=True, read_snapshot=True) as conn:
+        workspaces = {str(row["workspace_id"]) for row in conn.execute(f"""
+            SELECT DISTINCT j.workspace_id FROM jobs j WHERE {CANONICAL_JOB}
+              AND (j.status<>'Not applied yet' OR j.restore_override IS NOT NULL)
+        """)}
+        has_embeddings = conn.execute("""SELECT EXISTS (
+            SELECT FROM rolewatch_index.embeddings e JOIN rolewatch_index.openings o ON o.current_version=e.version
+            WHERE o.state='open' AND e.model=%s
+        ) AS found""", (index_match.embedding_model(),)).fetchone()["found"]
+    recorder = Recorder("replay", query_replies, shared_replies=True, private=True) if query_replies else None
+
+    def run(workspace, labels):
+        if has_embeddings and recorder is not None:
+            try:
+                with replay_provider_calls(partial(recorder.observe, CaseCalls(workspace)), providers=("embedding",)):
+                    return index_cascade.audit(UUID(workspace), labels) | {"ranking": "replayed"}
+            except RecordingMissing:
+                pass
+        reason = "query_recording_missing" if has_embeddings else "posting_embeddings_missing"
+        return index_cascade.audit(UUID(workspace), labels, rank=False) | {"ranking": reason}
+
+    records, statuses = [], Counter()
+    for workspace in sorted(workspaces | hand_labels.keys()):
+        with store.bind_workspace(UUID(workspace)), store.db(read_snapshot=True) as conn:
+            labels = index_store.matching_labels(conn)
+            # A hand label is a positive only while its opening is open in the index.
+            labels["positive"].update(row["id"] for row in conn.execute("""
+                SELECT id FROM rolewatch_index.openings WHERE state='open' AND id=ANY(%s)
+            """, (list(hand_labels.get(workspace, ())),)))
+        if labels["positive"] or labels["dismissed"]:
+            report = run(workspace, labels)
+            statuses[report["ranking"]] += 1
+            records.append((workspace, report))
+    result = {"ranking": dict(statuses), **score_audits(records, {})}
+    if decision_set:
+        workspace = str(UUID(decision_set["workspace"]))
+        with store.db(control=True, read_snapshot=True) as conn:
+            labels, cases = _decision_labels(conn, decision_set)
+        report = run(workspace, labels)
+        result["decisions"] = {"ranking": report["ranking"], "labeled_cases": cases,
+                               **score_audits([(workspace, report)], {})}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--build", type=Path)
+    action.add_argument("--shadow-report", type=Path, help="Write a shadow recall scorecard under data/evals/.")
+    action.add_argument("--backtest", type=Path, help="Write a strong-label backtest under data/evals/.")
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--labels", type=Path, help="Private JSON list of independently labeled positive workspace/opening_id pairs.")
+    parser.add_argument("--recorded-queries", type=Path, help="Private shared replay directory for exact query embeddings.")
+    parser.add_argument("--decisions", type=Path, help="Private decisions.json to score alongside workspace labels.")
     parser.add_argument("--workspace", type=UUID)
     parser.add_argument("--filtered", action="store_true", help="Freeze the prefiltered board eligibility pool.")
     args = parser.parse_args()
+    if args.shadow_report or args.backtest:
+        path = private_path(args.shadow_report or args.backtest)
+        hand_labels = defaultdict(set)
+        if args.labels:
+            for label in json.loads(private_path(args.labels).read_text()):
+                hand_labels[str(UUID(label["workspace"]))].add(int(label["opening_id"]))
+        if args.backtest:
+            decisions = json.loads(private_path(args.decisions).read_text()) if args.decisions else None
+            recordings = private_path(args.recorded_queries) if args.recorded_queries else None
+            write_json(path, backtest(hand_labels, decisions, recordings))
+        else:
+            write_json(path, shadow_report(args.days, hand_labels))
+        print(f"Saved the scorecard to {path}.")
+        return
     path = private_path(args.build / "panel.json")
     data = build(args.workspace, filtered=args.filtered)
     write_json(path, data)

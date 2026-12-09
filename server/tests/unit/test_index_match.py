@@ -26,6 +26,24 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
     assert [opening_id for opening_id, _ in result] == expected
 
 
+def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
+    monkeypatch.setattr(index_match, "SHADOW_CUTS", (1, 2, 4))
+    report = {
+        "positive": [1, 3], "dismissed": [4],
+        "eligible_openings": [1, 2, 5], "ranked_openings": [1, 2, 3, 4, 5],
+        "ranked_labels": [1, 3, 4], "embedded_pool": 5, "latency_ms": 12,
+        "check_drops": {"3": {"criterion": "employment_types", "evidence": "Part-time per board"}},
+    }
+    score = match_target.score_audits([("profile", report)], {"profile": {5, 6}})
+    assert score["strong_positives"] == 4
+    assert score["positives_without_ranking"] == 1
+    assert [score["cuts"][str(cut)]["recall"]["hits"] for cut in (1, 2, 4)] == [1, 1, 2]
+    assert all(cut["recall"]["total"] == 3 for cut in score["cuts"].values())
+    assert score["cuts"]["4"]["dismissed_excluded"]["hits"] == 1
+    assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [3]
+    assert not score["sample_gate"]
+
+
 def test_summary_reads_a_saved_report_that_predates_the_small_depths():
     report = json.loads((Path(__file__).parents[1] / "fixtures/recordings/index_match/report.json").read_text())
     for row in report["items"]:
