@@ -17,11 +17,8 @@ JUDGE_INSTRUCTIONS = {
 
 
 def configure(args, recorded):
-    if args.mode == "replay":
-        if "jev" not in recorded.get("providers", ("jev",)):
-            raise ValueError("This recording has no judge replies. Record it with AI_GATEWAY_API_KEY.")
-    elif not config.jev_api_key():
-        raise ValueError("Set AI_GATEWAY_API_KEY to judge search suggestions.")
+    if args.mode == "replay" and "jev" not in recorded.get("providers", ("jev",)):
+        raise ValueError("This recording has no judge replies. Record it with AI_GATEWAY_API_KEY.")
     # Older recordings include direction questions even when the direction is empty.
     args.legacy_judge = args.mode == "replay" and recorded.get("format_version", 1) < 2
 

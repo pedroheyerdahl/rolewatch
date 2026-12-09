@@ -75,7 +75,7 @@ jobs:
           if [[ "$CHECK" == record ]]; then
             args+=(--record "$results")
           fi
-          override_pattern='^[a-z_]+(\.[a-z_]+)*\.[A-Z_]+=[][A-Za-z0-9_.:,-]+$'
+          override_pattern='^[a-z_]+(\.[a-z_]+)*\.[A-Z_]+=.+$'
           read -ra overrides <<< "$OVERRIDES"
           for override in "${overrides[@]}"; do
             if [[ ! "$override" =~ $override_pattern ]]; then

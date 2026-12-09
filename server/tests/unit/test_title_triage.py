@@ -202,7 +202,7 @@ def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_pat
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
-    panel = ["title_triage", "--dataset", str(title_triage.FIXTURE)]
+    panel = ["title_triage"]
     recording = tmp_path / "recording"
     report = tmp_path / "report.json"
     assert runner.main([*panel, "--record", str(recording), "--max-usd", "2", "--out", str(report)]) == 0
@@ -212,6 +212,7 @@ def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_pat
     replay = tmp_path / "replay.json"
     assert runner.main([*panel, "--replay", str(recording), "--baseline", str(report), "--out", str(replay)]) == 0
     saved = json.loads(replay.read_text())
+    assert saved["header"]["dataset"] == "tests/fixtures/title_triage_eval.json"
     assert saved["quality"]["labeled_titles"] == 60
     assert saved["coverage"]["comparable"] == 3
     assert saved["downstream"]["forwarded"] == 60

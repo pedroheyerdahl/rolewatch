@@ -56,6 +56,11 @@ def revision():
         return None
 
 
+def override_refs(steps):
+    refs = {ref for step in steps for ref in ai_steps.STEPS.get(step, ()) if ref.rsplit(".", 1)[1].isupper()}
+    return refs - ai_steps.FIXED_EVAL_REFS
+
+
 def overrides_for(options, refs, stack, recorded):
     planned = dict(recorded.get("overrides", {}))
     for option in options:
@@ -170,7 +175,7 @@ def print_affected():
         expected = current
         if overrides:
             overridden = [step for step in saved if any(ref in overrides for ref in ai_steps.STEPS.get(step, ()))]
-            refs = {ref for step in overridden for ref in ai_steps.STEPS[step]}
+            refs = override_refs(overridden)
             if overrides.keys() <= refs:
                 with ExitStack() as stack:
                     overrides_for((), refs, stack, header)
@@ -186,15 +191,24 @@ def print_affected():
         if header.get("repeat", 1) != 1:
             command += ["-f", f"repeat={header['repeat']}"]
         if overrides:
-            pairs = " ".join(f"{ref}={value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))}"
-                             for ref, value in overrides.items())
-            command += ["-f", f"overrides={pairs}"]
+            # Keep each JSON value in one word for the workflow's space-separated input.
+            pairs = []
+            for ref, value in overrides.items():
+                encoded = json.dumps(value, separators=(",", ":")).replace(" ", r"\u0020")
+                pairs.append(f"{ref}={encoded}")
+            command += ["-f", "overrides=" + " ".join(pairs)]
         print(f"{path.parent.name}: {', '.join(changed)}\n  {shell_join(command)}")
     if not found:
         print("All recording step digests match.")
 
 
 def rewrite_report(path, saved, baseline, replayed):
+    if scorecard.insufficient_coverage(replayed):
+        print("Report unchanged because replay could not reproduce every recorded case.", file=sys.stderr)
+        return 2
+    if any(row["calls"] != baseline[row["id"]].get("calls") for row in replayed["items"]):
+        print("Report unchanged because replay changed the recorded provider calls.", file=sys.stderr)
+        return 2
     rows = []
     for row in replayed["items"]:
         original = baseline[row["id"]]
@@ -211,6 +225,8 @@ def rewrite_report(path, saved, baseline, replayed):
     if "review_digest" in replayed["header"]:
         saved["header"]["review_digest"] = replayed["header"]["review_digest"]
     write_json(path, saved, rows=True)
+    print(f"Rewrote {path}", file=sys.stderr)
+    return 0
 
 
 def replay_settings(args):
@@ -250,10 +266,10 @@ def run(args, target, baseline, evidence):
         if private:
             if args.mode != "replay" and args.max_usd is None:
                 raise ValueError("Pass --max-usd for paid runs on a private set.")
-            if args.out is None and args.rewrite_path is None:
+            if args.out is None and not args.rewrite_report:
                 raise ValueError("A private set's report requires --out under data/evals/.")
-            if args.rewrite_path:
-                args.rewrite_path = private_path(args.rewrite_path)
+            if args.rewrite_report:
+                private_path(Path(args.baseline))
             if args.out:
                 args.out = private_path(args.out)
             if args.markdown:
@@ -276,15 +292,13 @@ def run(args, target, baseline, evidence):
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
-        refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
-        refs -= ai_steps.FIXED_EVAL_REFS
-        overrides = overrides_for(args.set, refs, stack, recorded)
+        overrides = overrides_for(args.set, override_refs(steps), stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
             if "openai" in providers and not config.model_configured():
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")
-            if "jev" in providers and not config.jev_api_key():
-                raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
+        if args.mode != "replay" and "jev" in providers and not config.jev_api_key():
+            raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
         step_digests = ai_steps.digests(steps)
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
@@ -362,19 +376,19 @@ def main(argv=None):
         parser.error(f"Unknown target {args.target!r}.")
     args.mode = next((mode for mode in ("record", "replay", "cache") if getattr(args, mode) is not None), "live")
     args.directory = getattr(args, args.mode) if args.mode != "live" else None
-    args.rewrite_path = args.replay / "report.json" if args.rewrite_report else None
     try:
-        if args.rewrite_path:
-            destination = args.rewrite_path.resolve()
-            if args.baseline is not None and (args.baseline == "-" or Path(args.baseline).resolve() != destination):
+        if args.rewrite_report:
+            destination = args.replay / "report.json"
+            resolved = destination.resolve()
+            if args.baseline is not None and (args.baseline == "-" or Path(args.baseline).resolve() != resolved):
                 raise ValueError("--rewrite-report uses the replay directory's report.json as its baseline.")
-            if args.out and args.out.resolve() == destination:
+            if args.out and args.out.resolve() == resolved:
                 args.out = None
-            if args.markdown and args.markdown.resolve() == destination:
+            if args.markdown and args.markdown.resolve() == resolved:
                 raise ValueError("--rewrite-report needs a different --markdown destination.")
-            args.baseline = str(args.rewrite_path)
+            args.baseline = str(destination)
         args.baseline_report = read_json(args.baseline) if args.baseline is not None else None
-        if args.rewrite_path:
+        if args.rewrite_report:
             header = args.baseline_report["header"]
             if header["target"] != args.target:
                 raise ValueError("--rewrite-report requires the recording's original target.")
@@ -388,21 +402,13 @@ def main(argv=None):
         report = run(args, target, baseline, evidence)
         if args.out:
             write_json(args.out, report, rows=True)
-        elif not args.rewrite_path:
+        elif not args.rewrite_report:
             dump_json(report, sys.stdout, rows=True)
         if args.markdown:
             markdown = scorecard.markdown(report, target)
             write_atomic(args.markdown, lambda file: file.write(markdown))
-        if args.rewrite_path:
-            if scorecard.insufficient_coverage(report):
-                print("Report unchanged because replay could not reproduce every recorded case.", file=sys.stderr)
-                return 2
-            if any(row["calls"] != baseline[row["id"]].get("calls") for row in report["items"]):
-                print("Report unchanged because replay changed the recorded provider calls.", file=sys.stderr)
-                return 2
-            rewrite_report(args.rewrite_path, args.baseline_report, baseline, report)
-            print(f"Rewrote {args.rewrite_path}", file=sys.stderr)
-            return 0
+        if args.rewrite_report:
+            return rewrite_report(destination, args.baseline_report, baseline, report)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if scorecard.insufficient_coverage(report) or (

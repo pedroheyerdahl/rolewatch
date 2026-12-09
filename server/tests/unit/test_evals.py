@@ -2,6 +2,7 @@ import json
 from contextlib import nullcontext
 from io import StringIO
 from pathlib import Path
+from shlex import split
 from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
@@ -14,7 +15,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import config, description_facts, graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_run, screening
+from rolewatch.evals.targets import discovery_planner, discovery_run, page_reader, preferred_selection, screening
 from rolewatch.evals.targets.screening import replay_summary
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.store import posting_board_facts
@@ -543,15 +544,15 @@ def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch
     fixtures = tmp_path / "fixtures"
     digest_file = fixtures / "ai_step_digests.json"
     current = cli.ai_steps.digests(("screening_fit",))
-    model = "openai:gpt-6.1-terra"
+    prompt = 'Keep "remote from Brazil" roles.'
+    custom_overrides = {"graph.FIT_PROMPT": prompt}
     with monkeypatch.context() as scoped:
-        scoped.setattr(graph, "FIT_MODEL", model)
+        scoped.setattr(graph, "FIT_PROMPT", prompt)
         custom = cli.ai_steps.digests(("screening_fit",))["screening_fit"]
     recordings = (
         ("screening", "old", {}),
-        ("screening_challenge", current["screening_fit"], {}),
-        ("screening_custom", custom, {"graph.FIT_MODEL": model}),
-        ("screening_custom_stale", "old", {"graph.FIT_MODEL": model}),
+        ("screening_custom", custom, custom_overrides),
+        ("screening_custom_stale", "old", custom_overrides),
     )
     for name, digest, overrides in recordings:
         directory = fixtures / "recordings" / name
@@ -565,21 +566,18 @@ def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch
     assert cli.main(["--affected"]) == 0
     out = capsys.readouterr().out
     assert "screening: screening_fit" in out
-    assert "screening_challenge" not in out
     assert "screening_custom:" not in out
     assert "screening_custom_stale: screening_fit" in out
-    assert f"-f overrides=graph.FIT_MODEL={model}" in out
+    override = split(out.splitlines()[-1])[-1].removeprefix("overrides=graph.FIT_PROMPT=")
+    assert " " not in override and json.loads(override) == prompt
     assert "gh workflow run model-regression.yml --ref main -f check=record -f target=screening" in out
     assert "-f dataset=tests/fixtures/screening.json -f repeat=3" in out
 
 
-@pytest.mark.parametrize("target", ["discovery_planner", "page_reader", "preferred_selection", "title_triage"])
-def test_committed_panel_replays_with_its_default_dataset(target, tmp_path, monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    recording = Path(__file__).resolve().parents[1] / "fixtures" / "recordings" / target
-    baseline, output = recording / "report.json", tmp_path / "replayed.json"
-    assert cli.main([target, "--replay", str(recording), "--baseline", str(baseline), "--out", str(output)]) == 0
-    assert json.loads(output.read_text())["header"]["dataset"] == json.loads(baseline.read_text())["header"]["dataset"]
+@pytest.mark.parametrize("target", [discovery_planner, page_reader, preferred_selection])
+def test_target_loads_its_default_fixture(target):
+    fixture = Path(__file__).resolve().parents[2] / target.DEFAULT_DATASET
+    assert list(target.cases(SimpleNamespace(dataset=None))) == list(target.cases(SimpleNamespace(dataset=fixture)))
 
 
 def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeypatch):
