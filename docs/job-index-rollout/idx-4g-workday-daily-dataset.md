@@ -15,6 +15,8 @@ Hold Workday openings at the [coverage gate](README.md#coverage-gate) by importi
 
 ## Why
 
+Full evidence: [results/idx-4g.md](results/idx-4g.md).
+
 idx-4e's rolling crawl (PR 396) did not raise recall. After deploy on 2026-12-09, 2 of 5,615 Workday sites finished in 44 minutes. The 429s are Cloudflare managed challenges (`cf-mitigated: challenge`), not rate limits. They came at about one request per 30 seconds per IP, and even from a home IP. Pacing cannot fix them. Disguising the client as a browser is out of scope (rule 8, polite crawling).
 
 On 2026-12-09 we tested the alternatives:
