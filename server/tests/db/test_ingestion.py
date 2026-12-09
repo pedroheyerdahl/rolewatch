@@ -688,12 +688,12 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     from rolewatch.posting_facts import PostingFacts
 
     duty = POSTING["description"]
-    requirement = "Production Kubernetes experience is required."
+    requirement = "This role includes a weekly on-call rotation."
     posting = {**POSTING, "description": f"{duty}\n{requirement}"}
     fact = {"id": "context", "text": "Built production agent systems."}
     uncertainty = "The exact work remains unclear."
-    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"]},
-               "missing_skills": ["Kubernetes"], "facts": [fact]}
+    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"],
+                                       "avoid_required_duties": ["On-call rotation"]}, "facts": [fact]}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
@@ -708,7 +708,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
                           evidence=[{"quote": duty, "fact_ids": [fact["id"]]}],
                           primary_work="target", requirements_fit="gaps", central_duty=duty,
-                          preference_conflicts=[{"kind": "missing_skill", "preference": "Kubernetes",
+                          preference_conflicts=[{"kind": "required_duty", "preference": "On-call rotation",
                                                  "quote": requirement}])
         elif checks.count(step) == 1:
             raise limit
@@ -741,7 +741,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     worker.assess(task, matcher)
     saved = conn.execute(read, params).fetchone()
     assert saved["state"] == "complete"
-    assert saved["result"]["screening_criterion"] == "missing_skills"
+    assert saved["result"]["screening_criterion"] == "avoid_required_duties"
     assert checks == ["screening_fit", "preference_confirmation"] * 2
 
 

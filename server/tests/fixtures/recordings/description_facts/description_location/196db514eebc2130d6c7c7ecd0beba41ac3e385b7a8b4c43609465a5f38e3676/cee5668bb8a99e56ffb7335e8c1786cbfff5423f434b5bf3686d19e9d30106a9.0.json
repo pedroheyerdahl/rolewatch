@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[]},"input_tokens":954,"output_tokens":98,"dollars":0.0001444,"latency_ms":1648.3716247603297,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}
+{"parsed":{"work_options":[{"mode":"remote","hiring_area":["anywhere in the world"],"worksites":[],"attendance":null,"zone_words":null,"quote":"You can work from anywhere in the world."}]},"input_tokens":954,"output_tokens":115,"dollars":0.0001529,"latency_ms":1453.3155489999956,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

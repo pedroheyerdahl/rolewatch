@@ -338,10 +338,11 @@ def test_fit_evidence_matches_across_case_and_whitespace_and_drops_bad_citations
 
 
 @pytest.mark.parametrize(("kind", "preference", "quote", "confirmed", "expected"), [
-    ("missing_skill", "cloud platform", "Proficiency with Cloud Platform pipelines is required.", True, "excluded"),
-    ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", False, "plausible"),
+    # A skill you said you lack is flagged on a visible card, never confirmed or excluded.
+    ("missing_skill", "cloud platform", "Proficiency with Cloud Platform pipelines is required.", True, "plausible"),
     ("missing_skill", "other platform", "Proficiency with Cloud Platform pipelines is required.", True, "plausible"),
     ("required_duty", "on-call", "Join the on-call rotation.", True, "excluded"),
+    ("required_duty", "on-call", "Join the on-call rotation.", False, "plausible"),
 ])
 def test_a_fit_exclusion_applies_only_once_confirmed_against_its_quote(
     monkeypatch, reads, kind, preference, quote, confirmed, expected,
@@ -355,10 +356,12 @@ def test_a_fit_exclusion_applies_only_once_confirmed_against_its_quote(
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}, description=f"{DUTY}\n{quote}")
     result = screen(posting, profile)["result"]
     assert result["outcome"] == expected
-    proposed = preference != "other platform"
+    proposed = kind == "required_duty"
     assert [step for step, _ in replies.calls] == ["screening_fit", *(["preference_confirmation"] if proposed else [])]
+    flag = "The posting requires Cloud Platform, which you listed under Skills you don’t have."
+    assert (flag in result["uncertainties"]) == (preference == "cloud platform")
     if expected == "excluded":
-        assert result["screening_criterion"] == {"missing_skill": "missing_skills", "required_duty": "avoid_required_duties"}[kind]
+        assert result["screening_criterion"] == "avoid_required_duties"
         assert result["preference_conflict"]["quote"] == quote
 
 
