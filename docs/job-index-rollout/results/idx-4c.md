@@ -18,6 +18,10 @@ At 100,000 jobs a day, the selected read costs about $13 at the sampled rate. Th
 
 The local integration asks for named time-zone endpoints and code converts the quoted names to offsets. It also requires a role-specific offer of a work mode and retains the distinction between offices and hiring areas. Country normalization now recognizes Brasil. Keep the unquoted worldwide wording, `#LI-Remote`, and the other missed posting phrases as recall cases.
 
+The local integration has also been verified on a live one-posting Batch and a 79,836-opening restored copy. The zero-budget backlog reported 69,677 distinct reads due with $0 spent. In a synchronous check with the final location prompt, the seven labeled time-zone ranges were recovered and the seven selected company-policy and office cases yielded no work options.
+
+The new 6c scorecard completed all 165 cases and replayed with zero changes. Compared with the old 6c scorecard, it missed 17 of 108 work options, up from 8, and returned no wrong options, down from 3. The added misses came from the known unquoted worldwide-work sentence.
+
 ## Full-reader baseline and restored coverage
 
 The restored copy held 79,836 open openings and 69,677 distinct reads. A seeded random sample of 100 distinct inputs ran the unchanged 6c single-call step with `openai:gpt-6-luna`. All 100 completed and cost $0.11801, or $0.001180 per read. Of that spend, $0.10280 paid for output tokens. Holding outputs constant, even removing all input charges would leave a $71.63 restored reread.
