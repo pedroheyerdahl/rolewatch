@@ -110,7 +110,8 @@ def database_url() -> str:
     url = os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
     options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
     # Compilation can dominate execution time for short queries with high estimated costs.
-    return make_conninfo(url, options=f"{options} -c jit=off".strip())
+    # A process killed mid-transaction can leave its session open; the timeout releases its locks.
+    return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min".strip())
 
 
 def connection_pool(*, max_size=8, conninfo=None):
