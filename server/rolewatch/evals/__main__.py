@@ -181,7 +181,10 @@ def run(args, target, baseline, evidence):
         stack.enter_context(redirect_stdout(sys.stderr))
         if args.mode != "replay":
             # Evals never spend the production Exa key. Without an eval key, Exa is not configured for the run.
-            stack.enter_context(patch.dict(os.environ, {"EXA_API_KEY": os.getenv("ROLEWATCH_EVAL_EXA_API_KEY", "")}))
+            eval_key = os.getenv("ROLEWATCH_EVAL_EXA_API_KEY", "")
+            if not eval_key:
+                print("ROLEWATCH_EVAL_EXA_API_KEY is not set, so Exa is off for this run.", file=sys.stderr)
+            stack.enter_context(patch.dict(os.environ, {"EXA_API_KEY": eval_key}))
         if args.mode == "replay":
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
