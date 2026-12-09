@@ -82,7 +82,7 @@ Places where two prompts that may be open at once touch the same file:
 ## Merging
 
 1. Each prompt is its own pull request against `main`, from a branch named for the prompt, such as `index-1-foundation`. Titles start with the prompt's ID and a hyphen, such as `idx-2a - Harvest ATS boards from Common Crawl`.
-2. Pull requests that are open at once merge in any order. Whichever merges second rebases onto `main` and renumbers its migration.
+2. Follow the dependencies in each prompt. Merge idx-4a before idx-4c so both use the shared daily budget. If another pull request lands first, sync with `main` and renumber the migration.
 
 ## Coverage gate
 
