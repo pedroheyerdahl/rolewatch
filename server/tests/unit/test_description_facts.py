@@ -107,6 +107,16 @@ def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
 @pytest.mark.parametrize("zone_words, expected", [
     ("US Time Zones (EST–PST)", (-8, -5)),
     ("Central or Eastern time zones", (-6, -5)),
+    ("Central, Mountain or Pacific time zones", (-8, -6)),
+    ("ET", (-5, -5)),
+    ("PT to ET", (-8, -5)),
+    ("ET/CT", (-6, -5)),
+    ("EST/PST", (-8, -5)),
+    ("Eastern Time Zone", (-5, -5)),
+    ("Eastern timezone", (-5, -5)),
+    ("Pacific Standard Time", (-8, -8)),
+    ("Central European Time", (1, 1)),
+    ("Eastern European timezones", (2, 2)),
     ("UTC-6 and UTC-3", (-6, -3)),
     ("CET", (1, 1)),
     ("UTC-9", None),
@@ -114,8 +124,8 @@ def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
     ("UTC-16", None),
 ])
 def test_a_time_zone_range_uses_supported_zone_words_from_its_quote(zone_words, expected):
-    description = ("Fully remote within Brasil and living in US Time Zones (EST–PST), Central or Eastern time zones, "
-                   "UTC-6 and UTC-3, CET, or UTC-16.")
+    quoted_words = "Central or Eastern time zones" if zone_words == "UTC-9" else zone_words
+    description = f"Fully remote within Brasil and working in {quoted_words}."
     reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brasil"], zone_words=zone_words)])
     facts, _ = description_facts.ground(reading, description)
     assert facts.work_options.claims[0].value.located_utc_range == expected

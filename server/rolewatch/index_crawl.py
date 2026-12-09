@@ -322,7 +322,7 @@ def run_index_facts(budget, *, announce=None, crawl_id=None):
                     try:
                         index_facts_batch.submit(client, step_digest, backlogs, crawl_id, claim_id)
                     except paid_usage.PaidUsageLimit:
-                        # Another index or screening call may have consumed the provider capacity since sizing.
+                        # The reservation rechecks the dollar budget after sizing.
                         pass
             return report
     finally:

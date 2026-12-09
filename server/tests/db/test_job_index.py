@@ -1413,10 +1413,29 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
             assert check(merge(board, saved), settings).outcome == "continue"
 
 
+def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
+    facts_boards.rows[BOARD] = [listing(number) for number in range(1, 65)]
+    user = uuid4()
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (user,))
+    with store.bind_workspace(user):
+        paid_usage.reserve_call("openai", Decimal("0.01"))
+
+    crawl_with_facts()
+    assert len(location_batch.requests) == 64
+
+    with store.bind_workspace(user):
+        paid_usage.reserve_call("openai", Decimal("0.01"), count=2)
+        with pytest.raises(paid_usage.PaidUsageLimit) as reached:
+            paid_usage.reserve_call("openai", Decimal("0.01"))
+        assert reached.value.reason == "shared_openai"
+
+
 def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(facts_boards, location_batch):
     facts_boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Board-tagged.",
                                                                       location={"name": "Remote - Canada"})]
-    budget = Decimal("0.0022")
+    budget = Decimal("0.0013")
     with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("source_discovery", Decimal(3)):
         prior = paid_usage.reserve_call("openai", Decimal(2))
         paid_usage.record_usage(prior, estimated_dollars=Decimal(2))

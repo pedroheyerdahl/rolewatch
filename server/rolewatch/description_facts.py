@@ -28,7 +28,7 @@ STEP = "description_facts"
 LOCATION_STEP = "description_location"
 LOCATION_MODEL = "openai:gpt-6-luna"
 LOCATION_EFFORT = "medium"
-LOCATION_OUTPUT_LIMIT = 4096
+LOCATION_OUTPUT_LIMIT = 2048
 Quote = Annotated[str, Field(min_length=1, max_length=800)]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
@@ -78,19 +78,20 @@ _SALARY = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
 PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b[A-Z]{{3}}\b\s*{_SALARY}|{_SALARY}\s*\b[A-Z]{{3}}\b"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
 ZONE_OFFSETS = {
-    "pst": -8, "pacific": -8, "pdt": -7,
-    "mst": -7, "mountain": -7, "mdt": -6,
-    "cst": -6, "central": -6, "cdt": -5,
-    "est": -5, "eastern": -5, "edt": -4,
-    "ast": -4, "atlantic": -4, "adt": -3,
+    "pt": -8, "pst": -8, "pacific": -8, "pacific standard time": -8, "pdt": -7, "pacific daylight time": -7,
+    "mt": -7, "mst": -7, "mountain": -7, "mountain standard time": -7, "mdt": -6, "mountain daylight time": -6,
+    "ct": -6, "cst": -6, "central": -6, "central standard time": -6, "cdt": -5, "central daylight time": -5,
+    "et": -5, "est": -5, "eastern": -5, "eastern standard time": -5, "edt": -4, "eastern daylight time": -4,
+    "ast": -4, "atlantic": -4, "atlantic standard time": -4, "adt": -3, "atlantic daylight time": -3,
     "utc": 0, "gmt": 0, "wet": 0, "bst": 1, "west": 1,
-    "cet": 1, "cest": 2, "eet": 2, "eest": 3,
+    "cet": 1, "central european": 1, "cest": 2, "central european summer time": 2,
+    "eet": 2, "eastern european": 2, "eest": 3, "eastern european summer time": 3,
     "india standard time": 5.5, "brt": -3, "jst": 9, "kst": 9, "aest": 10, "aedt": 11,
     "nzst": 12, "nzdt": 13,
 }
-ZONE_NAME = "|".join(ZONE_OFFSETS)
-ZONE_ENDPOINT = rf"(?:utc|gmt)[+-]\d{{1,2}}(?::[0-5]\d)?|(?:{ZONE_NAME})(?: time)?"
-ZONE_RANGE = rf"({ZONE_ENDPOINT})(?:\s*(?:-|–|—|to|through|or|and)\s*({ZONE_ENDPOINT}))?"
+# Prefer full names over prefixes such as "Central" in "Central European".
+ZONE_NAMES = "|".join(sorted(ZONE_OFFSETS.keys() - {"utc", "gmt"}, key=lambda name: (-len(name), name)))
+ZONE_TOKEN = rf"\b(?:(?:utc|gmt)(?:[+-]\d{{1,2}}(?::[0-5]\d)?(?![\w:])|(?![+-]))|{ZONE_NAMES})\b"
 # A declined sponsorship says no in its quote. "We may sponsor visas" does not.
 DECLINED = r"\b(?:not|no|never|cannot|unable|unavailable|without)\b|n['’]t\b"
 
@@ -408,21 +409,15 @@ def pay_context(quote, description):
 def zone_range(words, quote):
     if not in_quote(words, quote):
         return None
-    text = words.strip().lower().replace("−", "-").removesuffix(" time zones")
-    if "(" in text and text.endswith(")"):
-        text = text.rsplit("(", 1)[1][:-1]
-    match = re.fullmatch(ZONE_RANGE, text)
-    if not match:
-        return None
-
-    def offset(zone):
-        if zone.startswith(("utc+", "utc-", "gmt+", "gmt-")):
+    offsets = []
+    for zone in re.findall(ZONE_TOKEN, words.lower().replace("−", "-")):
+        if zone in ZONE_OFFSETS:
+            offsets.append(ZONE_OFFSETS[zone])
+        else:
             hours, _, minutes = zone[4:].partition(":")
-            return (int(hours) + int(minutes or 0) / 60) * (-1 if zone[3] == "-" else 1)
-        return ZONE_OFFSETS[zone] if zone in ZONE_OFFSETS else ZONE_OFFSETS[zone.removesuffix(" time")]
-
-    west, east = sorted((offset(match[1]), offset(match[2] or match[1])))
-    return (west, east) if -12 <= west <= east <= 14 else None
+            offsets.append((int(hours) + int(minutes or 0) / 60) * (-1 if zone[3] == "-" else 1))
+    if offsets and -12 <= (west := min(offsets)) <= (east := max(offsets)) <= 14:
+        return west, east
 
 
 def work_option(reading: WorkOptionReading, quote, description):

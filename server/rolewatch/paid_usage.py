@@ -38,6 +38,8 @@ ACCOUNT_SCREENING = "account_screening"
 RUN_RECHECKS = "run_rechecks"
 LIFETIME_PROVIDER_BUDGET = Decimal("4.00")
 LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
+# Index OpenAI work has its own budgets or crawl bounds. Keep metering it in the provider ledger.
+SHARED_PROVIDER_CALLS = "(provider <> 'openai' OR workspace_id <> %(index_workspace)s)"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
 
@@ -148,7 +150,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
     if count < 1 or not maximum_cost.is_finite() or maximum_cost <= 0:
         raise ValueError("A positive provider reservation is required")
     day = datetime.now(timezone.utc).date()
-    limit = provider_call_limit(provider)
+    limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
     budget = _daily_budget.get()
     with (db() if conn is None else nullcontext(conn)) as conn:
         # Order paid reservations and block changes on the same workspace row.
@@ -156,7 +158,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        # The lifetime budget is per user. Global work is bounded by the daily provider limits.
+        # The lifetime budget is per user.
         lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
         # A budgeted call holds its worst case in the provider ledger too, so a failed call without usage is still counted.
         reserved = maximum_cost if lifetime_limited or budget else Decimal(0)
@@ -182,11 +184,13 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
                     None, reason=LIFETIME_RESERVATION_PENDING,
                 )
         if limit is not None:
-            usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
-                    COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
-                    (SELECT count(*) FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s) AS workspaces
-                FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
-                (workspace, INDEX_WORKSPACE_ID, provider, day)).fetchone()
+            usage = conn.execute(f"""SELECT COALESCE(sum(calls),0) AS total,
+                    COALESCE(sum(calls) FILTER (WHERE workspace_id=%(workspace)s),0) AS workspace_calls,
+                    (SELECT count(*) FROM rolewatch_control.workspaces
+                     WHERE blocked_at IS NULL AND id<>%(index_workspace)s) AS workspaces
+                FROM rolewatch_control.provider_usage
+                WHERE provider=%(provider)s AND day=%(day)s AND {SHARED_PROVIDER_CALLS}""",
+                {"workspace": workspace, "index_workspace": INDEX_WORKSPACE_ID, "provider": provider, "day": day}).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] + count > limit
             # Global work belongs to no seat, so only the shared limit bounds it.
@@ -216,16 +220,13 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
     return workspace, day, provider, reserved, budget and (budget[0], maximum_cost)
 
 
-def remaining_index_budget(conn, provider):
-    """A sizing snapshot. The reservation rechecks both limits under the provider lock."""
+def remaining_index_budget(conn):
+    """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
     day = datetime.now(timezone.utc).date()
     name, dollars = _daily_budget.get()
     used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
                          WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
-    limit = provider_call_limit(provider)
-    calls = None if limit is None else limit - conn.execute("""SELECT COALESCE(sum(calls),0) AS used
-        FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""", (provider, day)).fetchone()["used"]
-    return dollars - (used["used"] if used else 0), calls
+    return dollars - (used["used"] if used else 0)
 
 
 def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0):

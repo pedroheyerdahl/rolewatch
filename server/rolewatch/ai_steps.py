@@ -38,7 +38,7 @@ STEPS = {
         "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
         "description_facts.LOCATION_EFFORT", "description_facts.LOCATION_OUTPUT_LIMIT",
         "description_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
-        "description_facts.ZONE_RANGE", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+        "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
         "description_facts.PLACE_QUALIFIERS", "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "description_facts": (

@@ -25,14 +25,13 @@ def pending(conn):
 
 def submit(client, step_digest, backlogs, crawl_id, claim_id):
     """Upload public posting text and persist the hold before asking OpenAI to start the batch."""
-    with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
-        dollars, calls = paid_usage.remaining_index_budget(conn, "openai")
-    limit = MAX_REQUESTS if calls is None else min(calls, MAX_REQUESTS)
+    with store.db(control=True) as conn:
+        dollars = paid_usage.remaining_index_budget(conn)
     items, content, maximum = {}, bytearray(), Decimal(0)
     candidates = chain.from_iterable(backlog.items() for backlog in backlogs)
     minimum = paid_usage.openai_batch_cost(description_facts.LOCATION_MODEL.split(":", 1)[1], 0,
                                         description_facts.LOCATION_OUTPUT_LIMIT)
-    while len(items) < limit and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
+    while len(items) < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
         store.check_worker_stopping()
         with store.db(control=True) as conn:
             index_store.renew_description_facts(conn, claim_id)
@@ -51,7 +50,7 @@ def submit(client, step_digest, backlogs, crawl_id, claim_id):
             content.extend(line)
             maximum += cost
             items[key] = [*ref, str(cost)]
-            if len(items) == limit:
+            if len(items) == MAX_REQUESTS:
                 break
     if not items:
         return
