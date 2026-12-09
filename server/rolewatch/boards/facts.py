@@ -980,10 +980,11 @@ def place_like(part):
 
 def title_place(where):
     """The countries a title part names when it names only countries or regions. Codes count only alone, since
-    `AI/ML` is a field, not Anguilla and Mali."""
+    `AI/ML` is a field, not Anguilla and Mali. A country whose name holds `and`, such as Trinidad and Tobago, is one."""
     areas, site, _, _ = located(where, None)
     pieces = [piece.strip() for piece in re.split(r",|/|&|\band\b", where, flags=re.I) if piece.strip()]
-    named = len(pieces) == 1 or all(piece.casefold() in criteria.REGIONS or country_named(piece) for piece in pieces)
+    named = len(pieces) == 1 or country_named(where) or all(
+        piece.casefold() in criteria.REGIONS or country_named(piece) for piece in pieces)
     return areas if areas and not site and named else None
 
 

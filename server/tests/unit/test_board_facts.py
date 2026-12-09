@@ -216,6 +216,7 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
     ("Data Engineer - Remote - Latin America", "BR"),
     ("Engineer (Remote) - EMEA", "DE"),
     ("Data Engineer - Remote - LATAM - Argentina", "AR"),
+    ("Data Engineer - Remote - Trinidad and Tobago", "TT"),
     ("Partner Manager - Japan - Remote (US)", None),
     # A place the reader cannot resolve beside the suffix, or a bare `Global`, may change it, so it states nothing.
     ("Data Engineer - Remote - US - London", None),
