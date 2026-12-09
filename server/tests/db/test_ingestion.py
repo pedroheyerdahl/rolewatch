@@ -328,8 +328,9 @@ def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(sea
     replacement = ats_identity_key(posting_key(board["kind"], board["url"], "JR2")).removeprefix("ats:")
     assert replacement in tracked[source["id"]]
     assert ats_identity_key(moved).removeprefix("ats:") in tracked[other_source["id"]]
-    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
-                        (job_id, other_source["id"])).fetchone() == {"on_board": False}
+    # Its board can list it by ID alone, which nothing here could read, so it never decides the job closed.
+    assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND source_id=%s",
+                        (job_id, other_source["id"])).fetchone() is None
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):

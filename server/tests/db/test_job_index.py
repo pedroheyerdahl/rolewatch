@@ -17,7 +17,7 @@ from openai import APIStatusError, OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_crawl, index_dedup, index_facts_batch,
+from rolewatch import (api, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
@@ -2268,6 +2268,21 @@ def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_
     # The crawl's verdict now stands, and the run's link is kept.
     assert not posting_status(job)["open"]
     assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": job}]
+
+
+def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch):
+    _, profile, _ = match_search
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
+        run_id = store.enqueue_run(conn, "live")
+        screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
+    monkeypatch.setattr(index_cascade, "live_run", matching := Mock())
+    with store.db(control=True) as conn:
+        claimed = screening_runs.claim_run(conn, uuid4())
+    assert claimed["id"] == run_id
+    worker.run_claimed(claimed)
+    assert not matching.called
+    assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "complete"}]
 
 
 def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):

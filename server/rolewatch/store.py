@@ -612,6 +612,8 @@ COMPLETED_SEARCH = """EXISTS (
     SELECT FROM runs r WHERE kind='search' AND finished_at IS NOT NULL
     AND (state='complete' OR (state='partial' AND EXISTS (
         SELECT FROM run_steps s WHERE s.run_id=r.id AND s.state IN ('ok','partial')
+            -- Runs from before the index kept planner steps that may never have searched.
+            AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
     )))
 )"""
 

@@ -739,7 +739,7 @@ export function SearchPreferences({
           <Tags
             label={t('Preferred employers')}
             help={t(
-              "Rolewatch finds each company's careers page and reads it with its other job sources, usually within a day. Use Save search preferences to apply these changes.",
+              "Rolewatch looks for each company's careers page and, when it finds one it can read, reads it with its other job sources. Use Save search preferences to apply these changes.",
             )}
             values={preferredEmployers}
             disabled={busy}

@@ -27,8 +27,8 @@ agent](../server/rolewatch/source_discovery.py) add sources. Discovery looks
 for sources, never for jobs, because a source it adds is read on every crawl
 after. It first looks up preferred employers that no registered source names and
 employers the coverage audit missed, then searches the open web within a daily
-budget. A preferred company saved in Settings is therefore read with the other
-sources, usually within a day.
+budget. A preferred company saved in Settings is read with the other sources once
+that lookup finds a careers site Rolewatch can read.
 
 The crawl keeps one opening per job across boards and feeds, a version for each
 content change, and closes an opening only after a complete read no longer

@@ -306,10 +306,11 @@ def process_rescreen(run):
 
 
 def tracked_application_keys(run_id):
-    """Link applications to the watched boards that list them, so the refresh can confirm when a listing closes.
+    """Link applications to the watched board of their saved page, so the refresh can confirm when a listing closes.
 
     Returns each watched board's tracked requisition keys, from the saved link and every requisition the application
-    is known by (a replacement can sit on another board). The index tracks every other application's opening."""
+    is known by (a replacement can sit on another board), so title triage never skips them. The index tracks every
+    other application's opening."""
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
         boards = {posting_key(row["kind"], row["url"], "").casefold(): row["id"]
@@ -323,11 +324,14 @@ def tracked_application_keys(run_id):
                 tracked.add(key := posting_key(lead[0]["kind"], lead[0]["url"], lead[1]))
                 if ats_identity_key(key) not in known:
                     remember_identities(conn, job["id"], [ats_identity_key(key)])
+                # Only the saved page's board links the job: the refresh can read that page even when the board
+                # lists it by ID alone, so its absence there is a real closure.
+                if (source_id := boards.get(posting_key(lead[0]["kind"], lead[0]["url"], "").casefold())) is not None:
+                    links.add((job["id"], source_id))
             for key in tracked:
                 for board, source_id in boards.items():
                     if key.casefold().startswith(board):
                         keys[source_id].add(key)
-                        links.add((job["id"], source_id))
         if links:
             conn.cursor().executemany("""INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)
                                          ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", sorted(links))
@@ -340,9 +344,13 @@ def process_run(run):
         return
     with stage("collection"):
         source_run(run, tracked_board_keys=tracked_application_keys(run["id"]))
+    with db() as conn:
+        matched = conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s AND step_id='index_match' AND state='ok'",
+                               (run["id"],)).fetchone()
     try:
-        with stage("index_match"):
-            index_cascade.live_run(run, board_title_filter)
+        if not matched:  # A resumed run keeps the matching it already committed.
+            with stage("index_match"):
+                index_cascade.live_run(run, board_title_filter)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
         with db() as conn:
             check_run_cancelled(conn, run["id"], lock=True)
