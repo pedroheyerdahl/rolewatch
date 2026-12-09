@@ -272,7 +272,7 @@ def located(where, country):
         where = head.rstrip(" -–—,;:/|")
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
-    pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
+    pieces = [piece.strip() for piece in where.split(",")]
     # A comma piece that names one place as a whole, such as `Trinidad and Tobago`, is not split further. A joining
     # word after a comma, as in `US, Canada, & Latin America`, leaves an empty part.
     split = [[piece] if area(piece) else _AREA_LIST.split(piece) for piece in pieces]
@@ -289,6 +289,8 @@ def located(where, country):
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
+    # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
+    pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
     reached = [country] if country else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
@@ -922,9 +924,10 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {"unread_cause": "read_failed"}
         except Unattributed:
             facts[name] = {}
-    if titled := title_options(plain(posting.get("title"))):
-        options = facts.setdefault("work_options", {})
-        options["claims"] = [*options.get("claims", []), *titled]
+    # A board read that failed may list the residence, so a title never stands in for it.
+    options = facts.setdefault("work_options", {})
+    if "unread_cause" not in options:
+        options["claims"] = [*options.get("claims", []), *title_options(plain(posting.get("title")))]
     return PostingFacts.model_validate(facts)
 
 
@@ -939,7 +942,7 @@ def title_options(title):
             continue
         areas, site, _, _ = located(where, None)
         if areas and not site:
-            area_ = "anywhere" if "anywhere" in areas else list(dict.fromkeys(areas))
+            area_ = "anywhere" if areas == ["anywhere"] else list(dict.fromkeys(areas))
             found += [claim({"mode": mode_, "hiring_area": area_, "worksites": [], "worksite_countries": None},
                             [("title", title)]) for mode_ in modes]
     return found

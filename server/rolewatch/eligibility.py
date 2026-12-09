@@ -239,16 +239,16 @@ class Location:
     out_areas: list[Claim]
     out_ranges: list[Claim]
     out_implied: list[Claim]
-    # The areas that name the residence itself, not only `anywhere`.
-    named_areas: list[Claim]
+    # The areas that hold the residence and lie wholly outside every stated range.
+    contradicted: list[Claim]
 
     @property
     def stated_out(self):
-        # Sources that state different areas or ranges rule the option out only when all of them do. A time-zone
-        # range is the looser statement: beside an area that holds the residence, as "based in Brazil" is beside
-        # "within the CET zone", the two disagree.
+        # Sources that state different areas or ranges rule the option out only when all of them do. A range narrows
+        # an area it overlaps, as Pacific hours narrow `Americas`, but contradicts one it misses entirely: "based in
+        # Brazil" beside "within the CET zone" disagree.
         return (0 < len(self.out_areas) == len(self.areas)) or (
-            0 < len(self.out_ranges) == len(self.ranges) and not self.named_areas)
+            0 < len(self.out_ranges) == len(self.ranges) and not self.contradicted)
 
     @property
     def disputed(self):
@@ -313,7 +313,8 @@ def locations(facts, settings) -> list[Location]:
             out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
             out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
             out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
-            named_areas=[claim for claim, area in areas if area != "anywhere" and home in area],
+            contradicted=[claim for claim, area in areas if area != "anywhere" and home in area and not any(
+                inside(country, range_.value.located_utc_range) for country in area for range_ in ranges)],
         ))
     return result
 

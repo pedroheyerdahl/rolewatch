@@ -263,11 +263,13 @@ def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allo
     assert result.criterion == ("residence" if outcome == "excluded" else None)
 
 
-@pytest.mark.parametrize("area, outcome", [(["BR"], "continue"), (["US"], "excluded"), ("anywhere", "excluded")])
-def test_a_time_zone_range_rules_out_an_area_only_when_no_area_names_the_residence(area, outcome):
+@pytest.mark.parametrize("area, outcome", [(["BR"], "continue"), (["US"], "excluded"), ("anywhere", "excluded"),
+                                           (["US", "BR"], "continue"), (["US", "BR"], "excluded")])
+def test_a_time_zone_range_rules_out_an_area_it_overlaps_but_disputes_one_it_misses(area, outcome):
     """`Brazil` beside "within the CET zone" disagree, so the posting stays with a flag. An area that leaves the
-    residence out, or `anywhere` narrowed by a range, still rules it out."""
-    claims = fact(option("remote", hiring_area=area), option("remote", "description", located_utc_range=[1, 2]))
+    residence out, or one the range narrows, as Pacific hours narrow the Americas, still rules it out."""
+    utc_range = [-8, -7] if area == ["US", "BR"] and outcome == "excluded" else [1, 2]
+    claims = fact(option("remote", hiring_area=area), option("remote", "description", located_utc_range=utc_range))
     result = decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims)
     assert result.outcome == outcome
     assert [unknown.disagreement for unknown in result.unknowns if unknown.criterion == "residence"] == (

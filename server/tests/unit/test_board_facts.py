@@ -221,6 +221,11 @@ def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(titl
     assert all(set(item.value.hiring_area) >= {"BR", "CL", "MX"} for item in claims if item.ref == "title")
 
 
+def test_a_title_never_stands_in_for_a_board_read_that_failed():
+    facts = board_facts("lever", {"categories": "Remote"}, {"title": "Engineer - Remote, US"})
+    assert (facts.work_options.unread_cause, facts.work_options.claims) == ("read_failed", [])
+
+
 def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
     facts = board_facts("rippling", {"locations": [], "workLocations": ["Austin, Texas"]}, POSTING)
     assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
@@ -282,6 +287,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # A spaced dash separates a place's pieces as a comma does, in either order.
     ("India - Bengaluru; India - Pune", [(None, ["IN"], ["India - Bengaluru", "India - Pune"])]),
     ("Office - Israel - Tel Aviv", [(None, ["IL"], ["Office - Israel - Tel Aviv"])]),
+    # It narrows a place and never lists one: a region before a country is that country.
+    ("LATAM - Argentina", [(None, ["AR"], ["LATAM - Argentina"])]),
     ("United States | São Paulo, Brazil", [(None, ["US", "BR"], ["São Paulo, Brazil"])]),
     # Three or more countries are a list of them, and a trailing Only restates the place.
     ("Germany, France, Spain", [(None, ["DE", "FR", "ES"], [])]),
