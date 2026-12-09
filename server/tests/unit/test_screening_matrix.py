@@ -53,6 +53,8 @@ DESCRIPTIONS = {
     "pay-label-paren": ("Remote (U.S. only): $100,000–$120,000", [remote("Remote (U.S.", "U.S.")], []),
     "inline-remote-br": ("Fully remote within Brazil (salary $100,000–$120,000).",
                          [remote("Fully remote within Brazil", "Brazil")], [("remote", "BR", True)]),
+    "inline-remote-us": ("Location: Remote (US) | Salary: $150,000", [remote("Remote (US)", "US")],
+                         [("remote", "US", True)]),
     "inline-hybrid": ("Hybrid in Boston, 3 days a week, salary $150,000.",
                       [hybrid("Hybrid in Boston, 3 days a week")], [("hybrid", None, True)]),
     "mixed-options": ("Remote within the United States.\nHybrid in Boston, 3 days a week, salary $150,000.",
