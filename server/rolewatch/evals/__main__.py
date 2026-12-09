@@ -20,10 +20,11 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder, dump_json, private_path, recording_metadata, write_atomic, write_json
+from .recordings import (CaseCalls, CaseStopped, Recorder, dump_json, eval_exa_key, private_path, recording_metadata,
+                         write_atomic, write_json)
 
 PRICING_DATE = "2026-12-06"
-WORKERS = 4
+WORKERS = 12
 
 
 def positive(value):
@@ -178,16 +179,20 @@ def run(args, target, baseline, evidence):
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
+        if args.mode != "replay":
+            stack.enter_context(eval_exa_key())
         if args.mode == "replay":
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
         traffic_sample = bool(cases and cases[0].get("traffic"))
-        if traffic_sample:
+        # The traffic sample and the decision set hold real workspace data.
+        private = traffic_sample or bool(cases and cases[0].get("private"))
+        if private:
             if args.mode != "replay" and args.max_usd is None:
-                raise ValueError("Pass --max-usd for paid runs on a frozen sample.")
+                raise ValueError("Pass --max-usd for paid runs on a private set.")
             if args.out is None:
-                raise ValueError("A private sample report requires --out under data/evals/.")
+                raise ValueError("A private set's report requires --out under data/evals/.")
             args.out = private_path(args.out)
             if args.markdown:
                 args.markdown = private_path(args.markdown)
@@ -196,7 +201,7 @@ def run(args, target, baseline, evidence):
                 dataset = args.dataset.resolve()
                 inputs.add(dataset)
                 if dataset.is_dir():
-                    inputs.add((dataset / "sample.json").resolve())
+                    inputs.update((dataset / name).resolve() for name in ("sample.json", "decisions.json"))
             if args.baseline and args.baseline != "-":
                 inputs.add(Path(args.baseline).resolve())
             if args.promotion_evidence:
@@ -222,7 +227,7 @@ def run(args, target, baseline, evidence):
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared_replies, private=traffic_sample and args.mode in ("record", "cache"))
+                            shared_replies=shared_replies, private=private and args.mode in ("record", "cache"))
         with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
             rows = run_cases(target, cases, args, baseline, recorder)
 

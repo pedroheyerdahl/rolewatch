@@ -39,7 +39,7 @@ Every stage before screening is free at query time. The order inside that free p
 | Crawl and change detection | Each crawl slot | Registry sources | New posting versions, by content digest | Requests | idx-1 to idx-4b |
 | Dedup | Each new opening | Openings | One opening per job | Rare model call | idx-3d |
 | Board facts | When needed | A version's saved `raw` | `PostingFacts` from fields | Free | AI 6a |
-| Description facts | Each new version whose board facts leave a mode or hiring area undetermined | Title and description | `PostingFacts` from prose, quotes checked in code | One small model call per version, shared | AI 6c, called by idx-4c |
+| Description facts | After the crawl and source coverage scorecard, for open versions without a current read | Title and description | `PostingFacts` from prose, quotes checked in code | One Batch location read per distinct input, shared | AI 6c, called by idx-4c |
 | Embedding | Each new version | Title and description start | One vector | Fractions of a cent, shared | idx-3a |
 | Relevance ranking | Each run | Brief and the pool | Openings ordered by similarity | One brief embedding | idx-3a, idx-5 |
 | Check | Each run, in ranked pages | Saved facts and settings | Excluded with evidence, or continue with unknowns | Free | AI 5a, called by idx-5 |
@@ -48,7 +48,7 @@ Every stage before screening is free at query time. The order inside that free p
 
 Three choices in that table carry the design.
 
-**Description facts are read at index time, and only where they are needed.** `check` can only exclude on facts it has. For the remote-only brief above, board fields left the mode or hiring area unread on 26,500 of the 38,000 openings that survived the board facts filter, so idx-4c runs AI 6c's extraction on the versions whose board facts leave a work option's mode or hiring area undetermined (no work option claim, or a remote or hybrid option with no hiring area), and saves the result in the table AI 6c adds. Screening reads the same record, so for those versions the call moves earlier and is never repeated. Versions whose board facts already state both reach screening with description facts unread and are read there on a miss. A named daily budget caps the work, newest versions first, and a version past the cap stays `unread` with cause `deferred`, which `check` keeps. A second extractor, or a narrower workplace-only step, would duplicate 6c and drift from it.
+**Description facts are read after the crawl.** Versions with missing board facts go first, followed by versions with board tags the description could contradict. The index and screening share the saved location read for the same description input and location-step digest. Screening reads the other description facts under a separate step digest. A daily budget caps reads, newest first within each priority group. A version past the cap or still awaiting a Batch result stays `unread`. A read can leave a work mode or hiring area `unstated` when the posting omits it.
 
 **`check` runs in code on ranked pages, not as SQL before the ranking.** Filtering first and ranking the survivors returns the same openings as ranking first and checking pages until enough pass, because the filter never depends on the rank. The second form keeps one implementation of the rules in `check` and lets the match step use every fact `check` uses, including pay, language, and employment type, with no SQL copy of the policy. The draft's SQL columns for remote-only and applicant countries re-derived screening's rules and are dropped. A SQL prefilter comes back only if the measured match latency needs it, and then only on stored keys that a test proves never exclude an opening `check` keeps.
 
@@ -81,7 +81,7 @@ The gates are recorded before the measurement that applies them:
 |---|---|---|
 | Lexical leg | idx-3a | Fused recall at 1,000 is at least 3 points above dense alone, with no loss at 300 |
 | Per-title vectors | idx-3a | The same rule against the single brief vector |
-| Facts coverage | idx-4c | Among open openings, the share for which `needs_description_facts` still holds falls below 5% within the daily budget |
+| Description read coverage | idx-4c | Under 5% of open postings lack a saved read for the current description and step digests within the daily budget |
 | No wrong drops | idx-5 | Every positive `check` drops is explained by a stated fact that the person's current settings exclude. A drop that traces to a wrong fact stops the prompt |
 | Recall at the cut | idx-5 | At least 90% on at least 200 positives from at least 5 workspaces. This shows where losses happen |
 | End-to-end recall | idx-5, idx-6 | At least 90% of independently labeled positives (applied, or labeled by hand from the sample builder, not chosen by screening) reach the inbox visible, on at least 200 positives from at least 5 workspaces. Yield counts only those |

@@ -55,11 +55,16 @@ def reads(monkeypatch):
     """Counts the description reads, which return the facts a test sets."""
     seen = {"description": 0, "facts": PostingFacts()}
 
-    def extract(_posting):
+    def extract(_posting, step):
         seen["description"] += 1
+        location = step == description_facts.LOCATION_STEP
         if isinstance(seen["facts"], Exception):
+            if location:
+                return PostingFacts()
             raise seen["facts"]
-        return seen["facts"]
+        values = seen["facts"].model_dump()
+        return PostingFacts.model_validate({name: fact for name, fact in values.items()
+                                            if (name == "work_options") == location})
 
     monkeypatch.setattr(description_facts, "extract", extract)
     return seen
@@ -90,7 +95,7 @@ def test_a_board_pay_conflict_stands_only_when_the_description_sets_no_range_for
             "In Brazil, annual base pay is USD 160,000 to 180,000.")})
     pay = {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}}
     result = screen(opening(pay, workplaceType="remote"))["result"]
-    assert (result["outcome"], reads["description"]) == (outcome, 1)
+    assert (result["outcome"], reads["description"]) == (outcome, 2)
     if outcome == "excluded":
         assert (result["screening_criterion"], result["screening_stage"]) == ("salary_minimum", "board_facts")
         assert model.calls == []
@@ -104,7 +109,7 @@ def test_a_board_location_conflict_stands_only_when_the_description_offers_no_ot
         reads["facts"] = PostingFacts.model_validate({"work_options": claim(
             {"mode": "remote", "hiring_area": ["BR"]}, "Fully remote work from Brazil is also open.")})
     result = screen(opening({"workplaceType": "onsite", "categories": {"location": "Toronto, Canada"}}))["result"]
-    assert (result["outcome"], reads["description"]) == (outcome, 1)
+    assert (result["outcome"], reads["description"]) == (outcome, 2)
     if outcome == "excluded":
         assert (result["screening_criterion"], result["screening_stage"]) == ("work_arrangements", "board_facts")
         assert result["remote_evidence"]["quote"] == "onsite\nToronto, Canada"
@@ -122,7 +127,7 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
         "excluded", "residence", "application_facts")
     assert result["evidence"] == [{"quote": question, "fact_ids": [], "source_url": "https://example.test/jobs/1"}]
     # The description is read before a location exclusion stands, and the fit step never runs.
-    assert (result["model_calls"], reads["description"], model.calls) == (2, 1, [])
+    assert (result["model_calls"], reads["description"], model.calls) == (3, 2, [])
 
 
 def test_a_board_pay_conflict_stays_unknown_when_the_last_description_read_fails(model, reads):
@@ -185,7 +190,7 @@ def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     assert result["role_level"] == {"level": "senior", "quote": "Senior hands-on role."}
     assert {(unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]} >= {
         ("residence", "no_reader")}
-    assert (result["model_calls"], reads["description"]) == (2, 1)
+    assert (result["model_calls"], reads["description"]) == (3, 2)
     step, payload = model.calls[0]
     # The fit step judges the work and the profile. Settings `check` decides never reach it.
     assert step == "screening_fit"
@@ -255,8 +260,8 @@ def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     first = screen(posting, saved_facts=store)
     changed = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["staff_principal"]}}
     second = screen(posting, changed, saved_facts=store)
-    assert reads["description"] == 1
-    assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (2, 1)
+    assert reads["description"] == 2
+    assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (3, 1)
     assert second["result"]["role_level"]["level"] == "senior"
 
 

@@ -15,6 +15,7 @@ from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
                       profile_data, replay_workspace_id, with_board_facts)
+from ..decision_set import decision_rows
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
 from ..screening_sample import sample_rows, write_sample
 from .application_facts import stored_form
@@ -67,6 +68,7 @@ def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
     skipped = [row for row in comparable if row["label"] == "skip"]
+    flagged = [row for row in comparable if row["label"] == "flag"]
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
     return {"labeled_consider": total_consider, "comparable_consider": len(considered),
@@ -78,6 +80,8 @@ def replay_summary(rows):
             "labeled_skip": total_skip, "comparable_skip": len(skipped), "unavailable_skip": total_skip - len(skipped),
             "original_unwanted_in_inbox": sum(row["original_queue"] == "inbox" for row in skipped),
             "current_unwanted_in_inbox": sum(row["current"] in VISIBLE_OUTCOMES for row in skipped),
+            # An opening the rules keep visible with a flag is a good one when it is hidden.
+            "comparable_flag": len(flagged), "current_flag_hidden": sum(row["current"] == "excluded" for row in flagged),
             "comparable": len(comparable), "unavailable": len(rows) - len(comparable),
             "history_size": len(rows)}
 
@@ -186,7 +190,7 @@ def fixture_score(item):
 
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
-FACT_STEPS = ("application_requirements", "description_facts", "research_facts")
+FACT_STEPS = ("application_requirements", "description_location", "description_facts", "research_facts")
 SEARCH_STEPS = ("eligibility_research",)
 
 
@@ -222,8 +226,13 @@ def cases(args):
                    for item in args.baseline_report["items"]):
             raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
     workspace = None
-    sample = bool(args.dataset and args.dataset.is_dir())
-    if sample:
+    decisions = bool(args.dataset and (args.dataset / "decisions.json").is_file())
+    sample = bool(args.dataset and args.dataset.is_dir()) and not decisions
+    if decisions:
+        if args.workspace is not None or args.current_brief:
+            raise ValueError("The decision set uses its saved profile. Omit --workspace and --current-brief.")
+        panel, profile, rows = None, None, decision_rows(args.dataset)
+    elif sample:
         if args.current_brief:
             raise ValueError("The frozen sample uses its saved profiles.")
         saved_workspace, rows = sample_rows(args.dataset)
@@ -263,7 +272,7 @@ def cases(args):
             posting = envelope["posting"]
             envelope = {"posting": posting, "profile": profile if profile is not None else envelope["profile"]}
             group = group or posting.get("company") or row["version"]
-        yield {**row, "id": row["version"], "input": envelope, "profile_is_historical": profile is None,
+        yield {**row, "id": row["version"], "input": envelope,
                "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
@@ -305,7 +314,7 @@ def report_fields(case):
     fields = {"version": case["version"], "original_result": original, "current": "unavailable"}
     if traffic:
         return {**fields, "traffic": True, "replayable": case["replayable"]}
-    return {**fields, "label": case["label"], "original_queue": case["stratum"]}
+    return {**fields, "label": case["label"], "original_queue": case["stratum"], "reason": case.get("reason")}
 
 
 def score(case, output):
@@ -326,6 +335,10 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
+        if case.get("label") == "flag":
+            # A flag is a result that keeps the opening visible and asks the user about something.
+            item["flagged"] = card["outcome"] != "excluded" and (
+                card["outcome"] == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item
@@ -339,9 +352,9 @@ def summary(rows):
                 "missing_inputs": sum(not row["replayable"] for row in rows)}
     if not rows or rows[0].get("expected") is None:
         quality = replay_summary(rows)
-        return {**quality, "primary_errors": quality["current_screened_out"],
+        return {**quality, "primary_errors": quality["current_screened_out"] + quality["current_flag_hidden"],
                 "secondary_errors": quality["current_unwanted_in_inbox"],
-                "primary_denominator": quality["comparable_consider"],
+                "primary_denominator": quality["comparable_consider"] + quality["comparable_flag"],
                 "secondary_denominator": quality["comparable_skip"]}
     usable = [row for row in rows if row["current"] != "unavailable"]
     failures = {}
@@ -400,6 +413,28 @@ if __name__ == "__main__":
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     lines = []
+    if "comparable_consider" in quality:
+        kept = quality["comparable_consider"] - quality["current_screened_out"]
+        removed = quality["comparable_skip"] - quality["current_unwanted_in_inbox"]
+        lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
+                      f"bad removed {removed} of {quality['labeled_skip']}** · "
+                      f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
+        flag = [row for row in report["items"] if row.get("label") == "flag"]
+        if flag:
+            hidden = sum(row["current"] == "excluded" for row in flag)
+            flagged = sum(bool(row.get("flagged")) for row in flag)
+            unavailable = sum(row["current"] == "unavailable" for row in flag)
+            lines.extend(["", f"**Flagged correctly {flagged} of {len(flag)}** · shown without a flag "
+                          f"{len(flag) - flagged - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
+        by_reason = {}
+        for row in report["items"]:
+            # Only the decision set records why an opening was declined.
+            if row.get("label") == "skip" and (reason := row.get("reason")):
+                total, gone = by_reason.get(reason, (0, 0))
+                by_reason[reason] = (total + 1, gone + (row["current"] == "excluded"))
+        if by_reason:
+            lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
+            lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])

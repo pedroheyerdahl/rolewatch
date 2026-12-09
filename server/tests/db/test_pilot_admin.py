@@ -645,6 +645,8 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     )
     assert usage["step"] == "screening_assessment"
     assert usage["output_tokens"] == 4_000 and usage["cost_usd"] == expected_cost
+    with store.bind_workspace(INDEX_WORKSPACE_ID), daily_budget("index_facts", Decimal(1)):
+        reserve_call("openai", Decimal("0.5"), count=200)
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):

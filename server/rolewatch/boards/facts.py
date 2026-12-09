@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from ..countries import COUNTRIES, country_code
-from ..criteria import REGIONS, WORK_ARRANGEMENTS
+from .. import criteria
+from ..criteria import WORK_ARRANGEMENTS
 from ..posting_facts import PostingFacts
 from . import bamboohr, feeds, forem, pinpoint, workday
 from .common import employment_terms, plain
@@ -246,10 +247,10 @@ def located(where, country):
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
     listed = [piece.strip() for piece in _AREA_LIST.split(where)]
-    areas = [REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in listed]
+    areas = [criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in listed]
     # A comma list of countries can be a place, as `Georgia, US` is, so it reads as an area only beside a region.
-    if len(listed) > 1 and all(areas) and (any(piece.casefold() in REGIONS for piece in listed) or
-                                           len(listed) > len(pieces)) or listed[0].casefold() in REGIONS:
+    if len(listed) > 1 and all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or
+                                           len(listed) > len(pieces)) or listed[0].casefold() in criteria.REGIONS:
         return [country_ for area in areas for country_ in area], None, [], False
     named = country_named(where) or (country if code(where) == country else None)
     if named and (not country or named == country):

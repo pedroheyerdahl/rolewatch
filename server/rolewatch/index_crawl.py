@@ -1,10 +1,12 @@
 """Read every active index source at the crawl slots with the existing board adapters, or a chosen subset on demand."""
 import argparse
+import json
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import datetime, timezone
+from decimal import Decimal
 from queue import Full, Queue
 from threading import BoundedSemaphore, Condition, Event, Thread
 from time import monotonic
@@ -13,11 +15,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zlib import crc32
 
-from . import index_dedup, index_match, index_store, source_http
+from openai import OpenAI
+
+from . import ai_steps, description_facts, index_dedup, index_facts_batch, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS
-from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
-from .config import model_configured
+from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, model_configured
+from .evals.targets import index_coverage
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -38,6 +42,8 @@ KNOWN_DETAIL_REFRESH_CRAWLS = 10
 INDEX_WRITERS = 4
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
+# Mean Batch price on the benchmark's 200 random production postings.
+DESCRIPTION_FACTS_COST = Decimal("0.000128")
 
 # Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
 _known_reads = BoundedSemaphore(4)
@@ -240,6 +246,101 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
+def scan_index_facts(conn, step_digest, *, queue=False):
+    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
+    undetermined, board_tagged = {}, {}
+    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest, with_board=queue)):
+        if number % 500 == 0:
+            store.check_worker_stopping()
+        count = counts[row["kind"]]
+        count["open"] += 1
+        count["unread"] += description is None
+        count["silent"] += description is not None and index_store.needs_description_facts(description)
+        if queue and description is None:
+            # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
+            target = undetermined if index_store.needs_description_facts(board) else board_tagged
+            target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+    return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
+                                   if key not in undetermined})
+
+
+def description_coverage(counts):
+    read = counts["open"] - counts["unread"]
+    return {
+        "open": counts["open"],
+        "unread": counts["unread"],
+        "silent": counts["silent"],
+        "unread_share": counts["unread"] / counts["open"] if counts["open"] else None,
+        "silent_share": counts["silent"] / read if read else None,
+    }
+
+
+def run_index_facts(budget, *, announce=None, crawl_id=None):
+    """Submit after a crawl and collect asynchronously without holding a database connection."""
+    step = description_facts.LOCATION_STEP
+    step_digest = ai_steps.digests((step,))[step]
+    collecting = model_configured() and (budget > 0 or announce is None)
+    if announce and budget > 0 and not collecting:
+        raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
+    claim_id = uuid4() if collecting else None
+    with db(control=True) as conn:
+        job = index_facts_batch.pending(conn) if collecting else None
+        if not (job or announce or crawl_id):
+            return
+        if claim_id and not index_store.claim_description_facts(conn, claim_id):
+            if announce:
+                announce("Another process is processing index description facts.")
+            return
+
+    try:
+        with OpenAI(timeout=60, max_retries=0) if claim_id else nullcontext() as client:
+            settled = job and index_facts_batch.collect(client, job, claim_id)
+            if settled:
+                crawl_id = crawl_id or job["crawl_id"]
+            if not (settled or announce or crawl_id):
+                return
+            queue = budget > 0 and client is not None and (not job or settled == "completed")
+            with db(control=True) as conn:
+                counts, backlogs = scan_index_facts(conn, step_digest, queue=bool(queue or announce))
+            if announce:
+                count = sum(map(len, backlogs))
+                announce(f"{count:,} location reads due. Estimated full cost "
+                         f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
+            with db(control=True) as conn:
+                usage = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
+                    WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
+                    (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
+                report = {
+                    **description_coverage(sum(counts.values(), Counter())),
+                    "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
+                    "daily_spend_usd": float(usage["spent_dollars"]) if usage else 0.0,
+                }
+                if crawl_id:
+                    index_store.record_crawl_facts(conn, crawl_id, report)
+            if queue and any(backlogs):
+                with paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
+                    try:
+                        index_facts_batch.submit(client, step_digest, backlogs, crawl_id, claim_id)
+                    except paid_usage.PaidUsageLimit:
+                        # The reservation rechecks the dollar budget after sizing.
+                        pass
+            return report
+    finally:
+        if claim_id:
+            with db(control=True) as conn:
+                index_store.release_description_facts(conn, claim_id)
+
+
+def record_index_facts(crawl_id, budget):
+    try:
+        if run_index_facts(budget, crawl_id=crawl_id) is None:
+            return crawl_id
+    except CancelledError:
+        return
+    except Exception as exc:
+        event("index_facts_failed", level="warn", reason=failure_reason(exc))
+
+
 def run_crawl(run):
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
@@ -308,8 +409,8 @@ def crawl_tick(worker_id, *, now=None):
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now))
         run = index_store.claim_crawl(conn, worker_id)
-    if run is not None:
-        finish(run)
+    if run is not None and finish(run) is not None and run["source_ids"] is None:
+        return run["id"]
 
 
 def finish(run):
@@ -324,7 +425,7 @@ def finish(run):
         totals = None
     try:
         with db(control=True) as conn:
-            index_store.finish_crawl(conn, run, "failed" if totals is None else "complete")
+            index_store.finish_crawl(conn, run, "failed" if totals is None else "complete", totals)
     except CancelledError:
         return None
     if totals is None:
@@ -365,12 +466,22 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Crawl a chosen subset of the index's active sources now and "
                                                  "report where the time went.")
+    parser.add_argument("command", nargs="?", choices=("facts-backlog",))
     parser.add_argument("--kind", action="append", default=[], help="A source kind, such as greenhouse. Repeatable.")
     parser.add_argument("--host", action="append", default=[], help="A source host, such as api.ashbyhq.com. "
                                                                      "Repeatable.")
     parser.add_argument("--source", action="append", type=int, default=[], help="A source ID. Repeatable.")
     parser.add_argument("--limit", type=int, help="Crawl at most this many of the matching sources, chosen at random.")
     args = parser.parse_args(argv)
+    if args.command == "facts-backlog":
+        if args.kind or args.host or args.source or args.limit is not None:
+            parser.error("facts-backlog does not take source filters")
+        budget = index_facts_daily_usd()
+        with connection_pool() as pool, bind_connection_pool(pool):
+            report = run_index_facts(budget, announce=lambda line: print(line, flush=True))
+            if report is not None:
+                print(json.dumps(report, indent=2))
+        return
     if not (args.kind or args.host or args.source or args.limit):
         parser.error("choose sources with --kind, --host, --source or --limit")
     with connection_pool(max_size=INDEX_WRITERS + 8) as pool, bind_connection_pool(pool):

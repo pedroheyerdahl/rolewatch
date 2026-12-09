@@ -120,7 +120,7 @@ def send(_admin, email):
 
 worker.collect = collect
 worker.send_invite_request_email = send
-description_facts.extract = lambda _posting: PostingFacts()
+description_facts.extract = lambda _posting, _step: PostingFacts()
 with store.db(control=True) as conn:
     conn.execute('INSERT INTO worker_ready VALUES (%s)', (os.getpid(),))
 while True:
@@ -242,6 +242,23 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             running.result(timeout=5)
 
 
+def test_the_worker_searches_a_companys_headquarters_once_for_every_workspace(workspace_database, monkeypatch, exa_transport):
+    from rolewatch import employer
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = (b'{"results":[{"url":"https://fixture.com/contact","text":"Headquarters in Brazil"}],'
+                          b'"costDollars":{"total":0.007}}')
+    posting = {"key": "lever:fixture:1", "company": "Fixture", "title": "Engineer", "url": "https://jobs.lever.co/fixture/1"}
+    for number in ("1", "2"):
+        found, issue = employer.research({**posting, "url": posting["url"][:-1] + number}, need_employer=True,
+                                         need_hiring_area=False, pages=worker.EMPLOYER_PAGES)
+        assert issue is None
+        assert [source["url"] for source in found] == ["https://fixture.com/contact"]
+    assert len(exa_transport.requests) == 1
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.employer_pages").fetchone()["n"] == 1
+
+
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
     from rolewatch import employer
     from tests.search_fixtures import POSTING
@@ -327,22 +344,23 @@ EMPTY_READING = {"work_options": [], "application_requirements": [],
 
 
 def remote_option(quote, hiring_area):
-    return {"mode": "remote", "hiring_area": hiring_area, "worksites": [], "attendance": None, "utc_range": None,
+    return {"mode": "remote", "hiring_area": hiring_area, "worksites": [], "attendance": None,
             "zone_words": None, "quote": quote}
 
 
 @pytest.mark.parametrize(("path", "steps", "outcome", "state"), [
-    ("board_pay", ["description_facts"], "excluded", "complete"),
-    ("board_location", ["description_facts"], "excluded", "complete"),
-    ("description_location", ["description_facts"], "excluded", "complete"),
-    ("retain", ["description_facts", "screening_fit"], "plausible", "complete"),
-    ("other_work", ["description_facts", "screening_fit"], "excluded", "complete"),
-    ("research", ["description_facts", "eligibility_research", "research_facts", "screening_fit"], "plausible",
-     "complete"),
-    ("daily_limit", ["description_facts", "screening_fit"], None, "queued"),
-    ("lifetime_limit", ["description_facts", "screening_fit"], "needs_review", "complete"),
-    ("description_error", ["description_facts"], None, "queued"),
-    ("fit_interrupted", ["description_facts", "screening_fit"], None, "queued"),
+    ("board_pay", ["description_location", "description_facts"], "excluded", "complete"),
+    ("board_location", ["description_location", "description_facts"], "excluded", "complete"),
+    ("description_location", ["description_location", "description_facts"], "excluded", "complete"),
+    ("retain", ["description_location", "description_facts", "screening_fit"], "plausible", "complete"),
+    ("retain_cached_location", ["description_facts", "screening_fit"], "plausible", "complete"),
+    ("other_work", ["description_location", "description_facts", "screening_fit"], "excluded", "complete"),
+    ("research", ["description_location", "description_facts", "eligibility_research", "research_facts",
+                  "screening_fit"], "plausible", "complete"),
+    ("daily_limit", ["description_location", "description_facts", "screening_fit"], None, "queued"),
+    ("lifetime_limit", ["description_location", "description_facts", "screening_fit"], "needs_review", "complete"),
+    ("description_error", ["description_location", "description_facts"], None, "queued"),
+    ("fit_interrupted", ["description_location", "description_facts", "screening_fit"], None, "queued"),
 ])
 def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
     """Each stage of the funnel through the worker: what it calls, what it saves, and how a failure is retried."""
@@ -365,16 +383,23 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         store.record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
+    if path == "retain_cached_location":
+        from rolewatch.ai_steps import digests
+        step = description_facts.LOCATION_STEP
+        store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
+
     limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(timezone.utc).date(), reason="shared_openai")
     seen = []
 
     def observe(provider, step, request, _maximum, _live_call):
         seen.append(step)
-        if step == "description_facts":
+        if step == "description_location":
+            work_options = [remote_option(REMOTE_US, ["United States"])] if path == "description_location" else []
+            parsed = {"work_options": work_options}
+        elif step == "description_facts":
             if path == "description_error" and seen.count(step) == 1:
                 raise OSError("Luna connection lost")
-            work_options = [remote_option(REMOTE_US, ["United States"])] if path == "description_location" else []
-            parsed = {**EMPTY_READING, "work_options": work_options}
+            parsed = EMPTY_READING
         elif step == "eligibility_research":
             assert provider == "exa"
             parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Remote anywhere in Brazil."}]}
@@ -459,7 +484,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         return {**card, "primary_work": "unclear"}, None, 0
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
@@ -520,8 +545,8 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         assert process_next(pool)
         with store.db() as conn:
             day = conn.execute(f"SELECT {store.SCREENING_DAY} AS day").fetchone()["day"]
-            # One posting reads its description and starts the fit step. The other reaches the account limit.
-            conn.execute("INSERT INTO screening_usage(day,used) VALUES (%s,2498)", (day,))
+            # One posting reads both description groups and starts the fit step. The other reaches the account limit.
+            conn.execute("INSERT INTO screening_usage(day,used) VALUES (%s,2497)", (day,))
         provider_limit = PaidUsageLimit("Shared OpenAI allowance used", day, reason="shared_openai")
         reset_at = provider_limit.retry_at
         provider_limit.retry_at += timedelta(minutes=5)
@@ -559,7 +584,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         assert run["screening_resumes_at"] == provider_limit.retry_at.isoformat()
 
         with store.db() as conn:
-            assert conn.execute("SELECT used FROM screening_usage WHERE day=%s", (day,)).fetchone()["used"] == 2502
+            assert conn.execute("SELECT used FROM screening_usage WHERE day=%s", (day,)).fetchone()["used"] == 2503
             conn.execute("UPDATE screening_usage SET day=day-1")
             conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (provider_limit.retry_at,))
         assert process_next(pool)
@@ -590,8 +615,8 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
             return evaluate(envelope, facts)
 
         monkeypatch.setattr(graph, "assess_fit", screen)
-        # A recheck reads its changed description, then runs the fit step: two calls.
-        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 2)
+        # A recheck reads both groups of its changed description, then runs the fit step.
+        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 3)
         run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
         assert process_next(pool)
         assert process_next(pool)
@@ -634,7 +659,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
     found = PostingFacts(work_options=Fact(claims=[Claim(value=WorkOption(mode="remote", hiring_area=["BR"]),
                                                          source="research", ref=source["url"], quote=quote)]))
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        reads = Mock(side_effect=lambda _posting: PostingFacts())
+        reads = Mock(side_effect=lambda _posting, _step: PostingFacts())
         monkeypatch.setattr(description_facts, "extract", reads)
         fit = Mock(side_effect=graph.assess_fit)
         monkeypatch.setattr(graph, "assess_fit", fit)
@@ -656,7 +681,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
         worker.maintenance_tick()
         assert process_next(pool)
         # The saved description read serves the retry, so only research and the fit step run again.
-        assert (reads.call_count, research.call_count, fit.call_count) == (1, 2, 1)
+        assert (reads.call_count, research.call_count, fit.call_count) == (2, 2, 1)
         with store.db() as conn:
             saved = conn.execute("SELECT state,attempts,result FROM assessments").fetchone()
         assert (saved["state"], saved["attempts"], saved["result"]["model_calls"]) == ("complete", 2, 1)

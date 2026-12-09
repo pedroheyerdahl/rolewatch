@@ -19,7 +19,7 @@ from tests.search_fixtures import POSTING
 def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "test-key")
     monkeypatch.setattr(discovery_run, "CAPTURE_ROOT", tmp_path / "planner")
     monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
@@ -39,7 +39,7 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
         if model.schema is discovery.DiscoveryStep:
             queries = [] if data["previous_searches"] else [{"query": "Applied AI jobs in Brazil", "scope": "web"}]
             return discovery.DiscoveryStep(queries=queries, inspect=[])
-        if model.schema is description_facts.Reading:
+        if model.schema in (description_facts.LocationReading, description_facts.DetailReading):
             result = model.schema.model_validate({
                 "work_options": [], "application_requirements": [], "pay": [], "employer_hq_country": None,
                 "employment": {"employment_types": [], "local_payroll_only": None}, "required_languages": [],
@@ -65,8 +65,8 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
 
     assert main(args) == 0
     first = json.loads(report.read_text())
-    assert first["cost"]["live_calls"] == 6
-    assert set(first["cost"]["by_step"]) == {"discovery_planner", "discovery_search", "description_facts",
+    assert first["cost"]["live_calls"] == 7
+    assert set(first["cost"]["by_step"]) == {"discovery_planner", "discovery_search", "description_facts", "description_location",
                                              "eligibility_research", "screening_fit"}
     # No source states where the opening hires, so it is visible but not counted as eligible.
     assert first["quality"]["yield"] == {"searches_used": 1, "inspections_used": 0, "verified_openings": 1,

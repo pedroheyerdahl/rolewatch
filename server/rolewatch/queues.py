@@ -7,12 +7,13 @@ CANONICAL_JOB = "j.duplicate_of IS NULL"
 # The worker supplies its own a when evaluating the current assessment.
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
+    AND current_assessment.workspace_id = j.workspace_id
 LEFT JOIN assessments a ON a.version = CASE
     WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
     WHEN current_assessment.state IN ('queued', 'running', 'review', 'error', 'superseded')
         THEN COALESCE(j.previous_assessment_version, j.current_version)
     ELSE j.current_version
-END"""
+END AND a.workspace_id = j.workspace_id"""
 
 ON_BOARD = "EXISTS (SELECT FROM job_sources s WHERE s.job_id = j.id AND s.on_board)"
 AWAITING_DECISION = "j.status = 'Not applied yet'"

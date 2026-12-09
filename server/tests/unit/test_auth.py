@@ -43,6 +43,18 @@ def test_workos_worker_checks_signup_limits_at_startup(monkeypatch, invite_only,
     validate_pilot_limits()
 
 
+def test_hosted_worker_requires_facts_budget_before_dispatch(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
+    monkeypatch.delenv("INDEX_FACTS_DAILY_USD", raising=False)
+    monkeypatch.setattr(worker, "validate_pilot_limits", lambda: None)
+    monkeypatch.setattr(worker, "require_database_schema", lambda **_: pytest.fail("Worker opened the database"))
+
+    with pytest.raises(RuntimeError, match="INDEX_FACTS_DAILY_USD"):
+        worker.main()
+
+
 @pytest.fixture
 def workspace_lookup(monkeypatch):
     lookup = Mock(side_effect=AssertionError('Unexpected workspace lookup'))
