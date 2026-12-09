@@ -67,11 +67,22 @@ def decision_evidence(decision, *, include_profile_question=False):
     return None if decision is None else {key: value for key, value in decision.items() if key in fields}
 
 
+def flagged(row):
+    """Whether a flag case was handled right: kept visible with something to ask the user, or, when it was declined for
+    its location, hidden by a location rule. Scored from the saved card, so a baseline report is judged by the same
+    rule as the run it is compared with."""
+    card = row.get("result") or {}
+    if row.get("current") == "excluded":
+        return row.get("reason") in LOCATION_REASONS and card.get("screening_criterion") in LOCATION_CRITERIA
+    return row.get("current") in VISIBLE_OUTCOMES and (
+        card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
+
+
 def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
     skipped = [row for row in comparable if row["label"] == "skip"]
-    flagged = [row for row in comparable if row["label"] == "flag"]
+    flags = [row for row in comparable if row["label"] == "flag"]
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
     return {"labeled_consider": total_consider, "comparable_consider": len(considered),
@@ -84,8 +95,8 @@ def replay_summary(rows):
             "original_unwanted_in_inbox": sum(row["original_queue"] == "inbox" for row in skipped),
             "current_unwanted_in_inbox": sum(row["current"] in VISIBLE_OUTCOMES for row in skipped),
             # An opening the rules keep visible with a flag is a good one when it is hidden.
-            "comparable_flag": len(flagged),
-            "current_flag_hidden": sum(row["current"] == "excluded" and not row.get("flagged") for row in flagged),
+            "comparable_flag": len(flags),
+            "current_flag_hidden": sum(row["current"] == "excluded" and not flagged(row) for row in flags),
             "comparable": len(comparable), "unavailable": len(rows) - len(comparable),
             "history_size": len(rows)}
 
@@ -348,13 +359,6 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
-        if case.get("label") == "flag":
-            # A flag is a result that keeps the opening visible and asks the user about something. An opening declined
-            # for its location is also handled right when a location rule hides it.
-            item["flagged"] = (card["outcome"] == "excluded" and case.get("reason") in LOCATION_REASONS
-                               and card.get("screening_criterion") in LOCATION_CRITERIA) or (
-                card["outcome"] != "excluded" and (card["outcome"] == "needs_review" or bool(card.get("unknowns"))
-                                                   or card.get("requirements_fit") == "gaps"))
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item
@@ -437,13 +441,13 @@ def markdown_details(report, _amount, _whole):
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
-            located = sum(row["current"] == "excluded" and bool(row.get("flagged")) for row in flag)
+            located = sum(row["current"] == "excluded" and flagged(row) for row in flag)
             hidden = sum(row["current"] == "excluded" for row in flag) - located
-            flagged = sum(bool(row.get("flagged")) for row in flag)
+            right = sum(map(flagged, flag))
             unavailable = sum(row["current"] == "unavailable" for row in flag)
-            lines.extend(["", f"**Flagged correctly {flagged} of {len(flag)}** (hidden by a location rule for a "
+            lines.extend(["", f"**Flagged correctly {right} of {len(flag)}** (hidden by a location rule for a "
                           f"location decline {located}) · shown without a flag "
-                          f"{len(flag) - flagged - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
+                          f"{len(flag) - right - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
         by_reason = {}
         for row in report["items"]:
             # Only the decision set records why an opening was declined.

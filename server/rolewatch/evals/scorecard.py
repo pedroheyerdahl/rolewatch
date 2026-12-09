@@ -41,7 +41,8 @@ def pairing_issue(before, after, *, require_completed=True):
         return "input_unverified"
     if before["input_digest"] != after["input_digest"]:
         return "input_changed"
-    for field, issue in (("label", "label_changed"), ("expected", "expectation_changed"),
+    # A decline reason is part of the label: it decides how a flag case is scored.
+    for field, issue in (("label", "label_changed"), ("reason", "label_changed"), ("expected", "expectation_changed"),
                          ("split", "split_changed"), ("group", "group_changed"), ("quality", "quality_membership_changed")):
         if field in before and before.get(field) != after.get(field):
             return issue
@@ -65,7 +66,8 @@ def compare_replays(baseline, candidate, *, summarize=None):
         changed = []
         if status == "comparable":
             paired.append(case_id)
-            optional = {"path", "failed_checks", "screening_features"}
+            # Older screening reports also stored their own verdict on a flag case, which is now scored from the card.
+            optional = {"path", "failed_checks", "screening_features", "flagged"}
             fields = (before.keys() | after.keys()) - MEASUREMENT_FIELDS - optional
             fields |= (before.keys() & after.keys()) & optional
             changed = sorted(field for field in fields if before.get(field) != after.get(field))
