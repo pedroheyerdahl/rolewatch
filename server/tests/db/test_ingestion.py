@@ -448,15 +448,15 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
 def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_changes(conn, profile, previous_state):
     from psycopg.types.json import Jsonb
 
-    quote = "This role requires experience running Cloud Platform pipelines."
+    quote = "This role includes a weekly on-call rotation."
     posting = {**POSTING, "description": quote}
-    profile = {**profile, "missing_skills": ["Cloud Platform"]}
+    profile = {**profile, "criteria": {"avoid_required_duties": ["On-call rotation"]}}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
-    conflict = {"kind": "missing_skill", "preference": "Cloud Platform", "quote": quote}
+    conflict = {"kind": "required_duty", "preference": "On-call rotation", "quote": quote}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
-                 (Jsonb({"outcome": "excluded", "exclusion_basis": "profile", "preference_conflict": conflict}), job_id))
+                 (Jsonb({"outcome": "excluded", "exclusion_basis": "criteria", "preference_conflict": conflict}), job_id))
 
     refresh = enqueue_run(conn, "live")
     assert version_posting(conn, posting, {**profile, "languages": ["english"]}, refresh)
@@ -471,7 +471,7 @@ def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_c
     assert conn.execute("""SELECT a.input->'preference_conflict' AS conflict
                            FROM assessments a JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""",
                         (job_id,)).fetchone()["conflict"] == conflict
-    assert version_posting(conn, {**posting, "description": "Cloud Platform experience is optional."}, profile, refresh)
+    assert version_posting(conn, {**posting, "description": "On-call is shared and optional."}, profile, refresh)
     assert conn.execute("""SELECT a.input->'preference_conflict' AS conflict
                            FROM assessments a JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""",
                         (job_id,)).fetchone()["conflict"] is None
@@ -688,12 +688,12 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     from rolewatch.posting_facts import PostingFacts
 
     duty = POSTING["description"]
-    requirement = "Production Kubernetes experience is required."
+    requirement = "This role includes a weekly on-call rotation."
     posting = {**POSTING, "description": f"{duty}\n{requirement}"}
     fact = {"id": "context", "text": "Built production agent systems."}
     uncertainty = "The exact work remains unclear."
-    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"]},
-               "missing_skills": ["Kubernetes"], "facts": [fact]}
+    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"],
+                                       "avoid_required_duties": ["On-call rotation"]}, "facts": [fact]}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
@@ -708,7 +708,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
                           evidence=[{"quote": duty, "fact_ids": [fact["id"]]}],
                           primary_work="target", requirements_fit="gaps", central_duty=duty,
-                          preference_conflicts=[{"kind": "missing_skill", "preference": "Kubernetes",
+                          preference_conflicts=[{"kind": "required_duty", "preference": "On-call rotation",
                                                  "quote": requirement}])
         elif checks.count(step) == 1:
             raise limit
@@ -741,7 +741,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     worker.assess(task, matcher)
     saved = conn.execute(read, params).fetchone()
     assert saved["state"] == "complete"
-    assert saved["result"]["screening_criterion"] == "missing_skills"
+    assert saved["result"]["screening_criterion"] == "avoid_required_duties"
     assert checks == ["screening_fit", "preference_confirmation"] * 2
 
 
