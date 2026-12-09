@@ -422,9 +422,10 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 6 since the last one"
+    assert summary["subject"] == "Rolewatch stops summary: 7 since the last one"
     assert "(account_exa, account alice@example.test)" in summary["text"]
     assert "(workday rate_limited)" in summary["text"]
+    assert "(workday_reads_idle)" in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
