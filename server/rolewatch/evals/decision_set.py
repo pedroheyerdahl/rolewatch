@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from ..queues import CANONICAL_JOB
+from .. import queues
 from ..store import APPLIED_STATUSES, PROFILE_DATA, screening_profile, with_board_facts
 from .recordings import Recorder, private_path
 
@@ -27,7 +27,7 @@ LOCATION_REASONS = {"country-restriction", "not-remote"}
 JSON_COLUMNS = {"posting", "data"}
 
 STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
-DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {CANONICAL_JOB}
+DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
   AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)"""
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
 JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
@@ -35,11 +35,7 @@ REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
 """
-SCOPES = f"""
-SELECT j.id, a.result->>'location_scope' AS scope FROM jobs j
-JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version
-WHERE {DECIDED_JOBS}
-"""
+SCOPES = f"SELECT j.id, {queues.LOCATION_SCOPE} AS scope {queues.JOBS} WHERE {DECIDED_JOBS}"
 # Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
 INDEXED = f"""
 SELECT DISTINCT ON (j.id) j.id, pv.posting

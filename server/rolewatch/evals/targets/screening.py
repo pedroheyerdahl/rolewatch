@@ -416,12 +416,13 @@ def markdown_details(report, _amount, _whole):
         lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
                       f"bad removed {removed} of {quality['labeled_skip']}** · "
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
-        flag = [row for row in report["items"] if row.get("label") == "flag" and row["current"] != "unavailable"]
+        flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
             hidden = sum(row["current"] == "excluded" for row in flag)
             flagged = sum(bool(row.get("flagged")) for row in flag)
+            unavailable = sum(row["current"] == "unavailable" for row in flag)
             lines.extend(["", f"**Flagged correctly {flagged} of {len(flag)}** · shown without a flag "
-                          f"{len(flag) - flagged - hidden} · hidden {hidden}"])
+                          f"{len(flag) - flagged - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
         by_reason = {}
         for row in report["items"]:
             # Only the decision set records why an opening was declined.

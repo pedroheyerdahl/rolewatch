@@ -83,10 +83,11 @@ def test_replay_summary_compares_same_labeled_items():
     items = [{"label": "skip", "reason": "local-employer", "current": "excluded"},
              {"label": "flag", "reason": "missing-skills", "current": "plausible", "flagged": True},
              {"label": "flag", "reason": "missing-skills", "current": "strong", "flagged": False},
-             {"label": "flag", "reason": "country-restriction", "current": "excluded"}]
+             {"label": "flag", "reason": "country-restriction", "current": "excluded"},
+             {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
-    assert "**Flagged correctly 1 of 3** · shown without a flag 1 · hidden 1" in lines
+    assert "**Flagged correctly 1 of 4** · shown without a flag 1 · hidden 1 · unavailable 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
