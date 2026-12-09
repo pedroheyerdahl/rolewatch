@@ -369,7 +369,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
             if usage is None:
                 return model.invoke(messages)
             config = {"callbacks": [usage]}
-            if observer is not None or (call is not None and call[3]):
+            if observer is not None or (call is not None and (call[3] or _daily_budget.get() is not None)):
                 config["configurable"] = {"rolewatch_openai_request": "budgeted"}
             return model.invoke(messages, config=config)
         except ContentFilterFinishReasonError as error:
