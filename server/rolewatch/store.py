@@ -26,7 +26,7 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .index_version import UNREAD_BOARD_FACTS
+from . import index_version
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
                          extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
@@ -830,9 +830,12 @@ def unwatched_board_recheck_candidates(conn, run_id):
         {"run": run_id, "query": UNWATCHED_BOARD_RECHECK})
 
 
+ASSESSMENT_POSTING_METADATA = {index_version.INDEX_BOARD_VERSION}
+
+
 def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
-               if key not in {"countries", "url", "application_url", "index_board_version"}}
+               if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
     if "company" in content:
         content["company"] = " ".join(content["company"].casefold().split())
     for key in ("location", "location_evidence"):
@@ -871,14 +874,14 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 
 def assessment_version(posting, profile, policy):
-    material = {key: value for key, value in posting.items() if key != "index_board_version"}
+    material = {key: value for key, value in posting.items() if key not in ASSESSMENT_POSTING_METADATA}
     return digest([material, profile, policy, "model", SEARCH_MODEL])
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
     """Queue the assessment with references to the saved profile and any index board facts."""
     posting = envelope["posting"]
-    if "index_board_version" in posting:
+    if index_version.INDEX_BOARD_VERSION in posting:
         envelope = {**envelope, "posting": {key: value for key, value in posting.items() if key != "board_facts"}}
     profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
     return conn.execute(
@@ -921,17 +924,18 @@ def posting_board_facts(kind, raw, posting):
     return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
 
 
-def with_board_facts(posting, job, reread=False, *, conn=None):
+def with_board_facts(posting, job=None, reread=False, *, conn=None):
     """Load an index posting's facts or read the board payload for a workspace posting."""
-    if "index_board_version" in posting:
+    if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
-        if board is None and (version := posting["index_board_version"]):
-            row = conn.execute("""SELECT board_facts FROM rolewatch_index.posting_versions
-                                  WHERE version=%s AND board_facts IS NOT NULL LIMIT 1""", (version,)).fetchone()
+        if (board is None or reread) and (version := posting[index_version.INDEX_BOARD_VERSION]):
+            row = conn.execute(f"""SELECT board_facts FROM rolewatch_index.posting_versions v
+                                   WHERE version=%(version)s AND {index_version.CURRENT_BOARD_REVISION} LIMIT 1""",
+                               {"version": version, "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
             board = row["board_facts"] if row else None
-        facts = PostingFacts.model_validate(board) if board is not None else UNREAD_BOARD_FACTS
+        facts = PostingFacts.model_validate(board) if board is not None else index_version.UNREAD_BOARD_FACTS
         return {**posting, "board_facts": facts.model_dump(mode="json")}
-    if "board_facts" in posting and not (reread and job.get("raw")):
+    if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
@@ -948,8 +952,7 @@ def normalize_screening_posting(posting):
 
 def screening_posting(posting, *, conn=None):
     # Raw ATS representations include display markup and volatile fetch metadata.
-    excluded = {"raw"} if "index_board_version" in posting else {"raw", "board_facts"}
-    material = {key: value for key, value in posting.items() if key not in excluded}
+    material = {key: value for key, value in posting.items() if key != "raw"}
     return with_board_facts(material, posting, conn=conn)
 
 
@@ -973,7 +976,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     previous_lead = ats_lead(current["url"]) if current and lead else None
-    if ("index_board_version" not in posting and kind == "greenhouse" and lead and previous_lead == lead
+    if (kind == "greenhouse" and lead and previous_lead == lead
             and current["pay_checked"] and "pay_input_ranges" not in raw
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
         posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
@@ -1019,8 +1022,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
         for index, previous in enumerate(saved_assessments):
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            if "index_board_version" in old_posting:
-                old_posting = with_board_facts(old_posting, {}, conn=conn)
+            old_posting = with_board_facts(old_posting, conn=conn)
             previous_policy = previous["input"].get("policy")
             same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
             previous_result = previous["result"] or {}

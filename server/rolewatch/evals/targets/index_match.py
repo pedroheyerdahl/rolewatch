@@ -13,10 +13,9 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import eligibility, index_cascade, index_match, index_store, store
+from ... import eligibility, index_cascade, index_match, index_store, index_version, store
 from ...config import admin_subject
 from ...criteria import stage_brief
-from ...index_version import UNREAD_BOARD_FACTS
 from ...posting_facts import PostingFacts
 from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...paid_usage import replay_provider_calls
@@ -217,11 +216,15 @@ def _board_eligibility(conn, settings, positives):
     """Freeze the board-only eligibility check from the same snapshot as the opening texts and labels."""
     opening_ids, excluded_positives, excluded_by_rule = [], {}, Counter()
     with conn.cursor(name="index_match_board_facts") as cursor:
-        cursor.execute(sql.SQL("""
-            SELECT p.id,p.board_facts FROM ({postings}) p ORDER BY p.id
-        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)))
+        cursor.execute(f"""
+            SELECT o.id,{index_version.CURRENT_BOARD_FACTS} AS board_facts
+            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                ON (v.opening_id,v.version)=(o.id,o.current_version)
+            WHERE o.state='open' ORDER BY o.id
+        """, {"board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
-            facts = PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else UNREAD_BOARD_FACTS
+            facts = (PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None
+                     else index_version.UNREAD_BOARD_FACTS)
             for rule in BOARD_ELIGIBILITY_RULES:
                 evidence, _ = rule(facts, settings)
                 if evidence:

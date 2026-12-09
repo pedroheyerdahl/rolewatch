@@ -9,6 +9,7 @@ def migrate(conn, _version):
         SET LOCAL statement_timeout = '30min';
         ALTER TABLE rolewatch_index.posting_versions
             ADD COLUMN board_facts jsonb,
+            ADD COLUMN board_facts_revision text,
             ADD COLUMN embedding_key text;
         CREATE TEMP TABLE index_version_map (
             opening_id bigint NOT NULL,
@@ -27,12 +28,26 @@ def migrate(conn, _version):
         for page in batched(rows, 1000):
             with conn.cursor().copy("COPY index_version_map FROM STDIN") as copy:
                 for row in page:
-                    version, _ = index_version.version_and_facts(row["kind"], row["posting"])
+                    version = index_version.posting_version(row["kind"], row["posting"])
                     copy.write_row((row["opening_id"], row["version"], version, index_version.embedding_key(row["posting"])))
 
     conn.execute("""
         CREATE INDEX ON index_version_map (old_version);
         ANALYZE index_version_map;
+
+        -- Distinct old versions can differ only in derived display fields. Keep all their historical rows and
+        -- give the shared content key to the current version, or to the last observed copy if none is current.
+        WITH ranked AS (
+            SELECT m.opening_id,m.old_version,row_number() OVER (
+                PARTITION BY m.opening_id,m.new_version
+                ORDER BY (o.current_version=m.old_version) DESC,v.seen_at DESC,m.old_version
+            ) AS position
+            FROM index_version_map m JOIN rolewatch_index.posting_versions v
+                ON (v.opening_id,v.version)=(m.opening_id,m.old_version)
+            JOIN rolewatch_index.openings o ON o.id=m.opening_id
+        )
+        UPDATE index_version_map m SET new_version=m.old_version FROM ranked r
+        WHERE (m.opening_id,m.old_version)=(r.opening_id,r.old_version) AND r.position>1;
 
         UPDATE rolewatch_index.posting_versions v SET version=m.new_version,embedding_key=m.embedding_key
         FROM index_version_map m WHERE (v.opening_id,v.version)=(m.opening_id,m.old_version);
@@ -59,8 +74,9 @@ def migrate(conn, _version):
         ),'{}'::jsonb);
 
         ALTER TABLE rolewatch_index.posting_versions ALTER COLUMN embedding_key SET NOT NULL;
-        CREATE INDEX posting_versions_read_board ON rolewatch_index.posting_versions (version) WHERE board_facts IS NOT NULL;
-        GRANT SELECT (version,board_facts) ON rolewatch_index.posting_versions TO rolewatch_workspace;
+        CREATE INDEX posting_versions_read_board ON rolewatch_index.posting_versions (version,board_facts_revision)
+            WHERE board_facts_revision IS NOT NULL;
+        GRANT SELECT (version,board_facts,board_facts_revision) ON rolewatch_index.posting_versions TO rolewatch_workspace;
 
         ALTER TABLE rolewatch_index.embeddings RENAME TO version_embeddings;
         CREATE TABLE rolewatch_index.embeddings (

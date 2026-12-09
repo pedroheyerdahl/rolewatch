@@ -453,6 +453,12 @@ Board facts on existing versions stay unread until the crawler reads each postin
 in full. Reused details and failed reads keep the last verified state. The location
 backlog runs under the existing daily index facts budget.
 
+The index version uses the publisher fields declared in `boards/fact_inputs.py`.
+Parser changes invalidate the cached facts without creating versions. Matching
+and screening treat an older revision as unread while full crawl reads refresh
+it in place. Check the share of open postings with current board facts and the
+number of new posting versions during the first few crawls after deploy.
+
 Verify the migration on a restored backup before deploying. A release that expects
 an older schema refuses to start on this database. Roll back with a forward fix
 that retains migration 35.

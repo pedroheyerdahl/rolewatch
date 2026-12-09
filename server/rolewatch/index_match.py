@@ -39,7 +39,7 @@ SHADOW_CUTS = RANK_DEPTHS[2:]
 MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
-    SELECT o.id, v.posting, v.embedding_key, v.board_facts
+    SELECT o.id, v.posting, v.embedding_key
     FROM rolewatch_index.openings o
     JOIN rolewatch_index.posting_versions v
         ON (v.opening_id, v.version) = (o.id, o.current_version)
