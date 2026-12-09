@@ -64,6 +64,7 @@ jobs:
             tests/unit --cov=rolewatch --cov-branch --cov-report=
           wait "$db_start_pid"
           trap - EXIT
+          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U rolewatch -d rolewatch -c 'CREATE EXTENSION IF NOT EXISTS vector'
       - name: Replay committed AI evaluations without provider keys
         working-directory: server
         run: |

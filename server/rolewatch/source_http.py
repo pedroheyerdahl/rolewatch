@@ -10,6 +10,7 @@ from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlsplit
 from http.client import HTTPConnection, HTTPSConnection
+from urllib.error import HTTPError
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 from zlib import crc32
 
@@ -138,10 +139,23 @@ def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
 
 @contextmanager
 def open_response(request, timeout):
-    """Open a request through the caller's request slot, for a reader that streams the body."""
+    """Open a request through the caller's request slot, for a reader that streams the body.
+
+    The slot backs off a host that answers 429 or 503, so a throttled request is sent once more after the backoff
+    rather than failing its whole source read."""
     slot = request_slot.get()
-    with slot(request.full_url) if slot else nullcontext(), opener(request.full_url).open(request, timeout=timeout) as response:
-        yield response
+    for retry in ((True, False) if slot else (False,)):
+        opened = False
+        try:
+            with (slot(request.full_url) if slot else nullcontext(),
+                  opener(request.full_url).open(request, timeout=timeout) as response):
+                opened = True
+                yield response
+            return
+        except HTTPError as error:
+            if opened or not retry or error.code not in (429, 503):
+                raise
+            error.close()
 
 
 def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):

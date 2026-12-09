@@ -736,7 +736,7 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     from tests.search_fixtures import POSTING
 
     def queue_with_profile(conn, version, job_id, run_id, envelope):
-        # Inputs carried a copy of the profile before migration 23.
+        # Inputs carried a copy of the profile before migration 25.
         return conn.execute("INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s) RETURNING version",
                             (version, job_id, run_id, Jsonb(envelope))).fetchone() is not None
 

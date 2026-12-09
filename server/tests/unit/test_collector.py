@@ -232,33 +232,76 @@ def test_lever_and_ashby_postings_keep_their_workplace_and_secondary_locations()
     assert "São Paulo, BR" in normalized["location"]
 
 
-def test_index_crawl_backs_off_a_host_that_rate_limits_it(monkeypatch):
-    from urllib.error import HTTPError
-
+@pytest.fixture
+def host_waits(monkeypatch):
+    """Make index_crawl's host slots advance a fake clock instead of waiting, and record each wait."""
     from rolewatch import index_crawl
 
     clock, waits = [0.0], []
 
-    def sleep(seconds):
-        waits.append(seconds)
-        clock[0] += seconds
+    class Clock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def wait(self, seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+
+        def notify_all(self):
+            pass
 
     monkeypatch.setattr(index_crawl, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(index_crawl, "sleep", sleep)
-    monkeypatch.setattr(index_crawl, "_host_ready_at", {})
+    monkeypatch.setattr(index_crawl, "Condition", Clock)
+    return waits
+
+
+def test_index_crawl_backs_off_and_narrows_a_host_that_rate_limits_it(host_waits):
+    from urllib.error import HTTPError
+
+    from rolewatch import index_crawl
+
     url = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
-    with pytest.raises(HTTPError), index_crawl.host_slot(url):
+    host_slot = index_crawl.HostSlots({"boards-api.greenhouse.io": 8})
+    with pytest.raises(HTTPError), host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "90"}, None)
-    # Another board on the same host waits out the backoff.
-    with index_crawl.host_slot("https://boards-api.greenhouse.io/v1/boards/globex/jobs"):
-        pass
-    assert waits == [90]
+    # Another board on the same host waits out the backoff, and the host now takes half as many requests at once.
+    with host_slot("https://boards-api.greenhouse.io/v1/boards/globex/jobs"):
+        assert host_waits == [90] and host_slot._hosts["boards-api.greenhouse.io"]["limit"] == 4
+    for _ in range(7):
+        with host_slot(url):
+            pass
+    assert host_slot._hosts["boards-api.greenhouse.io"]["limit"] == 5  # Eight successes widen it by one.
     # A long Retry-After is capped, and a later shorter one does not shorten the backoff.
-    with pytest.raises(HTTPError), index_crawl.host_slot(url):
+    with pytest.raises(HTTPError), host_slot(url):
         raise HTTPError(url, 503, "Unavailable", {"Retry-After": "86400"}, None)
-    with pytest.raises(HTTPError), index_crawl.host_slot(url):
+    with pytest.raises(HTTPError), host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "0"}, None)
-    assert waits == [90, index_crawl.CRAWL_HOST_BACKOFF_MAX_SECONDS]
+    assert host_waits == [90, index_crawl.CRAWL_HOST_BACKOFF_MAX_SECONDS]
+
+
+def test_a_throttled_crawl_request_is_sent_again_after_its_hosts_backoff(host_waits, monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    from rolewatch import index_crawl
+
+    url = "https://apply.workable.com/api/v1/widget/accounts/acme"
+    answers = [HTTPError(url, 429, "Too many requests", {"Retry-After": "30"}, None), BytesIO(b"{}")]
+
+    def answer(*_args, **_kwargs):
+        if isinstance(answers[0], Exception):
+            raise answers.pop(0)
+        return answers.pop(0)
+
+    monkeypatch.setattr(source_http, "opener", lambda _url: SimpleNamespace(open=answer))
+    slots = source_http.request_slot.set(index_crawl.HostSlots())
+    try:
+        assert source_http.fetch_json(url) == {} and host_waits == [index_crawl.CRAWL_HOST_BACKOFF_SECONDS]
+    finally:
+        source_http.request_slot.reset(slots)
 
 
 def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(monkeypatch):

@@ -149,7 +149,7 @@ Commit the Mermaid source and generated SVG together.
 
 ## Develop and verify
 
-Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a PostgreSQL database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
+Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. For the database lane, point `ROLEWATCH_TEST_DB_URL` at PostgreSQL with pgvector and `halfvec` support. The test role needs permission to create and drop disposable databases and install the `vector` extension in them. The Compose `db` service provides this setup. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
 
 ```sh
 uv run --locked --python 3.12 --directory server ruff check .

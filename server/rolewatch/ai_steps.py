@@ -9,6 +9,14 @@ from pydantic import BaseModel
 
 
 STEPS = {
+    "index_embedding": (
+        "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.EMBEDDING_TEXT_CHARS",
+        "index_match.POSTING_TEXT", "index_match.EMBEDDING_INPUT_BYTES",
+    ),
+    "index_match": (
+        "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
+        "index_match.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
+    ),
     "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
                      "worker.TITLE_TRIAGE_BATCH"),
     "screening_fit": (
@@ -94,8 +102,8 @@ STEPS = {
 }
 
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
-# The skill panel freezes batch membership and only calls the model step.
-FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE"}
+# The skill panel freezes batches, and the matching panel always compares every engine.
+FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
 
 
 def _value(ref):
