@@ -35,7 +35,7 @@ _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
-_AREA_LIST = re.compile(r",|/|&|\band\b", re.I)
+_AREA_LIST = re.compile(r"/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
 # One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
@@ -237,6 +237,11 @@ def label_part(part):
     return modes, "" if re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE else where
 
 
+def area(piece):
+    """The countries a region or a country names, or None."""
+    return criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
+
+
 def located(where, country):
     """What a place says: its hiring area when it is country-level, else its worksite and the countries that
     worksite is in. A label that is only the board's own country, even as a code, is the country, and a label that
@@ -246,8 +251,10 @@ def located(where, country):
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
-    listed = [piece.strip() for piece in _AREA_LIST.split(where)]
-    areas = [criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None) for piece in listed]
+    # A comma piece that names one place as a whole, such as `Trinidad and Tobago`, is not split further.
+    listed = [part.strip() for piece in pieces
+              for part in ([piece] if area(piece) else _AREA_LIST.split(piece))]
+    areas = [area(piece) for piece in listed]
     # Every piece must be a region or a country. A comma list of countries can be a place, as `Georgia, US` is, so
     # it reads as an area only beside a region or with another separator; a region beside a city, as in
     # `LATAM, São Paulo`, is a worksite.

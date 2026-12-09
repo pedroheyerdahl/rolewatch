@@ -147,9 +147,12 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Work from anywhere perk.")
 
 
-def test_part_of_a_region_reads_as_the_region():
-    assert description_facts.countries(["United States", "Canada", "some countries in South America"]) == [
+def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
+    places = ["United States", "Canada", "some countries in South America"]
+    assert description_facts.countries(places, parts=True) == [
         "US", "CA", *description_facts.criteria.REGIONS["south america"]]
+    # A pay range for part of a region may not cover the candidate's country, so the market stays unknown.
+    assert description_facts.countries(places) is None
 
 
 @pytest.mark.parametrize("claim, expected", [

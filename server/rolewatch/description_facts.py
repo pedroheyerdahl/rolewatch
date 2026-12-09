@@ -345,14 +345,15 @@ def written(places, quote):
     return places if places and all(in_quote(bare(place), quote) for place in places) else None
 
 
-def countries(places):
+def countries(places, parts=False):
     """Map places copied from the quote to countries, or to "anywhere" when one is an anywhere phrase, as in "from any
-    country, including Brazil". A place code cannot map leaves the whole area unknown."""
+    country, including Brazil". A place code cannot map leaves the whole area unknown. With `parts`, a part of a
+    region reads as the region."""
     if not places:
         return None
     if any(re.sub(r"^from\s+", "", place.strip().casefold()) in ANYWHERE_PHRASES for place in places):
         return "anywhere"
-    return place_countries(places)
+    return place_countries(places, parts)
 
 
 # A place the quote names that could be the market of a range, such as "US-based hires" or "within Brazil".
@@ -360,23 +361,25 @@ MARKET_NAME = re.compile(
     rf"(?<!\w)(?:{'|'.join(map(re.escape, [*country_data.COUNTRY_CODES_BY_NAME, *criteria.REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
 
 
-# Words that qualify a place without naming another one: "US-based hires", "residents of Canada", "some countries in
-# South America". A part of a region reads as the region, which may hold the candidate's country.
+# Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
 PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|residents?|employees?|workers?|"
-                    r"talent|staff|only|located|living|residing|resident|of|in|for|"
-                    r"some|certain|select|several|most|countries|country|nations)\b")
+                    r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
+# Words that name part of a place: "some countries in South America". A hiring area reads the part as the whole
+# region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
+PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|countries|country|nations)\b"
 
 
-def plain_place(place):
+def plain_place(place, parts=False):
     """The place without words that only say who it describes, so "US-based hires" reads as "US"."""
-    return " ".join(re.sub(PLACE_QUALIFIERS, " ", place, flags=re.I).replace("-", " ").split()) or place.strip()
+    words = f"{PLACE_QUALIFIERS}|{PART_QUALIFIERS}" if parts else PLACE_QUALIFIERS
+    return " ".join(re.sub(words, " ", place, flags=re.I).replace("-", " ").split()) or place.strip()
 
 
-def place_countries(places):
+def place_countries(places, parts=False):
     """Map named places to countries. One place code cannot map leaves the whole area unknown."""
     found = []
     for place in map(bare, places):
-        place = place if country(place) or criteria.REGIONS.get(place.casefold()) else plain_place(place)
+        place = place if country(place) or criteria.REGIONS.get(place.casefold()) else plain_place(place, parts)
         if code := country(place):
             found.append(code)
         elif region := criteria.REGIONS.get(place.strip().casefold()):
@@ -428,7 +431,7 @@ def work_option(reading: WorkOptionReading, quote, description):
     """
     if not states(MODE_WORDS[reading.mode], quote) or pay_context(quote, description):
         return None
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote)),
+    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, quote), parts=True),
                       worksites=[site.strip() for site in reading.worksites if in_quote(site, quote)],
                       attendance=reading.attendance.strip() if in_quote(reading.attendance, quote) else None,
                       located_utc_range=zone_range(reading.zone_words, quote))

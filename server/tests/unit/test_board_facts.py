@@ -199,6 +199,12 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
     assert {"BR", "US"} <= set(option.value.hiring_area)
 
 
+def test_a_country_name_with_and_stays_one_country_in_an_area_list():
+    [option] = board_facts("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"},
+                           POSTING).work_options.claims
+    assert {"BR", "TT"} <= set(option.value.hiring_area)
+
+
 def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
     facts = board_facts("rippling", {"locations": [], "workLocations": ["Austin, Texas"]}, POSTING)
     assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
