@@ -117,7 +117,7 @@ Measured on 2026-12-09, read-only, with nothing spent.
 
 ### Dry-run identity matching
 
-The run used `ats_lead`, `posting_key` and `ats_identity_key` against production keys.
+The run used `ats_lead`, `posting_key` and `ats_identity_key` against production keys. These are URL-derived requisition IDs, but the live detail adapter saves the native `jobReqId`. A Codex check found 2,900 present board and key pairs that match the file's `requisition_id` but not its URL-derived ID. One example is Walmart's `r-2729682` against `r-2729682-1`. So the counts below are close, but not exact. They are rerun with the importer's resolver before code.
 
 | | Registered sites | Every site in the file |
 |---|---|---|
@@ -140,7 +140,7 @@ The run used `ats_lead`, `posting_key` and `ats_identity_key` against production
 
 - **Measured throughput.** Production's `workday_pace` logs from 15:45 to 17:45 UTC show 757 successful and 476 challenged requests across 10 IPs. That is about 9,100 successful requests a day, with 39% challenged.
 - **The theoretical ceiling** is 28,800 attempts a day.
-- **Closure checks.** Codex counted 17,275 to 26,685 closure candidates from Dec 8 to Dec 9. On the 143 sites where our own present postings were missing from the file, settling each site the cheaper way (one full listing read, or one detail read per candidate) took 1,538 requests instead of 3,260. That is about half.
+- **Closure checks.** Codex counted 17,275 to 26,685 closure candidates from Dec 8 to Dec 9. On the 143 sites where our own present postings were missing from the file, settling each site the cheaper way (one full listing read, or one detail read per candidate) took 1,538 requests instead of 3,260. That 50% saving holds only for this sample. Across the full file, Codex priced each still-present board at the cheaper of one detail read per dropped requisition, or one listing read per 20 current rows. That gave an estimated 24,098 requests for 26,696 candidates, about a 10% saving before retries. Both are estimated request counts, unlike the measured 9,100 successful requests a day above.
 - **So checks run on demand,** as idx-4g step 2 describes.
 - **Missing sites.** 3,203 registered sites are absent from the file, and only 95 of them have any presence in our index.
 
@@ -149,3 +149,16 @@ The run used `ats_lead`, `posting_key` and `ats_identity_key` against production
 - **Stopped early.** It ended after 12 requests from a home IP: 6 were challenged, including the reads of robots.txt.
 - **The one board that answered** was a two-job board, and all three methods found the same 2 live jobs.
 - **Next run.** The comparison runs from the proxy IPs during the build.
+
+### Storage
+
+- **Current use.** Production uses 7.55 GB in PostgreSQL (Codex, 2026-12-09) on a 20 GB volume.
+- **The import.** Every site in the file adds 5.6 to 7.6 GB, which brings the total to about 13 to 15 GB.
+- **Growth.** 31,375 host and requisition pairs were in the Dec 9 file but not the Dec 8 one. One transition doesn't establish a steady rate. At about 6 KB per opening it would add roughly 190 MB a day, and closed history is kept, so the volume would fill in about a month after the import.
+- **What the volume needs.** It must cover that growth as well as the import. The options are a bigger volume (Railway Pro resizes live, at \$0.15 per GB-month) or retention of closed openings' text.
+
+### Field origins (partial)
+
+- **No `jobPostingInfo`.** The Dec 9 file has no `jobPostingInfo` object, which is where the Workday facts reader takes remote type, locations, country and time type.
+- **What the file does have.** 46,195 rows carry `raw.remoteType`, and 163,474 have a top-level `workplace_type`.
+- **Still to do.** The full field-by-field table is step 0's remaining item.

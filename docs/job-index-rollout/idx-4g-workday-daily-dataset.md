@@ -38,8 +38,8 @@ On 2026-12-09 we tested the alternatives:
 
 ## Build
 
-0. **Evidence before code.** Done on 2026-12-09, apart from the gap sample, which runs from the proxy IPs during the build ([step 0 results](results/idx-4g.md#step-0-results)). Pin each file you use by its hash.
-   - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself.
+0. **Evidence before code.** Mostly done on 2026-12-09 ([step 0 results](results/idx-4g.md#step-0-results)). Three items remain before code: the field origins below, a rerun of the dry-run counts with the importer's own resolver (step 1, Identity), and the gap sample from the proxy IPs. Pin each file you use by its hash.
+   - **Fields.** Name each field's origin: copied from Workday's own payload, or derived by Stapply. Location and remote tags derived by Stapply never set board facts, because Rolewatch reads hiring area itself. For each field `workday_` reads (remote type, primary and additional locations, country, time type), record where the file carries it, whether the importer can rebuild it from a Workday-origin field, and what stays unknown. The Dec 9 file has no `jobPostingInfo` object. 46,195 rows carry `raw.remoteType`, and 163,474 carry a top-level `workplace_type`. A derived workplace label stays unknown, never an employer-confirmed fact.
    - **Dry-run import.** Run the full file through normal identity resolution without writing. Count:
      - new source presences, openings and versions,
      - openings eligible for a location read.
@@ -49,14 +49,14 @@ On 2026-12-09 we tested the alternatives:
    - **Complement sample.** On a bounded sample of boards, compare three ways of finding postings the file lacks: one newest-first listing page, the advertised sitemap, and a full listing read. Score each by verified live openings the file lacks per worker-hour, and report its requests.
 1. **File reader.** Once a day, after a new file is published, stream it in row groups, so the worker never holds 650 MB in memory. Add one Parquet reader dependency.
    - **Rows are sightings of Workday postings.** Each row's URL is the employer's own Workday posting, so the row is that posting, seen through the dataset. The dataset is not its publisher.
-   - **Identity.** Use the adapter's identities. The opening's native ATS key is host, tenant and requisition. The site belongs to the source presence. A job that moves to another site on the same host is the same opening, never a new one or a closure.
+   - **Identity.** Use the requisition the live detail adapter saves (`jobPostingInfo.jobReqId`, the file's `requisition_id`) when present, and keep validated URL-derived IDs as aliases and fallback. A URL can carry a revision suffix the native ID lacks: Walmart's saved key ends in `r-2729682`, while its file URL yields `r-2729682-1`. A URL-only match missed 2,900 present board and key pairs. Use the adapter's identities. The opening's native ATS key is host, tenant and requisition. The site belongs to the source presence. A job that moves to another site on the same host is the same opening, never a new one or a closure.
    - **Observation order.** Each row carries its own observation time (`fetched_at`), not the import time. A sighting older than the presence's latest authoritative read or closure changes nothing. A closed presence reopens only on a newer sighting. When the order can't be established, only a fresh read of our own reopens it. The Dec 9 file held 162 rows last fetched on Dec 7.
    - **Saving.** A file read only adds and refreshes. Save new postings, new versions and sightings through `index_store`. Unchanged rows only refresh their sighting, written in batches. Store `raw` in the shape `workday_` reads, from Workday-origin fields only.
    - **Registration.** Register sites the registry lacks only within the scope the owner set in step 0.
 2. **Closures stay authoritative.** A file never closes anything.
    - A present posting on a site in today's file, whose requisition the file lacks, becomes a closure candidate. Our own index holds the previous state, so no copy of yesterday's file is kept.
    - Our Workday reads check candidates through the existing detail read and `confirmed_closures`. An alternate live URL for the same requisition keeps it open.
-   - **Checks happen on demand (owner, 2026-12-09).** Our measured capacity, about 9,100 successful Workday requests a day, can't check every drop. Each day about 17k to 27k jobs drop, and settling them per site only halves that. So a candidate is checked when it matters:
+   - **Checks happen on demand (owner, 2026-12-09).** Our measured capacity, about 9,100 successful Workday requests a day, can't check every drop. Each day about 17k to 27k jobs drop. Settling them per site saves only about 10% across the full file: an estimated 24,098 requests for 26,696 candidates, before retries. So a candidate is checked when it matters:
      - first, when it passes a workspace's cut;
      - next, when it sits in an inbox.
 
@@ -97,7 +97,8 @@ On 2026-12-09 we tested the alternatives:
   - a job that moved to another site on the same host,
   - a crawl sighting newer than the file's snapshot,
   - an older file sighting after a newer confirmed closure, which must not reopen it,
-  - an unchecked candidate that passes a cut, which is queued first and stays visible.
+  - an unchecked candidate that passes a cut, which is queued first and stays visible,
+  - a live job whose URL ID has a revision suffix its native ID lacks (the Walmart case), which must match and never become a candidate.
 - `workday_feed` runs on the fixture in the unit suite, and on real files with its report attached.
 - Two consecutive `user_finds` scorecards after deploy show Workday feed-only, crawl-only, both and union recall from `index_coverage`.
 
@@ -105,7 +106,7 @@ On 2026-12-09 we tested the alternatives:
 
 **Before merge**
 
-- Decided 2026-12-09: import every site in the file, about 1.04M new openings, 5.6 to 7.6 GB, and about \$94 of one-time location reads ([step 0 results](results/idx-4g.md#step-0-results)). Confirm the storage plan, since this brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
+- Decided 2026-12-09: import every site in the file, about 1.04M new openings, 5.6 to 7.6 GB, and about \$94 of one-time location reads ([step 0 results](results/idx-4g.md#step-0-results)). Confirm the volume size before the import. Production already uses 7.55 GB of PostgreSQL. Closed history is kept, so the size has to cover ongoing growth as well as the import ([storage](results/idx-4g.md#storage)). This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
 
 **At deploy**
 
@@ -114,4 +115,6 @@ On 2026-12-09 we tested the alternatives:
 ## Stop and report if
 
 - The file stops updating daily, its license changes from CC0, or its terms forbid this use.
-- Our reads can't keep up with closure candidates and the missing sites. Report the throughput. Don't buy egress without the owner.
+- An on-demand check stays overdue for more than 2 days, or a missing site goes unread for more than 7 days, as the stops in step 4 track. Report the throughput, and don't buy egress without the owner.
+
+The background backlog of unchecked candidates is expected. Report how it grows each day, but it never stops the import.
