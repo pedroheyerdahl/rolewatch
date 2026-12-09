@@ -900,8 +900,10 @@ def posting_board_facts(kind, raw, posting):
 
 
 def with_board_facts(posting, job):
-    """A posting saved before versioning read its board facts, with them read from the job's current board payload."""
-    if "board_facts" in posting:
+    """A saved posting with its board facts read again from the job's board payload, so an input screened under an
+    earlier policy gets the board readers of the policy that screens it now. Facts saved with the input stand only
+    when the job keeps no payload to read."""
+    if "board_facts" in posting and not job.get("raw"):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
