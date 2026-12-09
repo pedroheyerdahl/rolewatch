@@ -87,7 +87,7 @@ def test_replay_summary_compares_same_labeled_items():
              {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
-    assert "**Flagged correctly 1 of 4** · shown without a flag 1 · hidden 1 · unavailable 1" in lines
+    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
@@ -104,6 +104,15 @@ def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
         ("consider", "strong"), ("flag", "needs_review"), ("flag", "excluded"))]
     quality = screening.summary(rows)
     assert (quality["primary_errors"], quality["primary_denominator"]) == (1, 3)
+
+
+@pytest.mark.parametrize(("reason", "criterion", "flagged"), [
+    ("country-restriction", "residence", True), ("country-restriction", "skills", False),
+    ("missing-skills", "residence", False)])
+def test_a_location_decline_hidden_by_a_location_rule_is_handled_right(reason, criterion, flagged):
+    case = {"label": "flag", "reason": reason}
+    output = {"result": {"outcome": "excluded", "screening_criterion": criterion}}
+    assert screening.score(case, output)["flagged"] is flagged
 
 
 def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
