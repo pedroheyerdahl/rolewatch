@@ -6,7 +6,7 @@
 | Batch | idx-3. Runs beside idx-4a, idx-4b, and idx-4c. |
 | Starts after | idx-2 is merged |
 | Class | Neutral for users. Embeddings and a bench, with no caller in runs. |
-| Paid runs | Embedding the index and the ranking comparison, capped at \$5 |
+| Paid runs | Ranking comparison capped at \$5. Crawl embeddings capped at \$1 per UTC day by default. |
 | Needs the owner | Merge |
 
 ## Goal
@@ -22,11 +22,11 @@ Build the relevance stage of the [matching cascade](matching-design.md) and the 
 
 ## Build
 
-1. **Start from the draft.** Branch `idx-3a-relevance-ranking` from `main` and bring over from `a9e1bf86` only the embedding provider function, the embeddings table and its migration with its `MIGRATIONS` entry, `embed_openings`, and the `embed` CLI. Leave out `7b465812`, the shadow wiring, and every change to `worker.py` and `graph.py`. idx-5 rebuilds the run wiring from that history.
-2. **Embeddings.** One vector per posting version, written by the crawl after a version is saved, with step `index_embedding` listed in `ai_steps`. The model, dimension, and the number of description characters are named constants, and the character count is chosen by measurement: the bench reports recall at the current count, half, and double, and the smallest count that loses no recall at 1,000 is kept, so each embedding sends the least text that holds quality. Global work binds the index workspace.
+1. **Start from the draft.** Branch `idx-3a-relevance-ranking` from `main` and bring over from `a9e1bf86` the embedding provider function, the embeddings table and migration, and `embed_openings`. Use main's last migration number plus one at merge. Leave out `7b465812`, the shadow wiring, and every change to `worker.py` and `graph.py`. idx-5 rebuilds the run wiring from that history.
+2. **Embeddings.** Store one half-precision vector per posting version. Each crawl fills missing embeddings for open postings' current versions up to the daily spend cap. If OpenAI errors, the crawl logs it, records coverage, and can retry the missing embeddings on the next crawl. `index_embedding` is listed in `ai_steps` and binds the index workspace. The benchmark measures the description length, keeping the smallest count that holds recall at 1,000.
 3. **Ranking.** `rank(brief, limit, opening_ids=None)` in `server/rolewatch/index_match.py` returns opening IDs with their scores, best first, over open openings or the given subset. Its engine constant `RANKING_ENGINE` selects one of:
-   - `dense`: cosine similarity to one embedding of the brief's target work. The default.
-   - `dense_per_title`: the best similarity over one embedding per target title.
+   - `dense`: cosine similarity to one embedding of the brief's target work. The baseline.
+   - `dense_per_title`: the best similarity over one embedding per target title. The default.
    - `fused`: reciprocal rank fusion of the dense ranking with Postgres full-text search, `simple` configuration, over the title and the embedded description characters, queried with the brief's titles and skills. `RRF_K`, default 60, is a named constant. The text search column and its index are added only if this engine is adopted.
 4. **Eval target `index_match`.** A case is a saved brief, the IDs of the open openings in a frozen index snapshot, and its positives and negatives as defined in the matching design. `run` ranks the snapshot and reports, for each engine, recall at depths 300, 600, 1,000, 2,000, and 5,000 with a Wilson 95% interval, positives by rank, and query latency. The report has a slot for each later stage boundary, which idx-5 fills. The private dataset is built by `python -m rolewatch.evals.targets.index_match --build DIR` from a restored database and stays under `data/evals/`. A committed synthetic panel of about 20 openings and two briefs replays in CI.
 
@@ -58,7 +58,7 @@ The `index_match` scorecard on the owner's brief, for every engine, with recall 
 **At deploy**
 
 - Install pgvector on the hosted database before the migration.
-- Embed the existing index once. The pull request gives the command and its estimated cost.
+- Let the scheduled crawls fill missing embeddings under the daily cap.
 - The rollback is reverting the pull request. Nothing reads the embeddings yet.
 
 ## Stop and report if

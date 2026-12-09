@@ -1,14 +1,17 @@
 import json
+from array import array
+from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
+from openai import OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_dedup, index_store, screening_runs, source_http, store
+from rolewatch import index_crawl, index_dedup, index_match, index_store, paid_usage, screening_runs, source_http, store
 from rolewatch.collector import collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 
@@ -38,6 +41,7 @@ def boards(disposable_database, monkeypatch):
         return {"jobs": rows}
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     with store.db(control=True) as conn:
         for name, url in (("Acme", BOARD), ("Globex", OTHER_BOARD)):
             index_store.register_source(conn, "greenhouse", url, name, "workspace")
@@ -80,6 +84,152 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
+
+
+def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1)]
+    vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],
+                       "Engineer 1\nBuild streaming pipelines.": [0, 1],
+                       "Data engineer": [1, 0], "Pipeline engineer": [-1, 0]}
+    embedded = []
+
+    def embed(_model, texts, **_):
+        assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        embedded.extend(texts)
+        return [vectors_by_text[text] for text in texts], 0
+
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    opening, = index_rows("SELECT id FROM rolewatch_index.openings")
+    brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
+    assert index_match.rank(brief, 10) == [(opening["id"], 1.0)]
+
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
+    crawl(12)
+    crawl(24)
+    assert index_match.rank(brief, 10, [opening["id"]]) == [(opening["id"], 0.0)]
+    assert index_match.rank(brief, 10, [opening["id"] + 1]) == []
+    assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
+    assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
+
+
+def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_REQUEST_BYTES", 60)
+    embedded = []
+    fail = True
+
+    def embed(_model, texts, **_):
+        text, = texts
+        if fail and embedded:
+            raise OpenAIError("Embedding provider unavailable")
+        embedded.append(text)
+        return [[1, 0]], 0
+
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    assert len(openings()) == 2
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
+    assert index_rows("""SELECT r.state, c.sample FROM rolewatch_index.crawl_runs r
+                         JOIN rolewatch_index.coverage_scorecards c ON c.crawl_run_id=r.id
+                         WHERE c.sample='user_finds'""") == [{"state": "complete", "sample": "user_finds"}]
+
+    fail = False
+    crawl(12)
+    assert sorted(embedded) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
+
+
+def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    crawl()
+    boards.rows[BOARD].pop()
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0.000001")
+    now = SLOT
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(paid_usage, "datetime", Clock)
+    requested = []
+
+    def create(*, input, dimensions, **_):
+        text, = input
+        requested.append(text)
+        vector = b64encode(array("f", [1.0] * dimensions).tobytes()).decode()
+        return SimpleNamespace(data=[SimpleNamespace(index=0, embedding=vector)],
+                               usage=SimpleNamespace(prompt_tokens=len(text.encode())))
+
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: SimpleNamespace(embeddings=SimpleNamespace(create=create)))
+    crawl(12)
+    crawl(24)
+    assert len(requested) == 1
+    now += timedelta(days=1)
+    crawl(36)
+    assert sorted(requested) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
+    assert openings()["Engineer 3"] == "closed"
+
+    now += timedelta(days=1)
+    boards.rows[BOARD].append(listing(3))
+    crawl(48)
+    assert requested[-1] == "Engineer 3\nBuild data pipelines."
+    assert openings()["Engineer 3"] == "open"
+    assert index_rows("""SELECT DISTINCT pg_typeof(embedding)::text AS type,
+                         pg_column_size(embedding) AS bytes FROM rolewatch_index.embeddings""") == [
+        {"type": "halfvec", "bytes": 1032},
+    ]
+
+
+def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1, title="Airflow Engineer"), listing(2, title="Shop Manager")]
+    crawl()
+    monkeypatch.setattr(index_match, "RANKING_ENGINE", "fused")
+    monkeypatch.setattr(index_match, "embed", lambda _texts, **_: ([[1, 0]], 0))
+    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
+    brief = {"titles": ["Airflow"], "skills": []}
+    assert index_match.rank(brief, 10) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
+    assert index_match.rank(brief, 10, [ids["Shop Manager"]]) == []
+
+
+def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
+    from rolewatch.evals import __main__ as evals, recordings
+
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    monkeypatch.setattr(index_match, "embed", lambda texts, **_: ([[1, 0] for _ in texts], 0))
+    dataset = tmp_path / "panel.json"
+    report = tmp_path / "report.json"
+    dataset.write_text(json.dumps({
+        "private": True, "version": "matching-test",
+        "postings": [{"id": opening, "title": "Engineer", "description": "SQL"} for opening in (1, 2)],
+        "cases": [{
+            "id": "owner", "group": str(LOCAL_WORKSPACE_ID), "split": "private",
+            "brief": {"titles": ["Engineer"], "skills": ["SQL"]},
+            "positives": [1, 2], "negatives": [], "applied": [1, 2],
+            "board_eligibility": {"opening_ids": [2], "excluded_by_rule": {"residence": 1},
+                                  "excluded_positives": {"1": "residence"}},
+        }],
+    }))
+    args = ["index_match", "--dataset", str(dataset), "--max-usd", "0"]
+    original = dataset.read_bytes()
+    with pytest.raises(SystemExit, match="2"):
+        evals.main([*args, "--out", str(dataset)])
+    assert dataset.read_bytes() == original
+
+    assert evals.main([*args, "--out", str(report)]) == 0
+    result = json.loads(report.read_text())
+    item, = result["items"]
+    assert item["after_check"] == {"pool_size": 1, "positives": 1, "excluded_by_rule": {"residence": 1},
+                                   "excluded_positives": {"1": "residence"}}
+    for engine in index_match.ENGINES:
+        assert item["engines"][engine]["positive_ranks"] == {"1": None, "2": 1}
+        assert item["engines"][engine]["depths"]["1000"]["recall"] == .5
 
 
 def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source(boards):
@@ -278,6 +428,7 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks(disposable_da
                            "PrimaryLocation": "Austin, TX, United States", "PrimaryLocationCountry": "US"}]}
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     monkeypatch.setattr(index_crawl, "refresh_due", lambda key, slot: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
@@ -393,6 +544,7 @@ def jobstream(boards, monkeypatch):
 
     monkeypatch.setattr(source_http, "open_response", snapshot)
     monkeypatch.setattr(source_http, "fetch_json", fetch)
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jobtech", jobtech.FEED, "Arbetsförmedlingen", "feed")
     return state

@@ -13,10 +13,11 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zlib import crc32
 
-from . import index_dedup, index_store, source_http
+from . import index_dedup, index_match, index_store, source_http
 from .boards import ADAPTERS, DETAIL_BOARDS
 from .evals.targets import index_coverage
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
+from .config import model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -272,8 +273,11 @@ def run_crawl(run):
     finally:
         source_http.request_slot.reset(slots)
     if run["source_ids"] is not None:
-        return dict(totals)  # A chosen subset leaves deduplication to the next full crawl.
-    return dict(totals) | index_dedup.dedup_new_openings(check_cancelled)
+        return dict(totals)  # A chosen subset leaves deduplication and embedding to the next full crawl.
+    totals.update(index_dedup.dedup_new_openings(check_cancelled))
+    if model_configured():
+        totals["embedded"] = index_match.embed_openings(check_cancelled)
+    return dict(totals)
 
 
 def _error_detail(exc):
