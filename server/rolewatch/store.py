@@ -563,10 +563,12 @@ def saved_criteria(conn):
     return criteria_from({"criteria": saved or {}})
 
 
+# The saved profile without the keys that only the app uses.
+PROFILE_DATA = "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile"
+
+
 def profile_data(conn, *, lock=False) -> dict:
-    return conn.execute(
-        "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile" + (" FOR UPDATE" if lock else "")
-    ).fetchone()["data"]
+    return conn.execute(PROFILE_DATA + (" FOR UPDATE" if lock else "")).fetchone()["data"]
 
 
 COMPLETED_SEARCH = """EXISTS (

@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from ..store import APPLIED_STATUSES, POLICY, screening_profile, with_board_facts
+from ..queues import CANONICAL_JOB
+from ..store import APPLIED_STATUSES, PROFILE_DATA, screening_profile, with_board_facts
 from .recordings import Recorder, private_path
 
 DECISIONS_VERSION = "screening-decisions-v1"
@@ -21,14 +22,10 @@ GOOD, BAD = "consider", "skip"
 JSON_COLUMNS = {"posting", "data"}
 
 STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
+DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {CANONICAL_JOB}
+  AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)"""
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
-JOBS = f"""
-SELECT j.id, j.status, j.posting
-FROM jobs j
-WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
-  AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)
-ORDER BY j.id
-"""
+JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
 REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, id DESC
@@ -38,13 +35,12 @@ INDEXED = f"""
 SELECT DISTINCT ON (j.id) j.id, pv.posting
 FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
-WHERE j.workspace_id=%(workspace)s AND j.duplicate_of IS NULL
-  AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)
+WHERE {DECIDED_JOBS}
   AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
   AND NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
 ORDER BY j.id, o.last_seen DESC
 """
-PROFILE = "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile WHERE workspace_id=%(workspace)s"
+PROFILE = f"{PROFILE_DATA} WHERE workspace_id=%(workspace)s"
 
 
 def prod_rows(query, workspace):
@@ -90,28 +86,26 @@ def refresh(path, workspace):
             missing_text += 1
             continue
         label, reason = labeled(job["status"], reasons.get(job["id"]))
-        cases.append({"id": job["id"], "posting": posting, "label": label, "reason": reason, "status": job["status"]})
-    data = {"version": DECISIONS_VERSION, "workspace": str(workspace), "policy": POLICY,
+        cases.append({"id": job["id"], "posting": posting, "label": label, "reason": reason})
+    data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
             "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
             "profile": screening_profile(profile), "cases": cases}
     Recorder.save(saved, data, replace=True)
     return data
 
 
-def screening_posting(posting):
-    """The frozen posting as versioning saves it, with current code reading the facts its board states."""
-    material = {key: value for key, value in posting.items() if key not in ("raw", "board_facts")}
-    return with_board_facts(material, posting)
-
-
 def decision_rows(path):
     data = json.loads((path / "decisions.json").read_text(encoding="utf-8"))
     if data.get("version") != DECISIONS_VERSION:
         raise ValueError("Unsupported decision set version.")
-    return [{"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": None, "private": True,
-             "group": case["posting"].get("company") or case["id"],
-             "input": {"posting": screening_posting(case["posting"]), "profile": data["profile"]}}
-            for case in data["cases"]]
+    rows = []
+    for case in data["cases"]:
+        # As versioning saves a posting: current code reads the facts its board payload states.
+        posting = with_board_facts({key: value for key, value in case["posting"].items() if key != "raw"}, case["posting"])
+        rows.append({"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": None,
+                     "private": True, "group": posting.get("company") or case["id"],
+                     "input": {"posting": posting, "profile": data["profile"]}})
+    return rows
 
 
 def main(argv=None):

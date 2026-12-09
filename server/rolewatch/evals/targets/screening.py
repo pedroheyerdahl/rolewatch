@@ -414,11 +414,13 @@ def markdown_details(report, _amount, _whole):
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
         by_reason = {}
         for row in report["items"]:
-            if row.get("label") == "skip":
-                total, gone = by_reason.get(row.get("reason") or "none", (0, 0))
-                by_reason[row.get("reason") or "none"] = (total + 1, gone + (row["current"] == "excluded"))
-        lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
-        lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))
+            # Only the decision set records why an opening was declined.
+            if row.get("label") == "skip" and (reason := row.get("reason")):
+                total, gone = by_reason.get(reason, (0, 0))
+                by_reason[reason] = (total + 1, gone + (row["current"] == "excluded"))
+        if by_reason:
+            lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
+            lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
