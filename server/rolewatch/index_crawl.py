@@ -450,6 +450,7 @@ def run_index_facts(budget, *, announce=None, select=False):
 
 
 def submit_reads(client, step_digest, backlogs, announce):
+    """Submit the next batch under the facts lease, unless another process holds it or a batch is pending."""
     with description_facts_claim() as claim_id:
         with db(control=True) as conn:
             if claim_id is None or index_facts_batch.pending(conn):
