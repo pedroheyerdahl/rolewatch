@@ -81,22 +81,39 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
     items = [{"label": "skip", "reason": "local-employer", "current": "excluded"},
-             {"label": "flag", "reason": "missing-skills", "current": "plausible", "flagged": True},
-             {"label": "flag", "reason": "missing-skills", "current": "strong", "flagged": False},
+             {"label": "flag", "reason": "missing-skills", "current": "plausible", "result": {"requirements_fit": "gaps"}},
+             {"label": "flag", "reason": "missing-skills", "current": "strong", "result": {}},
              {"label": "flag", "reason": "country-restriction", "current": "excluded"},
              {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
-    assert "**Flagged correctly 1 of 4** · shown without a flag 1 · hidden 1 · unavailable 1" in lines
+    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
-def test_flag_labeled_case_is_flagged_only_when_visible_and_asking_something():
-    def flagged(**card):
-        return screening.score({"label": "flag"}, {"result": {"outcome": "plausible", **card}})["flagged"]
+@pytest.mark.parametrize(("reason", "current", "card", "right"), [
+    ("missing-skills", "needs_review", {"outcome": "needs_review"}, True),
+    ("missing-skills", "plausible", {"unknowns": [{"criterion": "pay"}]}, True),
+    ("missing-skills", "plausible", {"requirements_fit": "gaps"}, True),
+    ("missing-skills", "plausible", {}, False),
+    ("missing-skills", "excluded", {"unknowns": [{"criterion": "pay"}], "screening_criterion": "residence"}, False),
+    ("missing-skills", "unavailable", {"requirements_fit": "gaps"}, False),
+    ("country-restriction", "excluded", {"screening_criterion": "residence"}, True),
+    ("country-restriction", "excluded", {"screening_criterion": "skills"}, False)])
+def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_for_its_location(reason, current, card, right):
+    case = {"label": "flag", "reason": reason, "current": current}
+    assert screening.flagged({**case, "result": {"outcome": current, **card}}) is right
 
-    assert flagged(outcome="needs_review") and flagged(unknowns=[{"criterion": "pay"}]) and flagged(requirements_fit="gaps")
-    assert not flagged() and not flagged(outcome="excluded", unknowns=[{"criterion": "pay"}])
+
+def test_a_baseline_flag_case_is_scored_by_the_current_rule():
+    # A report saved under an earlier rule stored its own verdict; both sides are judged from the saved card.
+    row = {"label": "flag", "reason": "country-restriction", "original_queue": "inbox", "current": "excluded",
+           "result": {"outcome": "excluded", "screening_criterion": "residence"}}
+    stale = {**row, "flagged": False, "input_digest": "a"}
+    assert screening.summary([stale]) == screening.summary([row])
+    assert screening.summary([row])["primary_errors"] == 0
+    comparison = scorecard.compare_replays({"a": stale}, {"a": {**row, "input_digest": "a"}})
+    assert comparison["changed_cases"] == []
 
 
 def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
@@ -120,13 +137,17 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
             {"id": "clear", "status": "Decided not to apply", "posting": posting},
             {"id": "skills", "status": "Decided not to apply", "posting": posting}]
     answers = {decision_set.JOBS: jobs, decision_set.SCOPES: [{"id": "unclear", "scope": "unknown"}, {"id": "clear", "scope": "eligible"}],
-               decision_set.REASONS: [{"id": "declined", "reason": "local-employer"},
-                                      {"id": "unclear", "reason": "country-restriction"},
-                                      {"id": "clear", "reason": "country-restriction"},
-                                      {"id": "skills", "reason": "missing-skills"}],
+               decision_set.REASONS: [{"id": "declined", "decision": 1, "reason": "local-employer"},
+                                      {"id": "unclear", "decision": 2, "reason": "country-restriction"},
+                                      {"id": "clear", "decision": 3, "reason": "country-restriction"},
+                                      {"id": "skills", "decision": 4, "reason": "missing-skills"}],
                decision_set.INDEXED: [{"id": "imported", "posting": posting}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
+    forms = iter([{"state": "unread", "cause": "read_failed", "url": posting["url"]}] + [
+        {"state": "read", "url": posting["url"], "questions": []}] * 20)
+    reads = []
+    monkeypatch.setattr(decision_set, "read_form", lambda url: reads.append(url) or next(forms))
     workspace = UUID(int=1)
 
     # An import with no text is recovered from the job index. One found nowhere is counted.
@@ -135,6 +156,19 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
     # A declined job stays visible with a flag when the rules only flag its reason or its location was unclear.
     assert {case["id"]: case["label"] for case in first["cases"] if case["id"] in ("unclear", "clear", "skills")} == {
         "unclear": "flag", "clear": "skip", "skills": "flag"}
+    # A rebuild keeps the forms that loaded and the label of a decision that stands, though the scope behind it moved.
+    answers[decision_set.SCOPES] = [{"id": "unclear", "scope": "eligible"}]
+    saved = json.loads((tmp_path / "decisions.json").read_text())
+    for case in saved["cases"]:
+        del case["status"], case["decision"]  # as a set saved before decisions were kept
+    (tmp_path / "decisions.json").write_text(json.dumps(saved))
+    again = decision_set.refresh(tmp_path, workspace)
+    assert len(reads) == len(first["cases"]) + 1
+    assert [case["label"] for case in again["cases"]] == [case["label"] for case in first["cases"]]
+    assert all(case["application"]["state"] == "read" for case in again["cases"])
+    # A new skip with the same reason is labeled afresh.
+    answers[decision_set.REASONS][1] = {"id": "unclear", "decision": 5, "reason": "country-restriction"}
+    assert {case["id"]: case["label"] for case in decision_set.refresh(tmp_path, workspace)["cases"]}["unclear"] == "skip"
     # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
     answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
     answers[decision_set.JOBS][0]["status"] = "Decided not to apply"
@@ -143,10 +177,31 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
         ("applied", "skip", posting), ("declined", "skip", posting)]
 
     posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
-    assert "board_facts" in posting and "raw" not in posting
+    assert "board_facts" in posting and "raw" not in posting and posting["application"]["state"] == "read"
     with pytest.raises(SystemExit):
         cli.main(["screening", "--dataset", str(tmp_path)])
     assert "Pass --max-usd for paid runs on a private set." in capsys.readouterr().err
+
+    # A sample keeps each label's share, and pairs only with a baseline of the same sample on the same copy.
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}})
+    run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0", "--sample", "1"]
+    assert cli.main([*run, "--out", str(tmp_path / "reports" / "full.json")]) == 0
+    assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
+                     "--out", str(tmp_path / "reports" / "part.json")]) == 0
+    sample = json.loads((tmp_path / "reports" / "part.json").read_text())
+    assert (sample["coverage"]["total"], sample["comparison"]["summary"]["comparable"]) == (1, 1)
+    with pytest.raises(SystemExit):
+        cli.main([*run[:-2], "--baseline", str(tmp_path / "reports" / "full.json"),
+                  "--out", str(tmp_path / "reports" / "other.json")])
+    assert "another sample" in capsys.readouterr().err
+    # A baseline from another copy of the set, even one with only a new profile, is refused instead of pairing only
+    # the cases that happen to agree.
+    answers[decision_set.PROFILE] = [{"data": {**DEMO_PROFILE, "headline": "Changed"}}]
+    decision_set.refresh(tmp_path, workspace)
+    with pytest.raises(SystemExit):
+        cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"), "--out", str(tmp_path / "reports" / "other.json")])
+    assert "another copy of this dataset" in capsys.readouterr().err
 
 
 def test_comparison_counts_only_pairs_with_two_results():

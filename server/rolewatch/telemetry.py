@@ -24,7 +24,8 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'dedup_model_calls', 'embedded', 'host', 'lane', 'write_ms',
            'source_length_count', 'source_not_found_count', 'rewrite_length_count', 'skill_length_count',
            'skill_not_found_count', 'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
-           'cache_read_tokens', 'cache_write_tokens', 'reads', 'hold_usd', 'due'}
+           'cache_read_tokens', 'cache_write_tokens', 'reads', 'hold_usd', 'due', 'scope', 'left_unread', 'ok',
+           'throttled', 'interval_s', 'rest_s'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 

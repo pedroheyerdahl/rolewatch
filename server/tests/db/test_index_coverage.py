@@ -40,7 +40,7 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
-    index_crawl.crawl_tick(uuid4(), now=now)
+    index_crawl.crawl_tick(uuid4(), "boards", now=now)
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.sources SET created_at=%s", (PUBLISHED - timedelta(days=1),))
         for title, hours in (("Engineer 1", 2), ("Engineer 2", 10), ("Engineer 5", 4)):
@@ -81,7 +81,7 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
-    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     with store.db(control=True) as conn:
         first_seen = conn.execute("SELECT first_seen FROM rolewatch_index.openings").fetchone()["first_seen"]
 
@@ -97,7 +97,7 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
     # The employer reposts the job under a new requisition that dedup has not merged. The find counts against the repost.
     monkeypatch.setattr(index_dedup, "DEDUP_MERGES", False)
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(2), "title": "Engineer 1"}]})
-    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC) + timedelta(hours=12))
+    index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC) + timedelta(hours=12))
     with store.db(control=True) as conn:
         assert lookup(first_seen + timedelta(hours=2)) == {"found": True, "matched_by": "employer_title",
                                                            "index_state": "open"}
@@ -107,7 +107,7 @@ def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypa
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
-    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     with store.db(control=True) as conn:
         card, = conn.execute("SELECT sample,crawl_run_id,scorecard FROM rolewatch_index.coverage_scorecards").fetchall()
     # With no audit engine keyed and capped, the audit sample is skipped.
@@ -132,8 +132,8 @@ def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatc
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
-    index_crawl.crawl_tick(uuid4(), now=now)
-    index_crawl.crawl_tick(uuid4(), now=now + timedelta(hours=12))
+    index_crawl.crawl_tick(uuid4(), "boards", now=now)
+    index_crawl.crawl_tick(uuid4(), "boards", now=now + timedelta(hours=12))
     with store.db(control=True) as conn:
         cards = conn.execute("""SELECT sample,scorecard FROM rolewatch_index.coverage_scorecards
                                 WHERE sample='audit'""").fetchall()
@@ -234,23 +234,26 @@ def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "title": "İş Analisti"}]})
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
-    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     find = index_coverage.reference("user_finds", "https://aggregator.example/1", "Acme", "İş Analisti", "Remote")
     with store.db(control=True) as conn:
         assert index_coverage.lookup_all(conn, [find])[0]["matched_by"] == "employer_title"
 
 
+@pytest.mark.parametrize("use_span", [False, True], ids=["literal_quote", "private_quote"])
 def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_its_labeled_quote(
-        disposable_database, monkeypatch, tmp_path):
+        disposable_database, monkeypatch, tmp_path, use_span):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "content": "This is a hybrid role."}]})
     monkeypatch.setattr(location_bench, "private_path", lambda path: path)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
-    index_crawl.crawl_tick(uuid4(), now=datetime.now(UTC))
+    index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     with store.db(control=True) as conn:
         opening = conn.execute("SELECT id, current_version FROM rolewatch_index.openings").fetchone()
     claim = {"value": {"mode": "hybrid", "hiring_area": None, "worksites": [], "attendance": None,
                        "located_utc_range": None}, "source": "description", "ref": "description", "quote": "This is a hybrid role"}
+    if use_span:
+        claim["quote_span"] = [0, len(claim.pop("quote"))]
     labels = tmp_path / "labels.json"
     case = {"id": f"prod:{opening['id']}", "posting_version": opening["current_version"], "group": "g",
             "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
@@ -260,6 +263,7 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         assert location_bench.build(conn, tmp_path / "panel.json") == 1
         panel = json.loads((tmp_path / "panel.json").read_text())
         assert panel["cases"][0]["posting"]["description"] == "This is a hybrid role."
+        assert panel["cases"][0]["expected_facts"]["work_options"]["claims"][0]["quote"] == "This is a hybrid role"
         assert panel["private"] is True
         # Dedup moves a version to the surviving opening, so the label's opening id is not needed to find it.
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"id": "prod:999999"}]}))

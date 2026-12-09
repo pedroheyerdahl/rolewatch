@@ -229,11 +229,12 @@ def index_metrics(conn):
         hours[row["kind"]].append(max(0.0, float(row["hours"])))
     freshness = {kind: {"openings": len(values), "median_hours": median(values),
                         "p90_hours": _percentile(values, 0.9)} for kind, values in sorted(hours.items())}
+    # A slot's boards run and Workday run count as one crawl.
     crawls = conn.execute("""
-        SELECT r.id, r.slot, (r.slot AT TIME ZONE 'UTC')::date AS day, count(c.source_id) AS source_reads
+        SELECT r.slot, (r.slot AT TIME ZONE 'UTC')::date AS day, count(c.source_id) AS source_reads
         FROM rolewatch_index.crawl_runs r LEFT JOIN rolewatch_index.crawl_steps c ON c.run_id=r.id
         WHERE r.state='complete' AND r.source_ids IS NULL AND r.slot > now() - make_interval(days => %s)
-        GROUP BY r.id ORDER BY r.slot
+        GROUP BY r.slot ORDER BY r.slot
     """, (SPEND_DAYS,)).fetchall()
     dollars = {row["day"]: row["dollars"] for row in conn.execute("""
         SELECT day, sum(COALESCE(estimated_dollars,0) + unreported_dollars) AS dollars

@@ -1,6 +1,6 @@
 # Job index rollout
 
-This folder is temporary. It holds one prompt per block of work that moves Rolewatch from a search per user to one shared job index that every workspace screens against. Prompt 6 replaces this folder with standing sections in [the architecture](../ARCHITECTURE.md) and [AI workflows](../AI_WORKFLOWS.md), and prompt 7 deletes it.
+This folder is temporary. It holds one prompt per block of work that moves Rolewatch from a search per user to one shared job index that every workspace screens against. Prompt 6 replaces this folder with standing sections in [the architecture](../ARCHITECTURE.md) and [AI workflows](../AI_WORKFLOWS.md), and prompt 8 deletes it.
 
 Each prompt is self-contained and is handed to one agent as written. [Matching design](matching-design.md) explains how a workspace finds its jobs in the index, and prompts idx-3a, idx-4c, idx-5, and idx-6 build it.
 
@@ -26,11 +26,11 @@ Prompts carry an `idx-` prefix so they never collide with other rollouts. A numb
 merged: idx-1 to idx-5, AI 6a and 6c
 
 idx-5 shadow evidence, idx-4f ──────────┐
-idx-4a, idx-4b, idx-4e ─► coverage gate ─┴─► idx-6 ─┐
-idx-4d ─────────────────────────────────────────────┴─► idx-7
+idx-4a, idx-4b, idx-4g ─► coverage gate ─┴─► idx-6 ─► idx-8
+idx-4d ─► idx-7
 ```
 
-idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the coverage path, because Workday alone fails the gate. idx-4d lowers the cost of the location read, and idx-7 sets the budgets from its result. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
+idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4g is on the coverage path, because Workday alone fails the gate: idx-4e's paced crawl met Cloudflare challenges that pacing can't fix, so a free daily dataset becomes the Workday base. idx-4d lowers the cost of the location read, and idx-7 starts now and sets the crawl cadence and the index budgets from its result within days. idx-8 waits for the cutover, because the screening budget and the deferred matching items need live matching. idx-4f moved out of idx-6, because it is cheaper while the index is small, and idx-6 waits for it so matching never excludes on stale board facts. idx-6 needs idx-5's evidence and the [coverage gate](#coverage-gate), which source discovery (idx-4a) and long-tail sites (idx-4b) exist to pass. Work advances when it merges, never on a calendar. A prompt that needs evidence from production names the number of runs or cases it needs.
 
 ## Order
 
@@ -48,12 +48,14 @@ idx-4d, idx-4e, and idx-4f run in parallel and start now. idx-4e is on the cover
 | **idx-4** | [idx-4a. Source discovery agent](idx-4a-source-discovery.md) | Daily agent with a fixed budget that turns misses and aggregator results into registry sources | Behavior-changing | \$1.50 a day | Aggregator keys |
 | | [idx-4b. Long-tail extractors](idx-4b-long-tail-extractors.md) | Model-written extractors for sites with no ATS and no markup, regenerated on drift | Behavior-changing | \$10 | Merge |
 | | [idx-4c. Facts on the index](idx-4c-index-facts.md) | Location facts read once per posting version for every open opening, saved for every workspace | Neutral for users | \$15 a day | Set the daily budget |
-| | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | Gate decision |
+| | [idx-4d. Cheaper location reads](idx-4d-cheaper-location-reads.md) | The same location facts for \$0.0001 or less a job, reserved close to real cost | Neutral for users | \$10 | [Rerun results](results/idx-4d.md) |
 | | [idx-4e. Workday coverage](idx-4e-workday-coverage.md) | Workday openings held at the coverage bar through a continuous crawl | Neutral for users | \$0 | Merge |
 | | [idx-4f. Board facts in the posting version](idx-4f-board-facts-in-version.md) | A changed fact-setting board field makes a new version | Neutral for users | Re-reads under the daily budget | Approve the re-read |
+| | [idx-4g. Workday daily dataset](idx-4g-workday-daily-dataset.md) | Stapply's free daily Workday file finds and refreshes postings; our reads verify closures and fill gaps; a rerunnable `workday_feed` bench | Neutral for users | \$0 | Import scope and storage from a dry run, merge |
 | **idx-5** | [idx-5. Match cascade in shadow](idx-5-match-cascade.md) | Rank and check index candidates in a free dry run next to discovery, judged on strong positives | Behavior-changing, shadow only | Query embeddings only | Merge |
 | **idx-6** | [idx-6. Cutover](idx-6-cutover.md) | The index is the only source for runs; per-user discovery removed | Behavior-changing | \$20 | Gate decision |
-| **idx-7** | [idx-7. Cadence and spend review](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency, the three budgets, and the deferred matching items; folder deleted | Tooling | \$10 | Decide cadence and budgets |
+| **idx-7** | [idx-7. Cadence and index budgets](idx-7-cadence-and-spend.md) | Measured decision on crawl frequency and the discovery and facts budgets | Tooling | \$10 | Decide cadence and budgets |
+| **idx-8** | [idx-8. Screening budget and matching review](idx-8-matching-review.md) | Measured screening budget per first run and the deferred matching items; folder deleted | Tooling | \$10 | Decide the screening budget and deferred items |
 
 ## Running alongside the AI workflow rollout
 
@@ -123,6 +125,7 @@ Per-user search finds openings at companies nobody listed in advance, because it
 | Only real dependencies block a prompt | 2026-12-08 | idx-4a, idx-4b, and idx-4c no longer wait for idx-3, and idx-5 no longer waits for AI block 7. A prompt starts when what it names under Starts after has merged. |
 | Coverage is a standing weekly gate | 2026-12-08 | Per-user search stays until the index matches or beats it. [Coverage gate](#coverage-gate) |
 | Remaining national employment feeds dropped | 2026-12-08 | idx-3c shipped Sweden and Wallonia. The other national feeds add little against their keys and terms, and are not built. |
+| Workday comes from a daily open dataset | 2026-12-09 | Workday's 429s are Cloudflare challenges, so pacing can't read 5,000+ sites. Stapply's CC0 daily file contained 67% of users' Workday finds; the index held 1.8%, measured under the found-time window. The file finds and refreshes postings. A row dropping out only triggers a check by our own reads, never a closure. Our reads also fill what the file lacks. Unlike licensed data, it is a source. Location tags it derives are ignored. [idx-4g](idx-4g-workday-daily-dataset.md) |
 | Matching is a cascade over the index | 2026-12-08 | idx-3a's top-300 ranking reached 16% recall of applied openings, so the per-user step became rank, check, cut, and screen, with facts read once at index time. [Matching design](matching-design.md) |
 
 ## Open decisions for the owner

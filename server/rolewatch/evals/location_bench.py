@@ -28,8 +28,15 @@ def build(conn, destination):
         if posting is None:
             raise ValueError(f"{case['id']} has no saved posting at its labeled version. "
                              "Build the panel on the production index or a restore.")
+        description = posting["description"]
         for claim in case["expected_facts"]["work_options"]["claims"]:
-            if claim["quote"] not in posting["description"]:
+            # A span keeps the evidence in the private, version-pinned posting.
+            if (span := claim.pop("quote_span", None)) is not None:
+                start, end = span
+                if not 0 <= start < end <= len(description) or not description[start:end].strip():
+                    raise ValueError(f"{case['id']} has an invalid labeled quote span. Relabel the case.")
+                claim["quote"] = description[start:end]
+            elif claim["quote"] not in description:
                 raise ValueError(f"The saved text of {case['id']} no longer holds its labeled quote. Relabel the case.")
         cases.append(case | {"posting": {"title": posting["title"], "description": posting["description"]}})
     write_json(private_path(destination), labels | {"private": True, "cases": cases}, replace=False)

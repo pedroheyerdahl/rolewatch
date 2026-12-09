@@ -10,7 +10,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
-| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Workday requests are paced per proxy, and a 429 cools down only the tenant that got it. |
+| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
@@ -244,6 +244,10 @@ API pre-deploy command with a 120-second timeout. Compose runs it through the
 API's pre-deploy migration, so it polls for up to 180 seconds until the schema catches up before it gives up.
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
+
+Migration 33 replaces the crawl runs' unique slot with a unique slot and scope. A worker from before it that is idle
+between crawls when it commits fails its next crawl queueing and exits, which logs `worker_pass_failed`. The new
+worker carries on, so that alert during the deploy needs no action.
 
 Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
 can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
@@ -517,13 +521,28 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
-The worker crawls every active index source at 05:00 and 17:00 UTC. Board
-sources read in lanes: each Workday proxy IP, each platform host (a host with
-at least 20 active sources, such as Greenhouse's API, read eight requests at a
-time) and one shared lane for employers' own sites. A host that answers 429 or
-503 backs off and halves its requests in flight until it recovers. Four writers
-save the reads as they finish, and a posting unchanged since its last read only
-refreshes its sighting. Change feeds read after the boards.
+The worker crawls every active index source at 05:00 and 17:00 UTC, in two runs per slot (`crawl_runs.scope`, migration 33).
+The boards run reads every source but Workday's in lanes: each platform host (a host with at least 20 active
+sources, such as Greenhouse's API, read eight requests at a time), employer sites with extractors, and one shared
+lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
+recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
+sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
+five days old (`posting_presence.detail_read_at`), however often its site is read. Change feeds read after the boards.
+
+The Workday run reads Workday sites alone, the least recently read in full first, in one lane per egress proxy IP.
+Workday throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue,
+up to 30 minutes, or the capped Retry-After) and halves its request rate, and each success raises the rate a little.
+A resting IP sends nothing, and the run waits it out rather than failing the read. A 503 fails only its own request.
+When the next slot comes, the run starts no new sites, reads in flight save what they fetched as partial reads, and
+the run ends (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. On slow
+IPs a site can wait more than one slot. Workspace runs share the IPs: they wait out a rest of up to 15 seconds, and a
+board that meets a longer one gets a second pass, which waits out rests for up to 60 seconds in all. The worker logs `workday_pace` per IP every five minutes
+with its successes, 429s, request interval and rest; this shows the rate each IP settled at:
+
+```sh
+ops/prod-sql.sh --csv "SELECT id, slot, state, summary->'sources' AS read, summary->'left_unread' AS left_unread
+  FROM rolewatch_index.crawl_runs WHERE scope='workday' ORDER BY slot DESC LIMIT 4"
+```
 
 Each `crawl_steps` row records the read time (`duration_ms`, including waits
 for request slots) and the save time (`write_ms`), so this shows where a run's
@@ -532,7 +551,8 @@ time went:
 ```sh
 ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_s, sum(c.write_ms)/1000 AS write_s
   FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.sources s ON s.id=c.source_id
-  WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs) GROUP BY 1 ORDER BY 3 DESC"
+  WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
+  GROUP BY 1 ORDER BY 3 DESC"
 ```
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own

@@ -1,6 +1,8 @@
 import json
 import os
 from threading import Event
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import psycopg
@@ -39,7 +41,7 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
         if model.schema is discovery.DiscoveryStep:
             queries = [] if data["previous_searches"] else [{"query": "Applied AI jobs in Brazil", "scope": "web"}]
             return discovery.DiscoveryStep(queries=queries, inspect=[])
-        if model.schema in (description_facts.LocationReading, description_facts.DetailReading):
+        if model.schema is description_facts.DetailReading:
             result = model.schema.model_validate({
                 "work_options": [], "application_requirements": [], "pay": [], "employer_hq_country": None,
                 "employment": {"employment_types": [], "local_payroll_only": None}, "required_languages": [],
@@ -52,6 +54,17 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
         })
         return {"raw": raw, "parsed": result, "parsing_error": None}
 
+    responses_client = MagicMock()
+    responses_client.__enter__.return_value = responses_client
+    responses_client.with_options.return_value = responses_client
+    responses_client.responses.input_tokens.count.return_value = SimpleNamespace(input_tokens=1000)
+    responses_client.responses.create.return_value.model_dump.return_value = {
+        "status": "completed", "model": "gpt-6-luna",
+        "usage": {"input_tokens": 1000, "output_tokens": 100,
+                  "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}},
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": '{"work_options": []}'}]}],
+    }
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: responses_client)
     monkeypatch.setattr(exa_client, "read_response", exa_reply)
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", model_reply)
     dataset, report, markdown = [tmp_path / name for name in ("brief.json", "report.json", "report.md")]

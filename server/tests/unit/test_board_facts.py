@@ -232,13 +232,14 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
-    # A place that still holds a mode word the label does not read takes no country from its city.
+    # A place that still holds a mode word the label does not read is in no known country.
     ("Lisbon (Remote friendly)", [(None, None, ["Lisbon (Remote friendly)"])]),
-    ("São Paulo (Remote friendly), Brazil", [(None, ["BR"], ["São Paulo (Remote friendly), Brazil"])]),
+    ("São Paulo (Remote friendly), Brazil", [(None, None, ["São Paulo (Remote friendly), Brazil"])]),
     ("Atlanta, Georgia", [(None, ["US"], ["Atlanta, Georgia"])]),
     ("Athens, Georgia, USA", [(None, ["US"], ["Athens, Georgia, USA"])]),
     ("Athens, Georgia", [(None, ["US"], ["Athens, Georgia"])]),
     ("Tbilisi, Georgia", [(None, ["GE"], ["Tbilisi, Georgia"])]),
+    ("Georgia", [(None, None, ["Georgia"])]),
     ("Remote - London, Ohio", [("remote", ["US"], ["London, Ohio"])]),
     ("Remote - Ontario", [("remote", ["CA"], ["Ontario"])]),
     ("Richmond, Québec", [(None, ["CA"], ["Richmond, Québec"])]),
@@ -251,7 +252,7 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Recife, PE", [(None, ["BR"], ["Recife, PE"])]),
     ("Brooklin, SP, Brazil", [(None, ["BR"], ["Brooklin, SP, Brazil"])]),
     # Every country a list names counts, and accents do not hide a country's name.
-    ("United States, Brazil", [(None, ["US", "BR"], ["United States, Brazil"])]),
+    ("United States, Brazil", [(None, ["US", "BR"], [])]),
     ("México", [(None, ["MX"], [])]),
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.

@@ -27,7 +27,9 @@ from .recordings import (
 )
 
 PRICING_DATE = "2026-12-06"
-WORKERS = 12
+# Cases wait on model replies, so more of them run at once than there are cores.
+WORKERS = 24
+DATASET_FILES = ("sample.json", "decisions.json")
 
 
 def positive(value):
@@ -139,9 +141,29 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
             "elapsed_ms": None if status == "not_run" else round((perf_counter() - started) * 1_000, 3)}
 
 
+def sampled(cases, size):
+    """The same `size` cases on every run: each label keeps its share, picked by a hash of the case ID."""
+    if size >= len(cases):
+        return cases
+    by_label = {}
+    for case in sorted(cases, key=lambda case: digest(case["id"])):
+        by_label.setdefault(case.get("label"), []).append(case)
+    keep = {case["id"] for group in by_label.values() for case in group[:max(1, round(size * len(group) / len(cases)))]}
+    return [case for case in cases if case["id"] in keep]
+
+
+def source_digest(dataset):
+    """The frozen cases and profile a private set holds, whatever code later derives from them."""
+    for name in DATASET_FILES:
+        if dataset is not None and (path := dataset / name).is_file():
+            data = read_json(path)
+            return digest({"profile": data.get("profile"), "cases": data["cases"]})
+    return None
+
+
 def run_cases(target, cases, args, baseline, recorder):
     # Keep the configured replay providers when work moves to a thread.
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=args.workers or WORKERS) as pool:
         futures = []
         for repeat in range(1, args.repeat + 1):
             for case in cases:
@@ -242,6 +264,16 @@ def run(args, target, baseline, evidence):
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
+        source = source_digest(args.dataset)
+        if baseline is not None:
+            earlier = args.baseline_report["header"]
+            if source and earlier.get("source_digest") not in (None, source):
+                raise ValueError("The baseline ran on another copy of this dataset. Pass the same dataset to both runs.")
+            # The gate compares whole-run cost and latency, so both runs need the same cases.
+            if earlier.get("sample") != args.sample:
+                raise ValueError("The baseline ran another sample. Pass the same --sample to both runs.")
+        if args.sample:
+            cases = sampled(cases, args.sample)
         traffic_sample = bool(cases and cases[0].get("traffic"))
         # The traffic sample and the decision set hold real workspace data.
         private = traffic_sample or bool(cases and cases[0].get("private"))
@@ -292,7 +324,7 @@ def run(args, target, baseline, evidence):
 
     header = {
         "target": args.target, "revision": revision(),
-        "dataset": dataset_name,
+        "dataset": dataset_name, "source_digest": source, "sample": args.sample,
         "dataset_version": panel["version"] if panel else None,
         "dataset_digest": panel["digest"] if panel else digest(
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
@@ -327,6 +359,8 @@ def main(argv=None):
     parser.add_argument("--max-usd", type=dollars)
     parser.add_argument("--max-calls", type=positive)
     parser.add_argument("--repeat", type=positive)
+    parser.add_argument("--sample", type=positive, metavar="N", help="Run about N cases, each label keeping its share (at least one).")
+    parser.add_argument("--workers", type=positive, help=f"Cases run at once (default {WORKERS}).")
     parser.add_argument("--rewrite-report", action="store_true", help="Refresh the replay directory's report.json.")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--markdown", type=Path)

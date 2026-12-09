@@ -55,6 +55,7 @@ def check(facts: PostingFacts, settings: Settings,
           unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
     """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
     the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job."""
+    facts = fitting_uncertain(facts, settings)
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
@@ -69,6 +70,22 @@ def check(facts: PostingFacts, settings: Settings,
                            if getattr(facts, name).unread_cause in PENDING_CAUSES]:
                 needs[rule.__name__] = pending
     return Check(outcome="continue", needs=needs, unknowns=unknowns)
+
+
+def fitting_uncertain(facts, settings):
+    """The facts with an uncertain option kept only when it could fit the search: its mode is allowed and its hiring
+    area, when stated, holds the residence or no residence is saved. So it can keep a posting but never rule one out."""
+    allowed = allowed_modes(settings)
+
+    def fits(option):
+        area = option.hiring_area
+        return option.mode in allowed and (area in (None, "anywhere") or not settings.residence
+                                           or settings.residence in area)
+
+    claims = [claim for claim in facts.work_options.claims if not claim.value.uncertain or fits(claim.value)]
+    if len(claims) == len(facts.work_options.claims):
+        return facts
+    return facts.model_copy(update={"work_options": facts.work_options.model_copy(update={"claims": claims})})
 
 
 def gap(criterion, name, fact: Fact) -> Unknown:
@@ -250,8 +267,8 @@ def locations(facts, settings) -> list[Location]:
     # A board that lists the posting only at places in known countries hires only there, so an option no source
     # places, such as a description's "Fully remote" beside a board's `Latvia` or a bare Remote beside
     # `Burlington, MA, US`, takes those countries. A worksite whose country no source states leaves it open, whatever
-    # mode the board gives it and whatever country is listed beside it, and a place the board gives another mode, as in `Santiago, Chile (Hybrid) | Remote`,
-    # stays with that mode.
+    # mode the board gives it and whatever country is listed beside it, and a place the board gives another mode, as
+    # in `Santiago, Chile (Hybrid) | Remote`, stays with that mode.
     board = [claim for claim in unmoded if claim.source == "board_field"]
     listed = [claim for claim in options
               if claim.source == "board_field" and (not claim.value.mode or claim.value.worksites)]
@@ -262,7 +279,8 @@ def locations(facts, settings) -> list[Location]:
     for group in groups.values() or [unmoded]:
         placed = any(claim.value.hiring_area for claim in group)
         # An option at a worksite no country places, as `Remote - Greater London` is, keeps its own place.
-        sited = any(claim.value.worksites for claim in group)
+        # An uncertain option, read beside pay, may be no option at all, so it takes no board places either.
+        sited = any(claim.value.worksites or claim.value.uncertain for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]

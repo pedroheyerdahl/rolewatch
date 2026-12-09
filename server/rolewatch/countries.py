@@ -27,6 +27,8 @@ def subdivision_country(name):
 CITY_COUNTRIES = {name: supported for name, countries in
                   json.loads(Path(__file__).with_name("city_countries.json").read_text(encoding="utf-8"))["cities"].items()
                   if (supported := [country for country in countries if country in COUNTRIES["names"]])}
+# Country names that are also US states, so a place written with one names no country for certain.
+STATE_NAMES = frozenset({"georgia"})
 
 
 def country_code(value, *, allow_iso_code=True):

@@ -4,6 +4,7 @@ from functools import lru_cache
 from html.parser import HTMLParser
 from time import monotonic, time
 from typing import Annotated, Literal
+from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
@@ -45,6 +46,8 @@ class Question(BaseModel):
 
 
 class Form(BaseModel):
+    # A closed posting's board no longer has the form: like a board without a reader, it will never be read,
+    # which is an answer and not an outage.
     state: Literal["read", "no_reader", "read_failed"]
     url: str | None = None
     questions: list[Question] = Field(default_factory=list)
@@ -130,7 +133,11 @@ def _read(host, slug, job_id):
                                             max_bytes=_MAX_FORM_BYTES))
         if response.get("errors"):
             return failed
-        posting = (response.get("data") or {}).get("jobPosting") or {}
+        data = response.get("data")
+        if not isinstance(data, dict) or "jobPosting" not in data:
+            return failed
+        if (posting := data["jobPosting"]) is None:
+            return Form(state="no_reader", url=form_url)
         sections = (posting.get("applicationForm") or {}).get("sections")
         if posting.get("id") != job_id or not isinstance(sections, list):
             return failed
@@ -182,6 +189,11 @@ def _observed_read(target, step, request_format, reply):
     def read():
         try:
             form = _read(*target) if observer else _cached_read(*target, int(time()) // 86400)
+        except HTTPError as error:
+            # Greenhouse and Lever address the posting itself, so "not found" means it closed. Ashby's
+            # endpoint is shared by all postings and says a posting closed only with a null jobPosting.
+            closed = error.code in (404, 410) and host != "jobs.ashbyhq.com"
+            form = Form(state="no_reader" if closed else "read_failed", url=_form_url(host, slug, job_id))
         except (OSError, ValueError, TypeError, AttributeError):
             form = Form(state="read_failed", url=_form_url(host, slug, job_id))
         return reply(form)
