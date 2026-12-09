@@ -511,14 +511,16 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
             VALUES (%s,%s,%s,%s,%s) RETURNING id,identity_keys
         """, (keys, posting["title"], posting["company"], version, published)).fetchone()
     conn.execute("""INSERT INTO rolewatch_index.posting_presence AS p
-                        (source_id,posting_key,opening_id,version,last_seen,feed_first_seen,read_first_seen)
+                        (source_id,posting_key,opening_id,version,last_seen,feed_first_seen,read_first_seen,feed_owned)
                     VALUES (%(source)s,%(key)s,%(opening)s,%(version)s,COALESCE(%(seen)s::timestamptz,now()),
-                            %(seen)s::timestamptz,CASE WHEN %(seen)s::timestamptz IS NULL THEN now() END)
+                            %(seen)s::timestamptz,CASE WHEN %(seen)s::timestamptz IS NULL THEN now() END,
+                            %(seen)s::timestamptz IS NOT NULL)
                     ON CONFLICT (source_id,posting_key) DO UPDATE
                     SET opening_id=EXCLUDED.opening_id,present=true,last_seen=GREATEST(p.last_seen,EXCLUDED.last_seen),
                         version=EXCLUDED.version,feed_missing_since=NULL,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,EXCLUDED.feed_first_seen),
-                        read_first_seen=COALESCE(p.read_first_seen,EXCLUDED.read_first_seen)""",
+                        read_first_seen=COALESCE(p.read_first_seen,EXCLUDED.read_first_seen),
+                        feed_owned=p.feed_owned AND EXCLUDED.feed_owned""",
                  {"source": source_id, "key": posting["key"], "opening": opening["id"], "version": version,
                   "seen": seen_at})
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions
@@ -816,7 +818,8 @@ def _seen_again(conn, source_id, openings_by_key, seen_at=None):
     conn.execute("""UPDATE rolewatch_index.posting_presence p
                     SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,s.at),
-                        read_first_seen=COALESCE(p.read_first_seen,CASE WHEN s.at IS NULL THEN now() END)
+                        read_first_seen=COALESCE(p.read_first_seen,CASE WHEN s.at IS NULL THEN now() END),
+                        feed_owned=p.feed_owned AND s.at IS NOT NULL
                     FROM unnest(%s::text[],%s::timestamptz[]) AS s(key,at)
                     WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, source_id))
     conn.execute("""UPDATE rolewatch_index.openings o SET last_seen=GREATEST(o.last_seen,COALESCE(s.at,now()))
@@ -835,7 +838,7 @@ def save_feed_rows(source, postings, seen_at):
     commits meanwhile wins over an older sighting."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT posting_key,present,last_seen,opening_id,read_first_seen IS NOT NULL AS ours
+            SELECT posting_key,present,last_seen,opening_id,NOT feed_owned AS ours
             FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)
             ORDER BY posting_key FOR UPDATE""", (source["id"], [posting["key"] for posting in postings]))}
         fresh, unchanged = [], {}
