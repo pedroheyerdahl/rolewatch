@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import config, description_facts, graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_run, screening
+from rolewatch.evals.targets import screening, source_discovery
 from rolewatch.evals.targets.screening import replay_summary
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.store import posting_board_facts
@@ -414,7 +414,7 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
 def test_budget_counts_spent_and_concurrent_holds():
     from concurrent.futures import ThreadPoolExecutor
     from decimal import Decimal
-    from threading import Barrier, Event
+    from threading import Barrier
 
     recorder = Recorder(max_usd=Decimal("1"))
     entered = Barrier(3)
@@ -903,29 +903,14 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     assert all(path.stat().st_mode & 0o777 == 0o600 for path in (baseline, candidate, markdown))
 
 
-def test_discovery_eval_refuses_a_nonlocal_postgresql_server(monkeypatch):
+def test_source_discovery_eval_refuses_a_nonlocal_postgresql_server(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", "postgresql://remote.example/eval")
     admin = SimpleNamespace(info=SimpleNamespace(hostaddr="192.0.2.42"))
-    monkeypatch.setattr(discovery_run.psycopg, "connect", lambda *args, **kwargs: nullcontext(admin))
+    monkeypatch.setattr(source_discovery.psycopg, "connect", lambda *args, **kwargs: nullcontext(admin))
 
     with pytest.raises(ValueError, match="dedicated local PostgreSQL"):
-        with discovery_run.disposable_database():
+        with source_discovery.disposable_database():
             pytest.fail("The evaluator reached database creation")
-
-
-def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends():
-    stopped = Event()
-
-    def exhaust(*args):
-        raise BudgetExhausted("call_budget_exhausted")
-
-    token = paid_usage.provider_observer.set(exhaust)
-    try:
-        with discovery_run.capture_planner({}, stopped), pytest.raises(BudgetExhausted):
-            paid_usage.provider_observer.get()("openai", "screening_fit", {}, 0, None)
-    finally:
-        paid_usage.provider_observer.reset(token)
-    assert stopped.is_set()
 
 
 def test_reports_are_compact_json_with_one_case_per_line(tmp_path):

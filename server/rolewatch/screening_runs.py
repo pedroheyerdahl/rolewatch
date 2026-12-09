@@ -14,7 +14,7 @@ from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, J
                      SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
-from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
+from .store import (SCREENING_DAY, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
@@ -368,18 +368,6 @@ def reserve_greenhouse_pay_read(conn, run_id, limit):
         WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""", (run_id, limit)).fetchone() is not None
 
 
-def refresh_discovery_seen(conn, run_id):
-    conn.execute(
-        """UPDATE runs SET
-           seen=(SELECT COALESCE(sum(s.seen),0) FROM run_steps s WHERE s.run_id=runs.id
-                   AND s.stage IS DISTINCT FROM 'screening'
-                   AND s.step_id NOT LIKE 'agent:%%' AND s.step_id NOT LIKE 'exa:%%'
-                   AND s.step_id NOT LIKE 'preferred:%%' AND s.step_id NOT IN ('hn:jobs','jobgether:jobs'))+
-                (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
-           WHERE id=%s""", (run_id, run_id),
-    )
-
-
 def mark_run_failed(conn, run_id):
     check_run_cancelled(conn, run_id, lock=True)
     failed = conn.execute("""UPDATE runs SET state='error',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error='Run could not finish',finished_at=now()
@@ -468,19 +456,8 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
-    failures = bool(steps["failures"])
-    if row["kind"] != "rescreen":
-        if not steps["total"]:
-            failures = not conn.execute(
-                """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
-                   AND state IN ('verified','known','not_listed') LIMIT 1""",
-                (run_id, TRACKED_BOARD_RECHECK),
-            ).fetchone()
-        failures |= bool(conn.execute(
-            """SELECT 1 FROM discovery_leads WHERE run_id=%s
-               AND state='board_unavailable' LIMIT 1""",
-            (run_id,),
-        ).fetchone())
+    # A collecting run that recorded no step checked nothing.
+    failures = bool(steps["failures"]) or (row["kind"] != "rescreen" and not steps["total"])
     failures |= bool(conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state='error' LIMIT 1", (run_id,),
     ).fetchone())

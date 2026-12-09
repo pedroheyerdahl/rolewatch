@@ -404,9 +404,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       perform: async () => {
         if (action === 'watch') {
           const result = await send<
-            { mode: 'board' } | { mode: 'discovery'; criteria: SearchPreferencesData }
+            { mode: 'board' } | { mode: 'preferred'; criteria: SearchPreferencesData }
           >(`jobs/${job.id}/watch-company`, 'POST', {});
-          if (result.mode === 'discovery') {
+          if (result.mode === 'preferred') {
             await queryClient.cancelQueries({ queryKey: ['criteria'] });
             queryClient.setQueryData(['criteria'], result.criteria);
           }

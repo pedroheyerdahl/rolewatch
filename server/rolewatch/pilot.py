@@ -3,7 +3,8 @@ import argparse
 from decimal import Decimal
 
 from .auth import local_workspace_id
-from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
+from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INDEX_TRACKED, JOBS, LOCATION_SCOPE, NOT_BLOCKED,
+                     ON_BOARD, OPEN, TO_REVIEW)
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .store import POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
 
@@ -54,6 +55,61 @@ def rescreen_old_exclusions(apply):
           + ("" if apply else " Pass --apply to queue them."))
 
 
+# Open-state sightings on boards nobody watches and on web pages. Per-user discovery reread them, and nothing does
+# after the cutover to the index.
+UNTRACKED_SIGHTING = """s.on_board AND NOT EXISTS (
+    SELECT FROM sources w WHERE (w.workspace_id,w.id)=(s.workspace_id,s.source_id) AND w.watched)"""
+HANDOVER_EXAMPLES = 3
+
+
+def hand_over_postings(apply):
+    """Give the index the posting state of jobs only per-user discovery kept, and report what that changes.
+
+    A job the index holds by its posting key is linked to that opening, so the crawl decides when it closes. A
+    sighting nothing rereads stops counting as open. Without --apply, the change is rolled back after the report."""
+    with db(control=True) as conn:
+        workspaces = [row["id"] for row in conn.execute(
+            "SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL ORDER BY id")]
+    totals = {"stay": 0, "closed_in_index": 0, "not_in_index": 0, "applications_closed": 0}
+    examples = {reason: [] for reason in ("closed_in_index", "not_in_index")}
+    for workspace in workspaces:
+        with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
+            jobs = conn.execute(f"""
+                SELECT j.id, ({TO_REVIEW}) AS shown, ARRAY(SELECT DISTINCT p.opening_id FROM rolewatch_index.posting_presence p
+                                   WHERE p.posting_key=j.posting->>'key') AS openings
+                {JOBS} WHERE {CANONICAL_JOB} AND EXISTS (SELECT FROM job_sources s
+                    WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING})""").fetchall()
+            if not jobs:
+                continue
+            conn.cursor().executemany(
+                "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                [(job["id"], opening) for job in jobs for opening in job["openings"]])
+            conn.execute(f"UPDATE job_sources s SET on_board=false WHERE {UNTRACKED_SIGHTING}")
+            shown = {job["id"] for job in jobs if job["shown"]}
+            for job in conn.execute(f"""
+                SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting, {ON_BOARD} AS open,
+                       {INDEX_TRACKED} AS tracked
+                FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", ([job["id"] for job in jobs],)):
+                reason = "closed_in_index" if job["tracked"] else "not_in_index"
+                if not job["awaiting"]:
+                    totals["applications_closed"] += job["tracked"] and not job["open"]
+                elif job["id"] in shown:
+                    totals["stay" if job["open"] else reason] += 1
+                    if not job["open"] and len(examples[reason]) < HANDOVER_EXAMPLES:
+                        examples[reason].append(f"{job['title']} at {job['company']}")
+            if apply:
+                mark_inbox_changed(conn)
+            print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else ""))
+    print(f"Inbox jobs that stay: {totals['stay']}. Leave the inbox, closed in the index: "
+          f"{totals['closed_in_index']}; not in the index: {totals['not_in_index']}. "
+          f"Applications shown as closed: {totals['applications_closed']}.")
+    for reason, titles in examples.items():
+        if titles:
+            print(f"Examples, {reason.replace('_', ' ')}: {'; '.join(titles)}")
+    if not apply:
+        print("Nothing changed. Pass --apply to hand them over.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -63,12 +119,17 @@ def main():
     rescreen = commands.add_parser("rescreen-old-exclusions",
                                    help="Count, or with --apply queue, open jobs the old route excluded on location or on a missing skill")
     rescreen.add_argument("--apply", action="store_true")
+    handover = commands.add_parser("hand-over-postings",
+                                   help="Report, or with --apply make, the index the owner of discovery jobs' posting state")
+    handover.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
     if args.command == "migrate":
         print(f"Applied {migrate(provision_local=local_workspace_id() is not None)} database migrations")
     elif args.command == "rescreen-old-exclusions":
         rescreen_old_exclusions(args.apply)
+    elif args.command == "hand-over-postings":
+        hand_over_postings(args.apply)
     else:
         invitation = allow_workspace_email(args.email)
         print({

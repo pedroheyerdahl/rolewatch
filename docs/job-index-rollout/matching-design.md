@@ -1,6 +1,6 @@
 # Matching design
 
-This document is the design behind prompts idx-3a, idx-4c, idx-5, and idx-6. It answers one question: once the shared crawl holds every job, how does Rolewatch find every job that is relevant to one workspace, and at what cost? idx-6 moves the parts that stay true into [AI workflows](../AI_WORKFLOWS.md) and [the architecture](../ARCHITECTURE.md).
+This document is the design behind prompts idx-3a, idx-4c, idx-5, and idx-6. It answers one question: once the shared crawl holds every job, how does Rolewatch find every job that is relevant to one workspace, and at what cost? idx-6 moved the parts that stay true into [AI workflows](../AI_WORKFLOWS.md) (sections 3, 5.2 to 5.4, 5.11 and 5.12) and [the architecture](../ARCHITECTURE.md). Those sections are the standing decisions; this document keeps the measurements and reasoning behind them.
 
 ## The problem the first attempt exposed
 

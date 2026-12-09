@@ -22,7 +22,7 @@ from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, ap
                               canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
-from rolewatch.boards.common import pages
+from rolewatch.boards.common import pages, public_url
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
 
@@ -1293,3 +1293,15 @@ def test_a_posting_gone_from_its_board_is_never_read(monkeypatch, url, code, rep
         monkeypatch.setattr(application, name, gone)
     monkeypatch.setattr(application, "read_response", lambda *args, **kw: gone() if reply is None else reply)
     assert application.read_form(url).state == state
+
+
+def test_public_url_preserves_identity_and_removes_tracking():
+    assert public_url("https://Jobs.Example.com/role?id=42&utm_source=x#apply") == "https://jobs.example.com/role?id=42"
+    assert public_url("https://example.com/job?source=team&ref=123&gh_src=board") == "https://example.com/job?source=team&ref=123"
+    assert public_url("https://acme.com/jobs?id=" + "é" * 400) is None
+
+
+@pytest.mark.parametrize("url", ["http://example.com/a", "https://localhost/a", "https://127.0.0.1/a", "https://192.168.1.1/a",
+                                 "https://user@example.com/a", "https://example.com:443/a", "https://intranet.local/a", "https://example.invalid/a"])
+def test_public_url_rejects_unsafe_or_implausible_hosts(url):
+    assert public_url(url) is None

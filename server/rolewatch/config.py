@@ -18,13 +18,6 @@ JEV_MODEL = "typesafe-ai/jev-1.14.0"
 DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
 DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
 
-DISCOVERY_MAX_SEARCHES = 24
-DISCOVERY_SEARCHES_PER_STEP = 2
-DISCOVERY_MAX_INSPECTIONS = 72
-DISCOVERY_MAX_JOBGETHER_LOOKUPS = 8
-DISCOVERY_MAX_STEPS = 22
-DISCOVERY_MAX_SECONDS = 480
-
 replay_providers: ContextVar[frozenset[str] | None] = ContextVar("replay_providers", default=None)
 
 def pilot_enabled() -> bool:

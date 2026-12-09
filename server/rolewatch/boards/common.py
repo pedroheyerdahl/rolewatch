@@ -293,3 +293,13 @@ def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
         offset += len(rows)
         if offset >= total:
             return
+
+
+def employer_brand(name):
+    return "".join(c for c in name.casefold() if c.isalnum())
+
+
+def headline_names(title, name, text=""):
+    literal = re.escape(name)
+    return (re.search(rf"(?<!\w){literal}(?!\w)", title, re.I)
+            or re.search(rf"^#[ \t]+{literal}[ \t]*$", text, re.I | re.M))

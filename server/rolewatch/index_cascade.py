@@ -1,20 +1,12 @@
-"""Run live index matching and the rank and eligibility shadow audit."""
+"""Find a run's openings in the shared index and hand new candidates to screening."""
 import os
-from concurrent.futures import CancelledError
-from functools import partial
 from itertools import batched
-from time import monotonic
 
-from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 
 from . import graph, index_match, index_store, screening_runs, store
-from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check
-from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
-
-SHADOW_WORKER_LOCK = 111942
+from .telemetry import OPENAI_QUOTA_ERROR
 
 
 class ProfileChanged(RuntimeError):
@@ -24,13 +16,6 @@ class ProfileChanged(RuntimeError):
 def _assessment_version(posting, snapshot):
     material = store.screening_posting(store.normalize_screening_posting(posting))
     return store.assessment_version(material, snapshot, store.POLICY)
-
-
-def match_mode():
-    mode = os.getenv("INDEX_MATCH_MODE", "off")
-    if mode not in ("off", "shadow", "live"):
-        raise ValueError("INDEX_MATCH_MODE must be off, shadow, or live")
-    return mode
 
 
 def candidate_limit():
@@ -47,15 +32,7 @@ def title_triage_enabled():
     return setting == "1"
 
 
-def queue_shadow(run_id):
-    try:
-        with store.db() as conn:
-            conn.execute("INSERT INTO index_matches(run_id) VALUES (%s) ON CONFLICT DO NOTHING", (run_id,))
-    except DatabaseError as error:
-        event("index_shadow_queue_failed", level="warn", reason=failure_reason(error), run_id=str(run_id))
-
-
-def _profile():
+def workspace_settings():
     with store.db() as conn:
         profile = store.profile_data(conn)
         blocked = [row["name"] for row in conn.execute("SELECT name FROM employer_exclusions")]
@@ -87,7 +64,7 @@ def _triage(titles, profile, title_filter):
 
 
 def live_run(run, title_filter):
-    profile, settings = _profile()
+    profile, settings = workspace_settings()
     brief = stage_brief(store.criteria_from(profile), "index_match")
     evidence = {}
     index_match.match(run["workspace_id"], brief, settings, evidence=evidence, limit=candidate_limit())
@@ -147,85 +124,9 @@ def live_run(run, title_filter):
                     screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 
     issue = OPENAI_QUOTA_ERROR if usage.get("billing_blocked") else usage.get("deferred_reason")
-    if issue or len(current) != len(candidates):
-        with store.db() as conn:
-            store.check_run_cancelled(conn, run["id"], lock=True)
-            screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="partial",
-                                         category=issue or "posting_changed")
-
-
-def audit(workspace, labels, *, rank=True):
-    """Use the current workspace brief to evaluate labeled openings against the shared index."""
-    with store.bind_workspace(workspace):
-        profile, settings = _profile()
-    brief = stage_brief(store.criteria_from(profile), "index_match")
-    started = monotonic()
-    evidence = {}
-    watched = labels["positive"] | labels["dismissed"]
-    if rank:
-        index_match.match(workspace, brief, settings, evidence=evidence, limit=max(index_match.SHADOW_CUTS),
-                          watched=watched)
-    else:
-        evidence["check_drops"] = index_match.check_labels(watched, settings)
-    return {
-        **evidence, "positive": sorted(labels["positive"]), "dismissed": sorted(labels["dismissed"]),
-        "latency_ms": round((monotonic() - started) * 1000),
-    }
-
-
-def _check_origin_access(workspace, conn):
-    # The paid call is billed to the index workspace. Take the origin workspace's row lock
-    # in the reservation transaction so an admin block and a new reservation serialize.
-    conn.execute("SELECT set_config('rolewatch.workspace_id', %s, true)", (str(workspace),))
-    access = conn.execute("SELECT blocked_at FROM rolewatch_control.workspaces WHERE id=%s FOR SHARE",
-                          (workspace,)).fetchone()
-    conn.execute("SELECT set_config('rolewatch.workspace_id', %s, true)", (str(store.current_workspace_id()),))
-    if access is None or access["blocked_at"] is not None:
-        raise store.WorkspaceBlocked
-
-
-def shadow_tick():
-    """Process one completed full search without occupying a collection or assessment slot."""
-    if match_mode() != "shadow":
-        return
-    try:
-        with store.db(control=True) as conn:
-            conn.autocommit = True
-            try:
-                if conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (SHADOW_WORKER_LOCK,)).fetchone()["locked"]:
-                    try:
-                        _run_next_shadow(conn)
-                    finally:
-                        conn.execute("SELECT pg_advisory_unlock(%s)", (SHADOW_WORKER_LOCK,))
-            finally:
-                conn.autocommit = False
-    except DatabaseError as error:
-        event("index_shadow_persistence_failed", level="warn", reason=failure_reason(error))
-
-
-def _run_next_shadow(conn):
-    conn.execute("""UPDATE index_matches m SET report='{"state":"skipped"}'::jsonb FROM runs r
-        WHERE (r.workspace_id,r.id)=(m.workspace_id,m.run_id) AND m.report IS NULL AND r.state IN ('cancelled','failed')""")
-    run = conn.execute("""SELECT m.workspace_id,m.run_id FROM index_matches m
-        JOIN runs r ON (r.workspace_id,r.id)=(m.workspace_id,m.run_id)
-        JOIN rolewatch_control.workspaces w ON w.id=m.workspace_id
-        WHERE m.report IS NULL AND r.state IN ('complete','partial') AND w.blocked_at IS NULL
-        ORDER BY m.created_at LIMIT 1""").fetchone()
-    if not run:
-        return
-    workspace, run_id = run["workspace_id"], run["run_id"]
-    try:
-        with store.bind_workspace(workspace), store.db() as scoped:
-            labels = index_store.matching_labels(scoped)
-        with store.bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(partial(_check_origin_access, workspace)):
-            report = {"state": "complete", **audit(workspace, labels)}
-    except (CancelledError, store.WorkspaceBlocked):
-        return
-    except DatabaseError:
-        raise
-    except Exception as error:
-        reason = error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error)
-        event("index_shadow_failed", level="warn", reason=reason, workspace_id=str(workspace), run_id=str(run_id))
-        report = {"state": "failed", "reason": reason}
-    conn.execute("UPDATE index_matches SET report=%s WHERE (workspace_id,run_id)=(%s,%s)",
-                 (Jsonb(report), workspace, run_id))
+    if not issue and len(current) != len(candidates):
+        issue = "posting_changed"
+    with store.db() as conn:
+        store.check_run_cancelled(conn, run["id"], lock=True)
+        screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="partial" if issue else "ok",
+                                     seen=len(current), category=issue)

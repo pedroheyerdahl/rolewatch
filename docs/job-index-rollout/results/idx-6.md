@@ -1,0 +1,57 @@
+# idx-6 cutover
+
+The pull request makes the index the only way runs find openings and removes
+per-user discovery. The build-step-1 gates did not hold on 2026-12-09, so the
+switch is ready but the cutover waits for the owner's gate decision.
+
+## Gates on 2026-12-09
+
+Figures from production read-only SQL, 2026-12-09 around 21:00 UTC.
+
+| Gate | Bar | Figure | State |
+|---|---|---|---|
+| idx-4f deployed | Migration 35 live | Production at migration 34 | Open |
+| Coverage | 4 consecutive weeks at 95% of at least 500 user finds, per source kind with 50 or more | 29.4% (796 of 2,707), streak 0 of 4. Greenhouse 46%, Lever 44%, SmartRecruiters 34%, Ashby 30%, Workday 1.8% (12 of 650). 1,212 misses were not open when found; the index was about a day old | Open |
+| Matching: recall at the cut | 90% on 200 strong positives from 5 workspaces | Shadow has made 0 comparisons: 3 full searches ran in the last 24 hours and none settled with shadow on. The restore backtest checked 81 strong positives from 4 workspaces with no ranking evidence | Open |
+| Matching: no wrong drops | Every dropped positive explained by a stated fact | 0 of 81 strong positives dropped on the restore | Holds on a small sample |
+| End-to-end recall, inbox yield, title triage | Measured during the reversible live rollout | Not measured | Open |
+| Screening defaults on index traffic | Composed `screening` scorecard on a fresh sample of index candidates | Not run: needs index candidates and the work Mac's evaluation keys | Open |
+| Total spend | Index plus workspace spend at most today's discovery spend, or the owner accepts | See below | Owner's call |
+
+## Spend
+
+Per-user discovery over the last 14 days: 56 full searches, \$26.55 of Exa
+(2,973 calls) across workspaces, about \$0.47 a search and \$1.90 a day, plus
+its share of \$61.35 of workspace OpenAI spend that also covers screening.
+
+The index workspace recorded \$8.02 on 2026-12-09: \$5.03 OpenAI (description
+facts, with the facts cap temporarily at \$60), \$1.60 embeddings, and \$1.39
+Exa for source discovery. At today's search volume the index costs more per
+day than per-user discovery did, and the gap narrows as searches grow, because
+the index is paid once for every workspace. Screening cost per index candidate
+is not measured yet.
+
+## Jobgether and Hacker News
+
+Over 30 days, Hacker News Jobs added 44 verified openings and Jobgether 7, out
+of more than 4,000. Every board they pointed to was already in the registry, so
+neither gets its own reader. Jobgether ads stay leads, and its own Lever board
+stays rejected.
+
+## Posting state hand-over
+
+Per-user discovery kept jobs open by reading boards nobody watches and web
+pages again. A read-only approximation on production:
+
+| Jobs | Count |
+|---|---:|
+| Awaiting a decision, open only through those sightings | about 2,691 |
+| Of those, held open in the index by posting key | about 2,030 |
+| Of those, not in the index | about 669 (Workday 522, which idx-4g should cover) |
+| Applications with such sightings | about 131 |
+
+`python -m rolewatch.pilot hand-over-postings` reports the exact figures per
+workspace and changes nothing; `--apply` makes the change. No migration is
+added: `discovery_leads`, `index_matches`, `run_steps.search_count`, and
+`screening_usage.preferred_attempts` are dropped by the next idx-6 pull request
+once the owner no longer needs the rollback.

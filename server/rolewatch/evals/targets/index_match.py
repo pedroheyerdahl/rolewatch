@@ -2,12 +2,11 @@
 import argparse
 import json
 from collections import Counter, defaultdict
-from datetime import timedelta
 from functools import partial
 from itertools import batched
 from math import sqrt
 from pathlib import Path
-from time import perf_counter, sleep
+from time import monotonic, perf_counter, sleep
 from uuid import UUID
 
 from openai import RateLimitError
@@ -27,6 +26,8 @@ from ._profile_panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
 DEPTHS = (5, 10, 50, *index_match.RANK_DEPTHS)
+# The candidate cuts a backtest compares on one cohort.
+RECALL_CUTS = index_match.RANK_DEPTHS[2:]
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
@@ -316,7 +317,7 @@ def score_audits(records, hand_labels):
     workspaces = len({workspace for workspace, _ in observed_positive})
     sample_gate = workspaces >= 5 and len(observed_positive) >= 200
     cuts = {}
-    for depth in index_match.SHADOW_CUTS:
+    for depth in RECALL_CUTS:
         kept = {pair for pair, position in positions.items() if position is not None and position <= depth}
         recall = _recall(len(observed_positive & kept), len(observed_positive))
         cuts[str(depth)] = {
@@ -342,14 +343,23 @@ def score_audits(records, hand_labels):
     }
 
 
-def shadow_report(days, hand_labels):
-    with store.db(control=True, read_snapshot=True) as conn:
-        rows = conn.execute("""SELECT workspace_id,report FROM index_matches
-            WHERE created_at>=now()-%s ORDER BY created_at,run_id""", (timedelta(days=days),)).fetchall()
-        states = Counter((row["report"] or {}).get("state", "pending") for row in rows)
-        records = [(str(row["workspace_id"]), row["report"]) for row in rows
-                   if (row["report"] or {}).get("state") == "complete"]
-    return {"days": days, "states": dict(states), **score_audits(records, hand_labels)}
+def audit(workspace, labels, *, rank=True):
+    """Use the current workspace brief to evaluate labeled openings against the shared index."""
+    with store.bind_workspace(workspace):
+        profile, settings = index_cascade.workspace_settings()
+    brief = stage_brief(store.criteria_from(profile), "index_match")
+    started = monotonic()
+    evidence = {}
+    watched = labels["positive"] | labels["dismissed"]
+    if rank:
+        index_match.match(workspace, brief, settings, evidence=evidence, limit=max(RECALL_CUTS),
+                          watched=watched)
+    else:
+        evidence["check_drops"] = index_match.check_labels(watched, settings)
+    return {
+        **evidence, "positive": sorted(labels["positive"]), "dismissed": sorted(labels["dismissed"]),
+        "latency_ms": round((monotonic() - started) * 1000),
+    }
 
 
 def _decision_labels(conn, data):
@@ -383,11 +393,11 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
         if has_embeddings and recorder is not None:
             try:
                 with replay_provider_calls(partial(recorder.observe, CaseCalls(workspace)), providers=("embedding",)):
-                    return index_cascade.audit(UUID(workspace), labels) | {"ranking": "replayed"}
+                    return audit(UUID(workspace), labels) | {"ranking": "replayed"}
             except RecordingMissing:
                 pass
         reason = "query_recording_missing" if has_embeddings else "posting_embeddings_missing"
-        return index_cascade.audit(UUID(workspace), labels, rank=False) | {"ranking": reason}
+        return audit(UUID(workspace), labels, rank=False) | {"ranking": reason}
 
     records, statuses = [], Counter()
     for workspace in sorted(workspaces | hand_labels.keys()):
@@ -416,27 +426,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--build", type=Path)
-    action.add_argument("--shadow-report", type=Path, help="Write a shadow recall scorecard under data/evals/.")
     action.add_argument("--backtest", type=Path, help="Write a strong-label backtest under data/evals/.")
-    parser.add_argument("--days", type=int, default=14)
     parser.add_argument("--labels", type=Path, help="Private JSON list of independently labeled positive workspace/opening_id pairs.")
     parser.add_argument("--recorded-queries", type=Path, help="Private shared replay directory for exact query embeddings.")
     parser.add_argument("--decisions", type=Path, help="Private decisions.json to score alongside workspace labels.")
     parser.add_argument("--workspace", type=UUID)
     parser.add_argument("--filtered", action="store_true", help="Freeze the prefiltered board eligibility pool.")
     args = parser.parse_args()
-    if args.shadow_report or args.backtest:
-        path = private_path(args.shadow_report or args.backtest)
+    if args.backtest:
+        path = private_path(args.backtest)
         hand_labels = defaultdict(set)
         if args.labels:
             for label in json.loads(private_path(args.labels).read_text()):
                 hand_labels[str(UUID(label["workspace"]))].add(int(label["opening_id"]))
-        if args.backtest:
-            decisions = json.loads(private_path(args.decisions).read_text()) if args.decisions else None
-            recordings = private_path(args.recorded_queries) if args.recorded_queries else None
-            write_json(path, backtest(hand_labels, decisions, recordings))
-        else:
-            write_json(path, shadow_report(args.days, hand_labels))
+        decisions = json.loads(private_path(args.decisions).read_text()) if args.decisions else None
+        recordings = private_path(args.recorded_queries) if args.recorded_queries else None
+        write_json(path, backtest(hand_labels, decisions, recordings))
         print(f"Saved the scorecard to {path}.")
         return
     path = private_path(args.build / "panel.json")

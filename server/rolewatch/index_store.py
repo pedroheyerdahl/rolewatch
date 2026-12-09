@@ -1210,6 +1210,19 @@ def recall_by_country(conn):
     return {country: cell["recall"] for country, cell in (row["countries"] or {}).items()} if row else {}
 
 
+def unread_preferred_employers(conn):
+    """Employers a workspace prefers that no registered source names, read across workspaces in a control transaction."""
+    key = COMPANY_NAME_KEY_SQL.format("{}")
+    return [row["employer"] for row in conn.execute(f"""
+        SELECT DISTINCT ON (preferred.key) preferred.employer FROM (
+            SELECT name.value AS employer, {key.format("name.value")} AS key
+            FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id AND w.blocked_at IS NULL
+            CROSS JOIN jsonb_array_elements_text(COALESCE(p.data#>'{{criteria,preferred_employers}}','[]')) AS name(value)
+        ) preferred
+        WHERE preferred.key NOT IN (SELECT {key.format("employer")} FROM rolewatch_index.sources)
+        ORDER BY preferred.key, preferred.employer""")]
+
+
 def employers_waiting(conn):
     """Employer keys discovery looked up recently and retries only after their backoff."""
     return {row["employer_key"] for row in conn.execute(

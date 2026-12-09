@@ -63,7 +63,7 @@ def test_retired_employer_exclusion_is_rejected(api_client):
     assert api_client.get("/api/criteria").json()["employer_locations"] == []
 
 
-@pytest.mark.parametrize("supported_board", [True, False], ids=["board", "discovery"])
+@pytest.mark.parametrize("supported_board", [True, False], ids=["board", "preferred"])
 def test_watch_company_from_job(conn, api_client, supported_board):
     from rolewatch import store
     from tests.search_fixtures import POSTING
@@ -93,7 +93,7 @@ def test_watch_company_from_job(conn, api_client, supported_board):
     for _ in range(2):
         response = api_client.post(path)
         assert response.status_code == 200, response.text
-        assert response.json()["mode"] == ("board" if supported_board else "discovery")
+        assert response.json()["mode"] == ("board" if supported_board else "preferred")
     companies = api_client.get("/api/companies").json()["watched"]
     preferences = api_client.get("/api/criteria").json()
     indexed = conn.execute("SELECT url FROM rolewatch_index.sources").fetchall()

@@ -17,7 +17,7 @@ from openai import APIStatusError, OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
+from rolewatch import (api, description_facts, index_crawl, index_dedup, index_facts_batch,
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
@@ -25,7 +25,8 @@ from rolewatch.boards import workday
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
-from rolewatch.evals.targets.index_match import backtest, shadow_report
+from rolewatch.evals.targets import index_match as match_target
+from rolewatch.evals.targets.index_match import backtest
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption, merge
 from rolewatch.queues import ON_BOARD
 
@@ -201,9 +202,7 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
     crawl()
     assert len(openings()) == 2
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
-    assert index_rows("""SELECT r.state, c.sample FROM rolewatch_index.crawl_runs r
-                         JOIN rolewatch_index.coverage_scorecards c ON c.crawl_run_id=r.id
-                         WHERE c.sample='user_finds'""") == [{"state": "complete", "sample": "user_finds"}]
+    assert index_rows("SELECT state FROM rolewatch_index.crawl_runs") == [{"state": "complete"}]
 
     fail = False
     crawl(12)
@@ -784,12 +783,28 @@ def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boar
     assert exa_search.queries == ["query 0", "query 1"]
 
 
+def test_discovery_looks_up_preferred_employers_no_source_names_first(boards, exa_search):
+    from rolewatch import source_discovery
+
+    store.migrate(provision_local=True)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("""UPDATE profile SET data=jsonb_set(data,'{criteria}',%s)""",
+                     (Jsonb({"preferred_employers": ["Initech", "ACME"]}),))
+    initech = "https://boards-api.greenhouse.io/v1/boards/initech/jobs"
+    boards.rows[initech] = [listing(7)]
+    exa_search.results = [["https://job-boards.greenhouse.io/initech/jobs/7"]]
+    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    # The index already reads Acme's board, so only Initech costs a search.
+    assert exa_search.queries == ["Initech careers"]
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": initech}]
+
+
 def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(boards, exa_search, jsonld_site):
     from rolewatch import source_discovery
 
     jsonld_site.pages["https://initech.example/robots.txt"] = 404
     with store.db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, "user_finds", {"misses": [
+        index_store.save_coverage_scorecard(conn, "audit", {"misses": [
             # Initech's own site publishes no job sitemap, so only a search can find its careers page.
             {"employer": "Initech", "url": "https://initech.example/jobs/1"},
             # An ad on an aggregator's site names the aggregator, whose job sitemap holds only leads, so it still costs
@@ -1446,15 +1461,15 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     settled = []
     monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: settled.append(check) or {})
     snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
-        {"sample": "user_finds", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
-         "title": "Planner", "location": "", "found_at": "2026-11-20T00:00:00+00:00"},
-        {"sample": "user_finds", "url": "https://elzinga.example/jobs/1", "employer": "Elzinga Irnsum",
+        {"sample": "audit", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
+         "title": "Planner", "location": ""},
+        {"sample": "audit", "url": "https://elzinga.example/jobs/1", "employer": "Elzinga Irnsum",
          "title": "Hovenier", "location": ""}]}
     output = evaluation.run({"input": {"budget_usd": "1", "snapshot": snapshot}})
-    # An aggregator's ads are leads, not openings, and cover no reference. A find from weeks ago still counts.
+    # An aggregator's ads are leads, not openings, and cover no reference.
     assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
         "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
-        "misses_covered": {"user_finds": {"references": 2, "covered": 1}}}
+        "misses_covered": {"audit": {"references": 2, "covered": 1}}}
 
 
 @pytest.fixture
@@ -1695,7 +1710,7 @@ def test_index_location_batch_leaves_screening_call_capacity(facts_boards, locat
     ("missing_write_usage", Decimal("0.0000551")),
     ("legacy_chat", Decimal("0.000055")),
 ])
-def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart(
+def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restart(
         facts_boards, location_batch, settlement, spend, caplog):
     old_endpoint = settlement == "legacy_chat"
     first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
@@ -1707,9 +1722,7 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
         paid_usage.record_usage(prior, estimated_dollars=Decimal(2))
 
     def on_submit():
-        assert index_rows("""SELECT r.state,c.sample FROM rolewatch_index.crawl_runs r
-            JOIN rolewatch_index.coverage_scorecards c ON c.crawl_run_id=r.id
-            WHERE c.sample='user_finds'""") == [{"state": "complete", "sample": "user_finds"}]
+        assert index_rows("SELECT state FROM rolewatch_index.crawl_runs") == [{"state": "complete"}]
         with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_facts", budget):
             # A different transaction sees the outstanding hold before the provider returns.
             with pytest.raises(paid_usage.PaidUsageLimit, match="daily index_facts budget"):
@@ -1969,8 +1982,7 @@ def match_search(boards, monkeypatch):
     store.migrate(provision_local=True)
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
-    for step in ("prepare_tracked_board_rechecks", "source_run", "search_preferred_companies", "discovery_run"):
-        monkeypatch.setattr(worker, step, lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(worker, "source_run", lambda *_args, **_kwargs: None)
 
     def query(*_):
         call = paid_usage.reserve_call("embedding", Decimal("0.002"))
@@ -1982,11 +1994,10 @@ def match_search(boards, monkeypatch):
                         SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "strong"}}))
     profile = {"facts": [], "criteria": {"titles": ["Engineer"], "skills": ["Build pipelines"], "residence": "BR"}}
 
-    def run(mode):
-        monkeypatch.setenv("INDEX_MATCH_MODE", mode)
+    def run(kind="live"):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-            run_id = store.enqueue_run(conn, "search")
+            run_id = store.enqueue_run(conn, kind)
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
         assert claimed["id"] == run_id
@@ -2004,8 +2015,8 @@ def match_search(boards, monkeypatch):
     return run, profile, screen
 
 
-def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monkeypatch):
-    run, profile, _ = match_search
+def test_backtest_ranks_strong_positives_without_triage_or_screening(match_search, monkeypatch):
+    _, profile, _ = match_search
     original_query = index_match.query_vectors
     vector = [1.0, *([0.0] * (index_match.EMBEDDING_DIMENSIONS - 1))]
 
@@ -2014,7 +2025,7 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
         return [vector]
 
     def unexpected(*_args, **_kwargs):
-        pytest.fail("Shadow must not triage or screen")
+        pytest.fail("The backtest must not triage or screen")
 
     monkeypatch.setattr(index_match, "query_vectors", query)
     monkeypatch.setattr(worker, "triage_titles", unexpected)
@@ -2026,6 +2037,7 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
     postings = index_rows("""SELECT o.id,v.posting FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                               ON (v.opening_id,v.version)=(o.id,o.current_version) ORDER BY o.id""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
         found = store.enqueue_run(conn, "live")
         applied, restored, weak = [store.ingest_posting(conn, row["posting"], profile, found)[0] for row in postings]
         store.record_status(conn, applied, "Submitted")
@@ -2033,19 +2045,14 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE job_id=%s""", (weak,))
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
+        labels = index_store.matching_labels(conn)
+    assert labels["positive"] == {row["id"] for row in postings[:2]}
 
-    run_id = run("shadow")
-    index_cascade.shadow_tick()
-    report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id)
-    assert report["report"]["positive"] == [row["id"] for row in postings[:2]]
-    assert report["report"]["eligible_openings"] == [row["id"] for row in postings]
-    score = shadow_report(1, {})
-    assert score["strong_positives"] == 2
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        report = match_target.audit(LOCAL_WORKSPACE_ID, labels)
+    assert report["eligible_openings"] == [row["id"] for row in postings]
+    score = match_target.score_audits([(str(LOCAL_WORKSPACE_ID), report)], {})
     assert score["cuts"]["1000"]["recall"]["hits"] == 2
-    assert index_rows("SELECT count(*) AS n FROM run_postings WHERE run_id=%s", run_id) == [{"n": 0}]
-    assert index_rows("SELECT workspace_id,provider,calls FROM rolewatch_control.provider_usage") == [
-        {"workspace_id": INDEX_WORKSPACE_ID, "provider": "embedding", "calls": 1},
-    ]
 
     monkeypatch.setattr(index_match, "query_vectors", unexpected)
     result = backtest({}, query_replies=None)
@@ -2056,7 +2063,7 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
 
 def test_live_match_requeues_assessments_when_their_board_facts_change(match_search, monkeypatch):
     run, _, screen = match_search
-    run("live")
+    run()
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
     monkeypatch.setattr(index_version, "board_facts", lambda *_: revised)
@@ -2088,7 +2095,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         board = store.add_source(conn, "Acme", "greenhouse", BOARD)
         store.record_presence(conn, board["id"], [job_id])
         screening_runs.settle_run(conn, board_run, collected=True)
-    run("live")
+    run()
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 3}]
     assert index_rows("""SELECT count(*) AS n FROM assessments WHERE input->'posting' ? 'index_board_version'
                          AND NOT input->'posting' ? 'board_facts'""") == [{"n": 2}]
@@ -2099,19 +2106,19 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert index_rows("SELECT DISTINCT state,result->>'outcome' AS outcome FROM assessments") == [
         {"state": "complete", "outcome": "strong"},
     ]
-    run("live")
+    run()
     profile["criteria"]["target_levels"] = ["senior"]
-    run("live")
+    run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
     assert title_batches == [("Engineer 2", "Engineer 3")]
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         store.record_status(conn, job_id, "Decided not to apply")
     profile["criteria"]["residence"] = "CA"
-    run("live")
+    run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 5}]
     profile["facts"] = [{"kind": "skill", "text": "Built data pipelines"}]
-    run("live")
+    run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 7}]
     assert index_rows("SELECT status FROM jobs WHERE id=%s", job_id) == [{"status": "Decided not to apply"}]
     assert index_rows("SELECT workspace_id,calls FROM rolewatch_control.provider_usage WHERE provider='embedding'") == [
@@ -2126,30 +2133,14 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     ]
 
 
-def test_shadow_checks_the_origin_workspace_at_provider_reservation(match_search, monkeypatch):
-    run, _, _ = match_search
-    query = index_match.query_vectors
-
-    def block_before_query(*args):
-        with store.db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=now() WHERE id=%s", (LOCAL_WORKSPACE_ID,))
-        return query(*args)
-
-    run_id = run("shadow")
-    monkeypatch.setattr(index_match, "query_vectors", block_before_query)
-    index_cascade.shadow_tick()
-    assert index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id) == [{"report": None}]
-    assert index_rows("SELECT * FROM rolewatch_control.provider_usage") == []
-
-
-def test_live_index_timeout_leaves_discovery_to_settle(match_search, monkeypatch):
+def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch):
     run, _, _ = match_search
 
     def timeout(*_):
         raise TimeoutError
 
     monkeypatch.setattr(index_match, "query_vectors", timeout)
-    run_id = run("live")
+    run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
         {"state": "error"},
@@ -2170,11 +2161,11 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
             conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
                 SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s
             ) WHERE id=%s""", (older, ACME_JOB + "2", older))
-    run("live")
+    run()
     prior, = index_rows("SELECT job_id FROM index_job_openings WHERE opening_id=%s", older)
     with store.db(control=True) as conn:
         assert index_store.unmerge_opening(conn, newer)
-    run("live")
+    run()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         links = {row["opening_id"]: row["job_id"] for row in conn.execute(
             "SELECT opening_id,job_id FROM index_job_openings WHERE opening_id=ANY(%s)", ([older, newer],))}
@@ -2186,6 +2177,47 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
 
 
 
+def posting_status(job_id):
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        return conn.execute(f"SELECT {api.POSTING_STATUS} AS status, {ON_BOARD} AS open FROM jobs j WHERE id=%s",
+                            (job_id,)).fetchone()
+
+
+def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_search, boards):
+    run, _, _ = match_search
+    run()
+    job, = index_rows("SELECT id FROM jobs WHERE title='Engineer 1'")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        store.record_status(conn, job["id"], "Submitted")
+    assert posting_status(job["id"]) == {"status": None, "open": True}
+    boards.rows[BOARD] = [listing(2), listing(3)]
+    crawl(12)
+    assert posting_status(job["id"]) == {"status": "Closed", "open": False}
+
+
+def test_hand_over_links_discovery_jobs_to_their_openings_and_drops_untracked_sightings(match_search, capsys):
+    from rolewatch import pilot
+    from tests.search_fixtures import POSTING
+
+    _, profile, _ = match_search
+    posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'""")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        found = store.enqueue_run(conn, "live")
+        indexed = store.ingest_posting(conn, posting["posting"], profile, found)[0]
+        gone = store.ingest_posting(conn, POSTING, profile, found)[0]
+        store.record_presence(conn, "web", [indexed, gone])
+        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
+
+    pilot.hand_over_postings(apply=False)
+    assert "Nothing changed" in capsys.readouterr().out
+    assert [posting_status(job)["open"] for job in (indexed, gone)] == [True, True]
+    assert index_rows("SELECT count(*) AS n FROM index_job_openings") == [{"n": 0}]
+    pilot.hand_over_postings(apply=True)
+    assert [posting_status(job)["open"] for job in (indexed, gone)] == [True, False]
+    assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": indexed}]
+    assert index_rows("SELECT on_board FROM job_sources") == [{"on_board": False}] * 2
+
+
 def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
     run, _, _ = match_search
 
@@ -2193,7 +2225,7 @@ def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
         raise paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_openai")
 
     monkeypatch.setattr(worker, "triage_titles", limit)
-    run_id = run("live")
+    run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
         {"state": "partial", "category": "account_openai"},

@@ -27,7 +27,7 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
 
 
 def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
-    monkeypatch.setattr(index_match, "SHADOW_CUTS", (1, 2, 4))
+    monkeypatch.setattr(match_target, "RECALL_CUTS", (1, 2, 4))
     report = {
         "positive": [1, 3], "dismissed": [4],
         "eligible_openings": [1, 2, 5], "ranked_openings": [1, 2, 3, 4, 5],

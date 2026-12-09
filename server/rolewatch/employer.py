@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import exa_client
 from .boards import ats_lead
-from .boards.common import public_url, registrable_domain
+from .boards.common import employer_brand, public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
 from .description_facts import GROUPS, WorkOptionReading, country, in_quote, work_option
 from .paid_usage import invoke_openai, provider_observer, structured_model
@@ -21,7 +21,6 @@ from .posting_facts import Claim, Fact, PostingFacts
 from .screening_facts import matching_posting_quote
 from .store import digest
 from .telemetry import EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, event, failure_reason
-from .web_postings import employer_brand
 
 RESEARCH_RESULT_LIMIT = 8
 RESEARCH_TEXT_CHARS = 4500

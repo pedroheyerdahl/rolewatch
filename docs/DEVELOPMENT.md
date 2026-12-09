@@ -24,7 +24,7 @@ Use **Settings → Schedule** to pick daily times or weekly days in your time zo
 
 ### Model assessment and discovery
 
-Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. The models and discovery budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
+Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let source discovery look for new boards and careers sites and to let screening research employers. The models and budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
 
 Rolewatch searches broadly even when you list preferred employers. The agent can search an employer’s website for individual postings after finding its careers page. Rolewatch checks supported ATS postings against the employer’s board and follows links from public web leads. Custom postings need quoted job evidence and a link path from the employer’s homepage or a careers index on the same host. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 
@@ -245,12 +245,12 @@ Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
 directory for each comparison. Keep the browser, viewport, and font
 environment the same across captures.
 
-### Worker and discovery checks
+### Worker and matching checks
 
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
 that verifies assessment restart, review acceptance, and application history.
 
-For discovery changes, run `tests/db/test_discovery.py` and try a representative
+For matching changes, run `tests/db/test_job_index.py` and try a representative
 search in a disposable workspace. When checking a screening decision, compare
 the explanation with the posting evidence. Verify that openings stay visible
 when eligibility or pay is unknown and that exclusions cite evidence of a conflict.

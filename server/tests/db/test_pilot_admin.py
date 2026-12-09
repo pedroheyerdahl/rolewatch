@@ -18,7 +18,7 @@ from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import screening_runs, api, discovery, exa, exa_client, source_http, stops, store, worker
+from rolewatch import screening_runs, api, exa_client, resume, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, daily_budget, invoke_openai, record_usage, reserve_call
 from rolewatch.telemetry import context, event
@@ -667,8 +667,8 @@ def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database
                   usage_metadata={"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}),
     ])
     exa_transport.body = b'{"results":[],"costDollars":{"total":3.00}}'
-    assert exa.search("private job search", step="discovery_search") == []
-    assert exa.search("private job search", step="discovery_search") == []
+    assert exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")["results"] == []
+    assert exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")["results"] == []
     invoke_openai(model, "Test prompt", "test", step="screening_assessment")
     with store.db() as conn:
         usage = conn.execute("""
@@ -685,7 +685,7 @@ def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database
 
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "2")
     with pytest.raises(exa_client.ExaError) as limited:
-        exa.search("A third search", step="discovery_search")
+        exa_client.post("search", {"query": "A third search"}, step="source_discovery_search")
     assert limited.value.__cause__.reason == "shared_exa"
     assert len(exa_transport.requests) == 2
 
@@ -694,7 +694,7 @@ def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monk
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Payment Required", {}, None)
     with daily_budget("source_discovery", Decimal("1")), pytest.raises(exa_client.ExaError):
-        exa.search("private job search", step="discovery_search")
+        exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")
     with store.db() as conn:
         budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
             WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
@@ -743,7 +743,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     def search(workspace_id):
         with store.bind_workspace(workspace_id):
             try:
-                exa_client.post("search", {}, step="discovery_search")
+                exa_client.post("search", {}, step="source_discovery_search")
                 return True
             except exa_client.ExaError as exc:
                 assert exc.stop and isinstance(exc.__cause__, PaidUsageLimit)
@@ -794,7 +794,7 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = b'{"results":[]}'
     with store.bind_workspace(workspace):
-        exa.search("Data roles", step="discovery_search")  # Uses the remaining $0.022, with no reported cost.
+        exa_client.post("search", {"query": "Data roles", "numResults": 25}, step="source_discovery_search")  # Reserves the remaining $0.022, with no reported cost.
         with pytest.raises(PaidUsageLimit) as error:
             reserve_call("openai", Decimal("0.001"))
         assert error.value.reason == "account_lifetime"
@@ -805,7 +805,7 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     def unexpected_model_call(*_args, **_kwargs):
         pytest.fail("Over-budget requests must stop before calling OpenAI")
 
-    monkeypatch.setattr(discovery, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=unexpected_model_call))
+    monkeypatch.setattr(resume, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=unexpected_model_call))
     response = pilot_client.post("/api/profile/work-suggestions", headers=headers, json={"prompt": "Data roles"})
     assert response.status_code == 429
     assert f"${LIFETIME_PROVIDER_BUDGET} lifetime provider budget" in response.json()["detail"]
@@ -831,7 +831,7 @@ def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_cl
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
     suggestions = {"parsed": {"titles": ["Data Engineer"], "work": ["Build data pipelines"]}}
-    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
+    monkeypatch.setattr(resume, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
 
     def join(headers):
         assert pilot_client.get("/api/session", headers=headers).status_code == 200

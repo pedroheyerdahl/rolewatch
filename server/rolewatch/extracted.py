@@ -11,11 +11,10 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from . import source_http
 from .boards import ats_lead
 from .boards.career import job_postings_from_html
-from .boards.common import host_of, plain, public_url
+from .boards.common import employer_brand, headline_names, host_of, plain, public_url
 from .config import OPENAI_MODEL
 from .paid_usage import invoke_openai, structured_model
 from .store import check_worker_stopping
-from .web_postings import employer_brand, headline_names
 
 MAX_LISTING_PAGES = 30
 MAX_DETAIL_PAGES = 300

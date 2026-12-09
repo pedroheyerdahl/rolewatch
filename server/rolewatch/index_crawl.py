@@ -482,7 +482,7 @@ def run_crawl(run):
             index_store.register_feeds(conn)
         if generate and full:
             index_store.check_crawl_claim(conn, run, lock=True)
-            index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("user_finds", "audit")))
+            index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("audit",)))
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
     feeds, boards = [], []
     for source in sources:

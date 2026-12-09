@@ -417,32 +417,48 @@ After the first crawl with embedding enabled, check the worker log for
 If rate limits repeatedly stop embedding early, add a bounded retry through
 the spend ledger so it can reserve each attempt.
 
-### Index matching shadow run
+### Index matching
 
-Run migration 31 with `python -m rolewatch.pilot migrate`. Set
-`INDEX_MATCH_MODE=shadow` on the worker to queue rank and eligibility comparisons
-for full searches. The worker defaults to `off`; use it to pause comparisons.
-Shadow uses the Search Brief query embedding and checks through 5,000 eligible
-openings. Title triage, screening, and inbox publication belong to live mode.
+Every run matches the shared index after it refreshes the watched boards.
+`MATCH_CANDIDATES` (default 1,000) sets how many best-ranked openings that pass
+the saved settings a run keeps, and `INDEX_TITLE_TRIAGE=0` sends new candidates
+straight to screening. Only candidates without a current assessment cost money.
 
-From the repository root, export the shadow scorecard or run the offline backtest:
+From the repository root, run the offline backtest against a local restore:
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/idx-5-backtest.json"
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/index-backtest.json"
 ```
 
-Run the backtest against a local restore. Pass `--recorded-queries` with a
-private shared provider-reply directory to replay exact query embeddings. The
-restore must hold the production posting embeddings for the matching model.
-The backtest reports missing embedding evidence and still checks each labeled
-opening. Pass `--decisions` with a private owner `decisions.json` to report that
-panel separately. Both commands accept `--labels` with a private JSON array of
-objects containing `workspace` and `opening_id`.
-
+Pass `--recorded-queries` with a private shared provider-reply directory to
+replay exact query embeddings. The restore must hold the production posting
+embeddings for the matching model. The backtest reports missing embedding
+evidence and still checks each labeled opening. Pass `--decisions` with a
+private owner `decisions.json` to report that panel separately, and `--labels`
+with a private JSON array of objects containing `workspace` and `opening_id`.
 The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
+
+### Hand discovery jobs over to the index
+
+Before the cutover, per-user discovery kept jobs it found on boards nobody
+watches, and on web pages, open by reading them again. Nothing reads those
+sightings after the cutover. Once the release that removes per-user discovery
+is deployed, report what handing them to the index changes:
+
+```sh
+python -m rolewatch.pilot hand-over-postings
+```
+
+The report counts inbox jobs that stay open, jobs that leave the inbox because
+the index has their opening closed, jobs that leave because the index does not
+hold them, and applications that will show as closed, with examples. It
+changes nothing. With the owner's approval, run it again with `--apply`: each
+job the index holds by its posting key is linked to that opening, and the
+untracked sightings stop counting as open. Rolling the release back does not
+undo the hand-over; the previous release then shows those jobs as closed until a
+search finds them again.
 
 ### Versioned index board facts
 

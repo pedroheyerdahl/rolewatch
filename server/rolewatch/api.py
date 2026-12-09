@@ -28,13 +28,12 @@ from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
-from .discovery import suggest_search_targets
 from .index_store import activate_board_facts_reader, index_summary, register_workspace_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INDEX_TRACKED, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
+                     NOT_BLOCKED, ON_BOARD, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
@@ -361,11 +360,10 @@ REVIEW_AD_JOIN = f"LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
 REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
 INBOX_FILTER = f"{TO_REVIEW} AND review_ad.in_review IS DISTINCT FROM false"
 
-POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) THEN
-    CASE WHEN EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
-          AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND (s.on_board OR s.last_check_present IS TRUE))
-         THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
-    END
+POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) AND NOT {ON_BOARD}
+    AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
+         AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS TRUE)))
+    THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
 END"""
 
 JOB_CARD_COLUMNS = f"""
@@ -562,7 +560,7 @@ def job_detail(conn, job_id):
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
-                   EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
+                   {ON_BOARD} AS has_live_source,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence,
@@ -880,8 +878,6 @@ RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object
         UNION ALL SELECT NULL,s.triage_issue WHERE s.triage_issue IS NOT NULL
     ) issue(error,category)
     WHERE s.run_id=r.id AND s.state IN ('error','partial')
-    UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category,NULL
-    FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""
 
 
@@ -1335,7 +1331,7 @@ def watch_job_company(job_id: str):
             except ValidationError as exc:
                 raise HTTPException(422, exc.errors()[0]["msg"]) from exc
             save_profile(conn, {**profile, "criteria": settings})
-        return {"mode": "discovery", "criteria": settings}
+        return {"mode": "preferred", "criteria": settings}
 
 
 @app.delete("/api/sources/{source_id}")
@@ -1452,7 +1448,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
         raise HTTPException(422, "Import a résumé or add and save profile experience first.")
     try:
         with stage("search_suggestions", provider="model"):
-            return suggest_search_targets(data, request.prompt)
+            return resume.suggest_search_targets(data, request.prompt)
     except (OpenAIError, ModelRefusalError, ValueError) as exc:
         http_request.state.reason = "suggestions_failed"
         raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc

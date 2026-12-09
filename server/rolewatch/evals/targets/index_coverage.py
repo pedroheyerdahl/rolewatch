@@ -12,27 +12,21 @@ from statistics import median
 from ... import index_store, job_search_apis, store
 from ...boards import ats_lead
 from ...config import INDEX_WORKSPACE_ID, provider_call_limit
-from ...countries import COUNTRIES, country_code
+from ...countries import COUNTRIES
 from ...paid_usage import PaidUsageLimit, provider_observer
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path, write_json
 from ..scorecard import completed
 
 HAS_IMPACT_GATE = False
-SAMPLES = ("user_finds", "licensed", "audit")
+SAMPLES = ("licensed", "audit")
 UNKNOWN = "unknown"
-USER_FINDS_DAYS = 30
 LICENSED_DAYS = 7
 LICENSED_ROOT = PRIVATE_EVALS / "licensed"
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
 AUDIT_MAX_USD = Decimal("25")
-# The idx-6 coverage gate: consecutive weekly user_finds scorecards that each meet the bar.
-GATE_WEEKS = 4
-GATE_MIN_REFERENCES = 500
-GATE_RECALL = 0.95
-GATE_KIND_MIN_REFERENCES = 50
-# Weekly by default. user_finds runs after every crawl.
+# Due weekly, checked after each crawl.
 AUDIT_INTERVAL = timedelta(days=7)
 AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "IN", "IT", "MX", "NL", "NZ", "PL",
                    "SG", "US", "ZA")
@@ -41,20 +35,17 @@ AUDIT_FAMILIES = ("software engineer", "registered nurse", "sales representative
 AUDIT_RESULTS_PER_QUERY = 10
 AUDIT_DAYS = 7  # Adzuna results posted within this many days.
 AUDIT_STEP = "audit_search"
-# A user find counts as found only when the index held the opening open within this long after per-user search found it.
-FOUND_WINDOW = timedelta(hours=24)
 
 
 def _text(value):
     return " ".join(str(value or "").split())
 
 
-def reference(sample, url, employer, title, location="", country=None, family=None, posted_at=None, found_at=None):
+def reference(sample, url, employer, title, location="", country=None, family=None, posted_at=None):
     lead = ats_lead(url)
     return {"sample": sample, "url": url, "employer": _text(employer), "title": _text(title),
             "location": _text(location), "country": country or UNKNOWN, "family": family or UNKNOWN,
-            "posted_at": posted_at, "found_at": found_at.isoformat() if found_at else None,
-            "source_kind": lead[0]["kind"] if lead else "web"}
+            "posted_at": posted_at, "source_kind": lead[0]["kind"] if lead else "web"}
 
 
 def _place(location):
@@ -75,31 +66,23 @@ def _location_agrees(reference_location, posting_location):
         part.strip().casefold() == place for listed in posting_location.split("|") for part in listed.split(","))
 
 
-def _open_when_found(match, found_at):
-    """Whether the index held the opening open at some point within FOUND_WINDOW after the find."""
-    return match["first_seen"] <= found_at + FOUND_WINDOW and (match["closed_at"] is None
-                                                                or match["closed_at"] >= found_at)
-
-
 def lookup_all(conn, refs):
     """Find each reference in the index by identity keys, then by employer, title, and location.
 
-    A reference with a find time counts as found only if any match, such as a repost under a new requisition, was open
-    within FOUND_WINDOW of it. One query per match kind serves every reference."""
+    One query per match kind serves every reference."""
     keys = [reference_keys(ref)[0] for ref in refs]
-    held = conn.execute("""SELECT id,state,first_seen,closed_at,identity_keys FROM rolewatch_index.openings
+    held = conn.execute("""SELECT id,state,identity_keys FROM rolewatch_index.openings
                            WHERE identity_keys && %s AND state<>'merged' ORDER BY id""",
                         (sorted({key for ref_keys in keys for key in ref_keys}),)).fetchall()
     matches = [[(row, "identity") for row in held if ref_keys and set(row["identity_keys"]) & set(ref_keys)]
                for ref_keys in keys]
-    # A find time asks for every opening of the employer and title, since a repost may have been the open one.
-    wanted = {(ref["employer"], ref["title"]) for ref, found in zip(refs, matches) if not found or ref.get("found_at")}
+    wanted = {(ref["employer"], ref["title"]) for ref, found in zip(refs, matches) if not found}
     titled = defaultdict(list)
     if wanted:
         employers, titles = zip(*wanted)
         # Return each reference's own employer and title, so the match uses PostgreSQL's lower() on both sides.
         for row in conn.execute("""
-            SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location,w.e AS employer,w.t AS title
+            SELECT o.id,o.state,v.posting->>'location' AS location,w.e AS employer,w.t AS title
             FROM unnest(%s::text[],%s::text[]) AS w(e,t)
             JOIN rolewatch_index.openings o ON lower(o.employer)=lower(w.e) AND lower(o.title)=lower(w.t)
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
@@ -108,18 +91,11 @@ def lookup_all(conn, refs):
             titled[row["employer"], row["title"]].append(row)
     results = []
     for ref, found in zip(refs, matches):
-        if not found or ref.get("found_at"):
-            matched = {row["id"] for row, _ in found}
-            found += [(row, "employer_title") for row in titled[ref["employer"], ref["title"]]
-                      if row["id"] not in matched and _location_agrees(ref["location"], row["location"])]
+        found = found or [(row, "employer_title") for row in titled[ref["employer"], ref["title"]]
+                          if _location_agrees(ref["location"], row["location"])]
         if not found:
             results.append({"found": False})
             continue
-        if found_at := ref.get("found_at"):
-            found = [(row, by) for row, by in found if _open_when_found(row, datetime.fromisoformat(found_at))]
-            if not found:
-                results.append({"found": False, "reason": "not_open_when_found"})
-                continue
         row, matched_by = found[0]
         results.append({"found": True, "matched_by": matched_by, "index_state": row["state"]})
     return results
@@ -163,11 +139,8 @@ def score(case, output):
 
 
 def _recall(rows):
-    recall = {"found": sum(row["found"] for row in rows), "references": len(rows),
-              "recall": sum(row["found"] for row in rows) / len(rows) if rows else None}
-    if late := sum(row.get("reason") == "not_open_when_found" for row in rows):
-        recall["not_open_when_found"] = late
-    return recall
+    return {"found": sum(row["found"] for row in rows), "references": len(rows),
+            "recall": sum(row["found"] for row in rows) / len(rows) if rows else None}
 
 
 def _by(rows, field):
@@ -292,27 +265,6 @@ def markdown_details(report, _amount, _whole):
 # Samples
 
 
-def user_finds_references(conn):
-    """Openings per-user discovery verified recently, read across workspaces inside a control transaction."""
-    rows = conn.execute("""
-        SELECT j.url, j.title, j.company, j.posting->>'location' AS location, j.posting_published AS posted_at,
-               r.created_at AS found_at
-        FROM discovery_leads l
-        JOIN runs r ON r.workspace_id=l.workspace_id AND r.id=l.run_id
-        JOIN jobs j ON j.workspace_id=l.workspace_id AND j.id=l.job_id
-        WHERE l.state='verified' AND r.created_at > now() - make_interval(days => %s)
-        ORDER BY j.url, r.created_at
-    """, (USER_FINDS_DAYS,)).fetchall()
-    references = {}
-    for row in rows:
-        location = row["location"] or ""
-        references.setdefault(row["url"], reference(
-            "user_finds", row["url"], row["company"], row["title"], location,
-            country=country_code(location.split(",")[-1]) or country_code(location), posted_at=row["posted_at"],
-            found_at=row["found_at"]))
-    return list(references.values())
-
-
 def licensed_references(root=LICENSED_ROOT):
     """TheirStack job records first seen within LICENSED_DAYS of the newest record in the purchase."""
     jobs = []
@@ -407,9 +359,6 @@ def audit_references(engines):
 
 def build(sample, engines=None):
     """Return the sample's references and build notes."""
-    if sample == "user_finds":
-        with store.db(control=True) as conn:
-            return user_finds_references(conn), {}
     if sample == "licensed":
         return licensed_references(), {}
     engines = audit_engines() if engines is None else engines
@@ -451,10 +400,8 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
 
 
 def after_crawl(run_id):
-    """Score user finds after each crawl, and the audit panel when it is due and an engine is keyed and capped."""
+    """Score the audit panel after a crawl when it is due and an engine is keyed and capped."""
     with store.db(control=True) as conn:
-        references = user_finds_references(conn)
-        index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
     due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
     if not due or not (engines := audit_engines(scheduled=True)):
@@ -467,53 +414,13 @@ def after_crawl(run_id):
         index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
 
 
-def week_failures(scorecard):
-    """Why one weekly user_finds scorecard misses the coverage bar. An empty list means it holds."""
-    recall = scorecard["recall"]
-    if recall["references"] < GATE_MIN_REFERENCES:
-        return [f"only {recall['references']} verified openings, need {GATE_MIN_REFERENCES}"]
-    failures = [f"total {recall['recall']:.1%}"] if recall["recall"] < GATE_RECALL else []
-    failures += [f"{kind} {cell['recall']:.1%} of {cell['references']}"
-                 for kind, cell in scorecard["recall_by"]["source_kind"].items()
-                 if cell["references"] >= GATE_KIND_MIN_REFERENCES and cell["recall"] < GATE_RECALL]
-    return failures
-
-
-def gate(conn):
-    """The last GATE_WEEKS completed weeks, newest first, with what failed in each. A week with no scorecard fails.
-
-    A week's scorecard is the last user_finds one stored in it. The streak counts passing weeks from the newest."""
-    newest = conn.execute("SELECT date_trunc('week', now())::date - 7 AS week").fetchone()["week"]
-    stored = {row["week"]: row["scorecard"] for row in conn.execute("""
-        SELECT DISTINCT ON (week) date_trunc('week', created_at)::date AS week, scorecard
-        FROM rolewatch_index.coverage_scorecards WHERE sample='user_finds' AND created_at >= %s
-        ORDER BY week DESC, created_at DESC""", (newest - timedelta(weeks=GATE_WEEKS - 1),))}
-    weeks = []
-    for age in range(GATE_WEEKS):
-        week = newest - timedelta(weeks=age)
-        weeks.append({"week": week.isoformat(),
-                      "failures": week_failures(stored[week]) if week in stored else ["no scorecard"]})
-    streak = 0
-    for week in weeks:
-        if week["failures"]:
-            break
-        streak += 1
-    return {"streak": streak, "needed": GATE_WEEKS, "holds": streak == GATE_WEEKS, "weeks": weeks}
-
-
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/, or check the gate.")
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"))
-    mode.add_argument("--gate", action="store_true", help="Print the weekly coverage streak and what failed.")
+    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/.")
+    parser.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"), required=True)
     parser.add_argument("--cache", type=Path, default=PRIVATE_EVALS / "index-coverage-cache", metavar="DIR")
     parser.add_argument("--max-usd", default=str(AUDIT_MAX_USD))
     parser.add_argument("--max-calls", type=int)
     args = parser.parse_args(argv)
-    if args.gate:
-        with store.db(control=True) as conn:
-            print(json.dumps(gate(conn), indent=2))
-        return
     sample, destination = args.build
     if sample not in SAMPLES:
         parser.error(f"Choose a sample from {', '.join(SAMPLES)}.")

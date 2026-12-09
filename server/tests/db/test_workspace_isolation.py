@@ -472,7 +472,7 @@ def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_dat
 
 
 @pytest.mark.parametrize('finished_state', ['complete', 'partial'])
-def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database, finished_state):
+def test_onboarding_uses_saved_profile_and_search_history(disposable_database, finished_state):
     workspace_id = new_workspace('user_new')
 
     def overview():
@@ -493,16 +493,15 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
         defaults = api.get_criteria()
         api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
-        checked = {'step_id': 'hn:jobs'}
-        failed = {'step_id': 'hn:jobs', 'state': 'error'}
-        bookkeeping = [{'step_id': 'agent:done'}, {'step_id': 'agent:step:02', 'payload': {'inspected': 1}}]
-        for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed, *bookkeeping])]:
+        checked = {'step_id': 'index_match'}
+        failed = {'step_id': 'index_match', 'state': 'error'}
+        for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed])]:
             add_run('search', state, steps)
             assert not overview()['onboarding']['search_completed']
         add_run('live', 'complete', [checked])
         assert not overview()['onboarding']['search_completed']
         assert not overview()['full_search_completed']
-        add_run('search', finished_state, [checked, *bookkeeping])
+        add_run('search', finished_state, [checked])
         add_run('search', 'error')
         for _ in range(51):
             add_run('live', 'complete')
@@ -849,8 +848,6 @@ def test_first_matches_backfill_skips_workspaces_that_only_cancelled_a_search(un
 
 def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, monkeypatch, token):
 
-    from rolewatch import discovery, discovery_leads, exa, jobgether
-
     run_id = uuid4()
     unnamed_steps = ('targeted-recalibration', 'location-recheck', 'profile')
     pending = {"agent:step:00": "https://fixture.test/selected", "Open web recheck": "https://fixture.test/recheck"}
@@ -889,14 +886,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     def already_checked(*_args, **_kwargs):
         pytest.fail('Collection repeated a step saved before the upgrade')
 
-    monkeypatch.setenv('EXA_API_KEY', 'fixture')
     monkeypatch.setattr(worker, 'collect', already_checked)
-    monkeypatch.setattr(discovery, 'hacker_news', already_checked)
-    monkeypatch.setattr(exa, 'search', already_checked)
-    monkeypatch.setattr(jobgether, 'candidates', already_checked)
-    monkeypatch.setattr(discovery, 'DISCOVERY_MAX_INSPECTIONS', 3)
-    inspected = []
-    monkeypatch.setattr(discovery_leads, 'get_live_pages', lambda urls, *, step: inspected.extend(urls) or dict.fromkeys(urls))
     with store.bind_workspace(alice):
         with store.db() as conn:
             saved = conn.execute("""SELECT step_id,position,name,payload FROM run_steps
@@ -912,7 +902,6 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
             assert saved[4]['payload'] == {'inspected': 3, 'ats_redirects': steps[4]['ats_redirects']}
             expire_claims(conn)
         assert process_next(None)
-        assert inspected == [pending['Open web recheck']]
         with store.db() as conn:
             assert conn.execute("SELECT greenhouse_pay_reads FROM runs WHERE id=%s", (run_id,)).fetchone() == {
                 'greenhouse_pay_reads': 5,
@@ -922,7 +911,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
                     VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
     with TestClient(api.app) as client:
         result, = client.get('/api/runs', headers=token()).json()
-        assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 10)
+        assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 11)
         assert {issue['category'] for issue in result['source_failures']} == {'temporarily_unavailable', 'account_lifetime'}
         assert client.get('/api/runs/latest', headers=token()).json()['latest']['source_failure_count'] == 2
         other, = client.get('/api/runs', headers=token('user_bob', 'bob@example.test')).json()
@@ -981,8 +970,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     from random import Random
 
     from psycopg import sql
-
-    from rolewatch.discovery_leads import _save_leads
 
     version = 'a' * 64
     review_version = 'b' * 64
@@ -1074,9 +1061,8 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
         assert client.get('/api/runs/latest', headers=bob).json()['inbox_revision'] == '2'
     with store.bind_workspace(old_workspaces['user_alice']), store.db() as conn:
         assert conn.execute("SELECT max(id) AS id FROM decision_feedback").fetchone()['id'] > 7
-        _save_leads(conn, run_id, 'fixture', [{'url': lead_url, 'title': 'Engineer', 'highlight': '', 'verified_web': True}])
         assert conn.execute("SELECT url,state FROM discovery_leads").fetchall() == [
-            {'url': lead_url, 'state': 'pending'},
+            {'url': lead_url, 'state': 'unverified'},
         ]
     with store.bind_workspace(old_workspaces['user_bob']), store.db() as conn:
         assert conn.execute("SELECT state FROM assessments WHERE version=%s", (review_version,)).fetchone()['state'] == 'review'

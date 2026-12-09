@@ -898,7 +898,7 @@ MAPPINGS = {
     "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
     "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
     "jobtech": jobtech_, "forem": forem_,
-    # A page verified on an employer site, saved by web_postings.verify_pages with its employer and location.
+    # A page earlier releases verified on an employer site, saved with its employer and location.
     "web": labels, "extracted": labels,
 }
 

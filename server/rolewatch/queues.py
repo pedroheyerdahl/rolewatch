@@ -15,6 +15,8 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
+# A watched board's refresh or the index crawl keeps a job's posting state. The index owns every job it is linked to.
+INDEX_TRACKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
 ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id) = (j.workspace_id,j.id) AND s.on_board)
     OR EXISTS (
         WITH RECURSIVE lineage(id,state,merged_into) AS (

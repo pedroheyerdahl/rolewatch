@@ -1,6 +1,6 @@
 # Rolewatch AI workflows
 
-This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it. The [job index rollout](job-index-rollout/README.md) replaces per-user discovery and preferred-employer selection (sections 5.2 and 5.3) with one shared job index.
+This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it. Runs find openings in one shared job index (sections 5.2, 5.11 and 5.12). The [job index rollout](job-index-rollout/README.md) records how it was built.
 
 ## 1. What the product has to deliver
 
@@ -49,7 +49,7 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Target seniority | `role_level` | Ranking only. Making it a hard filter is a separate product decision. | Description |
 | Salary target | `pay` | Ranking only. | Board, description |
 | Target titles | Title | Title triage and search vocabulary. Never a filter by exact match. | Board |
-| Preferred employers | `employer` | Direct part of the search budget. Broad discovery continues. | Board |
+| Preferred employers | `employer` | Source discovery looks up the employer's careers source and the crawl reads it with every other source. Matching treats its openings like any other. | Board |
 | Profile facts | None | Ground every claim about experience in user-confirmed facts, in the fit step, profile questions, and skill analysis. | Profile |
 | Decisions and skip reasons | None | Guide later searches and locate benchmark cases. An employer rejection says nothing about whether surfacing the job was right. | History |
 
@@ -103,30 +103,24 @@ Résumé text, prompts, and private decisions stay in the workspace. Reports, lo
 
 ## 3. Pipeline and boundaries
 
-Source-specific code ends at verification. Everything after it works on the same posting and its facts and never asks where they came from.
+Source-specific code ends when a posting is read into the index. Everything after it works on the same posting and its facts and never asks where they came from.
 
 ```text
-lead generation ──► verification ──► posting + facts ──► funnel ──► inbox
- (per source)        (per source)     (one shape)         (source-agnostic)
+crawl ──► index (openings + facts) ──► match ──► funnel ──► inbox
+ (per source)  (one shape, shared)    (per workspace, source-agnostic)
 ```
 
 | Stage | Job | Varies by source |
 |---|---|---|
-| Lead generation | Produce URLs that might be openings: the job index, watched ATS boards, Exa searches chosen by the planner, preferred-employer searches, Hacker News Jobs, and Jobgether offers | Yes |
-| Verification | Confirm the exact active opening and its publisher, then map it to the standard posting and its board facts. ATS adapters handle boards, and the page reader handles employer sites. | Yes |
+| Crawl | Read every registered source and watched board, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, schema.org markup and accepted extractor specs read employer sites, and feed readers read employment services. | Yes |
+| Index facts | Save board facts, a description location read, and an embedding once per posting version for every workspace | No |
+| Match | Rank the open index against the brief, check saved facts against the settings, and cut to the screening budget | No |
 | Funnel | Fill in the facts a setting needs, cheapest first, and decide after each stage whether the opening stays | No |
 | Inbox | Rank, explain, and collect decisions | No |
 
 ### 3.1 Publishers and aggregators
 
-An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. It can only point to one.
-
-Jobgether is the only aggregator Rolewatch queries, which is why it is named in the planner while Greenhouse or Lever are not. A Jobgether offer enters as a lead with a title and a company. One Exa lookup finds the employer's own posting, and that posting goes through the same verification as any other lead. The planner has a Jobgether action and a lookup budget for that extra hop. Hacker News items link to the employer's page directly and need no lookup. A requisition on Jobgether's own Lever board is rejected for the same reason.
-
-Two decisions follow:
-
-- **No aggregator abstraction yet.** With one aggregator, a generic interface would be a layer without a second caller. When a second aggregator is added, the planner's Jobgether action becomes an offer lookup with a source field.
-- **Jobgether has no benchmark target.** Choosing which offers to look up is scored with the planner. Matching an offer to the employer's posting is scored with verification.
+An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. The index keeps an aggregator's ads as leads that point at the employer's own posting, and a requisition on an aggregator's own ATS board, such as Jobgether's Lever board, is rejected. A public employment service is the publisher only when no employer posting exists. Per-user search once queried Jobgether and Hacker News Jobs directly. In the 30 days before the cutover they added 7 and 44 verified openings out of more than 4,000, and every board they pointed to was already registered, so neither has its own reader.
 
 ### 3.2 Posting facts
 
@@ -177,7 +171,7 @@ Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step 
 
 In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. [Block 5b measures them again](ai-workflow-rollout/results/5b.md) on screenings from December 2 onward. The December 8 rerun found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
 
-Title triage stays in front of the funnel on sources where reading a posting costs a request. Every hour, and as soon as a batch completes successfully, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Matching design](job-index-rollout/matching-design.md)
+Title triage stays in front of the funnel on sources where reading a posting costs a request. Every hour, and as soon as a batch completes successfully, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Index matching](#511-index-matching)
 
 Screening reuses the saved location read or fills it synchronously when it is pending or missing. It reads the other description facts on first screening and saves them separately under the same content key. Application facts have their own reader and key. Every saved read serves all workspaces.
 
@@ -215,35 +209,29 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Parameters to tune first.** Batch size, the brief projection, prompt examples, and cache key contents.
 
-### 5.2 Adaptive discovery
+### 5.2 The job index crawl
 
-**Contract.** The brief, completed queries with their yields, lead states, feedback examples, and remaining budgets go in. The next queries, leads to inspect, and offers to look up come out. Queries never contain profile details beyond the work sought, level, and hiring geography.
+**Contract.** Every registered source is read twice a day into `rolewatch_index`, once for every workspace. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read, or a read that would close most of a source's openings, closes nothing. An application a workspace tracks through the index shows as closed when its opening closes.
 
-**Structure.** A hand-written loop plans one step at a time and resumes from run steps saved in Postgres. A refusal or parse failure counts as an empty step, so one bad reply cannot fail the run.
+**Structure.** Code only, except dedup (5.10), the description location read (3.3), embeddings (5.11), and the extractor writer (5.13). Workday reads in a rolling run of its own. Each source has its adapter, and every adapter emits the same posting and board facts.
 
-**Benchmark.** Target `discovery_planner` replays a planner step on a frozen search state and scores valid actions, repeated queries, and how many inspected leads verified. Target `discovery_run` measures yield live: matched briefs at several query budgets with proportional inspection capacity, run close together against a shared cache. The measures are distinct verified openings, how many are eligible, and the incremental cost of each additional eligible opening. Recall across the open web has no denominator, so yield is reported against the pooled leads that all arms observed.
+**Benchmark.** The weekly `index_coverage` audit samples fresh postings from an outside search engine by country and job family and reports the share the index holds, by source kind. `index_coverage --build licensed` scores a licensed job-data sample the same way. Misses feed source discovery (5.12).
 
-**Parameters to tune first.** Searches per run and per step, inspections per run, results per query, leads shown to the planner, the feedback query limit, and the stopping rule.
+**Parameters to tune first.** Crawl cadence, per-source concurrency, and the Workday rolling pace.
 
-### 5.3 Preferred employers and other lead sources
+### 5.3 Preferred employers
 
-**Contract.** For a preferred employer, the target responsibilities and the employer's identity produce a short list of leads for the page reader, and uncertain leads are included. Hacker News and Jobgether are fetched in code and produce leads in the same shape.
+**Contract.** A preferred company saved in Settings is a source to read, not a separate search. Source discovery looks it up first when no registered source names it, and the crawl reads the source it adds. Matching treats the employer's openings like any other, so a preferred employer never widens or narrows the settings.
 
-**Structure.** An Exa search per employer, then one Luna call that selects which results to verify.
+**Structure.** `index_store.unread_preferred_employers` lists preferred employers that no source names. Source discovery reads the board or site a lookup returns before it registers it, and an employer whose lookup finds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time.
 
-**Benchmark.** Target `preferred_selection` compares the shortlist with verification of the entire saved result pool. The primary error is a verified opening omitted from the shortlist. The secondary error is a selected result with evidence that it is not a live requisition for the preferred employer. Unreadable pages and inconclusive verification are unknown and excluded from both counts. The scorecard also reports verified openings per employer and selection requests per verified opening.
+**Benchmark.** Covered by `source_discovery` (5.12).
 
-**Parameters to tune first.** Companies per run, shortlist size, inspections per company, and search depth.
+### 5.4 Watched boards
 
-### 5.4 Verification and the page reader
+**Contract.** A board the user watches is read in full on every run, and its new openings go through title triage and screening. Applications listed on a watched board are linked to it, so a listing that disappears after a complete read shows as closed. A failed read keeps the last known state.
 
-**Contract.** A lead, its fetched pages, and their links go in. A verified active opening, an evidenced closure, a link to follow, or nothing comes out. An opening needs the title in the page headline, the employer and one duty present literally, and a publisher chain. A search highlight alone never creates an opening.
-
-**Structure.** Luna proposes and code grounds every field. The reader treats provider and validation errors as an unavailable page and lets code defects raise.
-
-**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, missed ATS handoffs, turns used, and cost per verified opening. An ATS reference checks whether the reader handed off the exact requisition. The board adapter establishes whether the opening was active. Private scorecards use confirmed references and report how many still need review. [Verification rollout results](ai-workflow-rollout/results/3e.md)
-
-**Parameters to tune first.** Reader turns, characters of each page shown to the model, leads per batch, and follow depth.
+**Structure.** Code only, with the same adapters as the crawl. Title triage (5.1) decides new titles before Workday detail reads.
 
 ### 5.5 Posting screening
 
@@ -315,11 +303,20 @@ These are product contracts over the screening result, checked through the worke
 under the daily spend cap. It embeds the title and the configured start of the
 description, and stores one half-precision vector per version. Matching embeds
 only the Search Brief's titles and target work, and returns a scored list of
-open index IDs. The shadow cascade reads that ranking in pages and checks each
-candidate's board and saved facts before applying the cut. Openings without
-embedding coverage follow the ranked pool. Shadow compares recall at three cuts
-using applications, active restores, and explicit labels. Live matching reuses
-the normal title filter, assessment versions, and screening funnel.
+open index IDs. The match step reads that ranking in pages, checks each
+candidate's board and saved facts with `check`, and keeps the
+`MATCH_CANDIDATES` best-ranked openings that continue. Openings without
+embedding coverage follow the ranked pool. Unknown facts never exclude here.
+The cut is the same on every run over the whole open index, so a repeat run
+screens only openings that newly entered the set; candidates with a current
+assessment keep it and openings the workspace decided never return. New
+candidates go through title triage when `INDEX_TITLE_TRIAGE` allows it, then
+the screening funnel. A failed match marks the run partial.
+
+Filtering before ranking and checking ranked pages return the same openings,
+because the rules never depend on the rank. Checking pages keeps one copy of the
+rules in `check`, so matching uses every fact screening uses. A SQL prefilter on
+stored keys comes back only if p95 match latency exceeds `MATCH_P95_SECONDS`.
 
 **Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same
@@ -344,16 +341,19 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
-The [shadow scorecard](OPERATIONS.md#index-matching-shadow-run) measures ranking
-and eligibility on strong labels from multiple workspaces. The offline backtest
-uses recorded query replies when available. Screening yield and cost are
-measured during the idx-6 cutover.
+`python -m rolewatch.evals.targets.index_match --backtest DIR` audits the
+current index against strong labels: applications, restores and explicit saves,
+plus hand labels and the decision set. It ranks only with recorded query
+replies and reports recall at each cut and the positives `check` drops. A
+positive is an open opening the workspace applied to, restored, saved, or
+hand-labeled; dismissed openings form a separate comparison. Each figure is
+reported with how many positives and workspaces it rests on.
 
 ### 5.12 Source discovery
 
 **Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery adds sources the index lacks: boards on the supported ATS hosts and employers' own careers sites. It looks for sources, never for jobs, because every source it adds is read on every crawl after. A registered source that publishes no jobs is the primary error. A day that ends with budget left while searches still add sources is the secondary error.
 
-**Structure.** Bench misses come first. For each employer in the latest `user_finds` and `audit` misses whose board or site the index does not read, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
+**Structure.** Employer lookups come first: preferred employers no registered source names (5.3), then each employer in the latest `audit` misses whose board or site the index does not read. For a miss, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
 
 **Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
 
@@ -379,11 +379,11 @@ Each tool is assigned the job it does better than hand-written code.
 | Need | Tool | Decision |
 |---|---|---|
 | Typed generative calls | LangChain chat models with Pydantic structured output | Keep. One invocation path that reserves budget, records usage, and names the step. |
-| Conditional workflow | LangGraph | Keep for screening, where the graph is the funnel: fact nodes, one `check` node, and routing on what `check` still needs. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
+| Conditional workflow | LangGraph | Keep for screening, where the graph is the funnel: fact nodes, one `check` node, and routing on what `check` still needs.  |
 | Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Candidate engine for the closed questions in the application and description fact stages, each decided by its scorecard. Rejected for title triage. |
 | Facts from structured sources | Board adapters, schema.org `JobPosting` markup, and application form readers | Keep and extend. A fact a source publishes as a field is never read by a model. |
 | Jev client | `langchain-typesafe` `TypeSafeClassifier` | Candidate replacement for the hand-written request and response parsing. It must keep per-attempt usage and the 402 billing response visible to Rolewatch's accounting. [LangChain integration](https://docs.langchain.com/oss/python/integrations/providers/typesafe) |
-| Discovery and first-party retrieval | Exa Search and Contents | Keep. |
+| Source discovery and first-party retrieval | Exa Search | Keep. |
 | Typed answers about one employer or opening | Exa Decisions | Candidate for employer headquarters lookups, where one search already targets one subject. It does not fit broad discovery queries. [Exa Decisions](https://exa.ai/docs/search/decisions) |
 | Benchmark execution, recording, and replay | `rolewatch.evals` | Build. The case loop and the recorder are small and sit at functions that already exist. An HTTP cassette library would add a dependency and a request-matching problem across two HTTP clients. |
 | Experiment comparison in a hosted UI | LangSmith | Adopt for synthetic panels once uploading them is approved. Traces contain model inputs, so private sets never upload. [Observability](OBSERVABILITY.md) |
@@ -398,7 +398,7 @@ Jev's own guidance matches the failures recorded so far closely enough to serve 
 - **Set thresholds by the cost of the action.** Excluding a job needs a higher probability than forwarding a title.
 - **Check option order.** Choice answers can lean toward the first option, so the benchmark reverses the order on a sample.
 
-Three additions are left out on purpose. A general agent framework for discovery would replace a loop that already plans, executes, and resumes. A separate benchmark service would add a second place for semantics to drift. Automated prompt optimization needs a locked holdout per step before it can be trusted.
+Three additions are left out on purpose. A general agent framework for source discovery would replace a loop that already plans, executes, and resumes. A separate benchmark service would add a second place for semantics to drift. Automated prompt optimization needs a locked holdout per step before it can be trusted.
 
 ## 7. Benchmark process
 
@@ -447,7 +447,7 @@ References are specific to a stage:
 | Stage | Reference | Never substituted by |
 |---|---|---|
 | Title triage | Whether the title and saved brief warrant a read, including ambiguous titles | A later posting verdict or application decision |
-| Verification | The exact active requisition and publisher | A keyword hit or a search highlight |
+| Matching | Open openings the workspace applied to, restored, saved, or hand-labeled | A visible opening nobody dismissed |
 | Fact stages | The facts the posting states, with accepted quotes | A screening outcome |
 | Screening | Visible or excluded, the deciding criterion, and the accepted claims | Agreement between two engines |
 | Recommendation and questions | Whether the evidence supports the rank, and whether a question was warranted | An application |
@@ -473,7 +473,7 @@ Splits are made by group, so reposts, duplicate ads, and near-identical employer
 | Downstream | Items forwarded to the next stage, the cost those items incur there, and the final outcomes |
 | Latency | p50 and p95 per item and per step, split by path |
 
-Three cost denominators answer three decisions. For a prefilter, cost per incoming posting is the gate's cost plus the forwarded fraction times the average completion cost of the forwarded items. For title triage, the extra detail fetches and assessments are charged to the triage experiment. For discovery, the measure is incremental cost per additional verified, eligible opening.
+Three cost denominators answer three decisions. For a prefilter, cost per incoming posting is the gate's cost plus the forwarded fraction times the average completion cost of the forwarded items. For title triage, the extra detail fetches and assessments are charged to the triage experiment. For source discovery, the measure is incremental cost per additional opening the index holds.
 
 ### 7.6 Impact gate
 

@@ -57,8 +57,6 @@ SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
-TRACKED_BOARD_RECHECK = "tracked"
-UNWATCHED_BOARD_RECHECK = "Unwatched board recheck"
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
@@ -590,7 +588,6 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
             last_seen_at=GREATEST(job_sources.last_seen_at, excluded.last_seen_at),
             on_board=job_sources.on_board OR excluded.on_board,
             last_check_present=job_sources.last_check_present OR excluded.last_check_present""", (applied_id, ids))
-    conn.execute("UPDATE discovery_leads SET job_id=%s WHERE job_id=ANY(%s)", (applied_id, ids))
 
 
 def search_rule(conn, *, lock=False):
@@ -615,7 +612,6 @@ COMPLETED_SEARCH = """EXISTS (
     SELECT FROM runs r WHERE kind='search' AND finished_at IS NOT NULL
     AND (state='complete' OR (state='partial' AND EXISTS (
         SELECT FROM run_steps s WHERE s.run_id=r.id AND s.state IN ('ok','partial')
-            AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
     )))
 )"""
 
@@ -761,14 +757,6 @@ def _initialize_workspace(conn, workspace_id: UUID):
     conn.execute("INSERT INTO inbox_revision(workspace_id) VALUES (%s)", (workspace_id,))
 
 
-def reserve_preferred_discovery(conn, limit):
-    return conn.execute(f"""
-        INSERT INTO screening_usage(day,used,preferred_attempts) VALUES ({SCREENING_DAY},0,1)
-        ON CONFLICT (workspace_id,day) DO UPDATE SET preferred_attempts=screening_usage.preferred_attempts+1
-        WHERE screening_usage.preferred_attempts < %s RETURNING preferred_attempts
-    """, (limit,)).fetchone() is not None
-
-
 def enqueue_run(conn, kind: str, *, created_at: datetime | None = None):
     run_id = uuid4()
     conn.execute("""INSERT INTO runs(id,kind,created_at) VALUES (%s,%s,COALESCE(%s,now()))""",
@@ -794,40 +782,6 @@ def check_run_cancelled(conn, run_id, *, lock=False):
             raise CancelledError
     elif run and run["state"] == "cancelled":
         raise CancelledError
-
-
-def unwatched_board_recheck_candidates(conn, run_id):
-    # Materialize aging sources so a small sources table cannot lead to repeated history scans.
-    return conn.execute("""WITH aging AS MATERIALIZED (
-            SELECT j.id,j.url,j.title,j.company,js.source_id,js.last_seen_at,
-                   lower(COALESCE(j.posting#>>'{raw,id}',j.posting#>>'{raw,shortcode}')) AS requisition
-            FROM job_sources js JOIN jobs j ON j.id=js.job_id
-            LEFT JOIN sources s ON s.id=js.source_id
-            WHERE js.on_board AND js.source_id NOT LIKE 'web:%%' AND s.id IS NULL
-              AND j.status='Not applied yet' AND j.duplicate_of IS NULL
-              AND js.last_seen_at<=now()-interval '7 days'
-              AND NOT EXISTS (SELECT FROM discovery_leads
-                WHERE run_id=%(run)s AND query=%(query)s)
-        ), origins AS (
-            SELECT DISTINCT ON (j.id,j.source_id,l.board->>'url')
-                   l.url,l.board,l.requisition,j.title,j.company,j.source_id,j.last_seen_at
-            FROM aging j JOIN discovery_leads l ON l.job_id=j.id JOIN runs r ON r.id=l.run_id
-            WHERE l.board IS NOT NULL AND l.state IN ('verified','known')
-            ORDER BY j.id,j.source_id,l.board->>'url', (l.url=j.url) DESC,
-                     (l.requisition=j.requisition) DESC NULLS LAST, r.created_at DESC,l.url
-        ), rechecks AS (
-            SELECT l.board->>'url' AS board_url,l.requisition,
-                   max(COALESCE(r.collection_started_at,r.created_at)) AS attempted_at
-            FROM discovery_leads l JOIN runs r ON r.id=l.run_id
-            WHERE l.query=%(query)s GROUP BY l.board->>'url',l.requisition
-        )
-        SELECT o.url,o.title,o.company,o.board,o.requisition,o.source_id
-        FROM origins o
-        LEFT JOIN rechecks a ON a.board_url=o.board->>'url' AND a.requisition=o.requisition
-        WHERE GREATEST(o.last_seen_at,a.attempted_at)<=now()-interval '7 days'
-          AND NOT EXISTS (SELECT FROM discovery_leads current WHERE current.run_id=%(run)s AND current.url=o.url)
-        ORDER BY GREATEST(o.last_seen_at,a.attempted_at),o.url""",
-        {"run": run_id, "query": UNWATCHED_BOARD_RECHECK})
 
 
 ASSESSMENT_POSTING_METADATA = {index_version.INDEX_BOARD_VERSION}
@@ -1196,19 +1150,12 @@ def record_absences(conn, source_id: str, seen_ids: list[str] | None = None) -> 
 
 def record_requisition_absences(conn, board, missing):
     keys = [posting_key(board["kind"], board["url"], req) for req in missing]
-    rows = conn.execute("""WITH sightings AS (
-        SELECT job_id, bool_or(requisition=ANY(%(missing)s)) AS missing,
-            bool_or(requisition<>ALL(%(missing)s) AND state IN ('verified','known')) AS other_verified
-        FROM discovery_leads WHERE board->>'url'=%(board_url)s AND job_id IS NOT NULL GROUP BY job_id
-    ) SELECT j.id,j.url,
-        (j.id=ANY(%(ids)s) OR j.identity_keys && %(keys)s OR sightings.missing) AS linked
+    rows = conn.execute("""SELECT j.id,j.url,(j.id=ANY(%(ids)s) OR j.identity_keys && %(keys)s) AS linked
         FROM job_sources s JOIN jobs j ON j.id=s.job_id
-        LEFT JOIN sightings ON sightings.job_id=j.id
         WHERE s.source_id=%(source_id)s AND j.duplicate_of IS NULL
-          AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)
-          AND (j.status<>ALL(%(tracked)s) OR sightings.other_verified IS NOT TRUE)""",
+          AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)""",
         {"ids": [posting_id({"key": key}) for key in keys], "keys": [ats_identity_key(key) for key in keys],
-         "board_url": board["url"], "missing": list(missing), "source_id": board["id"], "tracked": list(APPLICATION_STAGES)})
+         "source_id": board["id"]})
     absent = []
     for job in rows:
         # The current link wins when a live repost replaced the original requisition.

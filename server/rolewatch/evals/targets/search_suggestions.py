@@ -1,5 +1,5 @@
 """Evaluate suggestions in three directions for each frozen synthetic profile."""
-from ... import config, discovery, jev
+from ... import config, jev, resume
 from ..scorecard import completed
 from ._profile_panel import case_input, parsed_outputs, read_panel, text_key
 
@@ -47,7 +47,7 @@ def judge_suggestions(inputs, suggestions):
 def run(case):
     inputs = case["input"]
     with parsed_outputs(STEP) as raw:
-        result = discovery.suggest_search_targets(inputs["profile"], inputs["direction"])
+        result = resume.suggest_search_targets(inputs["profile"], inputs["direction"])
     suggestions = [{"kind": kind, "text": value} for kind in ("titles", "work") for value in getattr(result, kind)]
     judgments = judge_suggestions(inputs, suggestions)
     return suggestions, raw[0], judgments

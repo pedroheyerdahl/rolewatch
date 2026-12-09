@@ -34,7 +34,7 @@ RESULTS_PER_QUERY = 100
 PLAN_HISTORY = 150
 PLAN_HISTORY_DAYS = 14
 # Bench misses come first, because those openings are ones users or the audit already found.
-MISS_SAMPLES = ("user_finds", "audit")
+MISS_SAMPLES = ("audit",)
 EMPLOYERS_PER_ROUND = 40
 EMPLOYER_RESULTS = 10
 # An employer whose lookup found nothing waits this many days, doubling with each lookup up to the maximum.
@@ -156,11 +156,16 @@ def _site_host(url):
 
 
 def due_employers():
-    """Bench misses at employers whose board or site the index does not read, one per employer, outside backoff."""
+    """Employers to look up, one each and outside backoff: preferred employers no registered source names, first, then
+    bench misses at employers whose board or site the index does not read."""
     with db(control=True) as conn:
+        preferred = index_store.unread_preferred_employers(conn)
         misses = index_store.coverage_misses(conn, MISS_SAMPLES)
         waiting = index_store.employers_waiting(conn)
     candidates = []
+    for name in preferred:
+        if (key := _name_key(name)) not in waiting:
+            candidates.append({"key": key, "employer": name, "url": "", "own": None})
     for miss in misses:
         key = _name_key(miss.get("employer") or "")
         if key and key not in waiting:
@@ -222,7 +227,7 @@ def run_round(label, searches, report):
 
 
 def discover(label):
-    """One day's discovery: bench misses first, then planned searches, until the budget or the plan runs out.
+    """One day's discovery: employer lookups first, then planned searches, until the budget or the plan runs out.
 
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
@@ -231,7 +236,7 @@ def discover(label):
         batch = employers[start:start + EMPLOYERS_PER_ROUND]
         # The board or site a miss's own link names is read first, since that is free. Only employers it does not
         # resolve cost a search for their careers page.
-        urls = [employer["url"] for employer in batch]
+        urls = [employer["url"] for employer in batch if employer["url"]]
         _register(label, *_boards_named(label, urls, urls), report)
         read = _read_by_index(employer["own"] for employer in batch if employer["own"])
         unresolved = [employer for employer in batch if not (employer["own"] and employer["own"]["url"] in read)]
