@@ -1270,6 +1270,80 @@ def test_workday_postings_join_only_by_requisition_and_a_collapsed_opening_split
     assert index_store.split_collapsed_openings(index_conn, "workday") == {}
 
 
+def feed_row(requisition, title, seen, *, url_requisition=None, site="WVUH", listed=True):
+    row = {"url": workday_posting(requisition, title, url_requisition=url_requisition, site=site)["url"],
+           "title": title, "company": f"Wvu ({site})", "description": "Care for patients.",
+           "requisition_id": requisition if listed else None, "fetched_at": seen.isoformat(),
+           "locations": json.dumps([{"label": "Morgantown", "country_iso": "US", "is_primary": True}]),
+           "raw": json.dumps({"remoteType": "On-site", "startDate": "2026-12-01"})}
+    return row
+
+
+def write_feed(path, rows):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=2)
+    return path
+
+
+def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_closes(boards, tmp_path):
+    from rolewatch import workday_feed
+
+    snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
+    site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        site["id"] = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (WVU_SITES[0],)).fetchone()["id"]
+        crawled = {"nurse": workday_feed.posting(site, feed_row("JR26-51933", "Nurse", snapshot), "JR26-51933"),
+                   "therapist": workday_feed.posting(site, feed_row("JR26-33311", "Therapist", snapshot), "JR26-33311"),
+                   "engineer": workday_feed.posting(site, feed_row("R-2729682", "Engineer", snapshot), "R-2729682"),
+                   "porter": workday_feed.posting(site, feed_row("JR26-1", "Porter", snapshot), "JR26-1"),
+                   "cook": workday_feed.posting(site, feed_row("JR26-2", "Cook", snapshot), "JR26-2")}
+        for posting in crawled.values():
+            index_store.upsert_posting(conn, site["id"], posting, snapshot - timedelta(days=1))
+        # Our own read found the porter gone after the snapshot, and saw the cook after it.
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false,closed_at=%s
+                        WHERE posting_key=%s""", (snapshot + timedelta(hours=1), crawled["porter"]["key"]))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s WHERE posting_key=%s",
+                     (snapshot + timedelta(hours=1), crawled["cook"]["key"]))
+        index_store._refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
+        versions = conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"]
+
+    rows = [feed_row("JR26-51933", "Nurse", snapshot),
+            # The engineer's URL adds a revision its requisition lacks. The therapist moved to the tenant's other site.
+            feed_row("R-2729682", "Engineer", snapshot, url_requisition="R-2729682-1"),
+            feed_row("JR26-33311", "Therapist", snapshot, site="Careers"),
+            feed_row("JR26-1", "Porter", snapshot),
+            # A row without a requisition is keyed by its URL ID.
+            feed_row("JR26-77", "Pharmacist", snapshot, listed=False)]
+    summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows), {})
+    assert summary | {"snapshot_at": None} == {
+        "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 1,
+        "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
+    presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
+        SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.sources s ON s.id=p.source_id WHERE s.url=%s""", WVU_SITES[0])}
+    # The therapist is a candidate on its old site, and its opening stays open through the other site.
+    assert {key: (row["present"], row["feed_missing_since"]) for key, row in presence.items()} == {
+        "jr26-51933": (True, None), "jr26-33311": (True, snapshot), "r-2729682": (True, None),
+        "jr26-1": (False, None), "jr26-2": (True, None), "jr26-77": (True, None)}
+    assert openings() == {"Nurse": "open", "Therapist": "open", "Engineer": "open", "Porter": "closed",
+                          "Cook": "open", "Pharmacist": "open"}
+    # Unchanged rows refresh their sighting without a version, and the moved therapist gets one on its new site.
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
+    assert index_rows("SELECT url,feed_read_at FROM rolewatch_index.sources WHERE kind=%s ORDER BY url", "workday") == [
+        {"url": WVU_SITES[1], "feed_read_at": snapshot}, {"url": WVU_SITES[0], "feed_read_at": snapshot}]
+
+    # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.
+    later = snapshot + timedelta(days=1)
+    summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row("JR26-77", "Pharmacist", later,
+                                                                                       listed=False)]), {})
+    assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
+    assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
+        {"feed_read_at": snapshot}]
+
+
 CAREERS = "https://werkenbij.vanderzee.nl"
 AGGREGATOR = "https://dewolffwerkt.nl"
 

@@ -23,6 +23,10 @@ def migrate(conn, _version):
         COMMENT ON COLUMN rolewatch_index.posting_presence.check_due_at IS
             'When a closure candidate became due an on-demand check, because it passed a workspace cut or sits in an '
             'inbox. The Workday run checks these first.';
+        ALTER TABLE rolewatch_index.sources ADD COLUMN feed_read_at timestamptz;
+        COMMENT ON COLUMN rolewatch_index.sources.feed_read_at IS
+            'The snapshot of the latest daily dataset file that read this site. Our own reads go to the sites it '
+            'does not cover first.';
         CREATE INDEX posting_presence_feed_candidates ON rolewatch_index.posting_presence (source_id)
             WHERE present AND feed_missing_since IS NOT NULL;
         CREATE TABLE rolewatch_index.feed_files (
