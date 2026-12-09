@@ -23,7 +23,7 @@ from . import scorecard
 from .recordings import CaseCalls, CaseStopped, Recorder, private_path, recording_metadata, write_atomic
 
 PRICING_DATE = "2026-12-06"
-WORKERS = 4
+WORKERS = 12
 
 
 def positive(value):

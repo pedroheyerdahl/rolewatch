@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from rolewatch import graph, paid_usage, store
-from rolewatch.evals import __main__ as cli, recordings, scorecard
+from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import discovery_run, screening, screening_assessment, screening_confirm
 from rolewatch.evals.targets.screening import replay_summary
@@ -69,6 +69,32 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["unavailable_skip"] == 1
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
+
+
+def test_decision_set_freezes_decisions_and_reports_good_kept_and_bad_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    posting = {"title": "Engineer", "company": "Acme", "description": "Build things."}
+    job = {"restored": False, "tracker_import": False, "posting": posting}
+    jobs = [{**job, "id": "applied", "status": "Submitted"},
+            {**job, "id": "declined", "status": "Decided not to apply"},
+            {**job, "id": "imported", "status": "Submitted", "tracker_import": True}]
+    answers = {decision_set.JOBS: jobs, decision_set.REASONS: [{"id": "declined", "reason": "local-employer"}],
+               decision_set.EMPLOYMENT: [], decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
+    monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
+    workspace = UUID(int=1)
+
+    assert decision_set.refresh(tmp_path, workspace)["missing_text"] == 1
+    # A later refresh keeps frozen cases when production no longer lists them and updates labels.
+    answers[decision_set.JOBS] = [{**jobs[1], "status": "Interviewing"}]
+    data = decision_set.refresh(tmp_path, workspace)
+    labels = {case["id"]: (case["label"], case["reason"]) for case in data["cases"]}
+    assert labels == {"applied": ("consider", None), "declined": ("consider", None)}
+
+    rows = [{**row, "original_queue": row["stratum"], "current": current} for row, current in zip(decision_set.decision_rows(tmp_path), ("strong", "excluded"))]
+    rows[1].update(label="skip", reason="local-employer")
+    lines = screening.markdown_details({"quality": replay_summary(rows), "items": rows}, None, None)
+    assert "**Good kept 1 of 1 · bad removed 1 of 1**" in " ".join(lines)
+    assert "| local-employer | 1 of 1 |" in lines
 
 
 def test_comparison_counts_only_pairs_with_two_results():
