@@ -1771,11 +1771,10 @@ def test_a_submit_cut_short_by_a_deploy_reuses_its_saved_input_counts(facts_boar
     assert index_crawl.poll_index_facts(Decimal(1), select=True)
     assert len(index_rows("SELECT input_tokens FROM rolewatch_index.read_input_tokens")) == 2
     monkeypatch.setattr(location_batch, "upload", upload)
-    count = location_batch.count_input
 
     def count_shared_request_only(**body):
         assert json.loads(body["input"][1]["content"])["title"] == "", "Counted a saved read again"
-        return count(**body)
+        return SimpleNamespace(input_tokens=100)
 
     monkeypatch.setattr(location_batch, "count_input", count_shared_request_only)
     assert not index_crawl.poll_index_facts(Decimal(1), select=True)
