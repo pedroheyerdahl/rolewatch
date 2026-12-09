@@ -152,15 +152,15 @@ def watch():
                   AND spent_dollars+reserved_dollars>0)""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
     if workday_feed_enabled():
         # The dataset publishes a file a day. Its closure candidates that a workspace needs must be checked within two
-        # days, and a Workday site it leaves out must be read within a week, so neither queue stalls silently.
+        # days, and a Workday site we used to read that it leaves out must be read within a week, so neither queue stalls silently.
         checks["workday_feed_stale"] = ("""NOT EXISTS (SELECT FROM rolewatch_index.feed_files
             WHERE finished_at>now()-interval '48 hours')""", ())
         checks["workday_checks_overdue"] = ("""EXISTS (SELECT FROM rolewatch_index.posting_presence
             WHERE present AND feed_missing_since IS NOT NULL AND check_due_at<now()-interval '2 days')""", ())
+        # Sites never read in full are the coverage backlog the scorecard reports, not a stalled queue.
         checks["workday_sites_unread"] = ("""EXISTS (SELECT FROM rolewatch_index.sources
-            WHERE kind='workday' AND state='active' AND created_at<now()-interval '7 days'
-              AND coalesce(feed_read_at<now()-interval '2 days',true)
-              AND coalesce(last_complete_read<now()-interval '7 days',true))""", ())
+            WHERE kind='workday' AND state='active' AND last_complete_read<now()-interval '7 days'
+              AND coalesce(feed_read_at<now()-interval '2 days',true))""", ())
     if source_discovery_daily_usd() and now.hour >= 6:
         checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
                                            (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))

@@ -42,8 +42,9 @@ EXTRACTOR_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
-# Closure candidates a rolling Workday run checks after its sites, when it reads them all before the next slot.
-BACKGROUND_CHECKS = 2000
+# Closure candidates a rolling Workday run checks at most before its sites (those due), and after them if it reads them
+# all before the next slot (the others), so neither delays its site reads by more than a share of a day's capacity.
+CLOSURE_CHECKS_PER_RUN = 2000
 # Each crawl reads the details of new requisitions, and rereads a known one once its details are this old.
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
@@ -541,7 +542,7 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
     with db(control=True) as conn:
         if due:
             index_store.request_closure_checks(conn)
-        candidates = index_store.closure_candidates(conn, due=due, limit=None if due else BACKGROUND_CHECKS)
+        candidates = index_store.closure_candidates(conn, due=due, limit=CLOSURE_CHECKS_PER_RUN)
     by_source = defaultdict(list)
     for row in candidates:
         by_source[row["source_id"]].append(row)

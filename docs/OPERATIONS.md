@@ -569,7 +569,7 @@ A file never closes a posting. A present posting its site's rows leave out becom
 (`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
-any site, then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
+any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
 card shows "may be closed". Sites the file read within two days go to the back of the Workday run's queue.
 
 Stops: `workday_feed_failed` (urgent) when an import fails; `workday_feed_stale` when no file finished in 48 hours;

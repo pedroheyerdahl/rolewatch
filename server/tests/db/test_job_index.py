@@ -1422,8 +1422,10 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
                    "engineer": workday_feed.posting(site, feed_row("R-2729682", "Engineer", snapshot), "R-2729682"),
                    "porter": workday_feed.posting(site, feed_row("JR26-1", "Porter", snapshot), "JR26-1"),
                    "cook": workday_feed.posting(site, feed_row("JR26-2", "Cook", snapshot), "JR26-2")}
+        # Our reads saved these a day before the file, with text the file writes differently.
         for posting in crawled.values():
-            list_posting(conn, WVU_SITES[0], posting, snapshot - timedelta(days=1))
+            list_posting(conn, WVU_SITES[0], {**posting, "description": "Care for patients in our words."})
+        conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s", (snapshot - timedelta(days=1),))
         # Our own read found the porter gone after the snapshot, and saw the cook after it.
         conn.execute("""UPDATE rolewatch_index.posting_presence SET present=false,closed_at=%s
                         WHERE posting_key=%s""", (snapshot + timedelta(hours=1), crawled["porter"]["key"]))
@@ -1452,7 +1454,8 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
         "jr26-1": (False, None), "jr26-2": (True, None), "jr26-77": (True, None)}
     assert openings() == {"Nurse": "open", "Therapist": "open", "Engineer": "open", "Porter": "closed",
                           "Cook": "open", "Pharmacist": "open"}
-    # Unchanged rows refresh their sighting without a version, and the moved therapist gets one on its new site.
+    # Rows of postings our reads saved only refresh their sighting, and the moved therapist gets a version on its new
+    # site.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
     assert index_rows("SELECT url,feed_read_at FROM rolewatch_index.sources WHERE kind=%s ORDER BY url", "workday") == [
         {"url": WVU_SITES[1], "feed_read_at": snapshot}, {"url": WVU_SITES[0], "feed_read_at": snapshot}]

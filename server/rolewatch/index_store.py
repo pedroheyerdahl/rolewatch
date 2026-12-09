@@ -828,15 +828,14 @@ def save_feed_rows(source, postings, seen_at):
 
     seen_at maps each posting key to when the dataset saw it. A sighting older than what our own reads last saw of a
     posting changes nothing, and one older than its confirmed closure, or than a closure with no recorded time, never
-    reopens it. A row whose title and description match the posting's saved version only refreshes its sighting, since
-    the dataset lacks fields our own detail read saves. The rows save in one transaction, again if it deadlocked."""
+    reopens it. A posting our own reads saved only gets the sighting: our detail reads own its content, and the
+    dataset's text differs from theirs in formatting, so saving it would version the posting back and forth. The rows
+    save in one transaction, again if it deadlocked."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT p.posting_key,p.present,p.last_seen,p.closed_at,p.opening_id,v.posting->>'title' AS title,
-                   v.posting->>'description' AS description
-            FROM rolewatch_index.posting_presence p
-            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-            WHERE p.source_id=%s AND p.posting_key=ANY(%s)""",
+            SELECT posting_key,present,last_seen,closed_at,opening_id,
+                   read_first_seen IS NOT NULL OR feed_first_seen IS NULL AS ours
+            FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)""",
             (source["id"], [posting["key"] for posting in postings]))}
         fresh, unchanged = [], {}
         for posting in postings:
@@ -844,7 +843,7 @@ def save_feed_rows(source, postings, seen_at):
             if row is None:
                 fresh.append(posting)
             elif row["present"] and seen_at[posting["key"]] > row["last_seen"]:
-                if (row["title"], row["description"]) == (posting["title"], posting["description"]):
+                if row["ours"]:
                     unchanged[posting["key"]] = row["opening_id"]
                 else:
                     fresh.append(posting)
