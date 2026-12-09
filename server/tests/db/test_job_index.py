@@ -12,11 +12,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from openai import APIStatusError, OpenAIError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
+from rolewatch import (api, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
@@ -144,17 +145,27 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         row, _, _ = next(index_store.match_facts(conn, [opening_id], ()))
         ref = {index_version.INDEX_BOARD_VERSION: row["version"]}
     old_revision = index_version.BOARD_FACTS_REVISION
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts_revision='zzz' WHERE version=%s",
+                     (row["version"],))
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     replacement = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field",
                                                             ref="company", quote="Acme")]))
     reader = Mock(return_value=replacement)
     monkeypatch.setattr(index_version, "board_facts", reader)
     reads_before = list(boards.reads)
-    store.require_database_schema(local=False)
-    assert boards.reads == reads_before and reader.call_count == 3
+    store.migrate(provision_local=True)
+    monkeypatch.setattr(api, "local_workspace_id", lambda: LOCAL_WORKSPACE_ID)
+    with TestClient(api.app):
+        reader.assert_not_called()
+    with store.db(control=True) as conn:
+        assert next(index_store.match_facts(conn, [opening_id], ()))[1].employer.state == "unread"
     with monkeypatch.context() as older_worker:
         older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
         assert index_store.refresh_board_facts() == 0
+    assert index_store.refresh_board_facts() == 3
+    assert boards.reads == reads_before and reader.call_count == 3
+    assert reader.call_args_list[0].args[2]["description"] == "Build streaming pipelines."
     with store.db(control=True) as conn:
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement
@@ -552,7 +563,8 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
 
     assert store.migrate() == 1
-    assert index_store.refresh_board_facts(activate=True) == 0
+    index_store.activate_board_facts_reader()
+    assert index_store.refresh_board_facts() == 0
     assert index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE version='old-display'") == []
 
     def read(hours, postings, *, complete=True, fetched=None):
@@ -2048,7 +2060,8 @@ def test_live_match_requeues_assessments_when_their_board_facts_change(match_sea
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
     monkeypatch.setattr(index_version, "board_facts", lambda *_: revised)
-    store.require_database_schema(local=True)
+    index_store.activate_board_facts_reader()
+    assert index_store.refresh_board_facts() == 3
     assert len(screen()) == 3
     assert index_rows("SELECT state,count(*) AS n FROM assessments GROUP BY state ORDER BY state") == [
         {"state": "queued", "n": 3}, {"state": "superseded", "n": 3},

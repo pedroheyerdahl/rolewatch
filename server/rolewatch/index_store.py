@@ -648,43 +648,72 @@ def _write_board_facts(conn, facts_by_version, *, first_read=False):
     opening_ids, versions = map(list, zip(*facts_by_version))
     # Merges lock openings before moving their versions.
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
+    # Fence an older reader at publication time, after parsing, so activation only waits for writes.
     return conn.execute("""
         UPDATE rolewatch_index.posting_versions v SET board_facts=read.facts,board_facts_revision=%(revision)s
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[]) AS read(opening_id,version,facts)
         WHERE (v.opening_id,v.version)=(read.opening_id,read.version)
           AND CASE WHEN %(first_read)s THEN v.board_facts_revision IS NULL
-                   ELSE v.board_facts_revision IS DISTINCT FROM %(revision)s END
+                   ELSE v.board_facts_revision IS DISTINCT FROM %(revision)s AND EXISTS (
+                       SELECT FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s FOR SHARE
+                   ) END
         RETURNING v.opening_id,v.version
     """, {"ids": opening_ids, "versions": versions, "facts": [Jsonb(facts) for facts in facts_by_version.values()],
            "first_read": first_read,
            "revision": index_version.BOARD_FACTS_REVISION}).fetchall()
 
 
-def refresh_board_facts(*, activate=False):
-    """Apply the current reader to verified versions using only their saved payloads."""
+def activate_board_facts_reader():
+    with db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.board_facts_reader (revision) VALUES (%s)
+                        ON CONFLICT (singleton) DO UPDATE SET revision=EXCLUDED.revision
+                        WHERE board_facts_reader.revision IS DISTINCT FROM EXCLUDED.revision""",
+                     (index_version.BOARD_FACTS_REVISION,))
+
+
+def refresh_board_facts():
+    """Reparse verified versions in separate transactions, starting with the open index."""
+    revision = index_version.BOARD_FACTS_REVISION
     refreshed = 0
+    after_opening = 0
     while True:
         check_worker_stopping()
         with db(control=True) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (BOARD_FACTS_REFRESH_LOCK,))
-            if activate:
-                conn.execute("""INSERT INTO rolewatch_index.board_facts_reader (revision) VALUES (%s)
-                                ON CONFLICT (singleton) DO UPDATE SET revision=EXCLUDED.revision""",
-                             (index_version.BOARD_FACTS_REVISION,))
-                activate = False
-            rows = conn.execute("""
-                SELECT v.opening_id,v.version,v.posting,s.kind
-                FROM rolewatch_index.posting_versions v JOIN rolewatch_index.sources s ON s.id=v.source_id
-                WHERE EXISTS (SELECT FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s)
-                  AND v.board_facts_revision=COALESCE(
+            reader = conn.execute("""
+                SELECT COALESCE(
                     (SELECT board_facts_revision FROM rolewatch_index.posting_versions
                      WHERE board_facts_revision<%(revision)s ORDER BY board_facts_revision DESC LIMIT 1),
                     (SELECT board_facts_revision FROM rolewatch_index.posting_versions
-                     WHERE board_facts_revision>%(revision)s ORDER BY board_facts_revision LIMIT 1))
-                LIMIT 1000
-            """, {"revision": index_version.BOARD_FACTS_REVISION}).fetchall()
-            if not rows:
+                     WHERE board_facts_revision>%(revision)s ORDER BY board_facts_revision LIMIT 1)) AS stale_revision
+                FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s
+            """, {"revision": revision}).fetchone()
+            if not reader or reader["stale_revision"] is None:
                 return refreshed
+            rows = []
+            if after_opening is not None:
+                rows = conn.execute("""
+                    SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
+                    FROM rolewatch_index.openings o
+                    CROSS JOIN LATERAL (
+                        SELECT posting,source_id FROM rolewatch_index.posting_versions
+                        WHERE (opening_id,version)=(o.id,o.current_version) AND board_facts_revision<>%s
+                        LIMIT 1
+                    ) v
+                    JOIN rolewatch_index.sources s ON s.id=v.source_id
+                    WHERE o.state='open' AND o.id>%s
+                    ORDER BY o.id LIMIT 1000
+                """, (revision, after_opening)).fetchall()
+                # Walk the open openings once instead of searching from the start for every batch.
+                after_opening = rows[-1]["opening_id"] if rows else None
+            if not rows:
+                rows = conn.execute("""
+                    SELECT v.opening_id,v.version,v.posting,s.kind FROM rolewatch_index.posting_versions v
+                    JOIN rolewatch_index.sources s ON s.id=v.source_id
+                    WHERE v.board_facts_revision=%s LIMIT 1000
+                """, (reader["stale_revision"],)).fetchall()
+            if not rows:
+                continue  # Another writer refreshed or moved the remaining versions before this read.
             refreshed += len(_write_board_facts(conn, {
                 (row["opening_id"], row["version"]): index_version.read_board_facts(row["kind"], row["posting"])
                 for row in rows

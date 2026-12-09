@@ -726,14 +726,10 @@ def require_database_schema(*, local: bool, wait_seconds: float = 0):
                 has_local = _check_workspace_mode(conn, local=local)
                 if local and not has_local:
                     raise RuntimeError("Local workspace is missing. Run python -m rolewatch.pilot migrate.")
-                break
+                return
         if version > MIGRATIONS[-1][0] or monotonic() >= deadline:
             raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
         sleep(SCHEMA_POLL_SECONDS)
-    from .index_store import refresh_board_facts
-
-    if refreshed := refresh_board_facts(activate=True):
-        print(f"Refreshed board facts for {refreshed:,} index versions from saved postings.", flush=True)
 
 
 def migrate(*, provision_local: bool = False) -> int:

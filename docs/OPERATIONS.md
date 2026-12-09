@@ -460,9 +460,10 @@ in full. Reused details and failed reads keep the last verified state. The locat
 backlog runs under the existing daily index facts budget.
 
 The index version uses the publisher fields declared in `boards/fact_inputs.py`.
-At startup, the API and worker refresh older verified facts in batches from the
-saved posting payloads before serving. The worker also refreshes any versions
-an older crawler saved during rollout. This uses no source requests or paid reads.
+The API and worker activate the reader revision at startup. The worker refreshes
+older verified facts in background batches from saved posting payloads, starting
+with the current versions of open postings. Stale facts stay unread until the
+batch refreshes them. This uses no source requests or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
 

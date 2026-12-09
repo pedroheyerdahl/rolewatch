@@ -42,11 +42,11 @@ from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_conne
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, the boards crawl, the Workday crawl, the harvest, source discovery and the facts poll.
-BACKGROUND_TASKS = 7
+# Maintenance, email delivery, both crawls, the harvest, source discovery, and the two facts jobs.
+BACKGROUND_TASKS = 8
 # Workspace runs and assessments, plus the boards and Workday crawls' writers and known-posting reads (index_crawl),
-# plus one connection per assessment that holds its fact-read claim.
-WORKER_POOL_SIZE = 24 + screening_runs.CONCURRENT_ASSESSMENTS
+# plus the board facts refresh and one connection per assessment that holds its fact-read claim.
+WORKER_POOL_SIZE = 25 + screening_runs.CONCURRENT_ASSESSMENTS
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
 READS_SELECTION_SECONDS = 3600
@@ -484,8 +484,6 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
 
 
 def maintenance_tick():
-    # Catch postings saved by an older crawler while the new worker was starting.
-    index_store.refresh_board_facts()
     with db(control=True) as conn:
         recovered = screening_runs.requeue_expired_runs(conn)
         interrupted = conn.execute("""
@@ -645,7 +643,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = crawl = workday_crawl = harvest = discovery = final_attempt = None
-    facts = shadow = None
+    facts = board_facts_refresh = shadow = None
     retry_reads = False
     last_tick = last_facts_poll = last_reads_selection = None
     while True:
@@ -665,6 +663,10 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
                 index_store.renew_crawl_lease(conn, worker_id)
             if maintenance is None:
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
+            if board_facts_refresh is None or board_facts_refresh.done():
+                if board_facts_refresh is not None and (refreshed := board_facts_refresh.result()):
+                    event("index_board_facts_refreshed", seen=refreshed)
+                board_facts_refresh = runs.submit(copy_context().run, index_store.refresh_board_facts)
             if crawl is None or crawl.done():
                 if crawl is not None:
                     crawl.result()
@@ -740,6 +742,7 @@ def main():
     if not local and not (email_configured() and admin_subject()):
         raise SystemExit("Set RESEND_API_KEY, ROLEWATCH_INVITE_FROM_EMAIL, ROLEWATCH_AUTH_CALLBACK_URL and "
                          "ROLEWATCH_ADMIN_SUBJECT on the hosted worker, which emails the admin about stops.")
+    index_store.activate_board_facts_reader()
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
     shadow_connections = 2 if mode == "shadow" else 0
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
