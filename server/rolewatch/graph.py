@@ -495,13 +495,16 @@ def missing_skill(finding, posting, profile):
     return (skill, quote) if skill and quote and mentions_skill(quote, skill) else None
 
 
+MISSING_SKILL_FLAG = "The posting requires {}, which you listed under Skills you don’t have."
+
+
 def flag_missing_skills(card, assessment, posting, profile):
     """A required skill you said you lack is flagged on the card. It never hides the opening."""
     found = [hit for finding in assessment.preference_conflicts if finding.kind == "missing_skill"
              and (hit := missing_skill(finding, posting, profile))]
     if not found:
         return card
-    flags = [f"The posting requires {skill}, which you listed under Skills you don’t have." for skill, _quote in found]
+    flags = [MISSING_SKILL_FLAG.format(skill) for skill, _quote in found]
     return {**card, "uncertainties": list(dict.fromkeys([*card["uncertainties"], *flags])),
             "requirements_fit": "gaps" if card.get("requirements_fit") in ("met", "unknown") else card.get(
                 "requirements_fit")}

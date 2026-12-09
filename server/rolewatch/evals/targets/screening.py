@@ -24,7 +24,10 @@ OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
                    "primary_work", "screening_criterion", "screening_stage", "unknowns"}
-EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
+EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence",
+                   "missing_skills"}
+# The saved missing skills a card flags, read back from the flag the fit step writes.
+MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
 LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
@@ -132,7 +135,8 @@ def legacy_rows(case, profiles):
     expected = case.get("expected")
     if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
             or expected.keys() - EXPECTED_FIELDS
-            or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
+            or not all(isinstance(value, str) for field, value in expected.items() if field not in ("evidence", "missing_skills"))
+            or not all(isinstance(skill, str) for skill in expected.get("missing_skills", []))):
         raise ValueError(f"Case {case['id']} needs supported expectation fields and an outcome of visible or excluded.")
     evidence = expected.get("evidence", [])
     if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
@@ -189,7 +193,8 @@ def fixture_score(item):
         return None
     actual = item.get("result") or {}
     screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
-    actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
+    actual = {**actual, "outcome": "excluded" if screened_out else "visible",
+              "missing_skills": [match[1] for flag in actual.get("uncertainties", ()) if (match := MISSING_SKILL.fullmatch(flag))]}
     expected = item["expected"]
     mismatches = {field: actual.get(field) for field, value in expected.items()
                   if field not in ("evidence", "unknowns") and actual.get(field) != value}

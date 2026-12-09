@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"This is a fully remote opening.","mode":"remote","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1120,"output_tokens":76,"dollars":5.343e-05,"latency_ms":4265.794215,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"This is a fully remote opening.","mode":"remote","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1120,"output_tokens":77,"dollars":5.393e-05,"latency_ms":6703.780532999986,"parsing_error":null}

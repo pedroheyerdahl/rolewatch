@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[{"quote":"We operate on a hybrid work model.","mode":"hybrid","hiring_area":null,"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1133,"output_tokens":210,"dollars":0.00012173,"latency_ms":2297.3566660000133,"parsing_error":null}
+{"parsed":{"work_options":[]},"input_tokens":1133,"output_tokens":32,"dollars":3.273e-05,"latency_ms":1438.7547930000437,"parsing_error":null}
