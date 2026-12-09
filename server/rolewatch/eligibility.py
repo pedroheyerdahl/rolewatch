@@ -257,7 +257,9 @@ def locations(facts, settings) -> list[Location]:
     result = []
     for group in groups.values() or [unmoded]:
         placed = any(claim.value.hiring_area for claim in group)
-        group = unique([*group, *(disputing if placed else board_places)])
+        # An option at a worksite no country places, as `Remote - Greater London` is, keeps its own place.
+        sited = any(claim.value.worksites for claim in group)
+        group = unique([*group, *(disputing if placed else [] if sited else board_places)])
         areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.

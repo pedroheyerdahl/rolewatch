@@ -75,7 +75,8 @@ PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor
 # Headings whose lines are pay. A benefits or perks list can state how the employer works, so it is not one.
 PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "equity", "remuneration")
 LABEL_WORDS = 6
-_SALARY = r"(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
+# An amount starts where its digits start, so a long digit run is read once, not from each of its digits.
+_SALARY = r"(?<!\d)(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
 PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b[A-Z]{{3}}\b\s*{_SALARY}|{_SALARY}\s*\b[A-Z]{{3}}\b"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
 ZONE_OFFSETS = {
