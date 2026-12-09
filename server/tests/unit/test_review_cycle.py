@@ -41,8 +41,12 @@ def test_silent_turn_ending_is_refused_until_stop_hands_out_next_step(
         check=True,
     )
 
-    def hook(handler, **event):
-        event = {"session_id": "s", "cwd": str(repo), **event}
+    # The chat starts in the checkout but opens its pull request from a worktree.
+    worktree = tmp_path / "wt"
+    subprocess.run([*git, "worktree", "add", "-q", "-b", "work", worktree], check=True)
+
+    def hook(handler, cwd=repo, **event):
+        event = {"session_id": "s", "cwd": str(cwd), **event}
         return subprocess.run(
             ["bash", "-c", handler["hooks"][0]["command"]],
             input=json.dumps(event),
@@ -53,7 +57,11 @@ def test_silent_turn_ending_is_refused_until_stop_hands_out_next_step(
 
     pr = {"command": "gh pr create --fill"}
     first = hook(
-        pre_tool, hook_event_name="PreToolUse", tool_name="Bash", tool_input=pr
+        pre_tool,
+        worktree,
+        hook_event_name="PreToolUse",
+        tool_name="Bash",
+        tool_input=pr,
     )
     assert first.returncode == 2 and "Ponytail" in first.stderr
 
@@ -62,36 +70,3 @@ def test_silent_turn_ending_is_refused_until_stop_hands_out_next_step(
     )
     assert hook(pre_tool, **silent).returncode == 2
     assert json.loads(hook(stop, hook_event_name="Stop").stdout)["reason"] == "Fix all."
-
-
-def test_stop_and_pull_request_calls_share_progress_across_checkouts(tmp_path):
-    # A chat can start in one checkout and open its pull request from a worktree.
-    home, repo, worktree = tmp_path / "home", tmp_path / "repo", tmp_path / "wt"
-    env = {**os.environ, "HOME": str(home)}
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", repo]
-    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "start"], check=True)
-    url = "https://github.com/pedroheyerdahl/rolewatch"
-    subprocess.run([*git, "remote", "add", "origin", url], check=True)
-    subprocess.run([*git, "worktree", "add", "-q", "-b", "work", worktree], check=True)
-
-    def hook(cwd, **event):
-        event = {"session_id": "s", "cwd": str(cwd), **event}
-        return subprocess.run(
-            ["python3", SCRIPT, "hook"],
-            input=json.dumps(event),
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-
-    open_pr = dict(
-        hook_event_name="PreToolUse",
-        tool_name="Bash",
-        tool_input={"command": "gh pr " + "create --fill"},
-    )
-    assert hook(worktree, **open_pr).returncode == 2
-    for _ in range(5):
-        assert hook(repo, hook_event_name="Stop").stdout
-    assert hook(repo, hook_event_name="Stop").stdout == ""
-    assert hook(worktree, **open_pr).returncode == 0
