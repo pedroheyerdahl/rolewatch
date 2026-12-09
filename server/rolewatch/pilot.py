@@ -79,16 +79,15 @@ def hand_over_postings(apply):
                 WITH workspace_jobs AS (
                     SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key,
                            ({TO_REVIEW}) AS shown
-                    {JOBS} WHERE {CANONICAL_JOB} AND NOT {INDEX_TRACKED} AND ({APPLICATIONS} OR EXISTS (
+                    {JOBS} WHERE {CANONICAL_JOB} AND ((NOT {INDEX_TRACKED} AND {APPLICATIONS}) OR EXISTS (
                         SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING}))
                 )
-                SELECT j.id, j.shown, m.opening_id FROM workspace_jobs j
+                SELECT j.id, j.shown, m.opening_id, {INDEX_TRACKED} AS linked FROM workspace_jobs j
                 LEFT JOIN ({WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""").fetchall()
-            if not jobs:
-                continue
             conn.cursor().executemany(
                 "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-                [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None])
+                # A job a run already linked keeps its link.
+                [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None and not job["linked"]])
             conn.execute(f"UPDATE job_sources s SET on_board=false WHERE {UNTRACKED_SIGHTING}")
             shown = {job["id"] for job in jobs if job["shown"]}
             for job in conn.execute(f"""

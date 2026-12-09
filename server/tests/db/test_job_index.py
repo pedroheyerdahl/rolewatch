@@ -2211,32 +2211,49 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     from tests.search_fixtures import POSTING
 
     _, profile, _ = match_search
-    posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'""")
+    first, second, _ = index_rows("""SELECT opening_id, posting FROM rolewatch_index.posting_versions
+                                         WHERE posting->>'title' LIKE 'Engineer %%' ORDER BY posting->>'title'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         found = store.enqueue_run(conn, "live")
-        indexed = store.ingest_posting(conn, posting["posting"], profile, found)[0]
+        # An application no source sights any more still gets the index's verdict on its opening.
+        applied = store.ingest_posting(conn, first["posting"], profile, found)[0]
+        conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (applied,))
         # A web page that links Engineer 2's application shares that opening's identity keys, not its posting key.
-        other, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 2'")
-        web = {**other["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
-               "application_url": other["posting"]["url"]}
+        web = {**second["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
+               "application_url": second["posting"]["url"]}
         copied = store.ingest_posting(conn, web, profile, found)[0]
         gone = store.ingest_posting(conn, POSTING, profile, found)[0]
-        store.record_presence(conn, "web", [indexed, copied, gone])
-        # An application no source sights any more still gets the index's verdict on its opening.
-        third, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 3'")
-        applied = store.ingest_posting(conn, third["posting"], profile, found)[0]
-        conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (applied,))
+        store.record_presence(conn, "web", [copied, gone])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
 
     pilot.hand_over_postings(apply=False)
     assert "Nothing changed" in capsys.readouterr().out
-    assert [posting_status(job)["open"] for job in (indexed, copied, gone)] == [True, True, True]
+    assert [posting_status(job)["open"] for job in (copied, gone)] == [True, True]
     assert index_rows("SELECT count(*) AS n FROM index_job_openings") == [{"n": 0}]
     pilot.hand_over_postings(apply=True)
-    assert [posting_status(job)["open"] for job in (indexed, copied, gone)] == [True, True, False]
+    assert [posting_status(job)["open"] for job in (applied, copied, gone)] == [True, True, False]
     assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
-        [indexed, copied, applied])
+        [applied, copied])
     assert index_rows("SELECT DISTINCT on_board FROM job_sources") == [{"on_board": False}]
+
+
+def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_search):
+    from rolewatch import pilot
+
+    _, profile, _ = match_search
+    version, = index_rows("SELECT opening_id, posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 3'")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        found = store.enqueue_run(conn, "live")
+        job = store.ingest_posting(conn, version["posting"], profile, found)[0]
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)", (job, version["opening_id"]))
+        store.record_presence(conn, "web", [job])
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET state='closed' WHERE id=%s", (version["opening_id"],))
+    assert posting_status(job)["open"]
+    pilot.hand_over_postings(apply=True)
+    # The crawl's verdict now stands, and the run's link is kept.
+    assert not posting_status(job)["open"]
+    assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": job}]
 
 
 def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
