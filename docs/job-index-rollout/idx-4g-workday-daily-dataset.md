@@ -52,12 +52,13 @@ On 2026-12-09 we tested the alternatives:
    - **Identity.** Use the requisition the live detail adapter saves (`jobPostingInfo.jobReqId`, the file's `requisition_id`) when present. That native ID is authoritative. A URL can carry a revision suffix the native ID lacks: Walmart's saved key ends in `r-2729682`, while its file URL yields `r-2729682-1`, and URL-only matching missed 2,900 present board and key pairs. The URL-derived ID is never stored as an equivalent identity key, because the adapter can cut it short: at WVU Medicine, `JR26-51933` and `JR26-33311` both yield `jr26`, and 2,236 native IDs on that host share it. The store merges openings on any overlapping key, so such an alias would collapse unrelated jobs. 189 host-scoped URL aliases in the Dec 9 file map to several native IDs.
      - A row with a native ID matches only on that ID, corroborated by an exact canonical posting URL when one is stored.
      - A row without one (19,424 on Dec 9) falls back to an exact canonical URL match.
-     - A shortened alias never joins conflicting native IDs. An existing opening keyed only by an ambiguous legacy alias needs a URL or native-ID corroboration before it is reused. Use the adapter's identities. The opening's native ATS key is host, tenant and requisition. The site belongs to the source presence. A job that moves to another site on the same host is the same opening, never a new one or a closure.
+     - A URL-derived alias is used only for a row without a native ID, and only when it maps to exactly one native ID across the file and the index. A shortened alias never joins conflicting native IDs. An existing opening keyed only by an ambiguous legacy alias needs a URL or native-ID corroboration before it is reused.
+     - **Before the first import, repair the openings that already hold several native IDs** (5 on Dec 9; one holds 294 keys). Do it through the existing merge-repair path, so incoming rows don't attach to a collapsed opening. Use the adapter's identities. The opening's native ATS key is host, tenant and requisition. The site belongs to the source presence. A job that moves to another site on the same host is the same opening, never a new one or a closure.
    - **Observation order.** Each row carries its own observation time (`fetched_at`), not the import time. A sighting older than the presence's latest authoritative read or closure changes nothing. A closed presence reopens only on a newer sighting. When the order can't be established, only a fresh read of our own reopens it. The Dec 9 file held 162 rows last fetched on Dec 7.
    - **Saving.** A file read only adds and refreshes. Save new postings, new versions and sightings through `index_store`. Unchanged rows only refresh their sighting, written in batches. Store `raw` in the shape `workday_` reads, from Workday-origin fields only.
    - **Registration.** Register sites the registry lacks only within the scope the owner set in step 0.
 2. **Closures stay authoritative.** A file never closes anything.
-   - A present posting on a site in today's file, whose requisition the file lacks, becomes a closure candidate. Our own index holds the previous state, so no copy of yesterday's file is kept.
+   - A present posting on a site in today's file, whose requisition the file lacks, becomes a closure candidate. A site whose file rows fall below the existing drop guard against our present postings counts as not read that day, so it yields no candidates. On Dec 9, two sites held 176 and 169 present postings but only a handful of file rows. Our own index holds the previous state, so no copy of yesterday's file is kept.
    - Our Workday reads check candidates through the existing detail read and `confirmed_closures`. An alternate live URL for the same requisition keeps it open.
    - **Checks happen on demand (owner, 2026-12-09).** Our measured capacity, about 9,100 successful Workday requests a day, can't check every drop. Each day about 17k to 27k jobs drop. Settling them per site saves only about 10% across the full file: an estimated 24,098 requests for 26,696 candidates, before retries. So a candidate is checked when it matters:
      - first, when it passes a workspace's cut;
@@ -102,7 +103,8 @@ On 2026-12-09 we tested the alternatives:
   - an older file sighting after a newer confirmed closure, which must not reopen it,
   - an unchecked candidate that passes a cut, which is queued first and stays visible,
   - a live job whose URL ID has a revision suffix its native ID lacks (the Walmart case), which must match and never become a candidate,
-  - two WVU rows with different native IDs and the same short URL alias, which must stay two openings.
+  - two WVU rows with different native IDs and the same short URL alias, which must stay two openings,
+  - one native ID on two career sites of the same tenant, which stays one opening.
 - `workday_feed` runs on the fixture in the unit suite, and on real files with its report attached.
 - Two consecutive `user_finds` scorecards after deploy show Workday feed-only, crawl-only, both and union recall from `index_coverage`.
 
