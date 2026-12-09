@@ -12,7 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from rolewatch import config, description_facts, graph, paid_usage, store
-from rolewatch.evals import __main__ as cli, recordings, scorecard
+from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import discovery_run, screening
 from rolewatch.evals.targets.screening import replay_summary
@@ -80,6 +80,73 @@ def test_replay_summary_compares_same_labeled_items():
     assert summary["unavailable_skip"] == 1
     assert summary["comparable"] == 3
     assert summary["unavailable"] == 2
+    items = [{"label": "skip", "reason": "local-employer", "current": "excluded"},
+             {"label": "flag", "reason": "missing-skills", "current": "plausible", "flagged": True},
+             {"label": "flag", "reason": "missing-skills", "current": "strong", "flagged": False},
+             {"label": "flag", "reason": "country-restriction", "current": "excluded"},
+             {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
+    lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
+    assert "| local-employer | 1 of 1 |" in lines
+    assert "**Flagged correctly 1 of 4** · shown without a flag 1 · hidden 1 · unavailable 1" in lines
+    assert any(line.startswith("**Good kept ") for line in lines)
+
+
+def test_flag_labeled_case_is_flagged_only_when_visible_and_asking_something():
+    def flagged(**card):
+        return screening.score({"label": "flag"}, {"result": {"outcome": "plausible", **card}})["flagged"]
+
+    assert flagged(outcome="needs_review") and flagged(unknowns=[{"criterion": "pay"}]) and flagged(requirements_fit="gaps")
+    assert not flagged() and not flagged(outcome="excluded", unknowns=[{"criterion": "pay"}])
+
+
+def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
+    rows = [{"label": label, "original_queue": "inbox", "current": current} for label, current in (
+        ("consider", "strong"), ("flag", "needs_review"), ("flag", "excluded"))]
+    quality = screening.summary(rows)
+    assert (quality["primary_errors"], quality["primary_denominator"]) == (1, 3)
+
+
+def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    posting = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",
+               "description": "Build things.", "raw": {}}
+    bare = {**posting, "description": ""}
+    jobs = [{"id": "applied", "status": "Submitted", "posting": posting},
+            {"id": "declined", "status": "Decided not to apply", "posting": posting},
+            {"id": "gone", "status": "Submitted", "posting": bare},
+            {"id": "imported", "status": "Submitted", "posting": bare},
+            {"id": "undone", "status": "Decided not to apply", "posting": posting},
+            {"id": "unclear", "status": "Decided not to apply", "posting": posting},
+            {"id": "clear", "status": "Decided not to apply", "posting": posting},
+            {"id": "skills", "status": "Decided not to apply", "posting": posting}]
+    answers = {decision_set.JOBS: jobs, decision_set.SCOPES: [{"id": "unclear", "scope": "unknown"}, {"id": "clear", "scope": "eligible"}],
+               decision_set.REASONS: [{"id": "declined", "reason": "local-employer"},
+                                      {"id": "unclear", "reason": "country-restriction"},
+                                      {"id": "clear", "reason": "country-restriction"},
+                                      {"id": "skills", "reason": "missing-skills"}],
+               decision_set.INDEXED: [{"id": "imported", "posting": posting}],
+               decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
+    monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
+    workspace = UUID(int=1)
+
+    # An import with no text is recovered from the job index. One found nowhere is counted.
+    first = decision_set.refresh(tmp_path, workspace)
+    assert first["missing_text"] == 1
+    # A declined job stays visible with a flag when the rules only flag its reason or its location was unclear.
+    assert {case["id"]: case["label"] for case in first["cases"] if case["id"] in ("unclear", "clear", "skills")} == {
+        "unclear": "flag", "clear": "skip", "skills": "flag"}
+    # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
+    answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
+    answers[decision_set.JOBS][0]["status"] = "Decided not to apply"
+    data = decision_set.refresh(tmp_path, workspace)
+    assert [(case["id"], case["label"], case["posting"]) for case in data["cases"]] == [
+        ("applied", "skip", posting), ("declined", "skip", posting)]
+
+    posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
+    assert "board_facts" in posting and "raw" not in posting
+    with pytest.raises(SystemExit):
+        cli.main(["screening", "--dataset", str(tmp_path)])
+    assert "Pass --max-usd for paid runs on a private set." in capsys.readouterr().err
 
 
 def test_comparison_counts_only_pairs_with_two_results():
@@ -493,6 +560,34 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
     assert json.loads(candidate.read_text())["cost"]["usd"] == cached["cost"]["usd"]
 
 
+def test_a_recording_run_searches_a_repeated_headquarters_request_once_and_never_uses_the_production_key(tmp_path, monkeypatch):
+    panel = tmp_path / "panel.json"
+    write_panel(panel, {"id": "first"}, {"id": "second"})
+    searches, keys = [], []
+
+    def run(_case):
+        def search():
+            searches.append(True)
+            keys.append(config.exa_api_key())
+            return {"dollars": 0.01, "latency_ms": 20}
+
+        paid_usage.observe_provider_call("exa", "eligibility_research", {"query": "company address"}, 0.1, search)
+        paid_usage.observe_provider_call("exa", "source_discovery_search", {"query": "boards"}, 0.1, search)
+        return {"result": {"outcome": "strong"}}
+
+    monkeypatch.setattr(screening, "run", run)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setenv("EXA_API_KEY", "production-key")
+    monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "eval-key")
+    report = tmp_path / "report.json"
+    assert cli.main(["screening", "--dataset", str(panel), "--record", str(tmp_path / "tape"), "--out", str(report)]) == 0
+    # The headquarters search runs once for both cases. Source discovery pays for every search.
+    assert searches == [True] * 3
+    assert keys == ["eval-key"] * 3
+    assert sorted(row["cost_usd"] for row in json.loads(report.read_text())["items"]) == [0.01, 0.02]
+    assert len(list((tmp_path / "tape" / "eligibility_research").rglob("*.json"))) == 2
+
+
 @pytest.mark.parametrize("has_manifest", [True, False], ids=["manifest", "legacy-cache"])
 def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatch, capsys, has_manifest):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
@@ -546,7 +641,8 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
 
     monkeypatch.setattr(graph, "ScreeningAttempt", Attempt)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setenv("EXA_API_KEY", "fixture-key")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setenv("ROLEWATCH_EVAL_EXA_API_KEY", "fixture-key")
     directory = tmp_path / "tape"
     report = directory / "report.json"
     args = ["screening", "--workspace", str(workspace), "--out", str(report)]
@@ -558,7 +654,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     if reply.parent != step:
         reply.parent.rmdir()
     step.rmdir()
-    monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.delenv("ROLEWATCH_EVAL_EXA_API_KEY")
     if capture_mode == "cache":
         assert cli.main([*args, "--cache", str(directory)]) == 0
     monkeypatch.delenv("OPENAI_API_KEY")
