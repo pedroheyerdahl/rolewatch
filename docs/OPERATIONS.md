@@ -17,7 +17,7 @@ Run hosted application commands inside the Railway environment.
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
-| Worker | `ROLEWATCH_ADMIN_SUBJECT`, `ROLEWATCH_AUTH_CALLBACK_URL`, `RESEND_API_KEY`, and `ROLEWATCH_INVITE_FROM_EMAIL` for invite request alerts and the first-matches email. Use the same values as the API. |
+| Worker | `ROLEWATCH_ADMIN_SUBJECT`, `ROLEWATCH_AUTH_CALLBACK_URL`, `RESEND_API_KEY`, and `ROLEWATCH_INVITE_FROM_EMAIL` for invite request alerts, the first-matches email, and [stop alerts](OBSERVABILITY.md#automatic-stops). The hosted worker refuses to start without them. Use the same values as the API. |
 | Backup | `BACKUP_BUCKET` and `BACKUP_ENDPOINT` for the S3-compatible bucket name and endpoint URL. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can upload and read objects under `rolewatch/` in that bucket. |
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
@@ -512,7 +512,7 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
-The worker crawls every active index source at 05:00 and 17:00 UTC, in two runs per slot (`crawl_runs.scope`).
+The worker crawls every active index source at 05:00 and 17:00 UTC, in two runs per slot (`crawl_runs.scope`, migration 33).
 The boards run reads every source but Workday's in lanes: each platform host (a host with at least 20 active
 sources, such as Greenhouse's API, read eight requests at a time), employer sites with extractors, and one shared
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it

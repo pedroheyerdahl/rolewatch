@@ -16,6 +16,7 @@ from .posting_facts import PostingFacts
 from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, SKIPPED
 from .screening_runs import LEASE_DURATION
 from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, digest, identity_keys
+from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
 PLATFORM_HOST_SOURCES = 20
@@ -558,8 +559,9 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     return _refresh_openings(conn, sorted(absent | gone)), held
 
 
-def _pause(conn, source_id):
+def _pause(conn, source_id, reason="mass_closure_held"):
     conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+    event("index_source_paused", level="warn", reason=reason)
 
 
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
@@ -672,9 +674,12 @@ def _save_postings(conn, source, postings):
 
 def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True):
     if count_failure and step["state"] != "complete":
-        conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
+        paused = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
                             state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                            updated_at=now() WHERE id=%s""", (SOURCE_FAILURE_LIMIT, source["id"]))
+                            updated_at=now() WHERE id=%s RETURNING consecutive_failures=%s AS paused""",
+                              (SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)).fetchone()["paused"]
+        if paused:
+            event("index_source_paused", level="warn", reason="repeated_failures", kind=source["kind"])
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
@@ -748,7 +753,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                     WHERE source_id=%s
                 """, (Jsonb(extractor_spec) if extractor_spec else None, source["id"]))
             elif extractor_terminal:
-                _pause(conn, source["id"])
+                _pause(conn, source["id"], "extractor_unsupported")
         if source.get("aggregator"):
             save_leads(conn, source["id"], postings, gone)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.

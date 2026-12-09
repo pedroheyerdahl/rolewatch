@@ -1,6 +1,7 @@
 import json
 import os
 from contextlib import contextmanager, nullcontext
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -195,6 +196,16 @@ def workos_signing_key():
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def hosted_worker_email(monkeypatch):
+    """The settings a hosted worker needs to email the admin about stops. Nothing is sent."""
+    monkeypatch.setenv("RESEND_API_KEY", "fixture")
+    monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@rolewatch.example")
+    monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example/auth/callback")
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_admin")
+    monkeypatch.setattr(source_http.OPENER, "open", lambda *_args, **_kwargs: BytesIO(b'{"id":"fixture"}'))
 
 
 @pytest.fixture

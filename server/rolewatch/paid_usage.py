@@ -103,6 +103,10 @@ class PaidUsageLimit(Exception):
     def __init__(self, message, day, *, reason="unknown"):
         super().__init__(message)
         self.reason = reason
+        # Every limit reached is a stop, except a wait for reservations still in flight.
+        if reason != LIFETIME_RESERVATION_PENDING:
+            workspace = current_workspace_id()
+            event("paid_limit_reached", level="warn", reason=reason, workspace_id=workspace and str(workspace))
         self.work_deferred = day is not None
         self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc) if day is not None else None
 

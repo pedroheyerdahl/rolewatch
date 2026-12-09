@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
-from . import application_stats, resume, screening_runs
+from . import application_stats, resume, screening_runs, stops
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
@@ -53,7 +53,7 @@ async def lifespan(app):
         validate_pilot_limits()
         workos_config()
     require_database_schema(local=local is not None)
-    with connection_pool() as pool:
+    with connection_pool() as pool, stops.recording():
         app.state.connection_pool = pool
         try:
             yield
