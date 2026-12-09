@@ -49,8 +49,8 @@ OPEN_POSTINGS = """
     WHERE o.state = 'open'
 """
 
-# Keys follow the rules and the facts they read: the board reader and the location read. A change to any of them
-# recomputes every key.
+# Keys follow the rules and the facts they read: the board reader, the location read and the detail read. A change
+# to any of them recomputes every key.
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
                             for name in ("eligibility.py", "posting_facts.py", "countries.json", "utc_offsets.json")),
@@ -59,7 +59,7 @@ KEYS_CODE_REVISION = sha256("\n".join([
 
 @cache
 def location_keys_revision():
-    return sha256(f"{KEYS_CODE_REVISION}\n{fact_steps()[0]}".encode()).hexdigest()
+    return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
 
 
 # A posting is kept unless its saved keys, computed from the facts the check reads, leave out the search's keys.
