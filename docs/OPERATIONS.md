@@ -337,15 +337,24 @@ FROM rolewatch_control.provider_usage
 WHERE reserved_dollars > 0;
 ```
 
-After confirming every returned reservation is abandoned, move those amounts
-to unreported cost in one transaction. This keeps the lifetime budget
-conservative and releases the holds. Daily call counts stay recorded.
+Also inspect the budget holds in `rolewatch_control.daily_budgets`. Before
+recovery, settle active provider batches, including index description-fact
+batches. Confirm that the remaining holds are abandoned. Move the provider holds
+to unreported cost and the budget holds to spend in one transaction. This keeps
+the lifetime and rollout budgets conservative and preserves daily call counts.
 
 ```sql
+BEGIN;
 UPDATE rolewatch_control.provider_usage
 SET unreported_dollars = unreported_dollars + reserved_dollars,
     reserved_dollars = 0
 WHERE reserved_dollars > 0;
+
+UPDATE rolewatch_control.daily_budgets
+SET spent_dollars = spent_dollars + reserved_dollars,
+    reserved_dollars = 0
+WHERE reserved_dollars > 0;
+COMMIT;
 ```
 
 ## Backfills

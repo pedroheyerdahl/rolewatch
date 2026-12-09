@@ -18,7 +18,7 @@ from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
 from .paid_usage import (PaidUsageLimit, bind_provider_claim_check, provider_budget, provider_cost_observer,
                          stop_total_budget, total_budget_stopped)
-from .telemetry import context, event, failure_reason
+from .telemetry import OPENAI_QUOTA_ERROR, context, event, failure_reason
 
 INDEX_SHADOW_BUDGET = "index_shadow"
 INDEX_SHADOW_TOTAL_USD = Decimal("15")
@@ -118,17 +118,12 @@ def _profile():
     return profile, graph.settings({"profile": {**profile, "blocked_employers": blocked}})
 
 
-def _candidates(workspace, profile, settings, limit, *, evidence=None, positives=(), decided=None):
+def _candidates(workspace, profile, settings, limit, *, evidence=None, discovery=None):
     brief = stage_brief(store.criteria_from(profile), "index_match")
     evidence = {} if evidence is None else evidence
-    shadow = decided is not None
-    with store.bind_workspace(INDEX_WORKSPACE_ID) if shadow else nullcontext():
-        ids = index_match.match(workspace, brief, settings, evidence=evidence, positives=positives,
-                                limit=max(limit, max(index_match.SHADOW_CUTS)) if shadow else limit,
-                                snapshot=shadow, excluded=decided)[:limit]
-    versions = evidence.pop("versions")
-    with store.db(control=True) as conn:
-        return index_store.match_postings(conn, [(opening, versions[opening]) for opening in ids])
+    with store.bind_workspace(INDEX_WORKSPACE_ID) if discovery is not None else nullcontext():
+        index_match.match(workspace, brief, settings, evidence=evidence, limit=limit, discovery=discovery)
+    return evidence.pop("postings")
 
 
 def _triage(titles, profile, title_filter, *, shadow=False):
@@ -150,7 +145,10 @@ def _triage(titles, profile, title_filter, *, shadow=False):
         conn.execute("""INSERT INTO index_match_title_triage(cache) VALUES (%s)
                         ON CONFLICT (workspace_id) DO UPDATE SET cache=EXCLUDED.cache""",
                      (Jsonb(source["title_triage"]),))
-    return dropped - deferred, deferred, source.get("title_triage_usage", {}) | {"deferred_reason": source.get("triage_deferred")}
+    return dropped - deferred, deferred, source.get("title_triage_usage", {}) | {
+        "deferred_reason": source.get("triage_deferred"),
+        "billing_blocked": source.get("triage_billing_blocked", False),
+    }
 
 
 def live_run(run, title_filter):
@@ -171,44 +169,60 @@ def live_run(run, title_filter):
               AND j.duplicate_of IS NULL AND j.status='Not applied yet'
         """, (list(versions.values()),))}
     due = [row for row in candidates if versions[row["id"]] not in reusable]
-    dropped, deferred, _ = _triage([row["posting"]["title"] for row in due], profile, title_filter)
-    for batch in batched(candidates, 25):
+    dropped, deferred, usage = _triage([row["posting"]["title"] for row in due], profile, title_filter)
+    refs = [(row["id"], row["version"]) for row in candidates]
+    with store.db(control=True) as index:
+        current = index_store.match_postings(index, refs, lock=True)
         with store.db() as conn:
             store.check_run_cancelled(conn, run["id"], lock=True)
-            profile = store.profile_data(conn, lock=True)
-            if (store.screening_profile(profile) != snapshot
-                    or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
-                raise ProfileChanged
-            links, seen, queued = [], 0, 0
-            for row in batch:
-                posting = row["posting"]
-                aliases = set(row["identity_keys"])
-                known = reusable.get(versions[row["id"]])
-                # A previously linked identity can be counted as seen without refreshing the job.
-                if known and row["id"] in known["openings"] and aliases.issubset(known["identity_keys"] or ()):
-                    store.record_run_posting(conn, run["id"], known["job_id"], "reused")
-                    seen += 1
-                    continue
-                if known is None and posting["title"] in dropped | deferred:
-                    continue
-                job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"])
-                if job_id:
-                    links.append((job_id, row["id"]))
-                    seen += 1
-                    queued += inserted
-            if links:
-                with conn.cursor() as cursor:
-                    cursor.executemany("""INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)
-                                          ON CONFLICT DO NOTHING""", links)
-            if seen:
-                screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
+            repaired = index_store.repair_split_links(
+                conn, [row["id"] for row in current], [store.posting_id(row["posting"]) for row in current],
+            )
+        for batch in batched(current, 25):
+            with store.db() as conn:
+                store.check_run_cancelled(conn, run["id"], lock=True)
+                profile = store.profile_data(conn, lock=True)
+                if (store.screening_profile(profile) != snapshot
+                        or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
+                    raise ProfileChanged
+                links, seen, queued = [], 0, 0
+                for row in batch:
+                    posting = row["posting"]
+                    aliases = set(row["identity_keys"])
+                    known = reusable.get(versions[row["id"]])
+                    # A previously linked identity can be counted as seen without refreshing the job.
+                    if (known and known["job_id"] not in repaired and row["id"] in known["openings"]
+                            and aliases.issubset(known["identity_keys"] or ())):
+                        store.record_run_posting(conn, run["id"], known["job_id"], "reused")
+                        seen += 1
+                        continue
+                    if known is None and posting["title"] in dropped | deferred:
+                        continue
+                    job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"])
+                    if job_id:
+                        links.append((job_id, row["id"]))
+                        seen += 1
+                        queued += inserted
+                if links:
+                    with conn.cursor() as cursor:
+                        cursor.executemany("""INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)
+                                              ON CONFLICT DO NOTHING""", links)
+                if seen:
+                    screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
+
+    issue = OPENAI_QUOTA_ERROR if usage.get("billing_blocked") else usage.get("deferred_reason")
+    if issue or len(current) != len(candidates):
+        with store.db() as conn:
+            store.check_run_cancelled(conn, run["id"], lock=True)
+            screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="partial",
+                                         category=issue or "posting_changed")
 
 
 def _history(conn, versions):
     if not versions:
         return {}
-    return {row["opening_id"]: row["outcome"] for row in conn.execute("""
-        SELECT s.opening_id,s.outcome FROM index_match_screenings s
+    return {row["opening_id"]: row for row in conn.execute("""
+        SELECT s.opening_id,s.outcome,s.run_id,s.metrics FROM index_match_screenings s
         JOIN unnest(%s::bigint[],%s::text[]) wanted(opening_id,assessment_version) USING (opening_id,assessment_version)
     """, (list(versions), list(versions.values())))}
 
@@ -227,11 +241,11 @@ def _reserve_screenings(conn, run_id, count):
 def _dry_screen(screening_graph, row, profile):
     store.check_worker_stopping()
     profile_input = store.screening_envelope(store.normalize_screening_posting(row["posting"]), profile)
-    attempt = graph.saved_screening_attempt(final=False)
+    attempt = graph.saved_screening_attempt(final=False, defer_on_limit=True)
     with store.bind_workspace(INDEX_WORKSPACE_ID), measure() as metrics:
         try:
             output = screening_graph.invoke({"input": profile_input}, context=attempt)
-        except (CancelledError, store.WorkspaceBlocked):
+        except (CancelledError, DatabaseError, store.WorkspaceBlocked):
             raise
         except PaidUsageLimit as error:
             return row, {"stage": "screening_deferred", "reason": error.reason}, metrics
@@ -263,18 +277,25 @@ def _screen_candidates(run_id, screening_graph, pending, profile, outcomes):
                 break
             tasks = [pool.submit(copy_context().run, _dry_screen, screening_graph, row, profile)
                      for row in batch[:allowed]]
-            saved, deferred = [], False
+            saved, deferred, database_error = [], False, None
             for future in tasks:
-                row, result, metrics = future.result()
+                try:
+                    row, result, metrics = future.result()
+                except DatabaseError as error:
+                    database_error = error
+                    continue
                 outcome = outcomes[row["id"]]
-                outcome.update(result, **_add_metrics(outcome, metrics))
+                merged_metrics = _add_metrics(outcome, metrics)
+                outcome.update(result, **merged_metrics)
                 deferred |= result["stage"] == "screening_deferred"
                 if result["stage"] == "screened":
-                    saved.append((row["id"], outcome["assessment_version"], result["outcome"]))
+                    saved.append((row["id"], outcome["assessment_version"], result["outcome"], run_id, Jsonb(merged_metrics)))
             if saved:
                 with store.db() as conn, conn.cursor() as cur:
-                    cur.executemany("""INSERT INTO index_match_screenings(opening_id,assessment_version,outcome)
-                        VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""", saved)
+                    cur.executemany("""INSERT INTO index_match_screenings(opening_id,assessment_version,outcome,run_id,metrics)
+                        VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", saved)
+            if database_error is not None:
+                raise database_error
             if deferred:
                 break
 
@@ -299,41 +320,35 @@ def _paths(found, mapped, candidates, examined):
 
 
 def _prepare_shadow(workspace, discovery, profile, settings, digest):
-    found = discovery.pop("found")
-    decided = set(discovery.pop("decided"))
-    with store.db() as conn:
-        mapped = index_store.discovery_openings(conn, found)
-    already_decided = [row["id"] for row in found
-                       if mapped.get(row["id"]) and decided.issuperset(mapped[row["id"]])]
-    found = [row for row in found if row["id"] not in already_decided]
-    mapped = {job: [opening for opening in openings if opening not in decided] for job, openings in mapped.items()}
-    positives = {opening for row in found if row["visible"] for opening in mapped.get(row["id"], ())}
     limit = candidate_limit()
     evidence = {}
     with measure() as matching:
-        candidates = _candidates(workspace, profile, settings, limit, evidence=evidence,
-                                 positives={opening for row in found for opening in mapped.get(row["id"], ())}, decided=sorted(decided))
+        candidates = _candidates(workspace, profile, settings, limit, evidence=evidence, discovery=discovery)
+    found = discovery.pop("found")
+    discovery.pop("decided")
+    decided = set(evidence.pop("decided_openings"))
+    mapped = evidence.pop("discovery_openings")
+    already_decided = {row["id"] for row in found
+                       if mapped.get(row["id"]) and decided.issuperset(mapped[row["id"]])}
+    found = [row for row in found if row["id"] not in already_decided]
+    mapped = {job: [opening for opening in openings if opening not in decided] for job, openings in mapped.items()}
+    positives = {opening for row in found if row["visible"] for opening in mapped.get(row["id"], ())}
     snapshot = store.screening_profile(profile)
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
-        cached = _history(conn, versions)
         repeat = conn.execute("""SELECT EXISTS (SELECT FROM index_matches
                                  WHERE discovery->>'context'=%s AND report->>'state'='complete') AS repeat""",
                               (digest,)).fetchone()["repeat"]
     outcomes = []
     for row in candidates:
         opening = row["id"]
-        outcome = {"opening_id": opening, "version": row["version"], "assessment_version": versions[opening]}
-        if opening in cached:
-            outcome.update(outcome=cached[opening], stage="reused")
-        else:
-            outcome["stage"] = "title_deferred"
-        outcomes.append(outcome)
+        outcomes.append({"opening_id": opening, "version": row["version"],
+                         "assessment_version": versions[opening], "stage": "title_deferred"})
     return {
         "route": SCREENING_ROUTE, "cut": limit, "repeat": repeat,
         **evidence, "positives": sorted(positives), "candidates": outcomes,
         "paths": _paths(found, mapped, [row["id"] for row in candidates], evidence["check_drops"])
-                 | {"already_decided": already_decided},
+                 | {"already_decided": sorted(already_decided)},
         "matching": matching,
         "discovery": {**discovery, "visible": sum(row["visible"] for row in found),
                       "assessed": sum(row["assessed"] for row in found)},
@@ -354,9 +369,20 @@ def shadow_run(workspace, run_id, discovery, title_filter, screening_graph, prev
     else:
         report, candidates = _prepare_shadow(workspace, discovery, profile, settings, digest)
     outcomes = {row["opening_id"]: row for row in report["candidates"]}
+    deferred_stages = ("title_deferred", "screening_deferred")
+    with store.db() as conn:
+        saved = _history(conn, {opening: outcome["assessment_version"] for opening, outcome in outcomes.items()
+                                if outcome["stage"] in deferred_stages})
     available = {row["id"] for row in candidates}
     for opening, outcome in outcomes.items():
-        if opening not in available and outcome["stage"] in ("title_deferred", "screening_deferred"):
+        if kept := saved.get(opening):
+            outcome.pop("reason", None)
+            same_run = kept["run_id"] == run_id
+            outcome.update(outcome=kept["outcome"], stage="screened" if same_run else "reused")
+            if same_run:
+                outcome.update(kept["metrics"])
+                report["screening_interrupted"] = True
+        elif opening not in available and outcome["stage"] in deferred_stages:
             outcome["stage"] = "posting_changed"
 
     due = [row for row in candidates if outcomes[row["id"]]["stage"] == "title_deferred"]

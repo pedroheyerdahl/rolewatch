@@ -500,14 +500,24 @@ def _publisher_domain(publisher, url):
     return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
 
 
+# A confirmed current posting or open link owns a workspace job after an index split.
+INDEX_IDENTITY_CONFLICT = """
+    EXISTS (
+        SELECT FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+        WHERE x.job_id=j.id AND o.state='open' AND o.id<>%(opening)s
+    ) OR EXISTS (
+        SELECT FROM rolewatch_index.posting_presence p JOIN rolewatch_index.openings o ON o.id=p.opening_id
+        WHERE p.posting_key=j.posting->>'key' AND o.state='open' AND o.id<>%(opening)s
+    )
+"""
+
+
 def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, opening_id=None):
     rows = conn.execute(
-        """SELECT id, status, url, posting->>'key' AS key, posting #> '{raw,publisher}' AS publisher
-           FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %s OR j.id=%s)
-             AND (%s::bigint IS NULL OR NOT EXISTS (
-                 SELECT FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
-                 WHERE x.job_id=j.id AND o.state='open' AND o.id<>%s
-             ))""", (keys, web_id, opening_id, opening_id),
+        f"""SELECT id, status, url, posting->>'key' AS key, posting #> '{{raw,publisher}}' AS publisher
+            FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %(keys)s OR j.id=%(native)s)
+              AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))""",
+        {"keys": keys, "native": web_id, "opening": opening_id},
     ).fetchall() if keys or web_id else []
     if redirect_sources:
         rows.extend(conn.execute(f"""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
@@ -1080,6 +1090,10 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
             return job_id, False, "verified"
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
         return job_id, queued, "verified"
+    if opening_id is not None and not match and conn.execute(
+            f"SELECT 1 FROM jobs j WHERE j.id=%(native)s AND ({INDEX_IDENTITY_CONFLICT})",
+            {"native": native, "opening": opening_id}).fetchone():
+        return None, False, "unverified"
     if not allow_new and not match and not conn.execute("SELECT 1 FROM jobs WHERE id=%s", (native,)).fetchone():
         return None, False, "title_filtered"
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))

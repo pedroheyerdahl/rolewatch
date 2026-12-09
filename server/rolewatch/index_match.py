@@ -229,7 +229,7 @@ def _check_posting(board, saved, location, detail, settings):
     return check(merge(board, *(saved[step] for step in (location, detail) if step in saved)), settings)
 
 
-def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None, snapshot=False, excluded=None):
+def match(workspace, brief, settings, *, evidence=None, limit=None, discovery=None):
     """Rank the open index, then fill the cut with the first openings eligibility lets through.
 
     The caller owns provider billing. Only reads of workspace decisions bind the search workspace.
@@ -238,20 +238,26 @@ def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None
     if limit <= 0:
         return []
     engine = RANKING_ENGINE
-    if excluded is None:
+    if discovery is None:
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
+    check_limit = max(limit, max(SHADOW_CUTS)) if discovery is not None else limit
     vectors = query_vectors(brief, engine)
     steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
     location = steps[description_facts.LOCATION_STEP]
     detail = steps[description_facts.STEP]
     candidates, versions, rejected = [], {}, {}
     with db(control=True, read_snapshot=True) as conn:
+        if discovery is not None:
+            excluded = sorted(set(index_store.opening_aliases(conn, discovery["decided"]).values()))
+            mapped = index_store.discovery_openings(conn, discovery["found"])
+            evidence.update(decided_openings=excluded, discovery_openings=mapped)
+            positives = {opening for ids in mapped.values() for opening in ids}
         ranked = [opening for opening, _ in rank(conn, brief, vectors, excluded=excluded)]
         # An embedding backlog must not hide verified openings. Unranked openings follow ranked ones.
         embedded = len(ranked)
         ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
-        pending_positives = set(positives).intersection(ranked)
+        pending_positives = positives.intersection(ranked) if discovery is not None else set()
         checked = 0
         for page in batched(ranked, MATCH_PAGE):
             for row, board, saved in index_store.match_facts(conn, page, steps.values()):
@@ -262,13 +268,13 @@ def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None
                 if result.outcome == "continue":
                     candidates.append(opening)
                     versions[opening] = row["version"]
-                    if len(candidates) == limit:
+                    if len(candidates) == check_limit:
                         break
-                elif snapshot:
+                elif discovery is not None and (checked <= max(RANK_DEPTHS) or opening in positives):
                     rejected[str(opening)] = result.model_dump(mode="json", include={"criterion", "evidence"})
-            if len(candidates) == limit:
+            if len(candidates) == check_limit:
                 break
-        if snapshot:
+        if discovery is not None:
             # Diagnose discovery positives beyond the screening cut without walking the rest of the index.
             for page in batched(sorted(pending_positives), MATCH_PAGE):
                 for row, board, saved in index_store.match_facts(conn, page, steps.values()):
@@ -279,9 +285,10 @@ def match(workspace, brief, settings, *, evidence=None, positives=(), limit=None
             positive_ranks = {str(opening): position for position, opening in enumerate(ranked, 1)
                               if position > depth and opening in positives}
             evidence.update(ranked_openings=ranked[:depth], deeper_positive_ranks=positive_ranks,
-                            eligible_openings=candidates, pool_size=len(ranked), embedded_pool=embedded,
+                            eligible_openings=candidates[:max(SHADOW_CUTS)], pool_size=len(ranked), embedded_pool=embedded,
                             check_drops=rejected, checked_through=checked,
                             checked_beyond_cut=sorted(pending_positives))
+        selected = candidates[:limit]
         if evidence is not None:
-            evidence["versions"] = versions
-    return candidates
+            evidence["postings"] = index_store.match_postings(conn, [(opening, versions[opening]) for opening in selected])
+    return selected

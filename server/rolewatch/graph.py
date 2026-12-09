@@ -105,9 +105,9 @@ EMPLOYER_PAGES = employer.PageStore(
 )
 
 
-def saved_screening_attempt(*, final):
+def saved_screening_attempt(*, final, defer_on_limit=False):
     return ScreeningAttempt(final=final, saved_facts=POSTING_FACT_STORE,
-                            research=partial(employer.research, pages=EMPLOYER_PAGES))
+                            research=partial(employer.research, pages=EMPLOYER_PAGES, defer_on_limit=defer_on_limit))
 
 
 @dataclass

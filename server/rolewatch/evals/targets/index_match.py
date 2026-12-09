@@ -249,8 +249,8 @@ def build(workspace, *, filtered=False):
             FROM ({postings}) p ORDER BY id
         """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_match.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
         labels = conn.execute(f"""
-            WITH labeled AS (
-                SELECT j.identity_keys,
+            WITH workspace_jobs AS (
+                SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
                     CASE WHEN j.status = ANY(%s) THEN 'applied'
                          WHEN {SKIPPED} THEN 'negative'
                          WHEN {TO_REVIEW} AND {INBOX_ASSESSMENT} THEN 'visible' END AS label
@@ -261,7 +261,9 @@ def build(workspace, *, filtered=False):
                 bool_or(l.label = 'applied') AS applied,
                 bool_or(l.label = 'negative') AS dismissed,
                 bool_or(l.label = 'visible') AS visible
-            FROM labeled l JOIN rolewatch_index.openings o ON o.identity_keys && l.identity_keys
+            FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs l
+              ON (l.workspace_id,l.id)=(m.workspace_id,m.job_id)
+            JOIN rolewatch_index.openings o ON o.id=m.opening_id
             WHERE l.label IS NOT NULL AND o.state = 'open'
             GROUP BY o.id ORDER BY o.id
         """, (list(store.APPLIED_STATUSES) + [store.UNKNOWN_APPLICATION_STAGE],)).fetchall()
@@ -350,7 +352,8 @@ def score_shadow(records, labels, dismissed, canonical):
             paths[name] += len(report["paths"].get(name, ()))
         match_latency.append(report["matching"]["latency_ms"])
         title_latency.append(report["title_triage"]["latency_ms"])
-        discovery_latency.append(discovery["latency_ms"])
+        if not discovery.get("resumed"):
+            discovery_latency.append(discovery["latency_ms"])
         if not complete:
             continue
         complete_runs += 1
@@ -360,14 +363,16 @@ def score_shadow(records, labels, dismissed, canonical):
                                      for identity, aliases in observations.items() if identity in manual_or_applied)
         discovery_labeled_visible += len(positive_ids & manual_or_applied)
         screened_candidates += stages["screened"] + stages["reused"]
-        screening_wall.append(report["screening_ms"])
+        if not report.get("screening_interrupted"):
+            screening_wall.append(report["screening_ms"])
         screening_latency.extend(row["latency_ms"] for row in candidates.values() if "latency_ms" in row)
         screening_spend = sum(_spend(row) for row in candidates.values())
         kind = "repeat" if report["repeat"] else "first"
         costs[kind].append(_spend(report["matching"]) + _spend(report["title_triage"]) + screening_spend)
         costs["screening"].append(screening_spend)
         costs["title_triage"].append(_spend(report["title_triage"]))
-        costs["discovery"].append(_spend(discovery) + sum(_spend(row) for row in discovery["screening"]))
+        if not discovery.get("resumed"):
+            costs["discovery"].append(_spend(discovery) + sum(_spend(row) for row in discovery["screening"]))
 
     positives = list(pairs.values())
     misses = [row for row in positives if not row["candidate"]]
@@ -430,13 +435,19 @@ def shadow_report(days, hand_labels):
         workspaces = list({row["workspace_id"] for row in records})
         labels, dismissed = defaultdict(dict), defaultdict(set)
         for row in conn.execute(f"""
-            SELECT j.workspace_id,o.id,max(e.recorded_at) AS applied,bool_or({SKIPPED}) AS dismissed
-            FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
-            LEFT JOIN application_events e ON (e.workspace_id,e.job_id)=(j.workspace_id,j.id)
-                AND e.status=ANY(%s) AND e.recorded_at>=now()-%s
-            WHERE j.workspace_id=ANY(%s) AND ({SKIPPED} OR e.recorded_at IS NOT NULL) AND {CANONICAL_JOB}
-            GROUP BY j.workspace_id,o.id
-        """, (list(store.APPLIED_STATUSES), timedelta(days=days), workspaces)):
+            WITH workspace_jobs AS (
+                SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
+                       max(e.recorded_at) AS applied, {SKIPPED} AS dismissed
+                FROM jobs j LEFT JOIN application_events e ON (e.workspace_id,e.job_id)=(j.workspace_id,j.id)
+                  AND e.status=ANY(%s) AND e.recorded_at>=now()-%s
+                WHERE j.workspace_id=ANY(%s) AND ({SKIPPED} OR e.recorded_at IS NOT NULL) AND {CANONICAL_JOB}
+                GROUP BY j.workspace_id,j.id
+            )
+            SELECT j.workspace_id,m.opening_id AS id,max(j.applied) AS applied,bool_or(j.dismissed) AS dismissed
+            FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs j
+              ON (j.workspace_id,j.id)=(m.workspace_id,m.job_id)
+            GROUP BY j.workspace_id,m.opening_id
+        """, ([*store.APPLIED_STATUSES, store.UNKNOWN_APPLICATION_STAGE], timedelta(days=days), workspaces)):
             workspace = str(row["workspace_id"])
             if row["dismissed"]:
                 dismissed[workspace].add(row["id"])

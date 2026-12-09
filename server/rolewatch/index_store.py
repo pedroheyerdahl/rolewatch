@@ -13,7 +13,7 @@ from .boards.facts import board_facts
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL
 from .screening_runs import LEASE_DURATION
-from .store import check_worker_stopping, db, digest, identity_keys, screening_posting
+from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, digest, identity_keys, screening_posting
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
 PLATFORM_HOST_SOURCES = 20
@@ -533,6 +533,7 @@ def _save_postings(conn, source, postings):
     A feed ad that links a supported board registers that board. The openings an employer's board already publishes
     for the feed's ads are its leads."""
     counts, feed = Counter(new_openings=0, new_versions=0, new_sources=0), source.get("kind") in FEEDS
+    postings = {posting["key"]: posting for posting in postings}.values()
     versions = {posting["key"]: _version(posting) for posting in postings}
     # Compare pre-migration rows using their saved payload once. An unchanged posting keeps its frozen
     # version and embedding, so the first crawl does not duplicate the index.
@@ -727,46 +728,53 @@ def needs_description_facts(facts: PostingFacts) -> bool:
 
 # Match description_facts.read_key, including the separator between the JSON strings.
 FACT_READ_DIGEST = """encode(sha256(convert_to(
-    json_build_array(v.posting->>'title', v.posting->>'description')::text,'UTF8')), 'hex')"""
+    json_build_array(v.posting->>'title', {})::text,'UTF8')), 'hex')"""
+FULL_FACT_READ_DIGEST = FACT_READ_DIGEST.format("v.posting->>'description'")
+SCREENED_FACT_READ_DIGEST = (
+    f"CASE WHEN COALESCE(length(v.posting->>'description'),{MAX_POSTING_DESCRIPTION_CHARS + 1})"
+    f" > {MAX_POSTING_DESCRIPTION_CHARS} THEN "
+    + FACT_READ_DIGEST.format(f"left(COALESCE(v.posting->>'description',''),{MAX_POSTING_DESCRIPTION_CHARS})")
+    + " END"
+)
 
 
 # Use exact posting ownership if known. An alias alone has no authority when it reaches
 # multiple open openings, as can happen when an operator reverses a merge.
 WORKSPACE_OPENINGS = """
-    SELECT j.id AS job_id, native.opening_id FROM workspace_jobs j
+    SELECT j.workspace_id, j.id AS job_id, refs.opening_id FROM workspace_jobs j
     CROSS JOIN LATERAL (
-        SELECT DISTINCT p.opening_id FROM rolewatch_index.posting_presence p
-        JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-        WHERE p.posting_key=j.posting_key
-    ) native
+        SELECT min(p.opening_id) AS opening_id FROM rolewatch_index.posting_presence p
+        WHERE p.posting_key=j.posting_key HAVING count(DISTINCT p.opening_id)=1
+    ) refs
     UNION ALL
-    SELECT j.id, min(o.id) FROM workspace_jobs j
-    JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.state='open'
-    WHERE NOT EXISTS (
-        SELECT FROM rolewatch_index.posting_presence p JOIN rolewatch_index.openings native ON native.id=p.opening_id
-        WHERE native.state='open' AND p.posting_key=j.posting_key
+    SELECT j.workspace_id,j.id,min(o.id) FROM workspace_jobs j
+    JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.state<>'merged'
+    WHERE NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p WHERE p.posting_key=j.posting_key)
+    GROUP BY j.workspace_id,j.id HAVING count(*)=1
+"""
+DECIDED_OPENINGS = f"""
+    WITH workspace_jobs AS (
+        SELECT workspace_id,id,identity_keys,posting->>'key' AS posting_key FROM jobs
+        WHERE status<>'Not applied yet' AND duplicate_of IS NULL
     )
-    GROUP BY j.id HAVING count(*)=1
+    SELECT DISTINCT opening_id FROM ({WORKSPACE_OPENINGS}) matches
+    JOIN rolewatch_index.openings o ON o.id=matches.opening_id AND o.state='open'
 """
 
 
 def decided_openings(conn):
-    return [row["opening_id"] for row in conn.execute(f"""
-        WITH workspace_jobs AS (
-            SELECT id,identity_keys,posting->>'key' AS posting_key FROM jobs
-            WHERE status<>'Not applied yet' AND duplicate_of IS NULL
-        )
-        SELECT DISTINCT opening_id FROM ({WORKSPACE_OPENINGS}) matches
-    """)]
+    return [row["opening_id"] for row in conn.execute(DECIDED_OPENINGS)]
 
 
 def discovery_openings(conn, found):
     result = {}
     for row in conn.execute(f"""
         WITH workspace_jobs AS (
-            SELECT id,identity_keys,posting_key FROM jsonb_to_recordset(%s) j(id text,identity_keys text[],posting_key text)
+            SELECT NULL::uuid AS workspace_id,id,identity_keys,posting_key
+            FROM jsonb_to_recordset(%s) j(id text,identity_keys text[],posting_key text)
         )
-        {WORKSPACE_OPENINGS}
+        SELECT job_id,opening_id FROM ({WORKSPACE_OPENINGS}) matches
+        JOIN rolewatch_index.openings o ON o.id=matches.opening_id AND o.state='open'
     """, (Jsonb(found),)):
         result.setdefault(row["job_id"], []).append(row["opening_id"])
     return result
@@ -788,7 +796,33 @@ def opening_aliases(conn, opening_ids):
     """, (list(opening_ids),))}
 
 
-def match_postings(conn, refs):
+def repair_split_links(conn, openings, job_ids):
+    """Keep a workspace job with the exact posting that was returned to it by an index split."""
+    rows = conn.execute("""
+        WITH linked AS (
+            SELECT DISTINCT x.job_id FROM index_job_openings x
+            WHERE x.opening_id=ANY(%s) OR x.job_id=ANY(%s)
+        ), native AS (
+            SELECT j.id AS job_id,min(p.opening_id) AS opening_id FROM linked
+            JOIN jobs j ON j.id=linked.job_id
+            JOIN rolewatch_index.posting_presence p ON p.posting_key=j.posting->>'key'
+            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
+            GROUP BY j.id HAVING count(DISTINCT p.opening_id)=1
+        ), moved AS (
+            DELETE FROM index_job_openings x USING native n,rolewatch_index.openings o
+            WHERE x.job_id=n.job_id AND x.opening_id<>n.opening_id AND o.id=x.opening_id AND o.state='open'
+            RETURNING x.job_id
+        ), relink AS (
+            INSERT INTO index_job_openings(job_id,opening_id)
+            SELECT DISTINCT n.job_id,n.opening_id FROM native n JOIN moved USING (job_id)
+            ON CONFLICT DO NOTHING
+        )
+        SELECT DISTINCT job_id FROM moved
+    """, (openings, job_ids))
+    return {row["job_id"] for row in rows}
+
+
+def match_postings(conn, refs, *, lock=False):
     if not refs:
         return []
     ids, versions = zip(*refs)
@@ -804,7 +838,7 @@ def match_postings(conn, refs):
         JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
         WHERE o.state='open' ORDER BY wanted.position
-    """, (list(ids), list(versions))).fetchall()
+    """ + (" FOR SHARE OF o" if lock else ""), (list(ids), list(versions))).fetchall()
 
 
 def unranked_openings(conn, ranked_or_excluded):
@@ -822,8 +856,9 @@ def match_facts(conn, opening_ids, step_digests):
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         JOIN rolewatch_index.sources s ON s.id=v.source_id
         LEFT JOIN LATERAL (
-            SELECT jsonb_object_agg(step_digest,facts) AS facts FROM rolewatch_index.saved_facts
-            WHERE read_digest={FACT_READ_DIGEST} AND step_digest=ANY(%s)
+            SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest={SCREENED_FACT_READ_DIGEST}) AS facts
+            FROM rolewatch_index.saved_facts
+            WHERE read_digest IN ({FULL_FACT_READ_DIGEST},{SCREENED_FACT_READ_DIGEST}) AND step_digest=ANY(%s)
         ) reads ON true
         ORDER BY ranked.position
     """, (list(opening_ids), list(step_digests)))
@@ -849,7 +884,7 @@ def index_facts_rows(conn, step_digest, *, with_board=True):
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.sources s ON s.id=v.source_id
-            CROSS JOIN LATERAL (SELECT {FACT_READ_DIGEST} AS read_digest) content
+            CROSS JOIN LATERAL (SELECT {FULL_FACT_READ_DIGEST} AS read_digest) content
             LEFT JOIN LATERAL (
                 SELECT facts FROM rolewatch_index.saved_facts
                 WHERE step_digest=%s AND read_digest=content.read_digest LIMIT 1

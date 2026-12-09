@@ -455,13 +455,15 @@ def _rescreen_answered_question(conn, profile, question):
 
 
 def _freeze_shadow_discovery(conn, run_id):
-    from .index_store import decided_openings
+    from .index_store import DECIDED_OPENINGS
 
     # Shadow evaluation is optional. A reporting error must leave live settlement intact.
     try:
         with conn.transaction():
-            matched = conn.execute(f"""
-                UPDATE index_matches m SET discovery=discovery || jsonb_build_object('found', (
+            conn.execute(f"""
+                UPDATE index_matches m SET discovery=discovery || jsonb_build_object(
+                    'decided', (SELECT COALESCE(jsonb_agg(opening_id),'[]'::jsonb) FROM ({DECIDED_OPENINGS}) decisions),
+                    'found', (
                     SELECT COALESCE(jsonb_agg(found), '[]'::jsonb) FROM (
                         SELECT j.id,j.identity_keys,j.posting->>'key' AS posting_key,COALESCE({TO_REVIEW},false) AS visible,
                                COALESCE({ASSESSED},false) AS assessed
@@ -471,11 +473,8 @@ def _freeze_shadow_discovery(conn, run_id):
                             AND l.state IN ('verified','known')
                         )
                     ) found
-                )) WHERE m.run_id=%s AND NOT discovery ? 'found' RETURNING run_id
-            """, (run_id,)).fetchone()
-            if matched:
-                conn.execute("""UPDATE index_matches SET discovery=discovery || %s WHERE run_id=%s""",
-                             (Jsonb({"decided": decided_openings(conn)}), run_id))
+                )) WHERE m.run_id=%s AND NOT discovery ? 'found'
+            """, (run_id,))
     except DatabaseError as error:
         event("index_shadow_metrics_failed", level="warn", reason=failure_reason(error))
 

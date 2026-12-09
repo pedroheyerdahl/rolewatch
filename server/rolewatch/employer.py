@@ -16,7 +16,7 @@ from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
 from .description_facts import GROUPS, WorkOptionReading, country, in_quote, work_option
-from .paid_usage import invoke_openai, provider_observer, structured_model
+from .paid_usage import PaidUsageLimit, invoke_openai, provider_observer, structured_model
 from .posting_facts import Claim, Fact, PostingFacts
 from .screening_facts import matching_posting_quote
 from .store import digest
@@ -88,7 +88,7 @@ def _company_pages(pages, query, official_domain, board_url, company):
     return found
 
 
-def research(posting, *, need_employer, need_hiring_area, pages: PageStore | None = None):
+def research(posting, *, need_employer, need_hiring_area, pages: PageStore | None = None, defer_on_limit=False):
     """The employer's first-party pages that may state the needed facts, and the issue that stopped a search.
     The pages are None when no search provider is configured. With `pages`, the headquarters search runs once per
     company instead of once per posting."""
@@ -121,6 +121,8 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
             else:
                 found = research_query(query, official, board_url, company, day)
         except exa_client.ExaError as error:
+            if defer_on_limit and isinstance(error.__cause__, PaidUsageLimit):
+                raise error.__cause__ from None
             reason = failure_reason(error)
             event("employer_research_unavailable", level="warn", provider="exa", reason=reason)
             if reason in (EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR):

@@ -1600,11 +1600,24 @@ def test_shadow_uses_shared_triage_without_writing_workspace_results_and_rescree
     assert {row["stage"] for row in report["report"]["candidates"]} == {"screening_deferred"}
     with store.db(control=True) as conn:
         conn.execute("UPDATE index_matches SET screening_day=screening_day-1, retry_day=retry_day-1")
+        conn.execute("""
+            CREATE FUNCTION fail_shadow_report() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'shadow report write interrupted'; END $$;
+            CREATE TRIGGER fail_shadow_report BEFORE UPDATE OF report ON index_matches
+              FOR EACH ROW WHEN (NEW.report->>'state'='complete') EXECUTE FUNCTION fail_shadow_report();
+        """)
+    index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
+    assert len(screened) == 12
+    assert index_rows("SELECT report FROM index_matches WHERE run_id=%s", last) == [report]
+    with store.db(control=True) as conn:
+        conn.execute("DROP TRIGGER fail_shadow_report ON index_matches")
     index_cascade.shadow_tick(worker.board_title_filter, worker.SCREENING_GRAPH)
     resumed, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", last)
     assert resumed["report"]["state"] == "complete"
     assert resumed["report"]["matching"] == report["report"]["matching"]
     assert resumed["report"]["eligible_openings"] == report["report"]["eligible_openings"]
+    assert {outcome["stage"] for outcome in resumed["report"]["candidates"]} == {"screened"}
+    assert sum(outcome["spend_usd"]["openai"] for outcome in resumed["report"]["candidates"]) == .003
     assert len(screened) == 12
 
     assert index_rows("SELECT workspace_id, calls FROM rolewatch_control.provider_usage WHERE provider=%s",
@@ -1806,7 +1819,8 @@ def test_live_index_timeout_leaves_discovery_to_settle(match_search, monkeypatch
 
 
 
-def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, monkeypatch):
+@pytest.mark.parametrize("newer_representative", [False, True])
+def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, monkeypatch, newer_representative):
     run, _, _ = match_search
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     older, newer, _ = [row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id")]
@@ -1814,7 +1828,12 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
     with store.db(control=True) as conn:
         assert list_posting(conn, BOARD, bridge) == older
         assert index_store.opening_aliases(conn, [newer])[newer] == older
+        if newer_representative:
+            conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
+                SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s
+            ) WHERE id=%s""", (older, ACME_JOB + "2", older))
     run("live")
+    prior, = index_rows("SELECT job_id FROM index_job_openings WHERE opening_id=%s", older)
     with store.db(control=True) as conn:
         assert index_store.unmerge_opening(conn, newer)
     run("live")
@@ -1822,8 +1841,10 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
         links = {row["opening_id"]: row["job_id"] for row in conn.execute(
             "SELECT opening_id,job_id FROM index_job_openings WHERE opening_id=ANY(%s)", ([older, newer],))}
         assert links[older] != links[newer]
-        store.record_status(conn, links[older], "Submitted")
-        assert index_store.decided_openings(conn) == [older]
+        owned = newer if newer_representative else older
+        assert links[owned] == prior["job_id"]
+        store.record_status(conn, links[owned], "Submitted")
+        assert index_store.decided_openings(conn) == [owned]
 
 
 
@@ -1843,10 +1864,38 @@ def test_crawl_versions_board_facts_without_rewriting_unchanged_legacy_postings(
     assert index_conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
                               (opening,)).fetchone()["current_version"] == legacy
     changed = {**posting, "raw": {"employmentType": "FullTime"}}
-    _, touched, _, counts = index_store._save_postings(index_conn, source, [changed])
+    _, touched, _, counts = index_store._save_postings(index_conn, source, [posting, changed])
     assert counts["new_versions"] == 1
     index_store._refresh_openings(index_conn, sorted(touched))
+    _, _, _, clean = index_store._save_postings(index_conn, source, [changed])
+    assert clean["new_versions"] == 0
     assert index_conn.execute("""SELECT v.posting->'raw'->>'employmentType' AS employment
         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
         ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.id=%s""",
         (opening,)).fetchone()["employment"] == "FullTime"
+
+
+
+def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
+    run, _, _ = match_search
+
+    def limit(*_):
+        raise paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_openai")
+
+    monkeypatch.setattr(worker, "triage_titles", limit)
+    run_id = run("live")
+    assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
+    assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
+        {"state": "partial", "category": "account_openai"},
+    ]
+
+
+def test_shadow_screening_attempt_allowance_is_workspace_scoped(disposable_database, monkeypatch):
+    monkeypatch.setattr(index_cascade, "INDEX_SHADOW_DAILY_SCREENINGS", 1)
+    for account in ("first-shadow", "other-shadow"):
+        workspace, _ = store.provision_workspace(account, f"{account}@example.test")
+        with store.bind_workspace(workspace), store.db() as conn:
+            run_id = store.enqueue_run(conn, "search")
+            index_cascade.queue_shadow(conn, run_id)
+            assert index_cascade._reserve_screenings(conn, run_id, 1) == 1
+            assert index_cascade._reserve_screenings(conn, run_id, 1) == 0

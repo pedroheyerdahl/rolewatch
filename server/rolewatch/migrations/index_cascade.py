@@ -32,6 +32,8 @@ def migrate(conn, _version):
             opening_id bigint NOT NULL REFERENCES rolewatch_index.openings(id),
             assessment_version text NOT NULL,
             outcome text NOT NULL,
+            run_id uuid NOT NULL,
+            metrics jsonb NOT NULL,
             PRIMARY KEY (workspace_id,opening_id,assessment_version)
         );
 

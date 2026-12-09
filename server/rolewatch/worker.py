@@ -365,7 +365,8 @@ def process_run(run):
                 if queued:
                     screening_runs.record_run_progress(conn, run_id, new_versions=queued)
         if discovery is not None:
-            index_cascade.record_shadow_metrics(index_cascade.record_discovery, run_id, discovery)
+            index_cascade.record_shadow_metrics(index_cascade.record_discovery, run_id,
+                                                discovery | {"resumed": not run.get("first_claim", True)})
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
