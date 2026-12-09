@@ -1,6 +1,7 @@
 """Replay the production reader against frozen public pages."""
 import json
 import sys
+from pathlib import Path
 from statistics import mean
 
 from ... import web_postings
@@ -8,6 +9,8 @@ from ...boards import ats_lead
 from ...store import digest
 from ...telemetry import failure_reason
 from ..scorecard import completed, total
+
+DEFAULT_DATASET = "tests/fixtures/page_reader_eval.json"
 
 
 def read_pages(pages):
@@ -53,11 +56,10 @@ def valid_reference(expected):
 
 
 def cases(args):
-    if args.dataset is None:
-        raise ValueError("page_reader requires --dataset.")
-    data = json.loads(args.dataset.read_text(encoding="utf-8"))
+    path = args.dataset or Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    data = json.loads(path.read_text(encoding="utf-8"))
     private = data.get("requires_review", False)
-    rows = reviewed_cases(args.dataset, data["cases"]) if private else data["cases"]
+    rows = reviewed_cases(path, data["cases"]) if private else data["cases"]
     if private and len(rows) != len(data["cases"]):
         print(f"Page reader: {len(rows)} confirmed, {len(data['cases']) - len(rows)} awaiting review.", file=sys.stderr)
     if not rows:

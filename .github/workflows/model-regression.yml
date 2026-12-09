@@ -17,7 +17,7 @@ on:
         type: string
         default: screening
       dataset:
-        description: "Dataset path relative to server/ (for screening, use tests/fixtures/screening_eval.json)"
+        description: Dataset path relative to server/
         type: string
         default: ''
       repeat:
@@ -59,6 +59,9 @@ jobs:
         run: |
           target="${TARGET:-screening}"
           dataset="$DATASET"
+          if [[ "$target" == screening && -z "$dataset" ]]; then
+            dataset="tests/fixtures/screening_eval.json"
+          fi
           if [[ -n "$dataset" && ! "$dataset" =~ ^tests/fixtures/[A-Za-z0-9_/-]+\.json$ ]]; then
             echo "::error::Dataset must be a JSON fixture path under tests/fixtures/."
             exit 1

@@ -110,8 +110,8 @@ complete. List any `new_challenge_failures`, `lost_warranted_questions`, and
 The **Model regression** workflow runs on trusted `main`. For `panel` and
 `record`, set `target` and optionally set `dataset` to a JSON fixture path
 relative to `server/` that matches `^tests/fixtures/[A-Za-z0-9_/-]+\.json$`.
-Leave `dataset` empty to use the target's default. For the synthetic
-`screening` panel, pass `tests/fixtures/screening_eval.json` explicitly.
+Leave `dataset` empty to use the target's default. The workflow uses
+`tests/fixtures/screening_eval.json` for `screening` when the dataset is empty.
 Set `overrides` to space-separated `module.CONSTANT=value` pairs to pass each
 one as `--set`. Use the `model-regression` environment secrets
 `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and
@@ -133,7 +133,7 @@ missing reply fails replay. Keep `recording.json` with the replies so
 
 From `server/`, run `python -m rolewatch.evals --affected` to compare the
 committed step digests with each recording and see its re-recording command.
-If all the saved replies still replay, run
+If replay completes every case with the same recorded calls, run
 `python -m rolewatch.evals <target> --replay <recording-dir> --rewrite-report`
 to refresh the results and step digests while keeping the recording's timings.
 

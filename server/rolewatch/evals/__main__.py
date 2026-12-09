@@ -56,9 +56,9 @@ def revision():
         return None
 
 
-def overrides_for(args, refs, stack, recorded):
+def overrides_for(options, refs, stack, recorded):
     planned = dict(recorded.get("overrides", {}))
-    for option in args.set:
+    for option in options:
         ref, separator, value = option.partition("=")
         if not separator:
             raise ValueError("Use --set module.CONSTANT=value.")
@@ -165,7 +165,17 @@ def print_affected():
     for directory in sorted(path for path in recordings.iterdir() if path.is_dir()):
         path = directory / "report.json"
         header = read_json(path)["header"]
-        changed = sorted(step for step, previous in header["step_digests"].items() if current.get(step) != previous)
+        saved = header["step_digests"]
+        overrides = header.get("overrides", {})
+        expected = current
+        if overrides:
+            overridden = [step for step in saved if any(ref in overrides for ref in ai_steps.STEPS.get(step, ()))]
+            refs = {ref for step in overridden for ref in ai_steps.STEPS[step]}
+            if overrides.keys() <= refs:
+                with ExitStack() as stack:
+                    overrides_for((), refs, stack, header)
+                    expected = current | ai_steps.digests(overridden)
+        changed = sorted(step for step, previous in saved.items() if expected.get(step) != previous)
         if not changed:
             continue
         found = True
@@ -175,7 +185,7 @@ def print_affected():
             command += ["-f", f"dataset={dataset}"]
         if header.get("repeat", 1) != 1:
             command += ["-f", f"repeat={header['repeat']}"]
-        if overrides := header.get("overrides"):
+        if overrides:
             pairs = " ".join(f"{ref}={value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))}"
                              for ref, value in overrides.items())
             command += ["-f", f"overrides={pairs}"]
@@ -268,7 +278,7 @@ def run(args, target, baseline, evidence):
         steps = sorted({step for case in cases for step in case.get("steps", ())})
         refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
         refs -= ai_steps.FIXED_EVAL_REFS
-        overrides = overrides_for(args, refs, stack, recorded)
+        overrides = overrides_for(args.set, refs, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
             if "openai" in providers and not config.model_configured():
@@ -386,6 +396,9 @@ def main(argv=None):
         if args.rewrite_path:
             if scorecard.insufficient_coverage(report):
                 print("Report unchanged because replay could not reproduce every recorded case.", file=sys.stderr)
+                return 2
+            if any(row["calls"] != baseline[row["id"]].get("calls") for row in report["items"]):
+                print("Report unchanged because replay changed the recorded provider calls.", file=sys.stderr)
                 return 2
             rewrite_report(args.rewrite_path, args.baseline_report, baseline, report)
             print(f"Rewrote {args.rewrite_path}", file=sys.stderr)

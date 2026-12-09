@@ -1,6 +1,7 @@
 """Score one frozen discovery planner request using the production planner."""
 import json
 import re
+from pathlib import Path
 
 from langchain_core.exceptions import ModelRefusalError
 
@@ -9,11 +10,12 @@ from ...criteria import criteria_from
 from ...store import digest
 from ..scorecard import completed
 
+DEFAULT_DATASET = "tests/fixtures/discovery_planner_eval.json"
+
 
 def cases(args):
-    if args.dataset is None:
-        raise ValueError("Discovery planner needs --dataset with a panel or captured requests.")
-    paths = sorted(args.dataset.rglob("*.json")) if args.dataset.is_dir() else [args.dataset]
+    dataset = args.dataset or Path(__file__).resolve().parents[3] / DEFAULT_DATASET
+    paths = sorted(dataset.rglob("*.json")) if dataset.is_dir() else [dataset]
     if not paths:
         raise ValueError("Discovery planner dataset has no captured requests.")
     for path in paths:
