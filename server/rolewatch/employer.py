@@ -30,6 +30,8 @@ RESEARCH_MODEL = OPENAI_MODEL
 POSTING_CONTEXT_CHARS = 1200
 STEP = "research_facts"
 EMPLOYER_PAGES_DAYS = 30
+# Asks for the page that says where the company is run from, not its legal or contact pages.
+HEADQUARTERS_QUERY = "{company} about us company headquarters"
 
 
 class PageStore(NamedTuple):
@@ -107,7 +109,7 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
         return (), None
     questions = []
     if need_employer:
-        questions.append((f"{company} about us company headquarters", True))
+        questions.append((HEADQUARTERS_QUERY.format(company=company), True))
     if need_hiring_area:
         questions.append((f"{company} careers {posting['title']} remote hiring locations countries", False))
     issue = None
@@ -151,14 +153,14 @@ PROMPT = f"""Report what these first-party pages state about the employer of one
 holds the posting's title, company and opening text, and the pages, each with its index and URL.
 Describe the employer and the posting only. Never judge whether any person fits the role or is eligible for it.
 
-headquarters: the hiring company's headquarters or home country, with the country copied exactly from your quote
-and the zero-based index of the page you quote. Use explicit first-party evidence such as a headquarters, home
-base, or a main office. A registered office or address, the place a company is incorporated, a legal or corporate
-entity, and a billing or mailing address are not headquarters: a company can register or bill from a country it is not
-run from. Another business can share the employer's name: skip a page whose business contradicts the posting's
-opening text, and keep one that names the brand without contradicting it. An office, customers, a staffing agency,
-the place the job is posted, the language used, and facts you remember about the company are not headquarters. Use
-null when no page states it.
+headquarters: the hiring company's headquarters or home country, with the country copied exactly from your quote and
+the zero-based index of the page you quote. Quote the words that state the headquarters, home base, or main office
+together with the country. A regional, country or subsidiary headquarters, a registered office or registered
+address, the place a company is incorporated, a legal or corporate entity, and a billing or mailing address are not
+headquarters: a company can register or bill from a country it is not run from. Another business can share the
+employer's name: skip a page whose business contradicts the posting's opening text, and keep one that names the
+brand without contradicting it. An office, customers, a staffing agency, the place the job is posted, the language
+used, and facts you remember about the company are not headquarters. Use null when no page states it.
 
 work_options: only for this exact opening or the employer's stated hiring for it, and with the index of the page
 you quote. {GROUPS["work_options"].rule}
