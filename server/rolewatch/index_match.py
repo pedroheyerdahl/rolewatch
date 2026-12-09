@@ -3,7 +3,7 @@ import os
 from collections import defaultdict
 from functools import cache
 from hashlib import sha256
-from itertools import batched, combinations
+from itertools import batched
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -13,12 +13,11 @@ from psycopg import sql
 from . import description_facts, index_store
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
-from .countries import COUNTRIES
-from .criteria import WORK_ARRANGEMENTS, stage_brief
-from .eligibility import UTC_OFFSETS, Settings, allowed_modes, check, inside
+from .criteria import stage_brief
+from .eligibility import check, search_keys
 from .index_version import (BOARD_FACTS_REVISION, EMBEDDING_INPUT_BYTES as EMBEDDING_INPUT_BYTES, EMBEDDING_TEXT_CHARS,
                             POSTING_TEXT as POSTING_TEXT, embedding_input, posting_text as opening_text)
-from .posting_facts import Fact, PostingFacts, merge
+from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
 from .telemetry import event, failure_reason
@@ -50,17 +49,11 @@ OPEN_POSTINGS = """
     WHERE o.state = 'open'
 """
 
-# Settings the location keys are computed against: every set of allowed work modes. A residence names a country.
-MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
-                  for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
-NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
-LOCATION_RULES = ("work_arrangements", "residence")
 # Keys follow the rules and the facts they read: the board reader and the location read. A change to any of them
 # recomputes every key.
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                            for name in ("eligibility.py", "posting_facts.py", "index_match.py", "countries.json",
-                                         "utc_offsets.json")),
+                            for name in ("eligibility.py", "posting_facts.py", "countries.json", "utc_offsets.json")),
 ]).encode()).hexdigest()
 
 
@@ -269,53 +262,6 @@ def index_facts(board, saved, location, detail):
 
 def _check_posting(board, saved, location, detail, settings):
     return check(index_facts(board, saved, location, detail), settings)
-
-
-def _key(modes, residence):
-    return f"{'+'.join(sorted(modes))}:{residence}"
-
-
-def search_keys(settings):
-    """The keys a search matches: its allowed modes with its residence, or with any residence the facts never name."""
-    modes = allowed_modes(settings)
-    if not settings.residence:
-        return [_key(modes, NO_RESIDENCE)]
-    return [_key(modes, settings.residence), _key(modes, OTHER_RESIDENCE)]
-
-
-def location_keys(facts: PostingFacts) -> list[str] | None:
-    """The searches the location rules keep a posting for, by running the check itself for every set of allowed
-    modes and every residence that can decide differently. None when it is kept for every search.
-
-    The rules compare a residence only with the countries the facts name and with stated UTC ranges, so one country
-    the facts never name and no range holds decides for every such country. Other settings never turn a location
-    exclusion into a pass, so keys that leave out a search are evidence the check excludes it too."""
-    options = facts.work_options.claims
-    named = {country for claim in options for country in (
-        *(claim.value.hiring_area if isinstance(claim.value.hiring_area, list) else ()),
-        *(claim.value.worksite_countries or ()))}
-    named |= {claim.value.country for claim in facts.application_requirements.claims if claim.value.country}
-    if ranges := [claim.value.located_utc_range for claim in options if claim.value.located_utc_range]:
-        named |= {country for country in COUNTRIES["names"]
-                  if country not in UTC_OFFSETS or any(inside(country, utc_range) for utc_range in ranges)}
-    other = next((country for country in COUNTRIES["names"] if country not in named), None)
-
-    def kept(modes, residence):
-        result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
-        return result.outcome == "continue" or result.criterion not in LOCATION_RULES
-
-    keys, everywhere = [], True
-    for modes in MODE_SETS:
-        anywhere = [_key(modes, NO_RESIDENCE)] if kept(modes, None) else []
-        if other is not None and kept(modes, other):
-            # A search from any country the facts never name matches this key, so the named ones need none.
-            countries = [_key(modes, OTHER_RESIDENCE)]
-        else:
-            countries = [_key(modes, country) for country in sorted(named) if kept(modes, country)]
-        everywhere &= bool(anywhere) and (countries[:1] == [_key(modes, OTHER_RESIDENCE)] or
-                                          other is None and len(countries) == len(named))
-        keys += anywhere + countries
-    return None if everywhere else keys
 
 
 def fact_steps():

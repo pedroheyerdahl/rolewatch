@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from openai import OpenAI
 
-from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
+from . import (ai_steps, description_facts, eligibility, extracted, index_dedup, index_facts_batch, index_match, index_store,
                index_version, paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .collector import PartialBoardRead, collect, collect_boards, collect_changes
@@ -45,6 +45,8 @@ CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
 INDEX_WRITERS = 4
+# Location keys one facts scan computes. A rules change recomputes them over several scans, keeping the rest meanwhile.
+KEYS_PER_SCAN = 50_000
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
 BUSY = "Another process is processing index description facts."
@@ -341,10 +343,10 @@ def scan_index_facts(conn, step_digest):
             # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
             target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
             target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-        elif row["keys_due"]:
+        elif row["keys_due"] and len(keys) < KEYS_PER_SCAN:
             facts = index_match.index_facts(board or index_version.UNREAD_BOARD_FACTS, {step_digest: description},
                                             step_digest, detail)
-            keys.append((row["opening_id"], row["version"], board is not None, index_match.location_keys(facts)))
+            keys.append((row["opening_id"], row["version"], board is not None, eligibility.location_keys(facts)))
     return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
                                    if key not in undetermined}), keys
 

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_match
-from rolewatch.eligibility import Settings, check
+from rolewatch.eligibility import LOCATION_RULES, MODE_SETS, Settings, check, location_keys, search_keys
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
 
@@ -77,11 +77,11 @@ def option(**value):
 def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
     facts = PostingFacts(work_options=Fact(claims=options),
                          application_requirements=Fact(unread_cause="deferred"))
-    keys = index_match.location_keys(facts)
-    for modes in index_match.MODE_SETS:
+    keys = location_keys(facts)
+    for modes in MODE_SETS:
         for residence in (None, "BR", "US", "DE", "IN", "MX", "PT", "JP", "NZ"):
             settings = Settings(work_arrangements=list(modes), residence=residence)
             result = check(facts, settings)
-            excluded = result.outcome == "excluded" and result.criterion in index_match.LOCATION_RULES
-            matched = keys is None or bool(set(keys) & set(index_match.search_keys(settings)))
+            excluded = result.outcome == "excluded" and result.criterion in LOCATION_RULES
+            matched = keys is None or bool(set(keys) & set(search_keys(settings)))
             assert matched != excluded, (modes, residence)

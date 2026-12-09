@@ -1160,14 +1160,15 @@ def index_facts_rows(conn, step_digest, keys_revision):
 
 
 def save_location_keys(conn, rows, revision):
-    """Save (opening ID, version, board read, keys) rows under the keys revision."""
+    """Save (opening ID, version, board read, keys) rows under the keys revision, in key order so concurrent facts
+    scans lock rows in the same order."""
     with conn.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,keys)
             VALUES (%s,%s,%s,%s,%s)
             ON CONFLICT (opening_id,version) DO UPDATE
                 SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,keys=EXCLUDED.keys
-        """, [(opening_id, version, revision, board_read, keys) for opening_id, version, board_read, keys in rows])
+        """, [(opening_id, version, revision, board_read, keys) for opening_id, version, board_read, keys in sorted(rows, key=lambda row: row[:2])])
 
 
 def prune_location_keys(conn):
