@@ -37,6 +37,14 @@ valid reply, the discovery step records a failure. The worker saves a normal
 stop before finalizing discovery so a resumed run can finish without planning again.
 The Search Brief and posting evidence govern screening.
 
+### Shared job index
+
+The worker crawls registered job boards, employer sites and national change feeds twice a day into
+`rolewatch_index`, one opening per job however many sources list it (see
+[job index crawls](OPERATIONS.md#job-index-crawls)). Workday is read two ways: Stapply's CC0 daily Workday file adds
+and refreshes postings, and our own paced Workday reads cover the sites it misses and check the postings it drops
+before they count as closed. Only our own reads close a posting.
+
 ### Index matching in shadow
 
 The worker can compare a completed full search with candidates drawn from the

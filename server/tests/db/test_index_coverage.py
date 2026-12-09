@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import description_facts, index_crawl, index_dedup, index_store, job_search_apis, paid_usage, source_http, store
+from rolewatch import description_facts, index_crawl, index_dedup, index_store, index_version, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals import location_bench
@@ -293,3 +293,40 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"text_digest": "an older text digest"}]}))
         with pytest.raises(ValueError, match="no saved posting with its labeled text"):
             location_bench.build(conn, tmp_path / "other.json")
+
+
+def test_workday_recall_splits_by_the_read_path_that_saw_each_find_in_time(disposable_database):
+    site = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    found_at = datetime.now(UTC) - timedelta(hours=1)
+
+    def posting(requisition):
+        return {"key": f"workday:acme.wd1.myworkdayjobs.com:acme:{requisition.lower()}", "title": requisition,
+                "url": f"https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/{requisition}_{requisition}",
+                "company": "Acme", "location": "Remote", "description": "Build things."}
+
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", site, "Acme", "workday_feed")
+        source_id = conn.execute("SELECT id FROM rolewatch_index.sources").fetchone()["id"]
+
+        def sighting(requisition, seen_at=None):
+            saved = posting(requisition)
+            index_store.upsert_posting(conn, source_id, saved, version=index_version.posting_version("workday", saved),
+                                       facts=index_version.read_board_facts("workday", saved), seen_at=seen_at)
+
+        sighting("R1", found_at)  # The file only.
+        sighting("R2")  # Our reads only.
+        sighting("R3", found_at)
+        sighting("R3")  # Both.
+        conn.execute("UPDATE rolewatch_index.openings SET first_seen=%s", (found_at,))
+        # Our reads saw R2 only after its find's window: the index held it open in time, by no path that counts.
+        conn.execute("UPDATE rolewatch_index.posting_presence SET read_first_seen=%s WHERE posting_key LIKE '%%r2'",
+                     (found_at + timedelta(days=2),))
+        refs = [index_coverage.reference("user_finds", posting(requisition)["url"], "Acme", requisition,
+                                         found_at=found_at) for requisition in ("R1", "R2", "R3", "R4")]
+        rows = [index_coverage.score({"input": ref}, result)
+                for ref, result in zip(refs, index_coverage.lookup_all(conn, refs))]
+
+    assert [row.get("paths") for row in rows] == [["file"], [], ["file", "reads"], None]
+    assert index_coverage.workday_paths(rows) == {
+        "references": 4, "file_only": {"found": 1, "recall": 0.25}, "reads_only": {"found": 0, "recall": 0.0},
+        "both": {"found": 1, "recall": 0.25}, "union": {"found": 2, "recall": 0.5}}

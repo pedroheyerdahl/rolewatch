@@ -21,7 +21,8 @@ from pydantic import ValidationError
 from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
                paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
-from .collector import PartialBoardRead, collect, collect_boards, collect_changes
+from .boards.common import opening_path, url_parts
+from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .evals.targets import index_coverage
 from .posting_facts import PostingFacts
@@ -43,6 +44,9 @@ EXTRACTOR_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
+# Closure candidates a rolling Workday run checks at most before its sites (those due), and after them if it reads them
+# all before the next slot (the others), so neither delays its site reads by more than a share of a day's capacity.
+CLOSURE_CHECKS_PER_RUN = 2000
 # Each crawl reads the details of new requisitions, and rereads a known one once its details are this old.
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
@@ -506,6 +510,8 @@ def run_crawl(run):
             index_store.check_crawl_claim(conn, run, lock=True)
             index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("user_finds", "audit")))
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
+    if rolling:
+        totals_checks = check_closure_candidates(check_cancelled, handed_over, due=True)
     feeds, boards = [], []
     for source in sources:
         adapter = ADAPTERS.get(source["kind"])
@@ -532,6 +538,10 @@ def run_crawl(run):
                                            outcomes.pop(source["id"])))
             if rolling:
                 totals["left_unread"] = len(outcomes)
+                totals.update(totals_checks)
+                if not outcomes and not handed_over():
+                    for field, count in check_closure_candidates(check_cancelled, handed_over, due=False).items():
+                        totals[field] += count
             for future in writing:
                 _add_step(totals, future.result())
         for source in feeds:
@@ -542,6 +552,47 @@ def run_crawl(run):
     if not full or rolling:
         return dict(totals)  # Deduplication and embedding run as the next full boards crawl ends.
     totals.update(settle_openings(check_cancelled))
+    return dict(totals)
+
+
+def check_closure_candidates(check_cancelled, stop_when, *, due):
+    """Read the own page of each closure candidate a daily dataset file left out: the ones due an on-demand check, or
+    the others. A page that still holds the posting keeps it open, and a gone page closes it.
+
+    Checks share the Workday lanes' pacing with the run's site reads and wait out a resting lane. One that the run's
+    end or a throttle stops leaves its candidate for the next check."""
+    with db(control=True) as conn:
+        if due:
+            index_store.request_closure_checks(conn)
+        candidates = index_store.closure_candidates(conn, due=due, limit=CLOSURE_CHECKS_PER_RUN)
+    by_source = defaultdict(list)
+    for row in candidates:
+        by_source[row["source_id"]].append(row)
+    totals = Counter(checked_live=0, checked_closed=0)
+
+    def check(rows):
+        source = {"id": rows[0]["source_id"], "kind": rows[0]["kind"], "url": rows[0]["source_url"],
+                  "name": rows[0]["name"]}
+        live, gone = {}, []
+        for row in rows:
+            if stop_when():
+                break
+            parts = url_parts(row["url"])
+            try:
+                page = ADAPTERS["workday"].fetch_detail(source, workday._detail_path(opening_path(parts)))
+            except (OSError, ValueError, TypeError):
+                continue  # Throttled, stopped or unreadable: still a candidate.
+            if page is None:
+                gone.append(row["posting_key"])
+            else:
+                live[row["posting_key"]] = _normalize_board_rows(source, [page])[0]
+        return index_store.record_closure_checks(source, live, gone) if live or gone else {}
+
+    workday.stop_when(stop_when)
+    with ThreadPoolExecutor(max_workers=WORKDAY_LANE_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
+        context = workday.request_context(check_cancelled, max_wait=None)
+        for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
+            totals.update(result)
     return dict(totals)
 
 

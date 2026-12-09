@@ -20,7 +20,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
-                     validate_source, with_greenhouse_pay)
+                     url_identity_key, validate_source, with_greenhouse_pay)
 from .boards.facts import MAPPINGS, board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
@@ -31,7 +31,7 @@ from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pa
                          extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
-                         source_discovery, stops, work_leases, workday_queue)
+                         source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -49,7 +49,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
               (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
-              (36, job_index.register_found_boards), (37, index_facts.read_digests))
+              (36, job_index.register_found_boards), (37, index_facts.read_digests),
+              (38, workday_feed.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -432,8 +433,7 @@ def identity_keys(posting):
         except ValueError:
             continue
         if lead:
-            board, req = lead
-            keys.add(ats_identity_key(posting_key(board["kind"], board["url"], req)))
+            keys.add(url_identity_key(url))
             continue
         try:
             host = parts.hostname or ""

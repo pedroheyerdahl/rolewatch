@@ -52,6 +52,7 @@ export type JobDetail = JobRow & {
   hq_source: string | null;
   location_source: string | null;
   has_live_source: boolean;
+  may_be_closed: boolean;
   has_current_assessment: boolean;
   evidence: Evidence[];
   profile_facts: Fact[];

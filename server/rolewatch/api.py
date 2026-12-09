@@ -563,6 +563,12 @@ def job_detail(conn, job_id):
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
+                   EXISTS (SELECT FROM index_job_openings x
+                           JOIN rolewatch_index.posting_presence p ON p.opening_id=x.opening_id AND p.present
+                           WHERE x.job_id=j.id GROUP BY x.opening_id
+                           -- The daily Workday dataset left out every live copy. It stays visible until a read of
+                           -- our own checks it.
+                           HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence,
