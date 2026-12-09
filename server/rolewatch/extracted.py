@@ -262,21 +262,26 @@ def listed_jobs(spec, root, read):
 def crawl(spec, employer, root, read, *, known=None, refresh=None, outcomes=None, previous_detail=None):
     """Reuse unchanged listed details. Confirm absences before handing them to the index."""
     known = {posting["url"]: posting for posting in (known or {}).values()}
-    postings, checked = {}, set()
+    postings, detail_reads = {}, 0
 
     def opening(url, title, *, confirm=False):
+        nonlocal detail_reads
         check_worker_stopping()
-        checked.add(url)
+        detail_reads += 1
         page = _available(read, url)
-        if not page or (confirm and page.url != url):
+        if confirm and (page is None or page.url != url):
             return None
-        posting = _detail(page, spec.detail, title, employer)
-        if not posting and url in known and previous_detail is not None and previous_detail != spec.detail:
-            if _detail(page, previous_detail, known[url]["title"], employer):
-                raise Drift("The replacement lost a still-live opening.")
+        posting = _detail(page, spec.detail, title, employer) if page is not None else None
+        if posting is None:
+            if confirm and previous_detail is not None and previous_detail != spec.detail:
+                if _detail(page, previous_detail, title, employer):
+                    raise Drift("The replacement lost a still-live opening.")
+            if not confirm and (url in known or (page is not None and page.url in known)):
+                raise Drift("A listed opening no longer matches the detail extractor.")
         return posting
 
-    for url, title in listed_jobs(spec, root, read).items():
+    listed = listed_jobs(spec, root, read)
+    for url, title in listed.items():
         saved = known.get(url)
         if saved and saved["title"] == title and refresh is not None and not refresh(saved["key"]):
             posting = saved
@@ -288,12 +293,12 @@ def crawl(spec, employer, root, read, *, known=None, refresh=None, outcomes=None
                 raise Drift("One detail page was listed with different titles.")
 
     gone = []
-    for url in sorted(known.keys() - postings.keys()):
-        if url not in checked and opening(url, known[url]["title"], confirm=True):
+    for url in sorted(known.keys() - listed.keys() - postings.keys()):
+        if opening(url, known[url]["title"], confirm=True):
             raise Drift("The listing lost a still-live opening.")
         gone.append(known[url]["key"])
     if outcomes is not None:
-        outcomes["detail_reads"] = len(checked)
+        outcomes["detail_reads"] = detail_reads
         outcomes["gone"] = gone
     return list(postings.values())
 

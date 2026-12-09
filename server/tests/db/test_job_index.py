@@ -1523,6 +1523,15 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     assert onboarded["extractor_specs_accepted"] == 1
     expected = {f"Engineer {i}": "open" for i in range(1, 4)}
     assert openings() == expected
+    original_detail = pages[urls[0]]
+    pages[urls[0]] = original_detail.replace("<h1>", '<div role="heading">').replace("</h1>", "</div>")
+    with monkeypatch.context() as refresh:
+        refresh.setattr(index_crawl, "refresh_due", lambda _key, _slot: True)
+        _, changed_detail = index_crawl.crawl_subset(source_ids=[source_id])
+    assert (changed_detail["extractor_drifted"], changed_detail["closed"]) == (1, 0)
+    assert openings() == expected
+
+    pages[urls[0]] = original_detail
     index_crawl.crawl_subset(source_ids=[source_id])
     assert write_spec.call_count == 1
 
