@@ -1267,3 +1267,22 @@ def test_jsonld_validation_keeps_a_job_sitemap_when_another_part_of_the_site_fai
     pages[broken] = failure
     found, = jsonld.discover("werkenbij.vanderzee.nl")
     assert found["url"] == CAREERS_SITEMAP
+
+
+@pytest.mark.parametrize(("url", "code", "state"), [
+    ("https://job-boards.greenhouse.io/gone/jobs/127", 404, "closed"),
+    (f"https://jobs.lever.co/gone/{FORM_JOB_ID}", 410, "closed"),
+    ("https://job-boards.greenhouse.io/gone/jobs/128", 500, "read_failed"),
+    (f"https://jobs.ashbyhq.com/gone/{FORM_JOB_ID}", None, "closed"),
+])
+def test_a_posting_gone_from_its_board_has_a_closed_form(monkeypatch, url, code, state):
+    from urllib.error import HTTPError
+
+    def gone(*_args, **_kwargs):
+        raise HTTPError(url, code, "gone", {}, None)
+
+    for name in ("fetch", "fetch_json"):
+        monkeypatch.setattr(application, name, gone)
+    # Ashby answers a removed posting with a null jobPosting.
+    monkeypatch.setattr(application, "read_response", lambda *_args, **_kw: b'{"data": {"jobPosting": null}}')
+    assert application.read_form(url).state == state

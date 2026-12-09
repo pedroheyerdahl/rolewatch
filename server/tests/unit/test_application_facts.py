@@ -132,7 +132,7 @@ def test_the_target_scores_requirements_against_the_incident_forms_and_flags_uns
     quality = json.loads(out.read_text())["quality"]
     assert quality["unstable_cases"] == ["rule-residency-question-requires-country"]
     assert quality["failures"]["kept-ashby-remote-country-brazil#1"] == ["missed_requirement", "wrong_country"]
-    assert quality["forms_by_board_kind"]["smartrecruiters"] == {"read": 0, "no_reader": 6, "read_failed": 0}
+    assert quality["forms_by_board_kind"]["smartrecruiters"] == {"read": 0, "no_reader": 6, "read_failed": 0, "closed": 0}
     assert "rule-blocked-employer#1" not in quality["failures"]
 
 
