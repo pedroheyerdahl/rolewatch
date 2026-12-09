@@ -132,11 +132,11 @@ FULL = {
         "pay": [(Decimal(30000), Decimal(35000), "GBP", "annual", None)],
     }),
     "bamboohr": ({
-        "isRemote": True, "locationType": "2", "employmentStatusLabel": "Full-Time",
+        "isRemote": True, "locationType": "0", "employmentStatusLabel": "Full-Time",
         "atsLocation": {"city": "Boston", "state": "Massachusetts", "country": "United States"},
     }, {
         # The older remote flag disagrees with the location type, and both are the board's own fields.
-        "work_options": [("hybrid", None, ["Boston, Massachusetts, United States"]),
+        "work_options": [("onsite", None, ["Boston, Massachusetts, United States"]),
                          ("remote", ["US"], ["Boston, Massachusetts, United States"])],
         "employment_types": ["full-time"],
     }),
