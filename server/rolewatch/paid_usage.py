@@ -158,8 +158,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
             raise WorkspaceBlocked
         # The lifetime budget is per user. Global work is bounded by the daily provider limits.
         lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
-        reserved = maximum_cost if lifetime_limited else Decimal(0)
-        if limit is not None or reserved or budget:
+        # A budgeted call holds its worst case in the provider ledger too, so a failed call without usage is still counted.
+        reserved = maximum_cost if lifetime_limited or budget else Decimal(0)
+        if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
             before_reserve(conn=conn)
@@ -369,7 +370,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
             if usage is None:
                 return model.invoke(messages)
             config = {"callbacks": [usage]}
-            if observer is not None or (call is not None and (call[3] or _daily_budget.get() is not None)):
+            if observer is not None or (call is not None and call[3]):
                 config["configurable"] = {"rolewatch_openai_request": "budgeted"}
             return model.invoke(messages, config=config)
         except ContentFilterFinishReasonError as error:

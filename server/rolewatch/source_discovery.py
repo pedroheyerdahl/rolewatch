@@ -102,12 +102,14 @@ def search(query, scope, results):
     """The source_discovery_search step: the boards and sites one search names.
 
     An ATS search names boards by its result URLs. A web search also names the boards its pages link to, and its
-    result hosts as sites to look for job sitemaps on."""
+    result hosts as sites to look for job sitemaps on. An employer search covers both, since an employer's careers
+    page can be an ATS board or its own site."""
     payload = {"query": query, "numResults": results, "type": "auto"}
     if scope == "ats":
         payload["includeDomains"] = harvest_domains()
     else:
-        payload |= {"excludeDomains": [*harvest_domains(), *EXCLUDED_DOMAINS], "contents": {"extras": {"links": 100}}}
+        excluded = EXCLUDED_DOMAINS if scope == "employer" else (*harvest_domains(), *EXCLUDED_DOMAINS)
+        payload |= {"excludeDomains": list(excluded), "contents": {"extras": {"links": 100}}}
     reply = exa_client.post("search", payload, step="source_discovery_search")
     pages = [item for item in reply["results"] if isinstance(item, dict) and isinstance(item.get("url"), str)]
     links = [link for page in pages for link in ((page.get("extras") or {}).get("links") or ())

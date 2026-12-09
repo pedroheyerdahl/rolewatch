@@ -84,7 +84,7 @@ def lookup(conn, ref):
     keys, _ = reference_keys(ref)
     matches = [(row, "identity") for row in conn.execute(
         """SELECT id,state,first_seen,closed_at FROM rolewatch_index.openings
-           WHERE identity_keys && %s ORDER BY id""", (keys,))] if keys else []
+           WHERE identity_keys && %s AND state<>'merged' ORDER BY id""", (keys,))] if keys else []
     if not matches or ref.get("found_at"):
         candidates = conn.execute("""
             SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location

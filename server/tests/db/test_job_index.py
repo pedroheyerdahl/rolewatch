@@ -1245,6 +1245,7 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
 
     monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     monkeypatch.setattr(source_discovery, "run_day", discovered)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # The crawl would otherwise dedup and embed for real.
     snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
         {"sample": "user_finds", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
          "title": "Planner", "location": "", "found_at": "2026-11-20T00:00:00+00:00"},

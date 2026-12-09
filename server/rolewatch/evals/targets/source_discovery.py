@@ -14,7 +14,8 @@ from .discovery_run import disposable_database
 from .index_coverage import lookup
 
 HAS_IMPACT_GATE = False
-STEPS = ("source_discovery_planner", "source_discovery_search")
+# The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
+STEPS = ("source_discovery_planner", "source_discovery_search", "index_dedup", "index_embedding")
 
 
 def cases(args):
@@ -66,8 +67,12 @@ def run(case):
         with store.db(control=True) as conn:
             added = conn.execute("SELECT count(*) AS n FROM rolewatch_index.sources WHERE origin='discovery'"
                                  ).fetchone()["n"]
-            spent = conn.execute("SELECT COALESCE(sum(spent_dollars),0) AS dollars FROM rolewatch_control.daily_budgets"
-                                 ).fetchone()["dollars"]
+            # Discovery's own budget, and every paid call of the arm, including the crawl's dedup and embeddings.
+            spent = conn.execute("""SELECT
+                    (SELECT COALESCE(sum(spent_dollars),0) FROM rolewatch_control.daily_budgets
+                     WHERE budget=%s) AS discovery,
+                    (SELECT COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0)
+                     FROM rolewatch_control.provider_usage) AS total""", (source_discovery.BUDGET,)).fetchone()
             saved = conn.execute("""SELECT count(*) AS openings, count(DISTINCT lower(employer)) AS employers,
                                            (SELECT count(*) FROM rolewatch_index.leads) AS leads,
                                            (SELECT count(*) FROM rolewatch_index.crawl_steps WHERE new_openings>0)
@@ -80,7 +85,8 @@ def run(case):
         cell = by_sample.setdefault(ref["sample"], {"references": 0, "covered": 0})
         cell["references"] += 1
         cell["covered"] += ref in covered
-    return {"budget_usd": float(budget), "spent_usd": float(spent),
+    return {"budget_usd": float(budget), "spent_usd": float(spent["total"]),
+            "discovery_usd": float(spent["discovery"]),
             "searches": report.get("searches", {}).get("count", 0), "sources_added": added,
             "sources_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
             "openings": saved["openings"], "leads": saved["leads"], "employers": saved["employers"],
@@ -94,7 +100,7 @@ def score(_case, output):
 
 def summary(rows):
     rows = sorted((row for row in rows if completed(row)), key=lambda row: row["budget_usd"])
-    arms = [{key: row[key] for key in ("budget_usd", "spent_usd", "searches", "sources_added", "sources_yielding",
+    arms = [{key: row[key] for key in ("budget_usd", "spent_usd", "discovery_usd", "searches", "sources_added", "sources_yielding",
                                         "openings", "leads", "employers", "misses_covered", "added_by_kind")}
             | {"usd_per_opening": row["spent_usd"] / row["openings"] if row["openings"] else None} for row in rows]
     for smaller, larger in zip(arms, arms[1:]):
@@ -105,12 +111,12 @@ def summary(rows):
 
 
 def markdown_details(report, _amount, _whole):
-    lines = ["", "| Budget | Spent | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
+    lines = ["", "| Budget | Spent (discovery) | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
                  "$ per opening |", "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |"]
     for arm in report["quality"]["arms"]:
         covered = ", ".join(f"{sample} {cell['covered']}/{cell['references']}"
                             for sample, cell in sorted(arm["misses_covered"].items()))
         per_opening = f"{arm['usd_per_opening']:.4f}" if arm["usd_per_opening"] is not None else "n/a"
-        lines.append(f"| {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} | {arm['searches']} | {arm['sources_added']}"
+        lines.append(f"| {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} ({arm['discovery_usd']:.2f}) | {arm['searches']} | {arm['sources_added']}"
                      f" | {arm['sources_yielding']} | {arm['openings']} | {arm['leads']} | {arm['employers']} | {covered} | {per_opening} |")
     return lines
