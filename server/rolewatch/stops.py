@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from . import index_facts_batch, source_discovery
-from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd
+from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
 from .store import PENDING_INVITE_REQUEST, database_url, db
@@ -38,6 +38,7 @@ STOPS = {
     "index_coverage_failed": "The coverage scorecard failed",
     "index_source_paused": "An index source was paused",
     "index_shadow_failed": "An index matching shadow comparison failed",
+    "workday_feed_failed": "The daily Workday dataset import failed",
     "index_shadow_queue_failed": "An index matching shadow comparison could not be queued",
     "index_shadow_persistence_failed": "Index matching shadow results could not be saved",
     "worker_pass_failed": "The worker stopped on an error",
@@ -51,7 +52,7 @@ STOPS = {
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
           "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
-          "index_coverage_failed", "worker_pass_failed", "watchdog"}
+          "index_coverage_failed", "workday_feed_failed", "worker_pass_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
@@ -149,6 +150,17 @@ def watch():
             AND NOT EXISTS (SELECT FROM rolewatch_control.daily_budgets
                 WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
                   AND spent_dollars+reserved_dollars>0)""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
+    if workday_feed_enabled():
+        # The dataset publishes a file a day. Its closure candidates that a workspace needs must be checked within two
+        # days, and a Workday site we used to read that it leaves out must be read within a week, so neither queue stalls silently.
+        checks["workday_feed_stale"] = ("""NOT EXISTS (SELECT FROM rolewatch_index.feed_files
+            WHERE finished_at>now()-interval '48 hours')""", ())
+        checks["workday_checks_overdue"] = ("""EXISTS (SELECT FROM rolewatch_index.posting_presence
+            WHERE present AND feed_missing_since IS NOT NULL AND check_due_at<now()-interval '2 days')""", ())
+        # Sites never read in full are the coverage backlog the scorecard reports, not a stalled queue.
+        checks["workday_sites_unread"] = ("""EXISTS (SELECT FROM rolewatch_index.sources
+            WHERE kind='workday' AND state='active' AND last_complete_read<now()-interval '7 days'
+              AND coalesce(feed_read_at<now()-interval '2 days',true))""", ())
     if source_discovery_daily_usd() and now.hour >= 6:
         checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
                                            (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))

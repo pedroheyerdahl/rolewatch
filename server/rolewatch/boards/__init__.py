@@ -125,6 +125,18 @@ def ats_lead(url: str):
     return {"name": slug, "kind": kind, "url": board_url}, requisition.lower()
 
 
+def url_identity_key(url: str):
+    """The opening alias a supported job URL names: its board's posting key, with the requisition as the URL writes
+    it, or None."""
+    if not (lead := ats_lead(url)):
+        return None
+    board, requisition = lead
+    adapter = ADAPTERS[board["kind"]]
+    if adapter.url_requisition and (parts := url_parts(url)):
+        requisition = adapter.url_requisition(parts, opening_path(parts)) or requisition
+    return ats_identity_key(posting_key(board["kind"], board["url"], requisition))
+
+
 def watchable_board(url: str) -> tuple[str, str]:
     """Resolve a supported careers page, job link, or board endpoint to its public feed."""
     if lead := ats_lead(url):

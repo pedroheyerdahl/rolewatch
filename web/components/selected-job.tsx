@@ -373,7 +373,17 @@ function JobPanel({
   const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unknownSentences = useUnknownSentences(job.unknowns);
-  const thingsToConfirm = [...job.uncertainties, ...unknownSentences];
+  const thingsToConfirm = [
+    ...(job.may_be_closed
+      ? [
+          t(
+            "This posting may be closed: the employer's daily job listing no longer shows it. Rolewatch is checking.",
+          ),
+        ]
+      : []),
+    ...job.uncertainties,
+    ...unknownSentences,
+  ];
   const askIfApplied =
     canConfirmApplication && Boolean(job.posting_clicked_at) && !job.application_prompt_dismissed;
   useEffect(() => {

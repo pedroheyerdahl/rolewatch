@@ -121,46 +121,43 @@ def content_id(cwd):
         return run(cwd, "git", "write-tree", env=env)
 
 
-def load(cwd):
-    """Return (state file, progress by branch, current branch or None)."""
-    common_dir = run(
-        cwd, "git", "rev-parse", "--path-format=absolute", "--git-common-dir"
-    )
-    branch = run(cwd, "git", "rev-parse", "--abbrev-ref", "HEAD")
-    state_file = Path(common_dir or cwd) / "review-cycle.json"
-    state = json.loads(state_file.read_text()) if state_file.exists() else {}
-    return state_file, state, branch if common_dir else None
+def state_file(session):
+    """One file per chat, so every hook of the chat shares it wherever it runs."""
+    name = re.sub(r"[^\w-]", "_", session or "none")
+    return Path.home() / ".cache" / "rolewatch-review-cycle" / f"{name}.json"
 
 
-def in_cycle(cycle, session):
-    return bool(cycle) and cycle["session"] == session and "reviewed" not in cycle
+def load(session):
+    path = state_file(session)
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
-def hand_out(state_file, state, branch, cwd):
-    """Return the branch's next prompt, or the finish line after the last one."""
-    cycle = state[branch]
+def in_cycle(cycle):
+    return bool(cycle) and "reviewed" not in cycle
+
+
+def hand_out(session, cycle):
+    """Return the chat's next prompt, or the finish line after the last one."""
     cycle["sent"] += 1
     if cycle["sent"] <= len(PROMPTS):
         message = PROMPTS[cycle["sent"] - 1]
     else:
-        cycle["reviewed"] = content_id(cwd)
+        cycle["reviewed"] = content_id(cycle["top"])
         message = finish(cycle["reviewed"])
-    state_file.write_text(json.dumps(state, indent=2) + "\n")
+    path = state_file(session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cycle, indent=2) + "\n")
     return message
 
 
-def gate(session, cwd):
+def gate(session, top):
     """PreToolUse on a pull request call: a blocking message, or None to allow."""
-    state_file, state, branch = load(cwd)
-    if branch is None:
+    cycle = load(session)
+    if cycle.get("reviewed") == content_id(top):
         return None
-    cycle = state.get(branch)
-    if cycle and cycle.get("reviewed") == content_id(cwd):
-        return None
-    if in_cycle(cycle, session):
+    if in_cycle(cycle):
         return "Finish what you were asked and reply first."
-    state[branch] = {"session": session, "sent": 0}
-    first = hand_out(state_file, state, branch, cwd)
+    first = hand_out(session, {"top": top, "sent": 0})
     return f"Before this pull request opens, do the following and reply.\n\n{first}"
 
 
@@ -183,28 +180,24 @@ def hook():
     event = json.load(sys.stdin)
     session = event.get("session_id")
     if event.get("hook_event_name") == "Stop":
-        if not (cwd := checkout(event.get("cwd") or ".")):
-            return 0
-        state_file, state, branch = load(cwd)
-        if in_cycle(state.get(branch), session):
-            message = hand_out(state_file, state, branch, cwd)
+        if in_cycle(cycle := load(session)):
+            message = hand_out(session, cycle)
             print(json.dumps({"decision": "block", "reason": message}))
         return 0
     tool_name, tool_input = event.get("tool_name", ""), event.get("tool_input") or {}
     silent = ends_turn_silently(tool_name, tool_input)
     if not (silent or opens_or_readies_pr(tool_name, tool_input)):
         return 0
-    if not (cwd := checkout(event.get("cwd") or ".")):
+    if not (top := checkout(event.get("cwd") or ".")):
         return 0
     if silent:
-        _, state, branch = load(cwd)
-        message = in_cycle(state.get(branch), session) and (
+        message = in_cycle(load(session)) and (
             "The review cycle is open, and its next step arrives only when a"
             " turn ends normally. End this one with a post_message call that"
             " doesn't set last_message."
         )
     else:
-        message = gate(session, cwd)
+        message = gate(session, top)
     if message:
         print(message, file=sys.stderr)
         return 2

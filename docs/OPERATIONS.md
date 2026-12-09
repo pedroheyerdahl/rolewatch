@@ -13,6 +13,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
+| Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -83,7 +84,7 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects a batch on its one-minute poll and submits the next one as soon as a batch completes successfully; a failed or expired batch waits for the next hourly check. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects a batch on its one-minute poll and submits the next one as soon as a batch completes successfully; a failed or expired batch waits for the next hourly check. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
 
 ### Pilot access and usage
 
@@ -553,6 +554,44 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.sources s ON s.id=c.source_id
   WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
   GROUP BY 1 ORDER BY 3 DESC"
+```
+
+### Workday daily file
+
+With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
+daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
+`rolewatch_index.feed_files`, and saves each row under its Workday site, registering sites the index lacks with origin
+`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
+reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
+last read changes nothing, and a file never reopens a closed posting.
+
+A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
+(`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would
+leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
+that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
+any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
+card shows "may be closed". Sites the file read within two days go to the back of the Workday run's queue.
+
+Stops: `workday_feed_failed` (urgent) when an import fails; `workday_feed_stale` when no file finished in 48 hours;
+`workday_checks_overdue` when a due check waits over two days; `workday_sites_unread` when a site outside the file
+goes unread for seven days. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
+open until our reads check them.
+
+To count what a file would add, or import one by hand:
+
+```sh
+uv run --directory server python -m rolewatch.workday_feed path/to/workday.parquet --dry-run
+```
+
+To judge a file before it feeds the index, pin dated files and the Workday user finds into a panel, then run the
+`workday_feed` eval. It reports which finds a file held within their found-time window, the share with a
+description, boards covered, churn between files and the checked drop sample. `index_coverage` reports Workday
+recall split by read path (the file, our reads, both, either).
+
+```sh
+uv run --directory server python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/dec9 \
+  2026-12-09=path/to/workday.parquet --checked checked-drops.json
+uv run --directory server python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/dec9
 ```
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own

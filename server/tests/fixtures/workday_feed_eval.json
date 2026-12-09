@@ -1,0 +1,28 @@
+{"note": "Synthetic panel for the workday_feed eval target's unit test. The unit test writes each day's rows as a Parquet file and pins it.",
+"files": {
+ "2026-12-08": [
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R1", "requisition_id": "R1", "fetched_at": "2026-12-08T01:00:00+00:00", "description": "Build things."},
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R2", "requisition_id": "R2", "fetched_at": "2026-12-08T01:00:00+00:00", "description": "Build things."},
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R3", "requisition_id": "R3", "fetched_at": "2026-12-08T01:00:00+00:00", "description": ""},
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R6-1", "requisition_id": "R6", "fetched_at": "2026-12-08T01:00:00+00:00", "description": "Build things."},
+  {"url": "https://beta.wd1.myworkdayjobs.com/Jobs/job/Remote/Engineer_B1", "requisition_id": "B1", "fetched_at": "2026-12-08T01:00:00+00:00", "description": "Build things."}
+ ],
+ "2026-12-09": [
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R1", "requisition_id": "R1", "fetched_at": "2026-12-09T01:00:00+00:00", "description": "Build things."},
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R3", "requisition_id": "R3", "fetched_at": "2026-12-09T01:00:00+00:00", "description": ""},
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R4", "requisition_id": "R4", "fetched_at": "2026-12-09T01:00:00+00:00", "description": "Build things."},
+  {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R6-1", "requisition_id": "R6", "fetched_at": "2026-12-09T01:00:00+00:00", "description": "Build things."}
+ ]
+},
+"references": [
+ {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R1", "employer": "Acme", "title": "Engineer", "found_at": "2026-12-09T10:00:00+00:00"},
+ {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R3", "employer": "Acme", "title": "Engineer", "found_at": "2026-12-08T12:00:00+00:00"},
+ {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R2", "employer": "Acme", "title": "Engineer", "found_at": "2026-12-12T09:00:00+00:00"},
+ {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R6-1", "employer": "Acme", "title": "Engineer", "found_at": "2026-12-09T05:00:00+00:00"},
+ {"url": "https://gamma.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_G1", "employer": "Gamma", "title": "Engineer", "found_at": "2026-12-09T05:00:00+00:00"}
+],
+"checked_drops": [
+ {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R2", "outcome": "closed"},
+ {"url": "https://beta.wd1.myworkdayjobs.com/Jobs/job/Remote/Engineer_B1", "outcome": "live"},
+ {"url": "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R1", "outcome": "live"}
+]}

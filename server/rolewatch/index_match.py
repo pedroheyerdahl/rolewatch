@@ -65,18 +65,13 @@ def location_keys_revision():
 # A posting is kept unless its saved keys, computed from the facts the check reads, leave out the search's keys.
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board read, and every
 # saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
-# than its snapshot horizon, so a posting with a read saved since then, even one that scan could not see yet, keeps
-# no keys until the next scan. A posting with no current keys is always kept.
+# than its snapshot horizon, so the openings with a read saved since then (`stale`), even one that scan could not
+# see yet, keep no keys until the next scan. A posting with no current keys is always kept.
 KEPT_BY_LOCATION = """NOT EXISTS (
     SELECT FROM rolewatch_index.location_keys k
     WHERE (k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
       AND k.board_read = (p.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
-      AND NOT (k.keys && %(search_keys)s::text[])
-      AND k.opening_id NOT IN (
-          SELECT later.opening_id FROM rolewatch_index.saved_facts f
-          JOIN rolewatch_index.location_keys later ON later.read_digests @> ARRAY[f.read_digest]
-          WHERE f.step_digest = ANY(%(fact_steps)s)
-            AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan))
+      AND NOT (k.keys && %(search_keys)s::text[]) AND k.opening_id <> ALL(%(stale)s::bigint[])
 )"""
 
 RANK_POOL = sql.SQL("""
@@ -237,23 +232,23 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
     return rank_legs(engine, limit, dense, lexical)
 
 
-def _pool_params(settings, *, opening_ids=None, excluded=()):
+def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
     return {"model": embedding_model(), "ids": opening_ids, "chars": EMBEDDING_TEXT_CHARS, "excluded": list(excluded),
             "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
-            "search_keys": search_keys(settings), "fact_steps": list(fact_steps())}
+            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
 def rank(conn, brief, vectors, settings, limit=None, *, opening_ids=None, excluded=()):
     """Return (opening ID, score) pairs from the open index in the caller's snapshot, leaving out the openings
     whose location keys rule out the search."""
-    params = _pool_params(settings, opening_ids=opening_ids, excluded=excluded)
+    params = _pool_params(conn, settings, opening_ids=opening_ids, excluded=excluded)
     return rank_pool(conn, RANK_POOL, params, brief, RANKING_ENGINE, limit, vectors)
 
 
 def unranked(conn, settings, ranked_or_excluded):
     """Open openings without an embedding yet, which the location keys keep, so an embedding backlog hides none."""
     rows = conn.execute(sql.SQL("SELECT id FROM ({pool}) p WHERE embedding IS NULL ORDER BY id").format(pool=RANK_POOL),
-                        _pool_params(settings, excluded=ranked_or_excluded))
+                        _pool_params(conn, settings, excluded=ranked_or_excluded))
     return [row["id"] for row in rows]
 
 
