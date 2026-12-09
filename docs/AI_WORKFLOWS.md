@@ -380,7 +380,7 @@ Each tool is assigned the job it does better than hand-written code.
 |---|---|---|
 | Typed generative calls | LangChain chat models with Pydantic structured output | Keep. One invocation path that reserves budget, records usage, and names the step. |
 | Conditional workflow | LangGraph | Keep for screening, where the graph is the funnel: fact nodes, one `check` node, and routing on what `check` still needs. The discovery loop stays hand-written unless a port removes state or recovery code and passes the same restart replay. |
-| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Candidate engine for the closed questions in the application and description fact stages, each decided by its scorecard. Rejected for title triage. |
+| Narrow decisions over supplied evidence | Jev through Vercel AI Gateway | Evaluated for title triage, application form requirements, and description location facts. The form stage retains Luna after [8b](ai-workflow-rollout/results/8b.md). |
 | Facts from structured sources | Board adapters, schema.org `JobPosting` markup, and application form readers | Keep and extend. A fact a source publishes as a field is never read by a model. |
 | Jev client | `langchain-typesafe` `TypeSafeClassifier` | Candidate replacement for the hand-written request and response parsing. It must keep per-attempt usage and the 402 billing response visible to Rolewatch's accounting. [LangChain integration](https://docs.langchain.com/oss/python/integrations/providers/typesafe) |
 | Discovery and first-party retrieval | Exa Search and Contents | Keep. |
@@ -515,6 +515,5 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | `fit` reads facts | 3.3 | It reads the whole description | [8a](ai-workflow-rollout/8a-fit-on-facts.md) |
-| Engine chosen for the application form stage | 4 | It runs on Luna. The description stage stays on Luna after the December 9 location benchmark. | [8b](ai-workflow-rollout/8b-fact-stage-engines.md) |
 | Candidates in section 6 | 6 | Untested | [8c, 8d](ai-workflow-rollout/README.md#order) |
 | Remnants removed | 3 | Listed in the cleanup prompt | [9](ai-workflow-rollout/9-cleanup.md) |
