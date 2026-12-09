@@ -151,7 +151,8 @@ def summary(rows):
     for name in dict.fromkeys(name for row in rows for name in row["engines"]):
         arms = [row for row in rows if name in row["engines"]]
         depths = {}
-        for depth in map(str, DEPTHS):
+        # A saved baseline may predate newer depths, so compare only the depths every report holds.
+        for depth in (depth for depth in map(str, DEPTHS) if all(depth in row["engines"][name]["depths"] for row in arms)):
             counts = [row["engines"][name]["depths"][depth] for row in arms]
             hits = sum(count["hits"] for count in counts)
             negatives = sum(count["known_negatives"] for count in counts)

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_match
+from rolewatch.evals.targets import index_match as match_target
 
 
 @pytest.mark.parametrize(("engine", "expected"), [
@@ -23,3 +24,16 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
 
     result = index_match.rank_legs(engine, 10, dense, lambda: [analytics, archive])
     assert [opening_id for opening_id, _ in result] == expected
+
+
+def test_summary_reads_a_saved_report_that_predates_the_small_depths():
+    report = json.loads((Path(__file__).parents[1] / "fixtures/recordings/index_match/report.json").read_text())
+    for row in report["items"]:
+        for engine in row["engines"].values():
+            for depth in ("5", "10", "50"):
+                del engine["depths"][depth]
+
+    quality = match_target.summary(report["items"])
+
+    assert set(quality["engines"]["dense"]["depths"]) == {"300", "600", "1000", "2000", "5000"}
+    assert quality["recall_floor_passed"]
