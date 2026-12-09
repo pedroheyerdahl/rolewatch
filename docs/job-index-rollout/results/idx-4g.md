@@ -105,3 +105,47 @@ Boards missing from the file include AB InBev, BP, Havas, Mars, Kyndryl Professi
 - **Our reads stay authoritative for closures.** File drops become candidates that our reads check, and unchecked candidates stay open.
 - **The gap reader is still open.** The candidates are one newest-first listing page, advertised sitemaps, and full reads, and each is measured in verified openings per worker-hour. 3,203 registered boards sat outside the Dec 9 file, so a daily finish is unproven.
 - **Still unproven:** real recall under the found-time window, and the full import's size and cost. idx-4g's step 0 and bench measure both.
+
+## Step 0 results
+
+Measured on 2026-12-09, read-only, with nothing spent.
+
+### Files
+
+- **Only the latest file is hosted.** Dated paths return 404, so a day-to-day diff needs our own copy. Keep each day's file until the next one has been read.
+- **The Dec 9 file.** sha256 `de59cbd4713ce9e8c17985b5060e3542c9196a5350c61d83ea86a8f7af6f0609`, 662,692,211 bytes, 1,085,324 rows. Of those, 1,085,029 parse as Workday postings under `ats_lead`.
+
+### Dry-run identity matching
+
+The run used `ats_lead`, `posting_key` and `ats_identity_key` against production keys.
+
+| | Registered sites | Every site in the file |
+|---|---|---|
+| Rows / sites | 660,376 / 2,390 | 1,085,029 / 5,142 |
+| New sources | 0 | 2,752 |
+| New presences | 628,343 | 1,046,788 |
+| New openings (each needs one location read) | 623,842 | 1,041,848 |
+| Matched, open | 28,963 | 29,198 |
+| Matched, closed | 88 | 88 |
+| Storage for new openings | 3.4 to 4.6 GB | 5.6 to 7.6 GB |
+| One-time location reads, at about \$0.00009 each | about \$56 | about \$94 |
+
+- **Storage per opening**, measured on 2,000 production Workday openings: about 5.4 KB for a new opening with one version, plus about 1 KB of index and TOAST overhead.
+- **What production holds today:**
+  - 5,615 Workday sources, of which only 229 have ever finished a complete read.
+  - 31,980 openings with a Workday key.
+- **The owner chose every site in the file.**
+
+### Read capacity
+
+- **Measured throughput.** Production's `workday_pace` logs from 15:45 to 17:45 UTC show 757 successful and 476 challenged requests across 10 IPs. That is about 9,100 successful requests a day, with 39% challenged.
+- **The theoretical ceiling** is 28,800 attempts a day.
+- **Closure checks.** Codex counted 17,275 to 26,685 closure candidates from Dec 8 to Dec 9. On the 143 sites where our own present postings were missing from the file, settling each site the cheaper way (one full listing read, or one detail read per candidate) took 1,538 requests instead of 3,260. That is about half.
+- **So checks run on demand,** as idx-4g step 2 describes.
+- **Missing sites.** 3,203 registered sites are absent from the file, and only 95 of them have any presence in our index.
+
+### Gap reader sample
+
+- **Stopped early.** It ended after 12 requests from a home IP: 6 were challenged, including the reads of robots.txt.
+- **The one board that answered** was a two-job board, and all three methods found the same 2 live jobs.
+- **Next run.** The comparison runs from the proxy IPs during the build.

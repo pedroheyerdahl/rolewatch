@@ -7,7 +7,7 @@
 | Starts after | idx-4e is merged (it is, as PR 396). Build step 0 runs before any code. |
 | Class | Neutral for users |
 | Paid runs | None. Location reads for new openings run under the existing index facts budget. |
-| Needs the owner | Import scope, storage and read budget from step 0's dry-run counts, then merge |
+| Needs the owner | Import scope decided (every site in the file); storage, then merge |
 
 ## Goal
 
@@ -56,17 +56,23 @@ On 2026-12-09 we tested the alternatives:
 2. **Closures stay authoritative.** A file never closes anything.
    - A requisition that drops out of the next file becomes a closure candidate.
    - Our Workday reads check candidates through the existing detail read and `confirmed_closures`. An alternate live URL for the same requisition keeps it open.
-   - An unchecked or unresolved candidate keeps its prior state.
+   - **Checks happen on demand (owner, 2026-12-09).** Our measured capacity, about 9,100 successful Workday requests a day, can't check every drop. Each day about 17k to 27k jobs drop, and settling them per site only halves that. So a candidate is checked when it matters:
+     - first, when it passes a workspace's cut, before any paid screening;
+     - next, when it sits in an inbox.
+
+     Capacity left over checks the rest, newest first.
+   - An unchecked or unresolved candidate keeps its prior state. One that reaches an inbox unresolved shows "may be closed" under Things to confirm. It is never hidden.
    - A posting seen by our crawl after the file's snapshot is never a candidate because of that file.
 
    On Dec 8 to Dec 9, about 29k requisitions dropped from sites still in the file. In a sample of 100 checked across hosts, 93 were closed and 5 still accepted applications. Of those 5, 3 had moved to another site on the same host.
 3. **Complement reads.** Our paced Workday run keeps three jobs, in this order:
-   - closure candidates,
+   - closure candidates that passed a cut or sit in an inbox,
    - sites missing from the file,
-   - new postings on covered sites since the snapshot, by the method step 0's sample favors.
+   - new postings on covered sites since the snapshot, by the method step 0's sample favors,
+   - the remaining closure candidates.
 
    Report whether the daily queue finishes. On Dec 9, 3,203 registered boards were outside the file. `workday_pace` already logs requests and challenges per IP. Leave Workday boards that users add alone.
-4. **Stops.** The reader registers a stop (`workday_feed_stale`) in the stops register when no new file arrives for 48 hours. The run registers a stop when closure candidates go unchecked for more than 7 days, or when a site missing from the file goes unread for more than 7 days. Neither queue can stall silently.
+4. **Stops.** The reader registers a stop (`workday_feed_stale`) in the stops register when no new file arrives for 48 hours. The run registers a stop when a candidate that passed a cut or sits in an inbox goes unchecked for more than 2 days, or when a site missing from the file goes unread for more than 7 days. Neither queue can stall silently.
 5. **Bench.** Two parts, each with one owner:
    - **`index_coverage`** already scores recall against the found-time window. Split its Workday figures into feed-only, crawl-only, both and the union, on the same denominator, and give freshness by read path.
    - **`workday_feed`** is a new eval target that judges a candidate file before it feeds the index. Rerun it on a later file or another Workday dataset. It takes dated, hash-pinned files and a pinned `user_finds` cohort. It reports:
@@ -98,7 +104,7 @@ On 2026-12-09 we tested the alternatives:
 
 **Before merge**
 
-- Set the import scope (registered sites only, or every site in the file) from step 0's dry-run counts. Set the storage and the one-time location reads from the same counts. This brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
+- Decided 2026-12-09: import every site in the file, about 1.04M new openings, 5.6 to 7.6 GB, and about \$94 of one-time location reads ([step 0 results](results/idx-4g.md#step-0-results)). Confirm the storage plan, since this brings forward the [storage decision](README.md#open-decisions-for-the-owner) pinned for 2026-12-29.
 
 **At deploy**
 
