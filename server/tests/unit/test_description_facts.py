@@ -352,7 +352,7 @@ def test_an_application_requirement_needs_its_wording_and_place_in_the_quote(cla
     ("Our engineers work from the Lisbon, Portugal office.", "Portugal", None),
     ("Northstar AI is headquartered in Lisbon, Portugal.", "Spain", None),
     # A registered head office is a legal registration, not a home base. A quote that tells them apart keeps the home base.
-    ("Northstar Ltd, registered head office: 1 Main St, London, United Kingdom.", "United Kingdom", None),
+    ("Northstar Ltd, registered\nhead office: 1 Main St, London, United Kingdom.", "United Kingdom", None),
     ("Northstar is headquartered in Lisbon, Portugal and incorporated in Delaware.", "Portugal", "PT"),
 ])
 def test_the_employer_headquarters_needs_a_home_base_word_and_its_country_in_the_quote(quote, country, expected):

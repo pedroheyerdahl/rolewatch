@@ -49,7 +49,7 @@ ANYWHERE_PHRASES = ("anywhere", "anywhere in the world", "anywhere on earth", "w
                     "any country", "any location")
 # A registered head office or address is a legal registration, not a home base: a company can register in a country it
 # is not run from.
-HEADQUARTERS_WORDS = (r"(?<!registered )\b(?:headquarter(?:s|ed)?|HQ|based in|head office|home base|main office|"
+HEADQUARTERS_WORDS = (r"(?<!registered\s)\b(?:headquarter(?:s|ed)?|HQ|based in|head office|home base|main office|"
                       r"home country)\b")
 REQUIREMENT_WORDS = {
     "work_authorization": ("authorized", "authorised", "authorization", "authorisation", "work permit", "visa",

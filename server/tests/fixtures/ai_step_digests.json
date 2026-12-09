@@ -1,7 +1,7 @@
 {
   "application_requirements": "e4bf53f269651f96c976b9c88b8cf500a0e31b81a6228c3892c2019de29b20cb",
   "audit_search": "aed060a49bc0ec5977b2d8177f377d73ded59da0f9a76703fea7bdc1600fcefc",
-  "description_facts": "5284eba58614fc37992157b618d29f30b533ad88c02f618c07dffbe1964dc7a2",
+  "description_facts": "8c7ab8bb7fd10e5308404cc48193d3c1c9e409ef5a0b8ac1e7c1b15654e9530b",
   "description_location": "f29368a266a7e0fdf46d01a33d7a48be1f26c2d2df030f4d2180ed3caf30701f",
   "discovery_planner": "7a9f8c60f55ad5f075c3a7135ccfcd371cbe718075db1ced61076c2cf0791df6",
   "discovery_search": "7da42ecdf7005c4745dbd50e44a9c3e1fd2849e6d1a99d50f128c9576e7648e1",
@@ -21,7 +21,7 @@
   "preferred_selection": "8569b888b7e402249eda605966a583b1c8032da6ffb629ca2481c73b8c8abba5",
   "qualification_confirmation": "770c62949466a3564a6463db3fca0cc3265aa5dacfd00e0c634b4d134a202799",
   "requirement_confirmation": "b930b62ebdbb32531ece1494bf7969fc921ba8350f372394e7f75c6cde9d1b73",
-  "research_facts": "f44cd71eca0c1e8d79853b84c4fc14870635212b79ec6550c5ac14be35bc1594",
+  "research_facts": "874c3e456aad1f5869900ebcb0a37e76b9875e3a5aec919948c9975b66cc03da",
   "resume_extraction": "be2d1c6882deab22b6c5a3fc818ac7769326fd6e0ac3eed1be53c5079694f56c",
   "screening_fit": "47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d",
   "search_suggestions": "6b99f2b06491de7c6d3cbd2326981661fbdc06bdc172b65923b990f816a3085c",
