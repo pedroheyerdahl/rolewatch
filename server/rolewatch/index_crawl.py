@@ -344,6 +344,10 @@ def run_index_facts(budget, *, announce=None, crawl_id=None, scan=False):
         with facts_claim(announce) as claim:
             if claim is not None:
                 client, claim_id = claim
+                with db(control=True) as conn:
+                    # The scan ran without the lease, so another process may have submitted meanwhile.
+                    if index_facts_batch.pending(conn):
+                        return report
                 with paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
                     try:
                         index_facts_batch.submit(client, step_digest, backlogs, crawl_id, claim_id)
