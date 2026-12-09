@@ -604,17 +604,17 @@ def deliver_first_matches_email():
         event("first_matches_email_failed", level="warn", reason="database_error")
 
 
-def deliver_emails(invite_admin):
-    if invite_admin:
-        deliver_invite_request_email(invite_admin)
+def deliver_emails(admin):
+    if admin:
+        deliver_invite_request_email(admin)
         try:
-            stops.deliver_alerts(invite_admin)
+            stops.deliver_alerts(admin)
         except DatabaseError:
             event("stop_alert_email_failed", level="warn", reason="database_error")
     deliver_first_matches_email()
 
 
-def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_budget):
+def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = crawl = harvest = discovery = final_attempt = None
@@ -660,7 +660,7 @@ def worker_loop(worker_id, runs, assessments, invite_admin, send_emails, facts_b
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
                 email_delivery.result()
-            email_delivery = runs.submit(copy_context().run, deliver_emails, invite_admin)
+            email_delivery = runs.submit(copy_context().run, deliver_emails, admin)
 
         for _ in range(CONCURRENT_RUNS - len(active_runs)):
             with db(control=True) as conn:
