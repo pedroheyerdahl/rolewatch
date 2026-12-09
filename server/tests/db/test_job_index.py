@@ -1427,7 +1427,10 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert row["summary"]["description_facts"]["unread"] == 1
     scan = index_crawl.scan_index_facts
     monkeypatch.setattr(index_crawl, "scan_index_facts", lambda *_: pytest.fail("Scanned without room for a read"))
-    assert not index_crawl.poll_index_facts(index_facts_batch.minimum_cost() - Decimal("0.000001"), select=True)
+    # The gate prices a whole request, digest key included, so a budget a few tokens short of one read never scans.
+    short = index_facts_batch.request("", {"title": "", "description": ""})[1]
+    assert short < index_facts_batch.minimum_cost()
+    assert not index_crawl.poll_index_facts(short, select=True)
     # A read another process saves after the unlocked scan is not submitted again.
     def scan_then_read_elsewhere(conn, step_digest):
         counts, backlogs = scan(conn, step_digest)

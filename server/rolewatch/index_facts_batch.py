@@ -34,8 +34,8 @@ def request(key, posting):
 
 
 def minimum_cost():
-    """The least a single read can hold: the request for an empty posting, prompt and schema included."""
-    return request("", {"title": "", "description": ""})[1]
+    """The least a single read can hold: the request for an empty posting, with its prompt, schema and read digest."""
+    return request("0" * 64, {"title": "", "description": ""})[1]
 
 
 def submit(client, step_digest, backlogs, claim_id):
