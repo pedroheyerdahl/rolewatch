@@ -51,7 +51,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
-              (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence))
+              (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
+              (44, jsonld_sites.retry_pages))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

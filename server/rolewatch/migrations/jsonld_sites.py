@@ -26,3 +26,12 @@ def migrate(conn, _version):
             PRIMARY KEY (source_id, key)
         );
     """)
+
+
+def retry_pages(conn, _version):
+    conn.execute("""
+        ALTER TABLE rolewatch_index.pages_without_posting ADD COLUMN retry boolean NOT NULL DEFAULT false;
+        COMMENT ON COLUMN rolewatch_index.pages_without_posting.retry IS
+            'The page''s last read failed in passing (network, 5xx, 429, a cut reply), so the next crawl retries it '
+            'from a bounded share of the read''s new-page budget instead of waiting like a page without a posting.';
+    """)

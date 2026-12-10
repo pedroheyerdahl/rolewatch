@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rolewatch import collector, paid_usage, source_http, telemetry
-from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
+from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead, board_name,
                               canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
@@ -575,6 +575,7 @@ def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_link
 def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monkeypatch, terms):
     url = "https://careers.flylance.com/jobs/745538-engineer"
     board, _ = ats_lead(url)
+    assert board["name"] == board_name("teamtailor", board["url"]) == "Flylance"
     detail = {"@type": "JobPosting", "identifier": {"value": "745538"}, "title": "Engineer",
               "description": "Serve US clients. " + terms,
               "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE"}
@@ -594,6 +595,8 @@ def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monke
 def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, job_url, identifier, name):
     board, req = ats_lead(job_url)
     assert (board["kind"], board["url"], req) == (kind, board_url, identifier.lower())
+    # Watching the careers page or a job link labels the board with the site's employer, not its path.
+    assert {board_name(kind, board_url, link) for link in (None, board_url, job_url)} == {board["name"]} != {"open-positions", "careers"}
     job = {"@type": "JobPosting", "title": "Engineer", "description": "Build production systems.",
            "identifier": {"value": identifier}, "url": job_url, "validThrough": "2000-01-01",
            "hiringOrganization": {"name": name}, "jobLocationType": "TELECOMMUTE",
@@ -648,6 +651,24 @@ def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(mo
     assert isinstance(result.value.__cause__, TimeoutError)
     with pytest.raises(TimeoutError, match="posting timed out"):
         collector.collect(board, exact_urls=[urls[1]])
+
+
+def test_workday_pages_sharing_a_shortened_requisition_are_two_postings(monkeypatch):
+    board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
+    paths = ["/job/Engineer_JR1", "/job/Remote/Engineer_JR1-2"]
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": 2, "jobPostings": [{"externalPath": path, "title": "Engineer"} for path in paths]}
+        return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[1], "title": "Engineer", "canApply": True,
+                                   "jobDescription": "Build systems."}}
+
+    monkeypatch.setattr(workday, "fetch_json", fetch)
+    first = collector.collect(board)
+    assert len(first) == 2
+    # A reread that refreshes both keeps both, though their pages shorten to the same requisition.
+    assert collector.collect(board, known_postings={posting["key"]: posting for posting in first},
+                             refresh=lambda _key: True, outcomes={}) == first
 
 
 def test_oracle_listing_skips_deleted_requisitions_and_fails_on_a_repeated_page(monkeypatch):
@@ -1218,12 +1239,16 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     # are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
-    # A new page that fails waits like a page without a posting, without failing the site's read.
-    jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = 500
-    outcomes = {}
-    assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
-                                 outcomes=outcomes)) == 3
-    assert posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/") in outcomes["without_posting"]
+    # A new page that fails never fails the site's read. One gone for good waits like a page without a posting, and
+    # one that may answer next time, such as a server error or a cut reply, is retried by the next crawl.
+    key = posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/")
+    for failure, parked in ((404, True), (500, False), (source_http.TruncatedResponse("cut"), False)):
+        jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = failure
+        outcomes = {}
+        assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
+                                     outcomes=outcomes)) == 3
+        assert [name for name in ("without_posting", "retry") if key in outcomes.get(name, ())] == [
+            "without_posting" if parked else "retry"]
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
         watchable_board(CAREERS_SITEMAP)
@@ -1243,6 +1268,18 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
     assert outcomes["unread_details"] is True
     assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
+
+    # The longest waiting pages to retry get a reserved share of the budget, and untried pages the rest, so neither
+    # pages that keep failing nor a batch of newer pages keeps the others unread.
+    # Pages listed twice, as in two child sitemaps, are still one read each.
+    listed = ADAPTERS["jsonld"].detail_targets
+    monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2,
+                                                    detail_targets=lambda *args, **kwargs: listed(*args, **kwargs) * 2))
+    retry = [posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("vervuld", "teamleider")]
+    reads.clear()
+    collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
+                      without_posting=set(retry), retry_pages=retry, outcomes={})
+    assert reads[2:] == [f"{CAREERS}/vacatures/chauffeur-ce/", f"{CAREERS}/vacatures/vervuld/"]
 
     # A known page that drops its markup keeps its posting until the posting's validThrough passes.
     jsonld_site.pages[f"{CAREERS}/vacatures/planner/"] = "<html><body>Planner</body></html>"
