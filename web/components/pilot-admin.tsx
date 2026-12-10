@@ -73,6 +73,10 @@ function emailFailed(result: Invitation) {
   return result.status === 'ready' && result.email_sent === false;
 }
 
+function delivered(result: Invitation) {
+  return result.status === 'ready' && result.email_sent === true;
+}
+
 const inviteMessages = {
   already_joined: '{name} already has access.',
   already_used: '{name} has an invitation that was already used.',
@@ -234,12 +238,13 @@ export function PilotAdmin() {
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
-  const [failedEmail, setFailedEmail] = useState<string>();
+  const [failedEmails, setFailedEmails] = useState<string[]>([]);
   // A failure stays until a send to the same address succeeds; other invitations don't clear it.
   const trackDelivery = (result: Invitation) =>
-    setFailedEmail((failed) =>
-      emailFailed(result) ? result.email : failed === result.email ? undefined : failed,
-    );
+    setFailedEmails((failed) => {
+      const others = failed.filter((email) => email !== result.email);
+      return emailFailed(result) ? [...others, result.email] : delivered(result) ? others : failed;
+    });
   const [inviteEmail, setInviteEmail] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -690,13 +695,13 @@ export function PilotAdmin() {
                     )}
                   </p>
                 )}
-              {failedEmail && invitations.some((row) => row.email === failedEmail) && (
-                <p className="error" role="alert">
-                  {t('Rolewatch couldn’t email {email}. Try sending the email again.', {
-                    email: failedEmail,
-                  })}
-                </p>
-              )}
+              {failedEmails
+                .filter((email) => invitations.some((row) => row.email === email))
+                .map((email) => (
+                  <p key={email} className="error" role="alert">
+                    {t('Rolewatch couldn’t email {email}. Try sending the email again.', { email })}
+                  </p>
+                ))}
               <ul className="pilot-invite-list">
                 {invitations.map(({ email, approved_at, email_sent_at, source }) => {
                   const isSending = sendingEmails.includes(email);

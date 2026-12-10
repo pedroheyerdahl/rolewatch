@@ -25,7 +25,7 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   const filters = {
     title: searchParams.getAll('title'),
     place: searchParams.getAll('place'),
-    status: searchParams.getAll('status'),
+    status: searchParams.getAll('status').filter(Boolean),
   };
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
