@@ -189,8 +189,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             if outcomes is not None:
                                 outcomes.setdefault("without_posting", set()).add(key)
                             continue
-                        # Keep a throttle as the cause, so the board still gets its second pass.
-                        if error is None or (_throttled(source, exc)
+                        # Keep a throttle as the cause, so the board still gets its second pass, unless the read
+                        # was stopped, which keeps what it fetched instead.
+                        if error is None or (_throttled(source, exc) and not isinstance(error, source_http.ReadStopped)
                                              and (getattr(exc, "attempted", False) or not _throttled(source, error))):
                             error = exc
             except CancelledError:
