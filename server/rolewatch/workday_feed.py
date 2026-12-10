@@ -11,9 +11,11 @@ Workday reads check when a workspace needs it (see index_crawl.check_closure_can
 import argparse
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -134,7 +136,7 @@ def _sources(conn, boards):
         (list(boards),))}
 
 
-def import_file(path, file, *, dry_run=False):
+def import_file(path, *, dry_run=False):
     """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
@@ -201,6 +203,28 @@ def import_file(path, file, *, dry_run=False):
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 
+def _import_apart(path, summary_path):
+    """Import the file in a process of its own. The import is CPU-bound Python: inside the worker it shared one
+    interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a minute against ~8,000
+    alone. A stopping worker stops it too."""
+    child = subprocess.Popen([sys.executable, "-m", __name__, str(path), "--summary", str(summary_path)],
+                             cwd=Path(__file__).parent.parent)
+    try:
+        while child.poll() is None:
+            store.check_worker_stopping()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait()
+    if child.returncode:
+        raise RuntimeError(f"Workday file import exited with {child.returncode}")
+    return json.loads(summary_path.read_text())
+
+
 def feed_tick(*, now=None):
     """Import the dataset's file once a day when it is new, under a lock so one worker imports it."""
     global _checked_at
@@ -226,7 +250,14 @@ def feed_tick(*, now=None):
         return None  # Imported, or another worker is importing it.
     try:
         with tempfile.TemporaryDirectory() as directory:
-            summary = import_file(download(file, directory), file)
+            summary = _import_apart(download(file, directory), Path(directory) / "summary.json")
+    except CancelledError:
+        # A stopping worker (a deploy, say) releases its claim so the next worker imports the file at once. Saving it
+        # again only sights the postings already saved.
+        with db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.feed_files SET started_at='epoch' WHERE id=%s", (claimed["id"],))
+        event("workday_feed_released", reason="worker_stopping")
+        raise
     except Exception as exc:
         event("workday_feed_failed", level="error", reason=failure_reason(exc))
         return None
@@ -242,11 +273,14 @@ def main(argv=None):
                                                  "import would add.")
     parser.add_argument("path", type=Path, help="A downloaded file, pinned by its hash in the report.")
     parser.add_argument("--dry-run", action="store_true", help="Count sites and rows without writing.")
+    parser.add_argument("--summary", type=Path, help="Write the summary here instead of printing it.")
     args = parser.parse_args(argv)
-    digest = file_sha256(args.path)
     with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool):
-        summary = import_file(args.path, {"sha256": digest}, dry_run=args.dry_run)
-    print(json.dumps({"sha256": digest, **summary}, indent=2))
+        summary = import_file(args.path, dry_run=args.dry_run)
+    if args.summary:
+        args.summary.write_text(json.dumps(summary))
+    else:
+        print(json.dumps({"sha256": file_sha256(args.path), **summary}, indent=2))
 
 
 if __name__ == "__main__":

@@ -1508,7 +1508,7 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
             feed_row("JR26-1", "Porter", snapshot),
             # A row without a requisition is keyed by its URL ID.
             feed_row("JR26-77", "Pharmacist", snapshot, listed=False)]
-    summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows), {})
+    summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 1,
         "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
@@ -1530,14 +1530,14 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     # The next day's file sights the postings our reads saved again, still without writing over their text.
     later = snapshot + timedelta(days=1)
     workday_feed.import_file(write_feed(tmp_path / "day2.parquet", [{**row, "fetched_at": later.isoformat()}
-                                                                    for row in rows]), {})
+                                                                    for row in rows]))
     # The porter stays closed though the file still lists it: only our reads reopen a posting.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
     assert openings()["Porter"] == "closed"
 
     # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.
     summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row(
-        "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]), {})
+        "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]))
     assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
     assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
         {"feed_read_at": later}]
@@ -1554,6 +1554,31 @@ def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_
     for minutes in (0, 1, 59, 60):
         workday_feed.feed_tick(now=now + timedelta(minutes=minutes))
     assert len(checks) == 2
+
+
+def test_the_workday_file_imports_in_its_own_process_and_a_stopping_worker_hands_it_on(boards, monkeypatch, tmp_path):
+    from threading import Event
+
+    from rolewatch import workday_feed
+
+    path = write_feed(tmp_path / "workday.parquet", [feed_row("JR26-51933", "Nurse", datetime(2026, 12, 9, tzinfo=UTC))])
+    file = {"published": "2026-12-09T00:00:00Z", "url": "https://example.test/jobs.parquet", "sha256": "abc"}
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
+    monkeypatch.setattr(workday_feed, "latest_file", lambda: file)
+    monkeypatch.setattr(workday_feed, "download", lambda *_: path)
+    stopping = Event()
+    stopping.set()
+    # A deploy stops the worker mid-import: the import's process stops with it and the claim is released.
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    token = store._worker_stopping.set(stopping)
+    with pytest.raises(CancelledError):
+        workday_feed.feed_tick()
+    store._worker_stopping.reset(token)
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings")[0]["n"] == 0
+    # The next worker imports the file at once.
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    assert workday_feed.feed_tick()["new_openings"] == 1
+    assert index_rows("SELECT finished_at IS NOT NULL AS done FROM rolewatch_index.feed_files") == [{"done": True}]
 
 
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(boards, monkeypatch):
