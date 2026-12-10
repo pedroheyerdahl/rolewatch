@@ -239,4 +239,30 @@ export const apiMessages = {
     'Outras solicitações estão reservando o restante do orçamento vitalício de provedores. Tente novamente em instantes.',
     'Otras solicitudes están reservando el resto del presupuesto vitalicio de proveedores. Inténtalo de nuevo en breve.',
   ],
+  'Feedback message not found.': [
+    'Mensagem de feedback não encontrada.',
+    'Mensaje de comentarios no encontrado.',
+  ],
+  'Only failed inbox updates can be retried.': [
+    'Só é possível tentar novamente atualizações da caixa de entrada que falharam.',
+    'Solo se pueden reintentar las actualizaciones de la bandeja que fallaron.',
+  ],
+  'Run not found': ['Busca não encontrada', 'Búsqueda no encontrada'],
+  'This run has already finished.': ['Esta busca já terminou.', 'Esta búsqueda ya terminó.'],
+  'This run has no screening to pause or resume.': [
+    'Esta busca não tem triagem para pausar ou retomar.',
+    'Esta búsqueda no tiene selección que pausar o reanudar.',
+  ],
+  'This workspace is blocked.': [
+    'Este espaço de trabalho está bloqueado.',
+    'Este espacio de trabajo está bloqueado.',
+  ],
+  'Applications or profile evidence changed. Try again to continue.': [
+    'As candidaturas ou as evidências do perfil mudaram. Tente novamente para continuar.',
+    'Las candidaturas o las evidencias del perfil cambiaron. Inténtalo de nuevo para continuar.',
+  ],
+  'You can keep up to 25 preferred employers, each up to 100 characters.': [
+    'Você pode manter até 25 empregadores preferidos, com até 100 caracteres cada.',
+    'Puedes mantener hasta 25 empleadores preferidos, de hasta 100 caracteres cada uno.',
+  ],
 } as const satisfies Messages;

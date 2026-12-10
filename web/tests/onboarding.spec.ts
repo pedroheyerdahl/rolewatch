@@ -61,7 +61,8 @@ test(
         json: {
           ...runSummary(phase === 'queued', phase === 'ready' ? '1' : '0'),
           full_search_completed: phase === 'ready',
-          latest_search: phase ? { ...runSummary(phase === 'queued').latest, phase } : null,
+          search_running: ['queued', 'collecting', 'screening'].includes(phase ?? ''),
+          latest_search: phase ? { ...runSummary(phase === 'queued').latest_search, phase } : null,
           onboarding: {
             brief_saved: briefSaved,
             has_evidence: profile.facts.length > 0,
@@ -78,6 +79,8 @@ test(
             titles: [],
             skills: [],
             avoid: [],
+            avoid_required_duties: [],
+            target_levels: [],
             preferred_employers: [],
             residence: null,
             authorized: [],
@@ -106,7 +109,9 @@ test(
       });
       await starting.promise;
       phase = 'queued';
-      return route.fulfill({ json: { ...runSummary(true).latest, id: 'first-search', phase } });
+      return route.fulfill({
+        json: { ...runSummary(true).latest_search, id: 'first-search', phase },
+      });
     });
 
     await page.goto('/inbox');
@@ -204,7 +209,7 @@ test(
 test('opens controls for a paused first search from the empty inbox', async ({ page }) => {
   const summary = runSummary(true);
   const run = {
-    ...summary.latest,
+    ...summary.latest_search,
     id: 'first-search',
     kind: 'search',
     phase: 'paused',
@@ -217,7 +222,6 @@ test('opens controls for a paused first search from the empty inbox', async ({ p
   };
   await mockLatestRun(page, () => ({
     ...summary,
-    latest: run,
     latest_search: run,
     active_run_id: null,
     onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },

@@ -6,12 +6,10 @@ import {
   campaignQuery,
   encodeJsonLd,
   inviteRequestPath,
-  inviteSource,
   landingPaths,
   siteOrigin,
-  withInviteSource,
-  type LandingLocale,
 } from '../../lib/public-site';
+import type { Locale } from '../../lib/locale';
 import { landingCopy } from './landing-copy';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
@@ -21,7 +19,7 @@ import './landing.css';
 
 export type LandingSearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-export function landingMetadata(locale: LandingLocale): Metadata {
+export function landingMetadata(locale: Locale): Metadata {
   const { title, description, previewAlt, socialLocale } = landingCopy[locale];
   const path = landingPaths[locale];
   return {
@@ -57,7 +55,7 @@ export default async function Landing({
   locale,
   searchParams,
 }: {
-  locale: LandingLocale;
+  locale: Locale;
   searchParams: LandingSearchParams;
 }) {
   const copy = landingCopy[locale];
@@ -66,7 +64,6 @@ export default async function Landing({
   const query = await searchParams;
   const campaign = campaignQuery(query);
   const registrationPath = signupEntryPath(campaign, 'landing');
-  const source = inviteSource(query.utm_source);
   const requestingInvite = !openWorkspace && !openSignup;
   const landingEvent = openWorkspace
     ? undefined
@@ -76,7 +73,7 @@ export default async function Landing({
   const matchesDestination = openWorkspace
     ? '/inbox'
     : requestingInvite
-      ? withInviteSource(inviteRequestPath, source)
+      ? campaignPath(inviteRequestPath, campaign)
       : registrationPath;
   const matchesLabel = requestingInvite ? copy.requestInvite : copy.findMatches;
   return (
@@ -271,7 +268,7 @@ function Demo({
   copy,
 }: {
   recording: 'setup' | 'management' | 'stats';
-  copy: (typeof landingCopy)[LandingLocale];
+  copy: (typeof landingCopy)[Locale];
 }) {
   const demo = copy[recording];
   const titleId = `${recording}-title`;

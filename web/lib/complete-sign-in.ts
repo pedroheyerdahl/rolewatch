@@ -4,12 +4,17 @@ import { apiOrigin } from './api-upstream';
 import { pilotCallback } from './auth-mode';
 import { signupCompletedCookie } from './public-site';
 
-const admissionProblems: Record<number, string> = { 403: 'invite', 409: 'full', 423: 'blocked' };
+export type SignInProblem = 'invite' | 'full' | 'blocked' | 'session' | 'password-confirmation';
+const admissionProblems: Record<number, SignInProblem> = {
+  403: 'invite',
+  409: 'full',
+  423: 'blocked',
+};
 
 export async function completeSignIn(
   session: Parameters<typeof saveSession>[0],
   source: 'hosted' | 'social' | 'confirmed-password',
-) {
+): Promise<{ problem: SignInProblem | null }> {
   const { accessToken, refreshToken, user, impersonator, authenticationMethod } = session;
   if (!accessToken || !refreshToken) return { problem: 'session' };
   const existingOnly =

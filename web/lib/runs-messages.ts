@@ -1,12 +1,10 @@
+import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const runsMessages = {
+  ...domainMessages,
   'Recent runs': ['Buscas recentes', 'Búsquedas recientes'],
-  'Search runs': ['Histórico de buscas', 'Historial de búsquedas'],
   'Search queued': ['Busca na fila', 'Búsqueda en cola'],
-  'Run search again': ['Buscar novamente', 'Volver a buscar'],
-  'Run search': ['Iniciar busca', 'Iniciar búsqueda'],
-  Refresh: ['Atualizar', 'Actualizar'],
   Active: ['Em andamento', 'En curso'],
   'Manage schedule': ['Gerenciar agendamento', 'Gestionar programación'],
   'Loading search runs…': ['Carregando histórico de buscas…', 'Cargando historial de búsquedas…'],
@@ -133,12 +131,7 @@ export const runsMessages = {
   ],
   'Resume screening': ['Retomar triagem', 'Reanudar filtrado'],
   'Pause screening': ['Pausar triagem', 'Pausar filtrado'],
-  'Cancel run': ['Cancelar busca', 'Cancelar búsqueda'],
   'Open job inbox': ['Abrir caixa de entrada', 'Abrir bandeja de entrada'],
-  'Review search preferences': [
-    'Revisar preferências de busca',
-    'Revisar preferencias de búsqueda',
-  ],
   Started: ['Início', 'Inicio'],
   'Collection steps': ['Etapas de coleta', 'Pasos de recopilación'],
   'New postings': ['Novas vagas', 'Nuevas ofertas'],

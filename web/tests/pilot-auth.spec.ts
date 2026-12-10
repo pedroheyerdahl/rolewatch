@@ -914,6 +914,100 @@ test('filters Admin workspaces by status', async ({ page }) => {
   ).toBeVisible();
 });
 
+test('Pilot Admin blocks and unblocks another workspace, never its own', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const other = {
+    id: 'other',
+    auth_subject: 'user_other',
+    email: 'other@example.test',
+    invite_source: null,
+    joined_at: null,
+    last_activity_at: null,
+    blocked_at: null as string | null,
+    is_self: false,
+    last_admin_action: null,
+    latest_search: null,
+    searches: 0,
+    matches: 0,
+    applications: 0,
+    opened_posts: 0,
+    skipped: 0,
+    openai_calls: 0,
+    openai_estimated_dollars: null,
+    exa_calls: 0,
+    exa_estimated_dollars: null,
+  };
+  const patches: unknown[] = [];
+  await page.route('**/api/admin/workspaces', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    overview.workspaces.push(other);
+    await route.fulfill({ response, json: overview });
+  });
+  await page.route('**/api/admin/workspaces/other', async (route) => {
+    const body = route.request().postDataJSON();
+    patches.push(body);
+    other.blocked_at = body.blocked ? '2026-12-10T12:00:00Z' : null;
+    await route.fulfill({ json: { blocked: body.blocked } });
+  });
+  await signIn(page);
+  await page.goto('/admin');
+
+  await page.getByRole('button', { name: 'pilot@example.test' }).click();
+  await expect(page.getByRole('button', { name: 'Block workspace' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'other@example.test' }).click();
+  const open = page.getByRole('button', { name: 'Block workspace' });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Block workspace?' });
+  const submit = dialog.getByRole('button', { name: 'Block workspace' });
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole('textbox', { name: 'Reason' }).fill('Abuse report');
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(patches).toEqual([{ blocked: true, reason: 'Abuse report' }]);
+
+  await page.getByRole('button', { name: 'Unblock workspace' }).click();
+  const undo = page.getByRole('dialog', { name: 'Unblock workspace?' });
+  await undo.getByRole('textbox', { name: 'Reason' }).fill('Resolved');
+  await undo.getByRole('button', { name: 'Unblock workspace' }).click();
+  await expect(undo).toBeHidden();
+  expect(patches.at(-1)).toEqual({ blocked: false, reason: 'Resolved' });
+});
+
+test('Pilot Admin explains why an invitation was not saved', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const outcomes = [
+    [
+      'blocked',
+      'blocked@example.test',
+      '{name} has a blocked workspace. Unblock it to restore access.',
+    ],
+    ['already_joined', 'joined@example.test', '{name} already has access.'],
+    ['already_used', 'used@example.test', '{name} has an invitation that was already used.'],
+  ] as const;
+  let next = 0;
+  await page.route('**/api/admin/invitations/approve', async (route) => {
+    const [status, email] = outcomes[next++];
+    await route.fulfill({ json: { status, email, workspace_id: 'pilot-workspace' } });
+  });
+  await signIn(page);
+  await page.goto('/admin');
+  for (const [, email, message] of outcomes) {
+    await page.getByRole('button', { name: 'Invite user' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite user' });
+    await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
+    await dialog.getByRole('button', { name: 'Approve and email' }).click();
+    await expect(dialog).toContainText(message.replace('{name}', email));
+    if (email.startsWith('blocked')) {
+      await dialog.getByRole('button', { name: 'View workspace' }).click();
+      await expect(dialog).toBeHidden();
+    } else {
+      await dialog.getByRole('button', { name: 'Done' }).click();
+    }
+  }
+});
+
 test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {
   await signIn(page);
   const workspaces = '**/api/admin/workspaces';

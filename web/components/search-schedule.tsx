@@ -7,8 +7,8 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import { toggleValue } from './input-controls';
-import { Popup } from './popup';
-import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
+import { closePopup, Popup } from './popup';
+import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceSelect } from './workspace-select';
 
@@ -120,9 +120,7 @@ function TimeZonePicker({
                 tabIndex={-1}
                 aria-current={name === zone || undefined}
                 onClick={(event) => {
-                  const picker = event.currentTarget.closest('details');
-                  if (picker) picker.open = false;
-                  picker?.querySelector('summary')?.focus();
+                  closePopup(event.currentTarget.closest('details'));
                   if (name !== zone) onSelect(name);
                 }}
               >
@@ -286,11 +284,7 @@ export function SearchSchedule() {
               >
                 {save.isPending ? t('Saving…') : t('Save schedule')}
               </button>
-              {save.error && (
-                <span className="error" role="alert">
-                  <ApiErrorText message={save.error.message} />
-                </span>
-              )}
+              {save.error && <ErrorAlert message={save.error.message} />}
               {save.isSuccess && <SavedNotice>{t('Schedule saved.')}</SavedNotice>}
             </div>
           </fieldset>
