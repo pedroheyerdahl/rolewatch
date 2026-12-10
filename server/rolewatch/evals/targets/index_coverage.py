@@ -1,12 +1,13 @@
 """Estimate how much of every posted job the shared index holds, from independent reference samples."""
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import combinations
 from pathlib import Path
+from urllib.parse import urlsplit
 from statistics import median
 
 from ... import index_store, job_search_apis, store
@@ -390,11 +391,21 @@ def user_finds_references(conn):
     return list(references.values())
 
 
-def licensed_references(root=LICENSED_ROOT):
-    """Open TheirStack job records with an employer link, first seen within LICENSED_DAYS of the newest record.
+def _first_party(url, domain):
+    """An ATS posting, or a page on the employer's own domain. A job board's listing is neither."""
+    if ats_lead(url):
+        return True
+    host = (urlsplit(url).hostname or "").casefold().removeprefix("www.")
+    domain = (domain or "").casefold().removeprefix("www.")
+    return bool(domain) and (host == domain or host.endswith("." + domain))
 
-    A record whose only link is LinkedIn or Indeed names no posting the index could hold, so it is no reference.
-    The purchase query in idx-2b filters both out before paying for them."""
+
+def licensed_references(root=LICENSED_ROOT):
+    """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting.
+
+    A listing on a job board (LinkedIn, SEEK, XING) is not a posting the index could hold, so it is no reference;
+    the notes count those by host. A country with open records but no reference is unmeasured, not covered:
+    buy a sample for that country (idx-2b)."""
     jobs = []
     for path in sorted(root.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -403,16 +414,25 @@ def licensed_references(root=LICENSED_ROOT):
         raise ValueError(f"Place the licensed sample's JSON pages under {root}.")
     seen = [datetime.fromisoformat(job["discovered_at"]) for job in jobs]
     cutoff = max(seen) - timedelta(days=LICENSED_DAYS)
-    references = {}
+    references, listings, records = {}, Counter(), Counter()
     for job, discovered in zip(jobs, seen):
+        if discovered < cutoff or job.get("closed_at") or not job.get("company") or not job.get("job_title"):
+            continue
+        country = job.get("country_code") or UNKNOWN
+        records[country] += 1
         url = job.get("final_url")
-        if (discovered < cutoff or job.get("closed_at") or not url or not job.get("company")
-                or not job.get("job_title")):
+        domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
+        if not url or not _first_party(url, domain):
+            listings[urlsplit(url or job.get("url") or "").hostname or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
-                                             job.get("location") or "", country=job.get("country_code"),
+                                             job.get("location") or "", country=country,
                                              posted_at=job.get("date_posted")))
-    return list(references.values())
+    covered = Counter(ref["country"] for ref in references.values())
+    return list(references.values()), {
+        "job_board_listings": dict(listings.most_common()),
+        "references_by_country": dict(sorted(covered.items())),
+        "unmeasured_countries": {country: count for country, count in sorted(records.items()) if not covered[country]}}
 
 
 def _audit_url(links):
@@ -492,7 +512,7 @@ def build(sample, engines=None):
         with store.db(control=True) as conn:
             return user_finds_references(conn), {}
     if sample == "licensed":
-        return licensed_references(), {}
+        return licensed_references()
     engines = audit_engines() if engines is None else engines
     if not engines:
         raise ValueError("Set SERPAPI_API_KEY, or ADZUNA_APP_ID and ADZUNA_APP_KEY.")
