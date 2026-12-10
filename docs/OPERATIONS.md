@@ -84,7 +84,7 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects a batch on its one-minute poll and submits the next one as soon as a batch completes successfully; a failed or expired batch waits for the next hourly check. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
 
 ### Pilot access and usage
 
@@ -380,18 +380,16 @@ must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
 before the first embedding migration. Deploy between the 02:00 and 14:00 São
 Paulo crawl slots once the current crawl has cleared.
 
-Each crawl saves embeddings as `halfvec` for open postings still missing an
-embedding for their current version. The worker's `INDEX_EMBEDDING_DAILY_USD`
-defaults to `1.00` and resets at midnight UTC. Set it to `0` to pause embedding.
-The cap covers reported spend and reserves an upper bound for requests without
-reported usage. Each successful batch is committed. When the cap is reached or
-OpenAI returns an error, the crawl still completes and records its coverage
-scorecard. The next crawl retries any open postings still missing embeddings.
+The worker saves embeddings as `halfvec` for open postings still missing an
+embedding for their current version. It checks every hour, independent of
+crawls, and runs again at once while a pass embedded some. The worker's
+`INDEX_EMBEDDING_DAILY_USD` defaults to `1.00` and resets at midnight UTC. Set it
+to `0` to pause embedding. The cap covers reported spend and reserves an upper
+bound for requests without reported usage. Each successful batch is committed.
+When the cap is reached or OpenAI returns an error, such as a rate limit, the pass
+ends, and the next check retries any open postings still missing embeddings.
 
-After the first crawl with embedding enabled, check the worker log for
-`index_embedding_failed` and the `embedded` count in `index_crawl_completed`.
-If rate limits repeatedly stop embedding early, add a bounded retry through
-the spend ledger so it can reserve each attempt.
+Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
 ### Index matching shadow run
 

@@ -50,3 +50,9 @@ def read_digests(conn, _version):
         );
         SET LOCAL statement_timeout = '60s';
     """)
+
+
+def parallel_batches(conn, _version):
+    # Several location batches run at once, so a batch is a row of its own instead of the table's one row.
+    conn.execute("""ALTER TABLE rolewatch_index.description_batches DROP COLUMN singleton,
+                    ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY""")

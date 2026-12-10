@@ -48,7 +48,7 @@ def _crawl(source_ids):
     run, totals = index_crawl.crawl_subset(source_ids=source_ids)
     if totals is None:
         raise RuntimeError(f"The crawl of the discovered sources failed (run {run['id']}).")
-    return totals | index_crawl.settle_openings(lambda: None)
+    return totals | index_crawl.settle_openings(lambda: None) | {"embedded": index_crawl.embed_tick()}
 
 
 def run(case):

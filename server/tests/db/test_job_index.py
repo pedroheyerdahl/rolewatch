@@ -128,6 +128,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
     monkeypatch.setattr(index_match, "invoke_embedding", embed)
     crawl()
+    index_crawl.embed_tick()
     opening, = index_rows("SELECT id FROM rolewatch_index.openings")
     brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
     with store.bind_workspace(INDEX_WORKSPACE_ID):
@@ -137,6 +138,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
 
     boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
     crawl(12)
+    index_crawl.embed_tick()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions") == [{"n": 2}]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
     assert index_rows("""SELECT v.board_facts#>>'{employment_types,claims,0,value}' AS employment
@@ -146,6 +148,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
     crawl(24)
     crawl(36)
+    index_crawl.embed_tick()
     with store.db(control=True) as conn:
         assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
         assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"] + 1]) == []
@@ -212,6 +215,7 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
 
     monkeypatch.setattr(index_match, "invoke_embedding", embed)
     crawl()
+    assert index_crawl.embed_tick() == 1
     assert len(openings()) == 2
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
     assert index_rows("""SELECT r.state, c.sample FROM rolewatch_index.crawl_runs r
@@ -220,6 +224,7 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
 
     fail = False
     crawl(12)
+    index_crawl.embed_tick()
     assert sorted(embedded) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
@@ -250,16 +255,20 @@ def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(bo
 
     monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: SimpleNamespace(embeddings=SimpleNamespace(create=create)))
     crawl(12)
+    index_crawl.embed_tick()
     crawl(24)
+    index_crawl.embed_tick()
     assert len(requested) == 1
     now += timedelta(days=1)
     crawl(36)
+    index_crawl.embed_tick()
     assert sorted(requested) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
     assert openings()["Engineer 3"] == "closed"
 
     now += timedelta(days=1)
     boards.rows[BOARD].append(listing(3))
     crawl(48)
+    index_crawl.embed_tick()
     assert requested[-1] == "Engineer 3\nBuild data pipelines."
     assert openings()["Engineer 3"] == "open"
     assert index_rows("""SELECT DISTINCT pg_typeof(embedding)::text AS type,
@@ -1809,6 +1818,19 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(facts_
     crawl_with_facts(24)
     index_crawl.run_index_facts(Decimal(1))
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
+
+
+def test_index_reads_run_in_several_batches_at_once(facts_boards, location_batch, monkeypatch):
+    monkeypatch.setattr(index_facts_batch, "MAX_REQUESTS", 1)
+    facts_boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    crawl_with_facts()
+    batches = index_rows("SELECT items FROM rolewatch_index.description_batches ORDER BY id")
+    keys = [key for batch in batches for key in batch["items"]]
+    assert len(batches) == 3 and len(set(keys)) == 3
+    # The reads the batches hold are not submitted again while they run.
+    location_batch.upload = lambda **_: pytest.fail("Submitted a read a batch already holds")
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
+    assert len(index_rows("SELECT id FROM rolewatch_index.description_batches")) == 3
 
 
 def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand(disposable_database, location_batch):
