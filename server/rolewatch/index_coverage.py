@@ -8,11 +8,10 @@ from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from statistics import median
 
-from . import index_store, job_search_apis, store
+from . import criteria, index_store, job_search_apis, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
 from .countries import COUNTRIES, country_code
-from .criteria import MODE_WORDS
 from .index_dedup import places
 from .paid_usage import PaidUsageLimit
 
@@ -42,7 +41,7 @@ AUDIT_DAYS = 7  # Adzuna results posted within this many days.
 AUDIT_STEP = "audit_search"
 # A user find counts as found only when the index held the opening open within this long after per-user search found it.
 FOUND_WINDOW = timedelta(hours=24)
-MODE_PLACES = {store.text_key(word) for words in MODE_WORDS.values() for word in words}
+MODE_PLACES = {store.text_key(word) for words in criteria.MODE_WORDS.values() for word in words}
 NO_PLACE = {"", "not disclosed"}
 
 
