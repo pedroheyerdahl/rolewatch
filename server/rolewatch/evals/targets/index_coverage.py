@@ -1,6 +1,7 @@
 """Estimate how much of every posted job the shared index holds, from independent reference samples."""
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
@@ -11,7 +12,7 @@ from statistics import median
 from urllib.parse import urlsplit
 
 from ... import index_harvest, index_store, job_search_apis, store
-from ...boards import ats_lead
+from ...boards import ats_lead, career
 from ...config import INDEX_WORKSPACE_ID, provider_call_limit
 from ...countries import COUNTRIES, country_code
 from ...paid_usage import PaidUsageLimit, provider_observer
@@ -35,11 +36,9 @@ UNSCORED_SHOWN = 15
 # Employers' own careers hosts, checked by hand, for employers whose licensed records name a division or clinic and
 # carry another company domain. Add one only after opening the site and confirming the employer runs it.
 EMPLOYER_CAREERS_HOSTS = ("recrutement.lapostegroupe.com", "jobs.hirslanden.ch")
-# Path segments that careers sites put before one posting's slug or id, and words that mark a signup page.
-POSTING_ROUTES = frozenset({"job", "jobs", "job-offer", "job-offers", "o", "position", "positions", "opening",
-                            "openings", "vacancy", "vacancies", "posting", "postings", "offre", "offres", "oferta",
-                            "ofertas", "vaga", "vagas", "stelle", "stellen", "stellenangebot", "vacature"})
-SIGNUP_WORDS = ("signup", "sign-up", "register", "registration")
+# Where a sample keeps which employer links its pages showed to be one posting, so a rebuild fetches each page once.
+POSTING_CHECKS = Path("checked") / "postings.json"
+PAGE_CHECK_WORKERS = 16
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
@@ -443,34 +442,52 @@ def _host(url):
         return ""
 
 
-def _names_opening(url):
-    """Whether a link names one opening: an ATS requisition, a posting route followed by the posting's slug or id
-    (/careers/job-offer/head-of-tax-canada, /o/integrations-ai-engineer), or an id (a digit) in the URL.
-
-    A careers home page or a signup page (wecasa.co.uk/pro/cleaner-signup) names none, so it is no reference."""
-    if (lead := ats_lead(url)) and lead[1]:
-        return True
-    parts = urlsplit(url)
-    segments = [segment.casefold() for segment in parts.path.split("/") if segment]
-    if any(word in segment for segment in segments for word in SIGNUP_WORDS):
-        return False
-    return (any(segment in POSTING_ROUTES for segment in segments[:-1])
-            or any(char.isdigit() for char in parts.path + parts.query))
+def _requisition(url):
+    return bool((lead := ats_lead(url)) and lead[1])
 
 
-def _employer_posting(url, employer_domain):
-    """Whether a link is one of the employer's own openings: on an ATS, the employer's domain, or a careers host in
-    EMPLOYER_CAREERS_HOSTS. Anything else (a job board, a government job bank, a recruiter) reposts it."""
-    if not (host := _host(url)) or not _names_opening(url):
+def _employer_link(url, employer_domain):
+    """Whether a link is on the employer's own site: an ATS, the employer's domain, or a careers host in
+    EMPLOYER_CAREERS_HOSTS. Anything else (a job board, a government job bank, a recruiter) reposts the opening."""
+    if not (host := _host(url)):
         return False
     domain = [employer_domain.casefold().removeprefix("www.")] if employer_domain else []
     return bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *EMPLOYER_CAREERS_HOSTS, *domain])
 
 
-def licensed_references(root=LICENSED_ROOT):
-    """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting.
+def _page_names_posting(url):
+    """Whether the page itself carries one schema.org JobPosting. A gone page (404/410) names none; an unreachable
+    page raises OSError (or ValueError for a link urllib can't send), so the caller can leave it unscored."""
+    return len(career.page_job_postings(url) or []) == 1
 
-    Other links are not scored; the notes count them by host, so a large unscored host is visible. A country with
+
+def _posting_checks(urls, root):
+    """{url: names a posting} for employer links without an ATS requisition, from the sample's cache, fetching each
+    unchecked page once. A page that could not be read is left out, and is not cached, so the next build retries it."""
+    path = root / POSTING_CHECKS
+    checks = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    unchecked = sorted(set(urls) - checks.keys())
+
+    def check(url):
+        try:
+            return url, _page_names_posting(url)
+        except (OSError, ValueError):
+            return url, None
+
+    with ThreadPoolExecutor(PAGE_CHECK_WORKERS) as pool:
+        fetched = {url: named for url, named in pool.map(check, unchecked) if named is not None}
+    if fetched:
+        checks |= fetched
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, dict(sorted(checks.items())))
+    return checks
+
+
+def licensed_references(root=LICENSED_ROOT):
+    """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting:
+    an ATS requisition, or a page on the employer's site that carries one schema.org JobPosting.
+
+    Other links (job boards, careers home pages, signup pages, unreachable pages) are not scored; the notes count them by host, so a large unscored host is visible. A country with
     open records but no reference is unmeasured, not covered: buy a sample for that country (idx-2b)."""
     jobs = []
     for path in sorted(root.glob("*.json")):
@@ -480,15 +497,19 @@ def licensed_references(root=LICENSED_ROOT):
         raise ValueError(f"Place the licensed sample's JSON pages under {root}.")
     seen = [datetime.fromisoformat(job["discovered_at"]) for job in jobs]
     cutoff = max(seen) - timedelta(days=LICENSED_DAYS)
-    references, unscored, records = {}, Counter(), Counter()
+    rows = []
     for job, discovered in zip(jobs, seen):
         if discovered < cutoff or job.get("closed_at") or not job.get("company") or not job.get("job_title"):
             continue
-        country = job.get("country_code") or UNKNOWN
-        records[country] += 1
         url = job.get("final_url") or job.get("url") or ""
         domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
-        if not _employer_posting(url, domain):
+        rows.append((job, url, _employer_link(url, domain)))
+    checks = _posting_checks([url for _, url, own in rows if own and not _requisition(url)], root)
+    references, unscored, records = {}, Counter(), Counter()
+    for job, url, own in rows:
+        country = job.get("country_code") or UNKNOWN
+        records[country] += 1
+        if not (own and (_requisition(url) or checks.get(url))):
             unscored[_host(url) or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],

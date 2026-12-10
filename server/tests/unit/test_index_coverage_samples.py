@@ -102,25 +102,47 @@ def test_cases_reject_an_unknown_sample(tmp_path):
 def test_licensed_references_score_employer_openings_and_name_unmeasured_countries(tmp_path, monkeypatch):
     record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU",
               "company_domain": "acme.example"}
+    posting = [{"@type": "JobPosting"}]
+    pages = {"https://jobs.acme.example/offene-stellen/helfer-fahrzeugvorbereitung-bus": posting,
+             "https://jobs.acme.example/vacatures/jurist-regres/": posting,
+             "https://careers.acme.example/registered-nurse-52297": posting,
+             "https://recrutement.lapostegroupe.com/offre/7": posting,
+             "https://jobs.acme.example/pro/cleaner-signup": [],
+             "https://jobs.acme.example/careers": posting * 2,
+             "https://jobs.acme.example/jobs/9": None}
+    fetched = []
+
+    def page_job_postings(url):
+        fetched.append(url)
+        if url not in pages:
+            raise OSError("unreachable")
+        return pages[url]
+
+    monkeypatch.setattr(index_coverage.career, "page_job_postings", page_job_postings)
     (tmp_path / "page.json").write_text(json.dumps({"data": [
-        {**record, "final_url": "https://apply.workable.com/j/ABC123"},
-        {**record, "final_url": "https://jobs.acme.example/jobs/2"},
+        {**record, "final_url": "https://apply.workable.com/acme/j/ABC123/"},
+        *({**record, "final_url": url} for url in pages if "lapostegroupe" not in url),
         {**record, "company": "Colissimo", "company_domain": "colissimo.fr",
          "final_url": "https://recrutement.lapostegroupe.com/offre/7"},
-        {**record, "final_url": "https://jobs.acme.example/en/careers/job-offer/head-of-tax-canada"},
-        {**record, "final_url": "https://jobs.acme.example/pro/cleaner-signup"},
+        {**record, "final_url": "https://jobs.acme.example/jobs/8"},
         {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
         {**record, "final_url": "http://[malformed/job/6"},
         {**record, "final_url": "https://jobs.acme.example/jobs/4", "closed_at": "2026-12-09T12:00:00"},
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
-    assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
-                                                   "https://jobs.acme.example/jobs/2",
-                                                   "https://recrutement.lapostegroupe.com/offre/7",
-                                                   "https://jobs.acme.example/en/careers/job-offer/head-of-tax-canada"]
-    assert notes == {"unscored_links": {"jobs.acme.example": 1, "mycareersfuture.gov.sg": 1, "no link": 1,
+    assert [ref["url"] for ref in references] == ["https://apply.workable.com/acme/j/ABC123/",
+                                                   "https://jobs.acme.example/offene-stellen/helfer-fahrzeugvorbereitung-bus",
+                                                   "https://jobs.acme.example/vacatures/jurist-regres/",
+                                                   "https://careers.acme.example/registered-nurse-52297",
+                                                   "https://recrutement.lapostegroupe.com/offre/7"]
+    assert notes == {"unscored_links": {"jobs.acme.example": 4, "mycareersfuture.gov.sg": 1, "no link": 1,
                                         "linkedin.com": 1},
-                     "references_by_country": {"AU": 4}, "unmeasured_countries": {"BR": 1}}
+                     "references_by_country": {"AU": 5}, "unmeasured_countries": {"BR": 1}}
+    assert sorted(fetched) == sorted([*pages, "https://jobs.acme.example/jobs/8"])
+
+    fetched.clear()  # A rebuild reads checked pages from the sample's cache and retries only the unreachable one.
+    assert index_coverage.licensed_references(tmp_path) == (references, notes)
+    assert fetched == ["https://jobs.acme.example/jobs/8"]
 
     brazil_find = index_coverage.reference("user_finds", "https://jobs.lever.co/acme/1", "Acme", "Nurse",
                                            country="BR")
@@ -132,5 +154,5 @@ def test_licensed_references_score_employer_openings_and_name_unmeasured_countri
     card = index_coverage.scorecard(None, rows)
     assert card["recall_by"]["country"]["BR"] == {"found": 1, "references": 1, "recall": 1.0,
                                                   "unmeasured": {"licensed": 1}}
-    assert card["recall_by"]["country"]["AU"]["references"] == 4
+    assert card["recall_by"]["country"]["AU"]["references"] == 5
     assert card["unscored_links"] == {"licensed": notes["unscored_links"]}
