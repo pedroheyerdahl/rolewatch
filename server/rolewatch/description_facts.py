@@ -966,6 +966,8 @@ def language_detector():
 
 
 LANGUAGE_SECTION_WORDS = 150
+# The share of the words in sections it can tell that one language must hold to be the posting's language.
+LANGUAGE_DOMINANT_SHARE = 0.75
 
 
 def section_language(section):
@@ -982,10 +984,16 @@ def section_language(section):
 
 
 def posting_language(description):
-    """The language a description is written in, when code can tell it for certain: every section it can tell agrees.
-    A bilingual posting, or one that quotes another language, has none."""
+    """The language a description is written in, when code can tell it for certain: one language holds most of the
+    words in the sections it can tell. A close split, as in a bilingual posting, has none, while a few lines of
+    another language, such as an English closing statement, do not change it."""
     words = description.split()
-    sections = (" ".join(words[start:start + LANGUAGE_SECTION_WORDS])
-                for start in range(0, len(words), LANGUAGE_SECTION_WORDS))
-    languages = {section_language(section) for section in sections} - {None}
-    return languages.pop() if len(languages) == 1 else None
+    totals = Counter()
+    for start in range(0, len(words), LANGUAGE_SECTION_WORDS):
+        section = words[start:start + LANGUAGE_SECTION_WORDS]
+        if language := section_language(" ".join(section)):
+            totals[language] += len(section)
+    if not totals:
+        return None
+    language, count = totals.most_common(1)[0]
+    return language if count >= LANGUAGE_DOMINANT_SHARE * totals.total() else None
