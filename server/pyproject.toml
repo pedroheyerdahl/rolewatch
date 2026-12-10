@@ -87,7 +87,7 @@ ignore_imports = ["rolewatch.index_crawl -> rolewatch.evals.targets.index_covera
 name = "Migrations import only constants and SQL helpers, never runtime writers"
 type = "forbidden"
 source_modules = ["rolewatch.migrations"]
-forbidden_modules = ["rolewatch.api", "rolewatch.worker", "rolewatch.graph", "rolewatch.collector",
+forbidden_modules = ["rolewatch.api", "rolewatch.worker", "rolewatch.store", "rolewatch.graph", "rolewatch.collector",
                      "rolewatch.index_crawl", "rolewatch.index_store", "rolewatch.screening_runs",
                      "rolewatch.telemetry"]
 allow_indirect_imports = true
