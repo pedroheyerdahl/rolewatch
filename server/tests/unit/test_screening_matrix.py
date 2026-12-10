@@ -108,9 +108,8 @@ def expected(board, description, search, uncertain=True):
     return "continue" if any(fits(mode, area) for mode, area in options if area or mode not in placed) else "excluded"
 
 
-def run(board, raw, text, readings, residence, modes, requirements=(), failed=(), pending=(), deferred=()):
-    """`failed` names description fields whose read failed, `deferred` those a spending limit left unread, and `pending`
-    the stages not run yet."""
+def run(board, raw, text, readings, residence, modes, requirements=(), failed=(), pending=()):
+    """`failed` names description fields whose read failed, and `pending` the stages not run yet."""
     board_read = board_facts(board, raw, {})
     reading = Reading.model_validate({
         "work_options": [{"hiring_area": None, "worksites": [], "attendance": None, "zone_words": None} | item
@@ -119,8 +118,7 @@ def run(board, raw, text, readings, residence, modes, requirements=(), failed=()
         "pay": [], "employer_hq_country": None, "required_languages": [], "role_level": None,
         "duties_and_skills": {"statements": []}, "primary_work": []})
     description_read, dropped = description_facts.ground(reading, text)
-    description_read = description_read.model_copy(update={field: Fact(unread_cause="read_failed") for field in failed}
-                                                   | {field: Fact(unread_cause="deferred") for field in deferred})
+    description_read = description_read.model_copy(update={field: Fact(unread_cause="read_failed") for field in failed})
     stages = {"board_facts": board_read, "application_facts": PostingFacts(), "description_facts": description_read,
               "research_facts": PostingFacts()}
     state = {"stages": {name: read for name, read in stages.items() if name not in pending}}
@@ -335,15 +333,6 @@ def test_the_card_and_the_next_read_follow_the_options_screening_keeps(name):
     shown = published["work_location"]
     assert ((shown["arrangement"], shown["places"]) if shown else None) == place, shown
     assert route == stage
-
-
-def test_a_description_a_spending_limit_left_unread_overturns_no_exclusion():
-    result, *_, route = run("greenhouse", label("Remote (Ukraine)"), BUILD, [], "BR", ["remote"],
-                            deferred=("work_options",))
-    assert (result.outcome, route) == ("excluded", "publish"), result
-    # A read that failed is no evidence against the job, so the exclusion waits as an unknown.
-    result, *_ = run("greenhouse", label("Remote (Ukraine)"), BUILD, [], "BR", ["remote"], failed=("work_options",))
-    assert result.outcome == "continue", result
 
 
 def test_splitting_statements_takes_linear_time():

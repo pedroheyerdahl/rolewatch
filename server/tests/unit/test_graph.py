@@ -140,6 +140,13 @@ def test_a_board_pay_conflict_stays_unknown_when_the_last_description_read_fails
                                                  for unknown in result["unknowns"]}
 
 
+def test_a_board_location_conflict_stands_when_a_spending_limit_defers_the_description(model, reads):
+    """A read the account's lifetime budget skipped is no answer either way, so the board's conflict excludes."""
+    reads["facts"] = PaidUsageLimit("lifetime", None, reason="account_lifetime")
+    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Ukraine"}}), final=True)["result"]
+    assert (result["outcome"], result["screening_criterion"]) == ("excluded", "residence")
+
+
 def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, reads):
     """Only the fact the description failed to read waits. Its other facts still exclude."""
     reads["facts"] = PostingFacts.model_validate({
