@@ -311,6 +311,9 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Remote, US or Remote, Ontario, Canada", [("remote", ["US", "CA"], ["Ontario, Canada"])]),
     # A three-letter country code names its country.
     ("CZE - Remote", [("remote", ["CZ"], [])]),
+    # So does a two-letter one, unless it is a US state or Canadian province.
+    ("Remote - MX", [("remote", ["MX"], [])]),
+    ("Remote - CA", [("remote", None, ["CA"])]),
     ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.

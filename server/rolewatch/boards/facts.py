@@ -310,7 +310,10 @@ def located(where, country):
     if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or joined
                        or len({country_named(piece) for piece in listed} - {None}) == len(listed) > 1):
         return [country_ for area in areas for country_ in area], None, [], False
-    named = country_named(where) or (country if code(where) == country else None)
+    # A whole place that is a country code names that country, as a city name names its own, unless the code is a US
+    # state or Canadian province, as `CA` is.
+    lone = where if where in COUNTRIES["names"] and not subdivision_country(where) else None
+    named = country_named(where) or lone or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
     # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
