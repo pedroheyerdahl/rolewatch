@@ -24,6 +24,8 @@ from .recordings import private_path, write_json
 DECISIONS_VERSION = "screening-decisions-v1"
 PROD_SQL = Path(__file__).resolve().parents[3] / "ops" / "prod-sql.sh"
 GOOD, BAD, FLAG = "consider", "skip", "flag"
+# A job skipped because it closed says nothing about fit, so it is left out of the set.
+CLOSED_REASON = "job-closed"
 # A declined job is flagged instead of hidden when the rules only flag its reason, or when the screening saved at the
 # time could not place the location behind a location reason. Only a clear conflict is a reason to hide.
 FLAG_REASONS = {"missing-skills"}
@@ -103,13 +105,15 @@ def refresh(path, workspace):
     indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
     cases, missing_text = [], 0
     for job in jobs:
+        skip = skips.get(job["id"], {})
+        if job["status"] == "Decided not to apply" and skip.get("reason") == CLOSED_REASON:
+            continue
         kept = frozen.get(job["id"], {})
         posting = kept.get("posting") or (
             job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"]))
         if posting is None:
             missing_text += 1
             continue
-        skip = skips.get(job["id"], {})
         label, reason = labeled(job["status"], skip.get("reason"), scopes.get(job["id"]))
         decision = {"status": job["status"], "decision": skip.get("decision")}
         # The scope behind a location flag comes from the current screening, which later screening changes move.

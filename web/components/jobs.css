@@ -585,7 +585,10 @@
   margin-bottom: 6px;
 }
 .application-confirmation {
-  border-top: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-input);
+  background: var(--accent-surface);
 }
 .application-confirmation h3 {
   margin: 0;
@@ -593,22 +596,7 @@
   font-weight: 600;
 }
 .application-confirmation-actions {
-  gap: 0;
-}
-.application-confirmation-actions > button {
-  min-width: 36px;
-  min-height: 32px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font-size: var(--text-control);
-}
-.application-confirmation-actions > button.quiet {
-  color: var(--muted);
-}
-.application-confirmation-actions > button:enabled:hover {
-  background: var(--hover-surface);
+  margin-inline-start: auto;
 }
 .application-click-status {
   margin-inline-start: auto;
@@ -866,9 +854,6 @@ blockquote {
   .job-detail .application-confirmation-actions > button,
   .job-detail .dialog-actions > button {
     min-height: 44px;
-  }
-  .job-detail .application-confirmation-actions > button {
-    min-width: 44px;
   }
   .company-actions button {
     min-height: 44px;

@@ -8,6 +8,7 @@ export const skipReasons = {
   'target-level-mismatch': 'Seniority mismatch',
   'missing-skills': "I'm missing required skills",
   'possible-duplicate': 'Possible duplicate',
+  'job-closed': 'Job is closed or no longer available',
 };
 
 export const restoreReasons = {
