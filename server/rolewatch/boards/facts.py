@@ -274,10 +274,12 @@ def label_part(part):
 
 
 def no_place(where):
-    """Whether a label's place is a placeholder such as `TBD` or a business function such as `G&A`."""
+    """Whether a label's place is a placeholder such as `TBD` or a business function such as `G&A`. Places joined by
+    `&`, such as `US&UK`, stay a place."""
     words = _FUNCTION_WORD.findall(where.casefold())
     return re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE or bool(words) and all(
-        "&" in word or word in _FUNCTION_WORDS for word in words) and not re.search(r"\d", where)
+        word in _FUNCTION_WORDS or "&" in word and not all(map(area, word.upper().split("&"))) for word in words
+    ) and not re.search(r"\d", where)
 
 
 def area(piece):
