@@ -128,13 +128,13 @@ def test_a_stopped_index_read_keeps_the_details_it_fetched(workday_http):
         b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'])
     board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
     index_run = copy_context()
-    # The run ends once the first detail request takes its turn, after the listing's at 100.
-    index_run.run(workday.stop_when, lambda: workday._lanes[0].ready_at > 102)
+    # The run ends once the first detail is read.
+    index_run.run(source_http.stop_reads.set, lambda: len(calls) == 2)
 
     (_, _, postings, failure), = index_run.run(lambda: list(collector.collect_boards(
         [(board, {})], collector.collect, check_cancelled=lambda: None, workday_wait=None)))
     assert len(calls) == 2 and len(postings) == 1
-    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, workday.WorkdayStopped)
+    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, source_http.ReadStopped)
 
 
 def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypatch):

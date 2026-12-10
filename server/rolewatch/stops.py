@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from . import index_facts_batch, source_discovery
+from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
@@ -137,6 +137,10 @@ def watch():
         "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
             WHERE source_ids IS NULL AND scope='boards' AND state='complete'
               AND finished_at>now()-interval '26 hours')""", ()),
+        # The slow sites roll in their own run, whose end says nothing of how far it read, so a stall shows as a slow
+        # site with no complete read for three days, more than enough slots to reach every one.
+        "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
+            AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
