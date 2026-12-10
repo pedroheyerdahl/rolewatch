@@ -124,6 +124,8 @@ workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
 worker. The cap includes existing workspaces and also requires the limits for
 each enabled provider.
+A daily call limit is split evenly across the workspaces (or the signup cap, if higher). The admin
+account is never refused for its share, and neither is a re-screen. Their calls still count toward the whole limit, and a re-screen's calls also add to its workspace's own count.
 
 OpenAI calls in the job index workspace use the index's own budgets and crawl
 bounds. The shared OpenAI daily limit covers customer workspaces.
@@ -523,7 +525,7 @@ service and run `DROP ROLE agent_ro`.
 ## Job index crawls
 
 The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
-migrations 33 and 39): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
+migrations 33 and 40): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
 often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
 Breezy). The boards run reads every other source, ends in a few hours, then deduplicates, embeds and stores the
 coverage scorecard. It reads in lanes: each platform host (a host with at least 20 active

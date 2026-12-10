@@ -51,6 +51,8 @@ CLOSURE_CHECKS_PER_RUN = 2000
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
 INDEX_WRITERS = 4
+# Location keys one facts scan computes. A rules change recomputes them over several scans, keeping the rest meanwhile.
+KEYS_PER_SCAN = 50_000
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
 BUSY = "Another process is processing index description facts."
@@ -362,6 +364,23 @@ def coverage_counts(conn, step_digest):
     return counts
 
 
+def location_keys_scan(conn):
+    """Compute the location keys of read versions whose keys are missing or stale, at most KEYS_PER_SCAN, so matching
+    can leave out the searches their facts rule out before ranking."""
+    location, detail = index_match.fact_steps()
+    with db(control=True) as registry:
+        scan_id = index_store.start_location_keys_scan(registry)
+    # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
+    horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
+    due, left = [], []
+    for number, row in enumerate(index_store.keys_due_versions(conn, location, detail,
+                                                                index_match.location_keys_revision())):
+        if number % 500 == 0:
+            store.check_worker_stopping()
+        (due if len(due) < KEYS_PER_SCAN else left).append(row["opening_id"])
+    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), left)
+
+
 def description_coverage(counts):
     read = counts["open"] - counts["unread"]
     return {
@@ -437,6 +456,12 @@ def run_index_facts(budget, *, announce=None, select=False):
             submit_reads(client, step_digest, backlogs, announce)
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
+        with db(control=True) as conn:
+            keys = location_keys_scan(conn)
+        with db(control=True) as conn:
+            if not index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
+                event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
+            index_store.prune_location_keys(conn)
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},

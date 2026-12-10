@@ -41,7 +41,9 @@ _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
-_PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+_COMMA = re.compile(",")
+_OR = re.compile(r"\s+or\s+", re.I)
 # The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
 _TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
 # A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
@@ -143,8 +145,9 @@ def code(country):
 
 
 def country_named(name):
-    """A country given by its name. A name that is also a US state, such as Georgia, names no country for certain."""
-    return None if name.strip().casefold() in STATE_NAMES else nation(name)
+    """A country given by its name, or by its three-letter code as a whole place, in capitals as in `CZE - Remote`. A
+    name that is also a US state, such as Georgia, names no country for certain."""
+    return None if name.strip().casefold() in STATE_NAMES else nation(name) or COUNTRIES["alpha3"].get(name.strip())
 
 
 def nation(name):
@@ -237,12 +240,20 @@ def trimmed(value):
 
 
 def label_parts(label):
-    """The parts of a label. A comma separates parts too when each piece names its own mode, as in
-    `LATAM (Remote), US (Remote)`, though not in a place such as `Austin, TX`."""
+    """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
+    `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
+    `Austin, TX`."""
     for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
-        pieces = [label_part(piece.strip()) for piece in part.split(",")]
-        yield from pieces if len(pieces) > 1 and all(modes and where for modes, where in pieces) else [
-            label_part(part.strip())]
+        for side in own_mode_pieces(part, _OR):
+            yield from map(label_part, own_mode_pieces(side, _COMMA))
+
+
+def own_mode_pieces(text, separator):
+    """`text` split at `separator` when every piece names its own mode and a place in a known country or region, else
+    `text` whole, so `Remote - Europe or Remote America` stays one unplaced entry instead of a European one."""
+    pieces = [piece.strip() for piece in separator.split(text)]
+    return pieces if len(pieces) > 1 and all(modes and where and any(located(where, None)[::2])
+                                             for modes, where in map(label_part, pieces)) else [text.strip()]
 
 
 def label_part(part):
@@ -265,6 +276,12 @@ def label_part(part):
 def area(piece):
     """The countries a region or a country names, or None."""
     return criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
+
+
+def outside_region(name, countries):
+    """Whether `name` is a world region that holds none of `countries`, as `Latin America` holds no US."""
+    region = criteria.REGIONS.get(name.strip().casefold())
+    return bool(region and countries and not set(countries) & set(region))
 
 
 def located(where, country):
@@ -297,8 +314,11 @@ def located(where, country):
     if named and (not country or named == country):
         return [named], None, [], bool(country)
     # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
-    pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
+    pieces = [piece.strip() for piece in PLACE_PIECE.split(where)]
     reached = [country] if country else place_country(pieces)
+    # A place whose parts disagree, such as `Austin, Latin America, US`, is in no known country.
+    if any(outside_region(piece, reached) for piece in pieces):
+        reached = []
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 
@@ -659,9 +679,10 @@ def breezy(raw):
     return {"work_options": lambda: work_options(locations())}
 
 
-def labels(raw):
-    """The place labels and workplace an adapter saved with the posting."""
-    return {"work_options": lambda: work_options([place(path, label) for path, label in records(raw, "place_labels", str)],
+def labels(raw, skip=0):
+    """The place labels and workplace an adapter saved with the posting, past the first `skip`."""
+    return {"work_options": lambda: work_options([place(path, label) for path, label
+                                                  in list(records(raw, "place_labels", str))[skip:]],
                                                  [mode("workplaceType", raw.get("workplaceType"))])}
 
 
@@ -797,8 +818,14 @@ def oracle(raw):
             "employment_types": lambda: employment("requisition.JobSchedule", job().get("JobSchedule"))}
 
 
-def job_posting(raw):
-    """Schema.org JobPosting markup, as career.schema_posting saves it."""
+def job_posting(raw, requirements=True):
+    """Schema.org JobPosting markup, as career.schema_posting saves it. `requirements` is False for a board that fills
+    applicantLocationRequirements with the employer's own country instead of the job's, as Teamtailor does on every
+    remote job: a Polish agency's Romania-only job states Poland there."""
+    if "jobPosting" not in raw and "place_labels" in raw:
+        # Postings collected before the adapter kept the markup hold only its saved labels and workplace: the
+        # applicant requirements, saved again as screening_locations, then the job's addresses.
+        return labels(raw, skip=0 if requirements else len(raw.get("screening_locations") or []))
     job = lambda: child(raw, "jobPosting")
 
     def applicants(details):
@@ -842,7 +869,8 @@ def job_posting(raw):
         cited = []
         for path, _, address in addresses(details):
             country = country_of(address) if isinstance(address, dict) else None
-            if not isinstance(country, str) or not code(country):
+            if not isinstance(country, str) or not code(country) or outside_region(text(address, "addressRegion"),
+                                                                                    [code(country)]):
                 return None
             cited.append((f"jobPosting.{path}.address.addressCountry", country))
         return (cited, [code(country) for _, country in cited]) if cited else None
@@ -853,7 +881,7 @@ def job_posting(raw):
         remote = [Mode("remote", "jobPosting.jobLocationType", "TELECOMMUTE")] if telecommute else []
         # The worksite country states the hiring area only when no applicant requirement exists. A requirement
         # the code cannot resolve to countries, even one with no name, states none.
-        hiring = applicants(details)
+        hiring = applicants(details) if requirements else None
         if hiring is None and telecommute:
             hiring = worksite_countries(details)
         return work_options(locations(details), remote, hiring)
@@ -908,7 +936,7 @@ def forem_(raw):
 MAPPINGS = {
     "ashby": ashby, "lever": lever, "greenhouse": greenhouse, "workable": workable, "workday": workday_,
     "breezy": breezy, "codelitt": labels, "smartrecruiters": smartrecruiters, "strider": job_posting,
-    "teamtailor": job_posting, "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
+    "teamtailor": lambda raw: job_posting(raw, requirements=False), "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
     "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
     "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
     "jobtech": jobtech_, "forem": forem_,

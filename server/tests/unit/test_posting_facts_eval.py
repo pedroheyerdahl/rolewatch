@@ -12,6 +12,7 @@ from rolewatch.criteria import SearchCriteria
 from rolewatch.eligibility import RULE_FACTS
 from rolewatch.evals.targets import eligibility_check as check
 from rolewatch.posting_facts import UNREAD_CAUSES, ApplicationRequirement, PostingFacts
+from rolewatch.posting_facts import PASSAGE_MARK
 from tests.citations import quotes_cited_fields, text_at
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -70,7 +71,8 @@ def board_text(posting, ref):
 def quoted_in_source(posting, item):
     if item["source"] == "board_field":
         return quotes_cited_fields(item, lambda ref: board_text(posting, ref))
-    return item["quote"] in source_text(posting, item)
+    # A remote option whose hiring area comes from a separate passage cites both, joined by an ellipsis line.
+    return all(part in source_text(posting, item) for part in item["quote"].split(PASSAGE_MARK))
 
 
 def source_text(posting, item):

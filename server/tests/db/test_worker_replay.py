@@ -379,7 +379,7 @@ EMPTY_READING = {"work_options": [], "application_requirements": [],
 
 
 def remote_option(quote, hiring_area):
-    return {"mode": "remote", "hiring_area": hiring_area, "worksites": [], "attendance": None,
+    return {"mode": "remote", "area_quote": None, "hiring_area": hiring_area, "worksites": [], "attendance": None,
             "zone_words": None, "quote": quote}
 
 
