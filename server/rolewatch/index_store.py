@@ -1,4 +1,4 @@
-"""The only writer of the shared job index in schema rolewatch_index."""
+"""The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
 from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, timezone
@@ -9,15 +9,15 @@ from urllib.parse import urlsplit
 
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
-from pydantic import ValidationError
 
 from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
 from .boards.common import host_of, public_url
 from . import description_facts, index_version
 from .posting_facts import PostingFacts
-from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, SKIPPED
+from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, SKIPPED
 from .screening_runs import LEASE_DURATION
 from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, identity_keys
+from .text import text_key
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -44,7 +44,7 @@ HARVEST_STALE_AFTER = timedelta(hours=1)
 BOARD_REJECTION_DAYS = timedelta(days=30)
 SITE_REJECTION_DAYS = timedelta(days=180)
 LISTED_LEAD_WINDOW = timedelta(days=7)
-# Leads unseen this long are deleted. idx-4a reads the current ones.
+# Leads unseen this long are deleted. Source discovery reads the current ones.
 LEAD_RETENTION = timedelta(days=30)
 # A daily dataset file covers a site it read for this long, so our own reads go to the sites it left out first.
 FEED_COVERS = timedelta(days=2)
@@ -204,10 +204,14 @@ def finish_crawl(conn, run, state, summary=None):
                     WHERE id=%s""", (state, None if summary is None else Jsonb(summary), run["id"]))
 
 
+# The crawl whose end settles the index's coverage: every source of the boards scope, read to completion.
+FULL_BOARDS_CRAWL = "source_ids IS NULL AND scope='boards' AND state='complete'"
+
+
 def latest_crawl(conn):
     """The latest complete full crawl, which carries the index's description coverage report, or None."""
-    return conn.execute("""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
-                           WHERE state='complete' AND source_ids IS NULL AND scope='boards'
+    return conn.execute(f"""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
+                           WHERE {FULL_BOARDS_CRAWL}
                            ORDER BY finished_at DESC LIMIT 1""").fetchone()
 
 
@@ -240,7 +244,7 @@ def release_description_facts(conn, claim_id):
 
 
 def queue_extractors(conn, misses):
-    """Use idx-4a's no-sitemap rejections and its recorded employer evidence to queue long-tail candidates."""
+    """Queue long-tail candidates from the sites harvest rejected for having no job sitemap and the employers discovery recorded."""
     records = conn.execute("""
         SELECT evidence AS url,employer FROM rolewatch_index.discovery_employers
         ORDER BY retry_at DESC
@@ -255,8 +259,8 @@ def queue_extractors(conn, misses):
           ON x.source_id=s.id AND x.needs_generation AND s.state='active'
     """).fetchall()
     hosts = {host_of(row["url"]) for row in known}
-    employers = {row["employer"].casefold() for row in known}
-    pending = {(host_of(row["url"]), row["employer"].casefold()): row
+    employers = {text_key(row["employer"]) for row in known}
+    pending = {(host_of(row["url"]), text_key(row["employer"])): row
                for row in known if row["sample_urls"] is not None}
     evidence = {}
     for candidate in [*misses, *records]:
@@ -266,7 +270,7 @@ def queue_extractors(conn, misses):
         parts = urlsplit(detail)
         if parts.path == "/":
             continue
-        host, employer_key = group = host_of(detail), employer.casefold()
+        host, employer_key = group = host_of(detail), text_key(employer)
         if group not in pending and (host not in rejected or host in hosts or employer_key in employers):
             continue
         root_url = parts._replace(path="/", query="").geturl()
@@ -642,14 +646,14 @@ def _record_pages_without_posting(conn, source_id, keys, posting_keys):
 def save_leads(conn, source_id, postings, gone=(), fetched=()):
     """Save an aggregator's ads as leads to their employers' postings, and drop the ones gone or long unlisted.
     A lead keeps its first sighting. fetched holds the keys of the ads whose pages the read fetched."""
-    fetched = sorted(fetched)
+    fetched = set(fetched)
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting) VALUES (%s,%s,%s,%s,%s,%s)
         ON CONFLICT (source_id,key) DO UPDATE SET url=EXCLUDED.url,employer=EXCLUDED.employer,title=EXCLUDED.title,
             posting=EXCLUDED.posting,last_seen=now(),
-            detail_read_at=CASE WHEN EXCLUDED.key=ANY(%s) THEN now() ELSE leads.detail_read_at END
+            detail_read_at=CASE WHEN %s THEN now() ELSE leads.detail_read_at END
     """, [(source_id, posting["key"], posting["url"], posting["company"], posting["title"], Jsonb(posting),
-           fetched) for posting in postings])
+           posting["key"] in fetched) for posting in postings])
     conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
                  (source_id, LEAD_RETENTION, list(gone)))
 
@@ -669,6 +673,10 @@ def posting_hosts(conn):
 def _listed_keys(conn, source_id):
     return [row["posting_key"] for row in conn.execute(
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
+
+
+# The posting fields board_facts reads, so a refresh does not load descriptions.
+BOARD_FACT_POSTING = "jsonb_build_object('company',v.posting->'company','title',v.posting->'title','raw',v.posting->'raw')"
 
 
 def _write_board_facts(conn, facts_by_version, *, first_read=False):
@@ -719,12 +727,12 @@ def refresh_board_facts():
                 return refreshed
             rows = []
             if after_opening is not None:
-                rows = conn.execute("""
+                rows = conn.execute(f"""
                     SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
                     FROM rolewatch_index.openings o
                     CROSS JOIN LATERAL (
-                        SELECT posting,source_id FROM rolewatch_index.posting_versions
-                        WHERE (opening_id,version)=(o.id,o.current_version) AND board_facts_revision<>%s
+                        SELECT {BOARD_FACT_POSTING} AS posting,v.source_id FROM rolewatch_index.posting_versions v
+                        WHERE (v.opening_id,v.version)=(o.id,o.current_version) AND v.board_facts_revision<>%s
                         LIMIT 1
                     ) v
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
@@ -734,8 +742,9 @@ def refresh_board_facts():
                 # Walk the open openings once instead of searching from the start for every batch.
                 after_opening = rows[-1]["opening_id"] if rows else None
             if not rows:
-                rows = conn.execute("""
-                    SELECT v.opening_id,v.version,v.posting,s.kind FROM rolewatch_index.posting_versions v
+                rows = conn.execute(f"""
+                    SELECT v.opening_id,v.version,{BOARD_FACT_POSTING} AS posting,s.kind
+                    FROM rolewatch_index.posting_versions v
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
                     WHERE v.board_facts_revision=%s LIMIT 1000
                 """, (reader["stale_revision"],)).fetchall()
@@ -748,7 +757,7 @@ def refresh_board_facts():
 
 
 def _seen_versions(conn, source, postings, versions):
-    """Reuse listed versions, filling only the facts column when migrated content reads the same."""
+    """Reuse listed versions, filling the board facts of a current version saved without them."""
     seen, needs_facts, pending_keys = {}, {}, {}
     for row in conn.execute("""
         SELECT p.posting_key,p.opening_id,p.version,v.board_facts_revision
@@ -778,7 +787,7 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     None means this source returned full postings directly.
 
     A posting the source already lists at this version on an open opening is only seen again, so its sighting is all
-    that changes. Most of a crawl's postings are unchanged, and saving each in full had set the pace of the whole crawl.
+    that changes, since most of a crawl's postings are unchanged.
     A feed ad that links a supported board registers that board. The openings an employer's board already publishes
     for the feed's ads are its leads."""
     kind = source["kind"]
@@ -819,11 +828,11 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     return present, present - (set(seen_again.values()) - saved - shown_elsewhere), leads, counts
 
 
-def _seen_again(conn, source_id, openings_by_key, seen_at=None):
-    """Refresh the sightings of a source's postings already saved at their version, by key, and of their openings.
+def _seen_again(conn, source_id, seen_keys, seen_at=None):
+    """Refresh the sightings of a source's postings already saved at their version.
     seen_at maps a key to when a daily dataset saw it; a key it lacks was seen by our own read now. A sighting settles
     a closure candidate."""
-    keys = sorted(openings_by_key)
+    keys = sorted(seen_keys)
     times = [seen_at.get(key) if seen_at else None for key in keys]
     conn.execute("""UPDATE rolewatch_index.posting_presence p
                     SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL,
@@ -832,10 +841,6 @@ def _seen_again(conn, source_id, openings_by_key, seen_at=None):
                         feed_owned=p.feed_owned AND s.at IS NOT NULL
                     FROM unnest(%s::text[],%s::timestamptz[]) AS s(key,at)
                     WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, source_id))
-    conn.execute("""UPDATE rolewatch_index.openings o SET last_seen=GREATEST(o.last_seen,COALESCE(s.at,now()))
-                    FROM (SELECT opening,max(at) AS at FROM unnest(%s::bigint[],%s::timestamptz[]) AS u(opening,at)
-                          GROUP BY 1) s
-                    WHERE o.id=s.opening""", ([openings_by_key[key] for key in keys], times))
 
 
 def save_feed_rows(source, postings, seen_at):
@@ -1138,8 +1143,8 @@ WORKSPACE_OPENINGS = """
 """
 DECIDED_OPENINGS = f"""
     WITH workspace_jobs AS (
-        SELECT workspace_id,id,identity_keys,posting->>'key' AS posting_key FROM jobs
-        WHERE status<>'Not applied yet' AND duplicate_of IS NULL
+        SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key FROM jobs j
+        WHERE {DECIDED} AND {CANONICAL_JOB}
     )
     SELECT DISTINCT opening_id FROM ({WORKSPACE_OPENINGS}) matches
     JOIN rolewatch_index.openings o ON o.id=matches.opening_id AND o.state='open'
@@ -1264,26 +1269,21 @@ def match_facts(conn, opening_ids, step_digests):
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
     for row in rows:
         board = PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else index_version.UNREAD_BOARD_FACTS
-        saved = {}
-        for step, facts in (row["facts"] or {}).items():
-            try:
-                saved[step] = PostingFacts.model_validate(facts)
-            except ValidationError:
-                continue
+        saved = {step: facts for step, value in (row["facts"] or {}).items()
+                 if (facts := index_version.saved_facts(value)) is not None}
         yield row, board, saved
 
 
 def unread_versions(conn, step_digest):
-    """Stream the open index's current versions with no saved read at the step, newest first, with the board facts
-    that order the reads. Each version stores its read key, so this never loads posting text."""
+    """Stream the open index's current versions with no saved read at the step, with the board facts that order the
+    reads. Each version stores its read key, so this never loads posting text. The caller orders what it keeps."""
     with conn.cursor("unread_versions") as cursor:
         cursor.execute(f"""
-            SELECT v.opening_id,v.version,v.read_digest,{index_version.CURRENT_BOARD_FACTS} AS board_facts
+            SELECT v.opening_id,v.version,v.read_digest,v.seen_at,{index_version.CURRENT_BOARD_FACTS} AS board_facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
                                                  WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
-            ORDER BY v.seen_at DESC,v.opening_id DESC
         """, {"step": step_digest, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
@@ -1502,7 +1502,6 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
     conn.execute("UPDATE rolewatch_index.posting_presence SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
     conn.execute("""UPDATE rolewatch_index.openings o SET
                         identity_keys=ARRAY(SELECT DISTINCT unnest(o.identity_keys || n.identity_keys) ORDER BY 1),
-                        last_seen=GREATEST(o.last_seen,n.last_seen),
                         published_at=LEAST(o.published_at,n.published_at)
                     FROM rolewatch_index.openings n WHERE o.id=%s AND n.id=%s""", (into_id, opening_id))
     conn.execute("""UPDATE rolewatch_index.openings SET state='merged',merged_into=%s,
@@ -1526,8 +1525,7 @@ def _refresh_openings(conn, opening_ids):
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
     rows = conn.execute("""
         WITH latest AS (
-            SELECT DISTINCT ON (p.opening_id) p.opening_id,p.version,p.present,v.posting,
-                   max(p.last_seen) OVER (PARTITION BY p.opening_id) AS last_seen
+            SELECT DISTINCT ON (p.opening_id) p.opening_id,p.version,p.present,v.posting
             FROM rolewatch_index.posting_presence p
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
             JOIN rolewatch_index.sources s ON s.id=p.source_id
@@ -1539,7 +1537,6 @@ def _refresh_openings(conn, opening_ids):
             current_version=COALESCE(latest.version,o.current_version),
             title=COALESCE(latest.posting->>'title',o.title),
             employer=COALESCE(latest.posting->>'company',o.employer),
-            last_seen=GREATEST(o.last_seen,latest.last_seen),
             state=CASE WHEN latest.present THEN 'open' ELSE 'closed' END,
             closed_at=CASE WHEN latest.present IS NOT TRUE THEN COALESCE(o.closed_at,now()) END
         FROM rolewatch_index.openings old LEFT JOIN latest ON latest.opening_id=old.id AND (

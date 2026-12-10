@@ -1,7 +1,8 @@
 """Evaluate suggestions in three directions for each frozen synthetic profile."""
 from ... import config, discovery, jev
 from ..scorecard import completed
-from ._profile_panel import case_input, parsed_outputs, read_panel, text_key
+from ._profile_panel import case_input, parsed_outputs, read_panel
+from ...text import text_key
 
 STEP = "search_suggestions"
 DEFAULT_DATASET = "tests/fixtures/suggestions_eval.json"

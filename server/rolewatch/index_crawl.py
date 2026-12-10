@@ -16,16 +16,14 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from openai import OpenAI
-from pydantic import ValidationError
 
 from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
-               paid_usage, source_http, store)
+               index_version, paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
 from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .evals.targets import index_coverage
-from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -335,15 +333,22 @@ def read_changes(run, source):
 
 
 def unread_backlogs(conn, step_digest):
-    """The open index's unread versions by read key, the ones whose board leaves the mode or hiring area undetermined
-    first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields."""
+    """The open index's unread versions by read key, newest first, the ones whose board leaves the mode or hiring area
+    undetermined first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields."""
     undetermined, board_tagged = {}, {}
     for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
         if number % 500 == 0:
             store.check_worker_stopping()
         target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
-        target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-    return undetermined, {key: candidate for key, candidate in board_tagged.items() if key not in undetermined}
+        newest = (row["seen_at"], row["opening_id"])
+        if row["read_digest"] not in target or newest > target[row["read_digest"]][0]:
+            target[row["read_digest"]] = newest, (row["opening_id"], row["version"])
+
+    def newest_first(candidates):
+        return {key: candidate for key, (_, candidate) in sorted(candidates.items(), key=lambda item: item[1][0],
+                                                                  reverse=True)}
+    return newest_first(undetermined), {key: candidate for key, candidate in newest_first(board_tagged).items()
+                                        if key not in undetermined}
 
 
 def coverage_counts(conn, step_digest):
@@ -357,10 +362,8 @@ def coverage_counts(conn, step_digest):
         if row["facts"] is None:
             count["unread"] += 1
             continue
-        try:
-            count["silent"] += index_store.needs_description_facts(PostingFacts.model_validate(row["facts"]))
-        except ValidationError:
-            count["silent"] += 1
+        facts = index_version.saved_facts(row["facts"])
+        count["silent"] += facts is None or index_store.needs_description_facts(facts)
     return counts
 
 

@@ -50,7 +50,7 @@ JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.
 WHERE {DECIDED_JOBS}
   AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
   AND NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
-ORDER BY j.id, o.last_seen DESC
+ORDER BY j.id, (SELECT max(p.last_seen) FROM rolewatch_index.posting_presence p WHERE p.opening_id=o.id) DESC NULLS LAST
 """
 PROFILE = f"{PROFILE_DATA} WHERE workspace_id=%(workspace)s"
 

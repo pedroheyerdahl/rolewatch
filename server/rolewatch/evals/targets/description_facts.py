@@ -13,7 +13,8 @@ from ... import description_facts
 from ...posting_facts import merge
 from ..posting_facts_sample import SAMPLE_VERSION
 from ..scorecard import completed
-from ._profile_panel import case_input, read_panel, text_key
+from ._profile_panel import case_input, read_panel
+from ...text import text_key
 
 STEP = description_facts.STEP
 STEPS = (description_facts.LOCATION_STEP, STEP)

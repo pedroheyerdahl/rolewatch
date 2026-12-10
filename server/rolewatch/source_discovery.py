@@ -22,6 +22,7 @@ from .index_harvest import boards_in, candidate_board, harvest_domains, register
 from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
 from .store import bind_workspace, check_worker_stopping, db
 from .telemetry import event, failure_reason
+from .text import text_key
 
 BUDGET = "source_discovery"
 # A day of discovery is recorded like a harvest, under this label and the UTC date.
@@ -72,10 +73,6 @@ class SourcePlan(BaseModel):
     queries: list[SourceQuery] = Field(max_length=QUERIES_PER_PLAN)
 
 
-def _name_key(name):
-    return " ".join(name.casefold().split())
-
-
 def plan_queries():
     """The source_discovery_planner step: the next searches, minus any already run."""
     with db(control=True) as conn:
@@ -89,10 +86,10 @@ def plan_queries():
     except (ModelRefusalError, LengthFinishReasonError, ValidationError) as error:
         event("source_discovery_plan_failed", level="warn", reason=failure_reason(error))
         return []
-    seen = {_name_key(row["query"]) for row in history}
+    seen = {text_key(row["query"]) for row in history}
     queries = []
     for item in plan.queries:
-        if (key := _name_key(item.query)) not in seen:
+        if (key := text_key(item.query)) not in seen:
             seen.add(key)
             queries.append({"query": item.query, "scope": item.scope})
     return queries
@@ -162,7 +159,7 @@ def due_employers():
         waiting = index_store.employers_waiting(conn)
     candidates = []
     for miss in misses:
-        key = _name_key(miss.get("employer") or "")
+        key = text_key(miss.get("employer") or "")
         if key and key not in waiting:
             candidates.append({"key": key, "employer": miss["employer"], "url": miss["url"],
                                "own": _own_source(miss["url"])})

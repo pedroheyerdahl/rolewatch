@@ -16,6 +16,7 @@ from ..boards import ats_lead
 from ..boards.application import read_form as read_application_form
 from ..countries import COUNTRIES
 from ..posting_facts import PostingFacts
+from ..text import text_key
 from .recordings import Recorder, private_path, write_atomic
 
 SAMPLE_VERSION = "posting-facts-sample-v2"
@@ -42,10 +43,6 @@ ORDER BY j.workspace_id, j.id
 # Sample
 
 
-def normalized(text):
-    return " ".join((text or "").casefold().split())
-
-
 def draw(rows, *, size, seed):
     """Round-robin over (board kind, workspace) strata, at most EMPLOYER_CAP postings per employer."""
     rows = sorted(rows, key=lambda row: (row["workspace"], row["job_id"]))
@@ -59,7 +56,7 @@ def draw(rows, *, size, seed):
         for queue in queues:
             while queue:
                 row = queue.pop(0)
-                employer = normalized(row["company"])
+                employer = text_key(row["company"])
                 if employers[employer] < EMPLOYER_CAP:
                     employers[employer] += 1
                     chosen.append(row)

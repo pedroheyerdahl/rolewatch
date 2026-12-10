@@ -16,12 +16,11 @@ from pydantic import BaseModel
 from . import index_store
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
-from .store import bind_workspace, db, text_key
+from .store import bind_workspace, db
+from .text import text_key
 from .telemetry import event, failure_reason
 
 DEDUP_MODEL = OPENAI_MODEL
-# Rollback: False stops every similarity and model merge. New openings stay unchecked until it is True again.
-DEDUP_MERGES = True
 # Model calls one crawl's dedup makes at most. The openings left wait for the next crawl.
 DEDUP_MODEL_CALLS_PER_CRAWL = 400
 # A pair with matching normalized titles, places, and descriptions merges. One word can carry the shift or level, and
@@ -69,8 +68,9 @@ def _places(location, *, every_part=False):
             for part in (listed.split(",") if every_part else listed.split(",")[:1])} - {"", "not disclosed"}
 
 
-# A long description's shingles take hundreds of KB, so the cache holds a few hundred and is cleared per employer.
-@lru_cache(maxsize=256)
+# A description keeps up to 60,000 characters, so its shingles can take several MB. The cache holds the candidates one
+# comparison reuses, and is cleared per employer.
+@lru_cache(maxsize=DEDUP_CANDIDATE_LIMIT + 1)
 def _shingles(text):
     text = text_key(text)
     return {text[index:index + SHINGLE_CHARS] for index in range(max(1, len(text) - SHINGLE_CHARS + 1))} - {""}
@@ -236,8 +236,6 @@ def _dedup_employer(employer, check_claim, totals):
 def dedup_new_openings(check_claim):
     """Compare each new opening with its employer's older openings and merge repeats. Returns crawl totals."""
     totals = Counter(dedup_checked=0, dedup_merged=0, dedup_model_calls=0)
-    if not DEDUP_MERGES:
-        return dict(totals)
     with db(control=True) as conn:
         employers = index_store.dedup_pending_employers(conn)
     with bind_workspace(INDEX_WORKSPACE_ID):

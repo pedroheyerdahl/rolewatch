@@ -95,7 +95,7 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
         assert lookup(first_seen + timedelta(hours=2)) == {"found": False, "reason": "not_open_when_found"}
 
     # The employer reposts the job under a new requisition that dedup has not merged. The find counts against the repost.
-    monkeypatch.setattr(index_dedup, "DEDUP_MERGES", False)
+    monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: {})
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(2), "title": "Engineer 1"}]})
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC) + timedelta(hours=12))
     with store.db(control=True) as conn:

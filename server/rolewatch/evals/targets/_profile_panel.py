@@ -43,7 +43,3 @@ def parsed_outputs(step):
         yield outputs
     finally:
         provider_observer.reset(token)
-
-
-def text_key(text):
-    return " ".join(text.split()).casefold()
