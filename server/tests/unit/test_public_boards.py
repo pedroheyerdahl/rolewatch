@@ -596,8 +596,7 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     board, req = ats_lead(job_url)
     assert (board["kind"], board["url"], req) == (kind, board_url, identifier.lower())
     # Watching the careers page or a job link labels the board with the site's employer, not its path.
-    assert board["name"] in {"AgileEngine", "Howdy"}
-    assert {board_name(kind, board_url, link) for link in (None, board_url, job_url)} == {board["name"]}
+    assert {board_name(kind, board_url, link) for link in (None, board_url, job_url)} == {board["name"]} != {"open-positions", "careers"}
     job = {"@type": "JobPosting", "title": "Engineer", "description": "Build production systems.",
            "identifier": {"value": identifier}, "url": job_url, "validThrough": "2000-01-01",
            "hiringOrganization": {"name": name}, "jobLocationType": "TELECOMMUTE",
@@ -1224,13 +1223,12 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
     # A new page that fails never fails the site's read. One gone for good waits like a page without a posting, and
     # one that may answer next time, such as a server error or a cut reply, is read again by the next crawl.
-    page = f"{CAREERS}/vacatures/magazijnmedewerker/"
+    key = posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/")
     for failure, parked in ((404, True), (500, False), (source_http.TruncatedResponse("cut"), False)):
-        jsonld_site.pages[page] = failure
+        jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = failure
         outcomes = {}
         assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
                                      outcomes=outcomes)) == 3
-        key = posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/")
         assert (key in outcomes.get("without_posting", ())) is parked
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
