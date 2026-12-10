@@ -30,8 +30,8 @@ from .index_store import activate_board_facts_reader, index_summary, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INDEX_TRACKED, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, ON_BOARD, QUESTION_FACT_ID, REVIEW_PENDING,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
+                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
@@ -363,9 +363,7 @@ REVIEW_AD_JOIN = f"LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
 REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
 INBOX_FILTER = f"{TO_REVIEW} AND review_ad.in_review IS DISTINCT FROM false"
 
-POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) AND NOT {ON_BOARD}
-    AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
-         AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS TRUE)))
+POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) AND {POSTING_CLOSED}
     THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
 END"""
 

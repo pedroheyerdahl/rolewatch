@@ -19,8 +19,9 @@ Collection that already started can resume after interruption.
 
 ### The shared job index
 
-The [crawl](../server/rolewatch/index_crawl.py) reads every registered source
-twice a day into `rolewatch_index`, once for every workspace. Sources are ATS
+One [crawl](../server/rolewatch/index_crawl.py) reads every registered source
+into `rolewatch_index` for all workspaces: boards in the two daily slots, slow
+sites and Workday in rolling runs that carry unread sites into the next run. Sources are ATS
 boards, employer careers sites with job markup, Workday tenants, and public
 employment-service feeds. Harvests and the [source discovery
 agent](../server/rolewatch/source_discovery.py) add sources. Discovery looks

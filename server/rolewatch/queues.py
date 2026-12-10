@@ -30,6 +30,10 @@ ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)
         )
         SELECT FROM lineage WHERE state='open'
     ))"""
+# An application's posting is gone: nothing shows it open, and the index or a source check says it left.
+POSTING_CLOSED = f"""NOT {ON_BOARD}
+    AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
+         AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS TRUE)))"""
 AWAITING_DECISION = "j.status = 'Not applied yet'"
 DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"

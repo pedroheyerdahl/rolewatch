@@ -7,7 +7,7 @@ from .auth import local_workspace_id
 from .boards import ats_identity_key, posting_key
 from .index_store import WORKSPACE_OPENINGS
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
-                     LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, OPEN, TO_REVIEW)
+                     LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED, TO_REVIEW)
 from .screening_runs import mark_inbox_changed, rescreen_postings
 from .store import (APPLICATION_STAGES, APPLIED_STATUSES, POLICY, allow_workspace_email, bind_workspace, db,
                     migrate, profile_data, remember_identities)
@@ -103,6 +103,10 @@ def hand_over_postings(apply):
                 SELECT j.id, j.shown, m.opening_id, {INDEX_TRACKED} AS linked FROM workspace_jobs j
                 LEFT JOIN ({WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""",
                 {"stages": list(APPLICATION_STAGES)}).fetchall()
+            # An application already shown as closed is not a closure the hand-over causes.
+            closed_before = {row["id"] for row in conn.execute(
+                f"SELECT j.id FROM jobs j WHERE j.id=ANY(%s) AND j.status=ANY(%s) AND {POSTING_CLOSED}",
+                ([job["id"] for job in jobs], list(APPLICATION_STAGES)))}
             conn.cursor().executemany(
                 "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                 # A job a run already linked keeps its link.
@@ -113,11 +117,12 @@ def hand_over_postings(apply):
             shown = {job["id"] for job in jobs if job["shown"]}
             counts = Counter()
             for job in conn.execute(f"""
-                SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting, {ON_BOARD} AS open,
-                       {INBOX_CANDIDATE} AS inbox, j.status=ANY(%s) AS applied, {INDEX_TRACKED} AS tracked
+                SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting,
+                       {INBOX_CANDIDATE} AS inbox, j.status=ANY(%s) AS applied, {INDEX_TRACKED} AS tracked,
+                       {POSTING_CLOSED} AS closed
                 FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", (list(APPLICATION_STAGES), [job["id"] for job in jobs])):
                 if job["applied"]:
-                    reason = "applications_closed" if job["tracked"] and not job["open"] else None
+                    reason = "applications_closed" if job["closed"] and job["id"] not in closed_before else None
                 elif job["awaiting"] and job["id"] in shown:
                     reason = "stay" if job["inbox"] else "closed_in_index" if job["tracked"] else "not_linked"
                 else:
