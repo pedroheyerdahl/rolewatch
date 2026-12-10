@@ -12,7 +12,7 @@ import { RUN_PHASES } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { workspaceMessages } from '../lib/workspace-messages';
 import { AdminFeedbackLink } from './admin-feedback';
-import { ApiErrorText, RetryAlert } from './workflow-feedback';
+import { ApiErrorText, ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { WorkspaceSelect } from './workspace-select';
 
@@ -163,11 +163,7 @@ function InviteUser({
               onChange={(event) => setEmail(event.target.value)}
             />
           </label>
-          {invite.error && (
-            <p className="error" role="alert">
-              <ApiErrorText message={invite.error.message} />
-            </p>
-          )}
+          {invite.error && <ErrorAlert message={invite.error.message} />}
           <div className="dialog-actions" data-pending-action={invite.isPending || undefined}>
             <button
               type="button"
@@ -417,11 +413,7 @@ export function PilotAdmin() {
               <h2 id="invite-requests-title" ref={requestsHeading} tabIndex={-1}>
                 {t('Invite requests')}
               </h2>
-              {decline.error && (
-                <div className="error" role="alert">
-                  <ApiErrorText message={decline.error.message} />
-                </div>
-              )}
+              {decline.error && <ErrorAlert message={decline.error.message} />}
               <ul className="pilot-invite-list">
                 {requests.map(({ email, requested_at, source }) => {
                   const isDeclining = decliningEmails.includes(email);
@@ -689,11 +681,7 @@ export function PilotAdmin() {
                   {t('Invitation canceled for {email}.', { email: cancelInvite.variables.email })}
                 </p>
               )}
-              {cancelInvite.error && (
-                <p className="error" role="alert">
-                  <ApiErrorText message={cancelInvite.error.message} />
-                </p>
-              )}
+              {cancelInvite.error && <ErrorAlert message={cancelInvite.error.message} />}
               {emailInvite.error && (
                 <p className="error" role="alert">
                   <ApiErrorText
@@ -829,11 +817,7 @@ export function PilotAdmin() {
                 onChange={(event) => setReason(event.target.value)}
               />
             </label>
-            {change.error && (
-              <p className="error" role="alert">
-                <ApiErrorText message={change.error.message} />
-              </p>
-            )}
+            {change.error && <ErrorAlert message={change.error.message} />}
             <div className="dialog-actions" data-pending-action={change.isPending || undefined}>
               <button
                 type="button"

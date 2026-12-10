@@ -6,7 +6,7 @@ import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
-import { ApiErrorText, SavedNotice } from './workflow-feedback';
+import { ErrorAlert, SavedNotice } from './workflow-feedback';
 
 export type ResumeAction = 'resume-preview' | 'resume-save';
 
@@ -259,11 +259,7 @@ export function ResumeImport({
               {t('Reading résumé and preparing profile suggestions…')}
             </p>
           )}
-          {resumeError && (
-            <div id="resume-preview-error" className="error" role="alert">
-              <ApiErrorText message={resumeError} />
-            </div>
-          )}
+          {resumeError && <ErrorAlert message={resumeError} id="resume-preview-error" />}
           {guidedSetup && !profile.facts.length && !selectedResume && (
             <a className="guided-setup-manual" href="#profile-skills">
               {t('Add a skill manually')}
@@ -395,11 +391,7 @@ function ResumeReviewForm({
             {t('Saving résumé details to your profile…')}
           </p>
         )}
-        {resumeError && (
-          <div id="resume-save-error" className="error" role="alert">
-            <ApiErrorText message={resumeError} />
-          </div>
-        )}
+        {resumeError && <ErrorAlert message={resumeError} id="resume-save-error" />}
       </footer>
     </form>
   );

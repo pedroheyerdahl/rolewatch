@@ -14,7 +14,7 @@ import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
 import { WorkspaceIcon } from './workspace-icon';
 import { Chip, TagInput, toggleValue } from './input-controls';
-import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
+import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 
 const employmentTypes = [
   ['full-time', 'Full-time'],
@@ -420,11 +420,7 @@ export function SearchPreferences({
                 'Suggestions replace the titles and responsibilities in this form. You can edit them before saving.',
               )}
             </p>
-            {suggestions.error && (
-              <p className="error" role="alert">
-                <ApiErrorText message={suggestions.error.message} />
-              </p>
-            )}
+            {suggestions.error && <ErrorAlert message={suggestions.error.message} />}
             {suggestionStatus && (
               <p className="notice" role="status">
                 {suggestionStatus}
@@ -764,11 +760,7 @@ export function SearchPreferences({
           {t('Add at least one target responsibility before continuing.')}
         </p>
       )}
-      {save.error && (
-        <p className="error" role="alert">
-          <ApiErrorText message={save.error.message} />
-        </p>
-      )}
+      {save.error && <ErrorAlert message={save.error.message} />}
       {save.isSuccess && <SavedNotice>{t('Search preferences saved.')}</SavedNotice>}
     </section>
   );

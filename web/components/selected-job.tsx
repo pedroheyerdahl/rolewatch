@@ -23,7 +23,7 @@ import {
 } from '../lib/job-status';
 import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail, type Unknown } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
-import { ApiErrorText, RetryAlert } from './workflow-feedback';
+import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { MOBILE_WORKSPACE } from './workspace-sidebar';
 import { WorkspaceSelect } from './workspace-select';
@@ -236,11 +236,7 @@ export function SelectedJob({
       tabIndex={job ? 0 : -1}
       data-pending-action={busy || undefined}
     >
-      {actionError && (
-        <div className="error" role="alert">
-          <ApiErrorText message={actionError} />
-        </div>
-      )}
+      {actionError && <ErrorAlert message={actionError} />}
       {error && (
         <RetryAlert error={error.message} onRetry={() => void refetch({ cancelRefetch: false })} />
       )}
@@ -694,9 +690,7 @@ function JobPanel({
         </section>
       )}
       {postingClick.error && canConfirmApplication && (
-        <div className="error" role="alert">
-          <ApiErrorText message={postingClick.error.message} />
-        </div>
+        <ErrorAlert message={postingClick.error.message} />
       )}
       {!applicationView && !inInbox && !inReview && statusPicker}
       {!applicationView && companyActions && (

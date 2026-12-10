@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import { toggleValue } from './input-controls';
 import { closePopup, Popup } from './popup';
-import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
+import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceSelect } from './workspace-select';
 
@@ -284,11 +284,7 @@ export function SearchSchedule() {
               >
                 {save.isPending ? t('Saving…') : t('Save schedule')}
               </button>
-              {save.error && (
-                <span className="error" role="alert">
-                  <ApiErrorText message={save.error.message} />
-                </span>
-              )}
+              {save.error && <ErrorAlert message={save.error.message} />}
               {save.isSuccess && <SavedNotice>{t('Schedule saved.')}</SavedNotice>}
             </div>
           </fieldset>

@@ -3,7 +3,7 @@ import { settingsMessages } from '../lib/settings-messages';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from '../lib/api-client';
-import { ApiErrorText, RetryAlert } from './workflow-feedback';
+import { ErrorAlert, RetryAlert } from './workflow-feedback';
 
 type CompanySettingsData = {
   watched: { id: string; name: string; url: string }[];
@@ -98,9 +98,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               </button>
             </form>
             {matchesAction('watch') && change.error && (
-              <div className="error" role="alert">
-                <ApiErrorText message={change.error.message} />
-              </div>
+              <ErrorAlert message={change.error.message} />
             )}
             {settings.watched.length ? (
               <ul className="company-list" data-pending-action={busy || undefined}>
@@ -124,9 +122,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                       {t('Remove')}
                     </button>
                     {matchesAction('watch', company.id) && change.error && (
-                      <div className="error" role="alert">
-                        <ApiErrorText message={change.error.message} />
-                      </div>
+                      <ErrorAlert message={change.error.message} />
                     )}
                   </li>
                 ))}
@@ -178,11 +174,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               {t('Avoid company')}
             </button>
           </form>
-          {matchesAction('block') && change.error && (
-            <div className="error" role="alert">
-              <ApiErrorText message={change.error.message} />
-            </div>
-          )}
+          {matchesAction('block') && change.error && <ErrorAlert message={change.error.message} />}
           {settings.blocked.length ? (
             <ul className="company-list" data-pending-action={busy || undefined}>
               {settings.blocked.map((company) => (
@@ -206,9 +198,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                     {t('Remove')}
                   </button>
                   {matchesAction('block', company) && change.error && (
-                    <div className="error" role="alert">
-                      <ApiErrorText message={change.error.message} />
-                    </div>
+                    <ErrorAlert message={change.error.message} />
                   )}
                 </li>
               ))}

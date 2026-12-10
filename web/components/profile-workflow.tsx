@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import Link from 'next/link';
 import { Chip, TagInput } from './input-controls';
-import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
+import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { Fact, Profile } from '../lib/types';
 import { ResumeImport, type ResumeAction, type ResumeReview } from './resume-import';
@@ -75,11 +75,7 @@ function SkillForm({
         <span aria-hidden={adding}>{buttonLabel}</span>
         <span aria-hidden={!adding}>{t('Adding…')}</span>
       </button>
-      {error && (
-        <div id={errorId} className="error" role="alert">
-          <ApiErrorText message={error} />
-        </div>
-      )}
+      {error && <ErrorAlert message={error} id={errorId} />}
       {children}
     </form>
   );
@@ -219,11 +215,7 @@ export function ProfileEditor({
   }
   return (
     <section className="page-section profile-page">
-      {profileError && (
-        <div className="error" role="alert">
-          <ApiErrorText message={profileError} />
-        </div>
-      )}
+      {profileError && <ErrorAlert message={profileError} />}
       {!preview && (
         <p className="field-help">
           {t(

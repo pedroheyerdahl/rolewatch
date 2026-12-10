@@ -49,7 +49,7 @@ import {
   type ReviewDecision,
 } from './selected-job';
 import Link, { type LinkProps } from 'next/link';
-import { ApiErrorText, FeedbackCheck, RetryAlert } from './workflow-feedback';
+import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
 
@@ -701,11 +701,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           </span>
         </WorkspaceNotice>
       )}
-      {error && action?.target === 'workspace' && (
-        <div className="error" role="alert">
-          <ApiErrorText message={error} />
-        </div>
-      )}
+      {error && action?.target === 'workspace' && <ErrorAlert message={error} />}
       {queryError && (
         <RetryAlert
           error={queryError}

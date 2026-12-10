@@ -17,7 +17,7 @@ import {
 } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { RunProgress } from './run-progress';
-import { ApiErrorText, RetryAlert } from './workflow-feedback';
+import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import Link from 'next/link';
 
 function isActiveRun(run: Run) {
@@ -160,11 +160,7 @@ export function SearchRuns() {
           </button>
         </div>
       </header>
-      {error && (
-        <div className="error" role="alert">
-          <ApiErrorText message={error.message} />
-        </div>
-      )}
+      {error && <ErrorAlert message={error.message} />}
       {historyQuery.error && (
         <RetryAlert
           error={historyQuery.error.message}

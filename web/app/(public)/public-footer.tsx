@@ -5,13 +5,7 @@ import { campaignPath, guidesPath, landingPaths } from '../../lib/public-site';
 
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
-export function PublicFooter({
-  campaign,
-  locale,
-}: {
-  campaign: URLSearchParams;
-  locale: Locale;
-}) {
+export function PublicFooter({ campaign, locale }: { campaign: URLSearchParams; locale: Locale }) {
   const t = translator(locale, publicMessages);
   return (
     <footer className="public-footer page-width">
