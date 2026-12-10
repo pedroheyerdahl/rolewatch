@@ -112,12 +112,17 @@ def live_run(run, title_filter):
                         store.record_run_posting(conn, run["id"], known["job_id"], "reused")
                         seen += 1
                         continue
-                    # A job this run already read (a watched board) is newer than the index's copy, whichever of the
-                    # opening's postings represents it: link it and keep its aliases, never its text. A job another
-                    # open opening owns, after a split, is not this opening's.
+                    # A job a watched board showed during this run is newer than the index's copy, whichever of the
+                    # opening's postings represents it: link it and keep its aliases, never its text. A job this run
+                    # saved from the index before a resume is not, and a job another open opening owns after a split
+                    # is not this opening's.
                     if (read_now := conn.execute(f"""
                             SELECT j.id FROM run_postings r JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
-                            WHERE r.run_id=%(run)s AND j.duplicate_of IS NULL
+                            JOIN runs run ON (run.workspace_id,run.id)=(r.workspace_id,r.run_id)
+                            WHERE r.run_id=%(run)s AND j.duplicate_of IS NULL AND EXISTS (
+                                SELECT FROM job_sources s JOIN sources w ON (w.workspace_id,w.id)=(s.workspace_id,s.source_id)
+                                WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND w.watched
+                                  AND s.last_seen_at >= run.collection_started_at)
                               AND (j.posting->>'key'=%(key)s OR j.identity_keys && %(keys)s)
                               AND NOT ({store.INDEX_IDENTITY_CONFLICT})
                             ORDER BY j.posting->>'key'=%(key)s DESC, j.id LIMIT 1""",
