@@ -10,11 +10,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .boards.facts import located
 from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
 )
-from .boards.facts import located
 from .posting_facts import AUTHORIZATION_KINDS, Claim, Fact, FactState, PostingFacts, UnreadCause
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
@@ -325,8 +325,6 @@ def office_countries(option):
     every worksite reads in a known country, as a description's "Hybrid, 6 days a month in Wrocław, Poland" does."""
     if option.mode not in ("hybrid", "onsite") or not option.worksites:
         return None
-    if option.worksite_countries:
-        return option.worksite_countries
     countries = [located(site, None) for site in option.worksites]
     if not all(areas or reached for areas, _, reached, _ in countries):
         return None
