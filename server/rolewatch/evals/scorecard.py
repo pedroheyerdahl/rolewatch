@@ -4,8 +4,6 @@ from decimal import Decimal
 from math import ceil, isfinite
 from statistics import median
 
-
-
 IMPACT_THRESHOLDS = {
     "primary_gain_per_100": 1, "cost_gain_fraction": 0.10, "p95_gain_fraction": 0.10,
     "overall_p95_ratio": 1.10, "retained_p95_ratio": 1.10,

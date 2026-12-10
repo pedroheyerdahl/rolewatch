@@ -545,3 +545,14 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (started["id"],))
     existing = api_client.post("/api/runs", json={"kind": "search"}).json()
     assert existing == {**started, "phase": "screening"}
+
+
+def test_resume_migration_drops_the_retired_evidence_and_count(conn):
+    from psycopg.types.json import Jsonb
+    from rolewatch.migrations import resume_import
+
+    old = {"facts": [], "languages": [], "resume_evidence": [], "resume": {"filename": "cv.pdf", "count": 0}}
+    conn.execute("UPDATE profile SET data=%s", (Jsonb(old),))
+    resume_import.drop_evidence(conn, 42)
+    assert conn.execute("SELECT data FROM profile").fetchone()["data"] == {
+        "facts": [], "languages": [], "resume": {"filename": "cv.pdf"}}

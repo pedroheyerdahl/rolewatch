@@ -111,8 +111,9 @@ Screening on a fixture file caps attempts at 120 unless `--max-calls` is set.
 Other runs have no call cap, and `--max-usd`, which reserves worst-case cost
 before dispatch, is the guard.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
-`--repeat N` reruns every case. Replay defaults to the route saved with the
-recording.
+`--repeat N` reruns every case on a recording or a live run. A reply cache
+serves every run the same reply, so it refuses repeats. Replay defaults to the
+route saved with the recording.
 
 Review false drops, missed confirmed conflicts, and expected evidence. Every
 exclusion evidence group needs a match, with any one of its alternatives
