@@ -172,3 +172,7 @@ def main(argv=None):
                                       max_calls=args.max_calls), indent=2))
     except (OSError, ValueError, CaseStopped) as exc:
         parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
