@@ -68,9 +68,9 @@ def _places(location, *, every_part=False):
             for part in (listed.split(",") if every_part else listed.split(",")[:1])} - {"", "not disclosed"}
 
 
-# A description keeps up to 60,000 characters, so its shingles can take several MB. The cache holds the candidates one
-# comparison reuses, and is cleared per employer.
-@lru_cache(maxsize=DEDUP_CANDIDATE_LIMIT + 1)
+# A description keeps up to 60,000 characters, so its shingles can take several MB. The cache keeps the postings of the
+# last few comparisons, bounding it to tens of MB, and is cleared per employer.
+@lru_cache(maxsize=16)
 def _shingles(text):
     text = text_key(text)
     return {text[index:index + SHINGLE_CHARS] for index in range(max(1, len(text) - SHINGLE_CHARS + 1))} - {""}
