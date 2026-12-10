@@ -69,8 +69,8 @@ type Invitation = { email: string } & (
   | { status: 'already_joined' | 'already_used' }
 );
 
-function unsentEmail(result: Invitation) {
-  return result.status === 'ready' && result.email_sent === false ? result.email : undefined;
+function emailFailed(result: Invitation) {
+  return result.status === 'ready' && result.email_sent === false;
 }
 
 const inviteMessages = {
@@ -235,6 +235,11 @@ export function PilotAdmin() {
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
   const [failedEmail, setFailedEmail] = useState<string>();
+  // A failure stays until a send to the same address succeeds; other invitations don't clear it.
+  const trackDelivery = (result: Invitation) =>
+    setFailedEmail((failed) =>
+      emailFailed(result) ? result.email : failed === result.email ? undefined : failed,
+    );
   const [inviteEmail, setInviteEmail] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -269,7 +274,7 @@ export function PilotAdmin() {
       return send<Invitation>('admin/invitations/email', 'POST', invitation);
     },
     onSuccess: async (result) => {
-      setFailedEmail(unsentEmail(result));
+      trackDelivery(result);
       await client.invalidateQueries({ queryKey: adminQueryKey });
       invitationsHeading.current?.focus({ preventScroll: true });
     },
@@ -337,7 +342,7 @@ export function PilotAdmin() {
           onClose={() => setInviteEmail(null)}
           emailOnApproval={!data?.at_capacity}
           onSaved={async (result) => {
-            setFailedEmail(unsentEmail(result));
+            trackDelivery(result);
             if (cancelInvite.variables?.email === result.email) cancelInvite.reset();
             if (emailInvite.variables?.email === result.email) emailInvite.reset();
             await client.invalidateQueries({ queryKey: adminQueryKey });
