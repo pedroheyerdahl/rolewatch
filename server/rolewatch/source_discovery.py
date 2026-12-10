@@ -22,7 +22,7 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_conf
 from .index_harvest import (boards_and_sites, candidate_board, harvest_domains, register_boards, run_labeled,
                             site_candidate)
 from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
-from .store import bind_workspace, check_worker_stopping, db, text_key
+from .store import bind_workspace, check_worker_stopping, db
 from .telemetry import event, failure_reason
 from .text import text_key
 
