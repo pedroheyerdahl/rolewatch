@@ -8,8 +8,9 @@ from hashlib import sha256
 from itertools import batched
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from time import sleep
 
-from openai import OpenAIError
+from openai import OpenAIError, RateLimitError
 from psycopg import sql
 
 from . import description_facts, index_store, index_version
@@ -28,6 +29,7 @@ EMBEDDING_DIMENSIONS = 512
 EMBEDDING_BATCH = 128
 # Pages embedded at once. One request at a time embedded about 1,000 openings a minute.
 EMBEDDING_CONCURRENCY = 8
+EMBEDDING_ATTEMPTS = 4
 # UTF-8 byte limits bound tokens for a single input and a provider request.
 EMBEDDING_REQUEST_BYTES = 280_000
 BRIEF_TEXT = "{title}\n{skills}"
@@ -157,12 +159,12 @@ def embed_openings(check_cancelled):
     if not dollars:
         return 0
 
-    after, total, stopped = 0, 0, False
+    after, total, error = 0, 0, None
     model = embedding_model()
     pending = set()
     with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET, dollars),
           ThreadPoolExecutor(max_workers=EMBEDDING_CONCURRENCY) as pool):
-        while not stopped:
+        while error is None:
             check_cancelled()
             with db(control=True) as conn:
                 page, last = _versions_to_embed(conn, after, model)
@@ -173,9 +175,13 @@ def embed_openings(check_cancelled):
                 pending.add(pool.submit(copy_context().run, _embed_page, page, model, check_cancelled))
             if len(pending) >= EMBEDDING_CONCURRENCY:
                 done, pending = wait(pending, return_when=FIRST_COMPLETED)
-                total, stopped = _settle_pages(done, total)
+                total, error = _settle_pages(done, total, error)
         # Pages are independent and saved as they finish, so the ones in flight complete even after a stop.
-        total, _ = _settle_pages(wait(pending)[0], total)
+        total, error = _settle_pages(wait(pending)[0], total, error)
+    if isinstance(error, PaidUsageLimit):
+        event("index_embedding_deferred", reason=error.reason, embedded=total)
+    elif error:
+        event("index_embedding_failed", level="warn", reason=failure_reason(error), embedded=total)
     return total
 
 
@@ -189,10 +195,18 @@ def _embed_page(page, model, check_cancelled):
     offset = 0
     for batch in _embedding_batches(texts):
         check_cancelled()
-        try:
-            vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=EMBEDDING_STEP)
-        except (PaidUsageLimit, OpenAIError) as exc:
-            return offset, exc
+        for attempt in range(EMBEDDING_ATTEMPTS):
+            try:
+                vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
+                                              step=EMBEDDING_STEP)
+                break
+            except RateLimitError as exc:
+                # Several requests at once can brush the provider's rate limit. A failed attempt costs nothing.
+                if attempt == EMBEDDING_ATTEMPTS - 1:
+                    return offset, exc
+                sleep(2 ** attempt)
+            except (PaidUsageLimit, OpenAIError) as exc:
+                return offset, exc
         check_cancelled()
         end = offset + len(batch)
         with db(control=True) as conn, conn.cursor() as cur:
@@ -205,18 +219,13 @@ def _embed_page(page, model, check_cancelled):
     return offset, None
 
 
-def _settle_pages(done, total):
-    """Add the pages that finished. A spent budget or a provider failure stops the pass, as it always has."""
-    stopped = False
+def _settle_pages(done, total, error):
+    """Add the pages that finished. The first budget or provider error stops the pass, as it always has."""
     for future in done:
-        saved, error = future.result()
+        saved, stopped_by = future.result()
         total += saved
-        if isinstance(error, PaidUsageLimit):
-            event("index_embedding_deferred", reason=error.reason, embedded=total)
-        elif error:
-            event("index_embedding_failed", level="warn", reason=failure_reason(error), embedded=total)
-        stopped = stopped or error is not None
-    return total, stopped
+        error = error or stopped_by
+    return total, error
 
 
 def rank_legs(engine, limit, dense, lexical):

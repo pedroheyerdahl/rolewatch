@@ -17,7 +17,7 @@ import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from openai import APIStatusError, OpenAIError
+from openai import APIStatusError, OpenAIError, RateLimitError
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
@@ -199,6 +199,33 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
+
+
+def test_embedding_retries_rate_limits_and_reports_one_stop(boards, monkeypatch, caplog):
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    monkeypatch.setattr(index_match, "sleep", lambda _seconds: None)
+    limited = RateLimitError("slow down", response=httpx.Response(429, request=httpx.Request("POST", "https://x")),
+                             body=None)
+    failures = {"left": 1}
+
+    def embed(_model, texts, **_):
+        if failures["left"]:
+            failures["left"] -= 1
+            raise limited
+        return [[1, 0] for _ in texts], 0
+
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    assert index_crawl.embed_tick() == 2
+    # A limit that never clears stops the pass once, however many pages were in flight.
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.embeddings")
+    failures["left"] = 100
+    caplog.clear()
+    assert index_crawl.embed_tick() == 0
+    assert [record.message for record in caplog.records].count("index_embedding_failed") == 1
 
 
 def test_embedding_pages_run_at_once(boards, monkeypatch):
