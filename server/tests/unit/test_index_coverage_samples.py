@@ -106,12 +106,13 @@ def test_licensed_references_score_employer_postings_and_name_unmeasured_countri
         {**record, "final_url": "https://apply.workable.com/j/ABC123"},
         {**record, "final_url": "https://jobs.acme.example/?locale=de_DE"},
         {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
+        {**record, "final_url": "http://[malformed/job/6"},
         {**record, "final_url": "https://jobs.acme.example/4", "closed_at": "2026-12-09T12:00:00"},
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
     assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
                                                    "https://jobs.acme.example/?locale=de_DE"]
-    assert notes == {"unscored_links": {"www.mycareersfuture.gov.sg": 1, "www.linkedin.com": 1},
+    assert notes == {"unscored_links": {"mycareersfuture.gov.sg": 1, "no link": 1, "linkedin.com": 1},
                      "references_by_country": {"AU": 2}, "unmeasured_countries": {"BR": 1}}
 
     brazil_find = index_coverage.reference("user_finds", "https://jobs.lever.co/acme/1", "Acme", "Nurse",

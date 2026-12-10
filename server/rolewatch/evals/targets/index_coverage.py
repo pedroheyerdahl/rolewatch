@@ -418,13 +418,22 @@ def _host_on(host, domains):
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
+def _host(url):
+    """A link's host, or "" for a link too malformed to parse (vendor data)."""
+    try:
+        return (urlsplit(url).hostname or "").casefold().removeprefix("www.")
+    except ValueError:
+        return ""
+
+
 def _employer_posting(url, employer_domain):
     """Whether a link is the employer's own posting: on an ATS, or on the employer's domain.
 
     Anything else (a job board, a government job bank, a recruiter) reposts it, so it is no reference."""
-    host = (urlsplit(url).hostname or "").casefold().removeprefix("www.")
-    domains = [*index_harvest.harvest_domains(), *([employer_domain.casefold().removeprefix("www.")] if employer_domain else [])]
-    return bool(ats_lead(url)) or _host_on(host, domains)
+    if not (host := _host(url)):
+        return False
+    employer = [employer_domain.casefold().removeprefix("www.")] if employer_domain else []
+    return bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *employer])
 
 
 def licensed_references(root=LICENSED_ROOT):
@@ -449,7 +458,7 @@ def licensed_references(root=LICENSED_ROOT):
         url = job.get("final_url") or job.get("url") or ""
         domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
         if not _employer_posting(url, domain):
-            unscored[urlsplit(url).hostname or "no link"] += 1
+            unscored[_host(url) or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
                                              job.get("location") or "", country=country,
