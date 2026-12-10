@@ -47,19 +47,14 @@ def test_later_slot_queues_once_while_previous_collection_is_busy(conn, schedule
     assert screening_runs.claim_run(conn, uuid4())["kind"] == "live"
 
 
-def test_scheduled_slot_expires_while_waiting_to_queue(conn, monkeypatch, scheduled, slot):
-    monkeypatch.setattr(worker, "datetime", Mock(now=Mock(
-        return_value=slot + CATCH_UP + timedelta(minutes=1),
-    )))
-    assert not worker.queue_scheduled_run(slot)
-    assert not conn.execute("SELECT 1 FROM runs").fetchone()
-
-
-def test_a_missed_slot_is_queued_once_after_the_worker_was_busy(conn, scheduled, slot):
+def test_a_missed_slot_queues_once_while_the_catch_up_window_lasts(conn, scheduled, slot):
     late = slot + timedelta(hours=3, minutes=7)
     assert worker.queue_scheduled_run(slot, now=late)
     assert not worker.queue_scheduled_run(slot, now=late + timedelta(seconds=5))
     assert conn.execute("SELECT scheduled_for FROM runs").fetchall() == [{"scheduled_for": slot}]
+    conn.execute("DELETE FROM runs")
+    assert not worker.queue_scheduled_run(slot, now=slot + CATCH_UP + timedelta(minutes=1))
+    assert not conn.execute("SELECT 1 FROM runs").fetchone()
 
 
 def test_a_due_search_takes_priority_between_preference_update_batches(conn, monkeypatch, scheduled, slot):
