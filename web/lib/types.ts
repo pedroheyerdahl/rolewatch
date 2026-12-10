@@ -61,14 +61,16 @@ export type JobDetail = JobRow & {
   review_question: string | null;
   profile_question?: { experience: string; quote: string } | null;
   role_level: { level: RoleLevel; quote: string; matches_target: boolean } | null;
-  restored_screening: {
-    restored_from?: 'skipped';
-    version: string;
-    outcome: string;
-    reason: string;
-    evidence: Evidence[];
-    screening_stage: string | null;
-  } | null;
+  /** A skipped job that was never screened out is restored with only `restored_from`. */
+  restored_screening:
+    (ScreeningSnapshot & { restored_from?: 'skipped' }) | { restored_from: 'skipped' } | null;
+};
+type ScreeningSnapshot = {
+  version: string;
+  outcome: string;
+  reason: string;
+  evidence: Evidence[];
+  screening_stage: string | null;
 };
 /** A setting screening could not decide, with the state of the fact it needs. */
 export type Unknown = {

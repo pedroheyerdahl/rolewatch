@@ -9,7 +9,7 @@ from urllib.parse import unquote
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from langchain_core.exceptions import ModelRefusalError
 from openai import OpenAIError
@@ -123,7 +123,9 @@ async def profile_too_large(request: Request, exc: ProfileTooLarge):
 @app.exception_handler(RequestValidationError)
 async def observe_validation(request: Request, exc: RequestValidationError):
     request.state.reason = "validation_error"
-    return await request_validation_exception_handler(request, exc)
+    # Validators raise ValueError, which Pydantic prefixes. The text itself is the user-facing message.
+    detail = [{**error, "msg": error["msg"].removeprefix("Value error, ")} for error in exc.errors()]
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
 
 
 class RunRequest(BaseModel):
@@ -1339,7 +1341,9 @@ def watch_job_company(job_id: str):
             try:
                 settings = SearchCriteria(**{**settings, "preferred_employers": [*employers, name]}).model_dump()
             except ValidationError as exc:
-                raise HTTPException(422, exc.errors()[0]["msg"]) from exc
+                raise HTTPException(
+                    422, "You can keep up to 25 preferred employers, each up to 100 characters."
+                ) from exc
             save_profile(conn, {**profile, "criteria": settings})
         return {"mode": "discovery", "criteria": settings}
 

@@ -389,7 +389,8 @@ function JobPanel({
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
-  const original = job.restored_screening;
+  const restored = job.restored_screening;
+  const original = restored && 'outcome' in restored ? restored : null;
   const roleLevel = job.role_level;
   const locationSource =
     inInbox && job.location_source === job.posting_url ? null : job.location_source;
@@ -530,14 +531,14 @@ function JobPanel({
           evidence={job.evidence}
         />
       )}
-      {original?.restored_from === 'skipped' && !job.has_live_source && (
+      {restored?.restored_from === 'skipped' && !job.has_live_source && (
         <p className="uncertain">
           {t(
             'Restored from your history. The current availability of this posting is unconfirmed.',
           )}
         </p>
       )}
-      {original?.restored_from === 'skipped' && !job.has_current_assessment && (
+      {restored?.restored_from === 'skipped' && !job.has_current_assessment && (
         <p>{t('This posting has no saved assessment.')}</p>
       )}
       {original?.outcome && (
