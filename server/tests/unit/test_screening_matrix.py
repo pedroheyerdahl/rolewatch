@@ -260,9 +260,13 @@ POSTINGS = {
     "office-city-the-board-places": ("greenhouse", label("Berlin, Germany"), "Hybrid in our Berlin office.",
                                      [hybrid("Hybrid in our Berlin office.") | {"worksites": ["Berlin"]}], "FR", [],
                                      "excluded"),
-    "office-bare-city": ("greenhouse", {}, "Hybrid in our Santa Clara office.",
-                         [hybrid("Hybrid in our Santa Clara office.") | {"worksites": ["Santa Clara"]}], "US",
-                         ["hybrid"], "continue"),
+    "office-unqualified-city": ("greenhouse", {}, "Hybrid in our Santa Clara, Bay Area office.",
+                                [hybrid("Hybrid in our Santa Clara, Bay Area office.")
+                                 | {"worksites": ["Santa Clara, Bay Area"]}], "US", ["hybrid"], "continue"),
+    "office-city-the-board-lists-twice": ("greenhouse", label("Cambridge, MA, US | Cambridge, United Kingdom"),
+                                          "Hybrid in our Cambridge office.",
+                                          [hybrid("Hybrid in our Cambridge office.") | {"worksites": ["Cambridge"]}],
+                                          "US", ["hybrid"], "continue"),
     # A board's one country field holds only for places that name no other country.
     "lever-several-places": ("lever", lever("San Francisco, CA; Toronto, ON, Canada", "US"), BUILD, [], "CA",
                              ["onsite", "hybrid"], "continue"),

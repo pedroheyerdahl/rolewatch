@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .boards.facts import PLACE_PIECE, located
-from .countries import folded
+from .countries import country_code, folded, subdivision_country
 from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
@@ -323,18 +323,19 @@ def locations(facts, settings) -> list[Location]:
 
 def office_countries(option, options):
     """Where a hybrid or on-site option that states no hiring area is worked: the countries of its worksites, when
-    every worksite reads in a known country. A site that names its country, state or province, as "Wrocław, Poland"
-    or "Santa Clara, CA" do, reads by the board's place rules. A bare city reads only as the board places the same
+    every worksite reads in a known country. A site whose later parts name a country, state or province, as "Wrocław,
+    Poland" or "Santa Clara, CA" do, reads by the board's place rules. A bare city reads only as the board places the same
     city, since the most populous city of a name, as Cuba's Santa Clara, is often the wrong one."""
     if option.mode not in ("hybrid", "onsite") or not option.worksites:
         return None
     countries = []
     for site in option.worksites:
-        if len(PLACE_PIECE.split(site)) > 1:
+        city, *qualifiers = (piece.strip() for piece in PLACE_PIECE.split(site))
+        if any(subdivision_country(piece) or country_code(piece) for piece in qualifiers):
             areas, _, reached, _ = located(site, None)
             found = areas or reached
         else:
-            found = placed_sites(options).get(folded(site.strip()))
+            found = placed_sites(options).get(folded(city))
         if not found:
             return None
         countries += found
@@ -348,8 +349,8 @@ def placed_sites(claims):
         if claim.source == "board_field" and claim.value.worksite_countries:
             for site in claim.value.worksites:
                 areas, _, reached, _ = located(site, None)
-                if found := areas or reached:
-                    sites[folded(PLACE_PIECE.split(site)[0].strip())] = found
+                # A city the board lists in several countries, as Cambridge in the US and the UK, is in each.
+                sites.setdefault(folded(PLACE_PIECE.split(site)[0].strip()), []).extend(areas or reached)
     return sites
 
 
