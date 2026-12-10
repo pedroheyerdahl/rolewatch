@@ -22,7 +22,7 @@ from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
 from .recordings import (
-    CaseCalls, CaseStopped, Recorder, dump_json, private_path, recording_metadata,
+    CaseCalls, CaseStopped, Recorder, dump_json, private_path, read_json, recording_metadata, shared_replies,
     write_atomic, write_json,
 )
 
@@ -173,13 +173,6 @@ def run_cases(target, cases, args, baseline, recorder):
         return [future.result() for future in futures]
 
 
-def read_json(path):
-    data = json.load(sys.stdin) if path == "-" else json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected a JSON object in {path}.")
-    return data
-
-
 def print_affected():
     current = read_json(ai_steps.DIGEST_FILE)
     recordings = ai_steps.DIGEST_FILE.parent / "recordings"
@@ -236,14 +229,13 @@ def rewrite_report(path, saved, baseline, replayed):
 def replay_settings(args):
     header = (args.baseline_report or {}).get("header", {})
     # A cache report selects shared reply files even if the directory also holds a recording.
-    if header.get("shared_replies", header.get("mode") == "cache"):
+    if shared_replies(header):
         return header
     metadata = recording_metadata(args.directory)
     report = args.directory / "report.json"
     if metadata.get("shared_replies") and report.is_file():
         cache_header = read_json(report).get("header", {})
-        if (cache_header.get("shared_replies", cache_header.get("mode") == "cache")
-                and cache_header.get("target") == args.target):
+        if shared_replies(cache_header) and cache_header.get("target") == args.target:
             return metadata | {key: cache_header[key] for key in ("providers", "overrides")
                                if key in cache_header}
     return metadata or header
@@ -253,11 +245,16 @@ def run(args, target, baseline, evidence):
     dataset_name = str(args.dataset) if args.dataset is not None else getattr(target, "DEFAULT_DATASET", None)
     if args.dataset is None and dataset_name is not None:
         args.dataset = Path(__file__).resolve().parents[2] / dataset_name
+    if (args.workspace is not None or args.current_brief) and not getattr(target, "ACCEPTS_WORKSPACE", False):
+        raise ValueError(f"{args.target} runs on frozen inputs. Omit --workspace and --current-brief.")
     thresholds = scorecard.promotion_thresholds(evidence)
     recorded = replay_settings(args) if args.mode == "replay" else {}
     if configure := getattr(target, "configure", None):
         configure(args, recorded)
-    shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
+    shared = args.mode == "cache" or shared_replies(recorded)
+    if shared and args.repeat > 1:
+        # A shared cache serves every run of a case the same reply, so repeats would measure no variation.
+        raise ValueError("Repeated runs need one reply per run. Repeat with --record or a live run, not a reply cache.")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
         if args.mode == "replay":
@@ -274,9 +271,9 @@ def run(args, target, baseline, evidence):
                 raise ValueError("The baseline ran another sample. Pass the same --sample to both runs.")
         if args.sample:
             cases = sampled(cases, args.sample)
-        traffic_sample = bool(cases and cases[0].get("traffic"))
-        # The traffic sample and the decision set hold real workspace data.
-        private = traffic_sample or bool(cases and cases[0].get("private"))
+        traffic = bool(cases and cases[0].get("traffic"))
+        # Traffic samples, the decision set and other workspace data stay private.
+        private = traffic or bool(cases and cases[0].get("private"))
         if private:
             if args.mode != "replay" and args.max_usd is None:
                 raise ValueError("Pass --max-usd for paid runs on a private set.")
@@ -293,7 +290,7 @@ def run(args, target, baseline, evidence):
                 dataset = args.dataset.resolve()
                 inputs.add(dataset)
                 if dataset.is_dir():
-                    inputs.update((dataset / name).resolve() for name in ("sample.json", "decisions.json"))
+                    inputs.update((dataset / name).resolve() for name in DATASET_FILES)
             if args.baseline and args.baseline != "-":
                 inputs.add(Path(args.baseline).resolve())
             if args.promotion_evidence:
@@ -318,7 +315,7 @@ def run(args, target, baseline, evidence):
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared_replies, private=private and args.mode in ("record", "cache"))
+                            shared_replies=shared, private=private and args.mode in ("record", "cache"))
         with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
             rows = run_cases(target, cases, args, baseline, recorder)
 
@@ -336,10 +333,10 @@ def run(args, target, baseline, evidence):
         "step_digests": step_digests, "providers": sorted(providers),
         "pricing_date": PRICING_DATE, "budget": {"max_usd": float(args.max_usd) if args.max_usd is not None else None,
                                                 "max_calls": args.max_calls},
-        "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
+        "repeat": args.repeat, "shared_replies": shared, "traffic": traffic, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    review_workspace = cases[0]["workspace"] if traffic_sample else None
+    review_workspace = cases[0]["workspace"] if traffic else None
     return scorecard.build_report(header, panel, rows, recorder, target, args.baseline_report, baseline,
                                   evidence, review_workspace=review_workspace)
 
@@ -364,7 +361,7 @@ def main(argv=None):
     parser.add_argument("--rewrite-report", action="store_true", help="Refresh the replay directory's report.json.")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--markdown", type=Path)
-    parser.add_argument("--promotion-evidence", type=Path, help="Block 5 adjudication and fresh traffic measurements.")
+    parser.add_argument("--promotion-evidence", type=Path, help="JSON with adjudicated traffic quality, fresh traffic cost and live p95.")
     args = parser.parse_args(argv)
     if args.affected:
         if args.target or args.rewrite_report or any(getattr(args, mode) for mode in ("record", "replay", "cache")):
@@ -402,7 +399,7 @@ def main(argv=None):
             if args.markdown and args.markdown.resolve() == resolved:
                 raise ValueError("--rewrite-report needs a different --markdown destination.")
             args.baseline = str(destination)
-        args.baseline_report = read_json(args.baseline) if args.baseline is not None else None
+        args.baseline_report = read_json(sys.stdin if args.baseline == "-" else args.baseline) if args.baseline is not None else None
         if args.rewrite_report:
             header = args.baseline_report["header"]
             if header["target"] != args.target:

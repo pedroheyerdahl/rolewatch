@@ -4,19 +4,22 @@ from decimal import Decimal
 from math import ceil, isfinite
 from statistics import median
 
-from ..store import digest
 
 
-SCREENING_THRESHOLDS = {
+IMPACT_THRESHOLDS = {
     "primary_gain_per_100": 1, "cost_gain_fraction": 0.10, "p95_gain_fraction": 0.10,
     "overall_p95_ratio": 1.10, "retained_p95_ratio": 1.10,
 }
+# Worse quality is accepted only when cost falls below this share of the baseline. Cost above the ceiling needs a
+# quality gain and the owner's call.
+WORSE_QUALITY_COST_RATIO = 0.70
+COST_CEILING_RATIO = 1.10
 
 VISIBLE_OUTCOMES = ("strong", "plausible", "needs_review")
 
 MEASUREMENT_FIELDS = {
     "id", "group", "split", "repeat", "version", "input_digest", "expected", "calls", "elapsed_ms",
-    "latency_ms", "query_latency_ms", "usage", "cost_usd", "model_attempts", "original_result", "original_queue",
+    "latency_ms", "query_latency_ms", "usage", "cost_usd", "original_result", "original_queue",
 }
 
 
@@ -65,8 +68,7 @@ def compare_replays(baseline, candidate, *, summarize=None):
         changed = []
         if status == "comparable":
             paired.append(case_id)
-            # Older screening reports also stored their own verdict on a flag case, which is now scored from the card.
-            optional = {"path", "failed_checks", "screening_features", "flagged"}
+            optional = {"path", "failed_checks", "screening_features"}
             fields = (before.keys() | after.keys()) - MEASUREMENT_FIELDS - optional
             fields |= (before.keys() & after.keys()) & optional
             changed = sorted(field for field in fields if before.get(field) != after.get(field))
@@ -139,47 +141,34 @@ def exceeds_quality_allowance(before, after, case_count):
             or after["secondary_errors"] - before["secondary_errors"] > max(1, 3 * case_count / 100))
 
 
-def impact_verdict(before, after, thresholds, *, case_count, new_challenge_failure=False, promotion=None):
-    """Evaluate complete, comparable arms. Promotion measures come from the block 5 cohorts."""
+def measured(*values):
+    return all(type(value) in (int, float) and isfinite(value) and value >= 0 for value in values)
+
+
+def impact_verdict(before, after, thresholds, *, case_count, new_challenge_failure=False):
+    """Compare two complete arms on quality, cost and p95 latency, with the retained p95 when both arms have one."""
     if case_count < 1 or any(arm.get("primary_errors") is None for arm in (before, after)):
         return "inconclusive"
+    if new_challenge_failure or exceeds_quality_allowance(before, after, case_count):
+        return "reject"
     cost_before, cost_after = before.get("cost"), after.get("cost")
     p95_before, p95_after = before.get("p95"), after.get("p95")
     retained_before, retained_after = before.get("retained_p95"), after.get("retained_p95")
-    feature_loss = False
-    if promotion is not None:
-        feature_keys = ("lost_warranted_questions", "lost_supported_recommendations")
-        if (promotion.get("feature_review_complete") is not True
-                or promotion.get("challenge_complete") is not True
-                or any(not isinstance(promotion.get(key), list) for key in feature_keys)):
-            return "inconclusive"
-        feature_loss = any(promotion[key] for key in feature_keys)
-        cost_before, cost_after = promotion.get("traffic_cost_before"), promotion.get("traffic_cost_after")
-        p95_before, p95_after = promotion.get("live_p95_before"), promotion.get("live_p95_after")
-        retained_before, retained_after = promotion.get("live_retained_p95_before"), promotion.get("live_retained_p95_after")
-
-    quality_rejected = new_challenge_failure or feature_loss or exceeds_quality_allowance(before, after, case_count)
-    if promotion is None and quality_rejected:
-        return "reject"
-    measurements_needed = [cost_before, cost_after, p95_before, p95_after]
-    if promotion is not None or retained_before is not None or retained_after is not None:
-        measurements_needed += [retained_before, retained_after]
-    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
-           for value in measurements_needed):
+    retained = retained_before is not None or retained_after is not None
+    if not measured(cost_before, cost_after, p95_before, p95_after,
+                    *((retained_before, retained_after) if retained else ())):
         return "inconclusive"
-    if quality_rejected:
-        return "reject"
 
     primary_change = after["primary_errors"] - before["primary_errors"]
     secondary_change = after["secondary_errors"] - before["secondary_errors"]
     if p95_after > p95_before * thresholds["overall_p95_ratio"] or (
-        retained_before is not None and retained_after > retained_before * thresholds["retained_p95_ratio"]
+        retained and retained_after > retained_before * thresholds["retained_p95_ratio"]
     ):
         return "reject"
     quality_got_worse = primary_change > 0 or secondary_change > 0
-    if quality_got_worse and (cost_before <= 0 or cost_after > cost_before * 0.70):
+    if quality_got_worse and (cost_before <= 0 or cost_after > cost_before * WORSE_QUALITY_COST_RATIO):
         return "reject"
-    if cost_after > cost_before * 1.10:
+    if cost_after > cost_before * COST_CEILING_RATIO:
         return "needs_owner" if primary_change < 0 or secondary_change < 0 else "reject"
 
     primary_gain = -primary_change * 100 / case_count >= thresholds["primary_gain_per_100"]
@@ -189,7 +178,7 @@ def impact_verdict(before, after, thresholds, *, case_count, new_challenge_failu
 
 
 def promotion_thresholds(evidence):
-    thresholds = SCREENING_THRESHOLDS.copy()
+    thresholds = IMPACT_THRESHOLDS.copy()
     if evidence is not None and "thresholds" in evidence:
         proposed = evidence["thresholds"]
         if (not isinstance(proposed, dict) or not proposed.keys() <= thresholds.keys()
@@ -210,7 +199,8 @@ def insufficient_coverage(report):
     coverage = report["coverage"]
     comparison = report.get("comparison", {}).get("summary")
     header = report["header"]
-    if not header.get("review_digest") or header.get("mode") == "replay":
+    # Only a fresh run on a private traffic sample may lose a few cases to provider failures.
+    if not header.get("traffic") or header["mode"] == "replay":
         return coverage["completed"] < coverage["total"] or bool(comparison and comparison["unavailable"])
     if comparison is None:
         return (coverage["total"] - coverage["completed"]) * 10 > coverage["total"]
@@ -218,18 +208,6 @@ def insufficient_coverage(report):
     failed = statuses.get("baseline_unavailable", 0) + statuses.get("candidate_unavailable", 0)
     # Refuse missing or mismatched case identities regardless of the failure allowance.
     return comparison["unavailable"] != failed or failed * 10 > comparison["case_count"]
-
-
-def review_digest(header, rows, workspace):
-    # Cached replies reproduce the evidence even when elapsed time and billed spend change.
-    return digest({
-        "workspace": str(workspace),
-        "settings": {key: header.get(key) for key in
-                     ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
-        "items": [{key: row.get(key) for key in
-                   ("id", "quality", "status", "current", "result", "screening_features", "screening_issues", "error", "path",
-                    "cost_usd", "latency_ms")} for row in rows],
-    })
 
 
 def failed_check_counts(row):
@@ -285,10 +263,9 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, targ
     if neutral:
         component = "neutral"
     elif has_reference:
-        labeled_count = before.get("labeled_titles", len(pairs))
-        component = impact_verdict(
-            before, after, thresholds, case_count=labeled_count, new_challenge_failure=challenge_failure,
-        )
+        # A target can count its cases in units finer than a case, such as labeled titles.
+        component = impact_verdict(before, after, thresholds, case_count=before.get("case_count", len(pairs)),
+                                   new_challenge_failure=challenge_failure)
     if gate_verdict := getattr(target, "gate_verdict", None):
         return gate_verdict(
             component, saved=saved, report=report, baseline=baseline, evidence=evidence,
@@ -302,7 +279,7 @@ def build_report(header, panel, rows, recorder, target, saved, baseline, evidenc
     costs, latency, observed_models = measurements(rows, recorder)
     header["models"].update(observed_models)
     header["providers"] = sorted(set(header["providers"]) | costs["by_provider"].keys())
-    if review_workspace is not None:
+    if review_workspace is not None and (review_digest := getattr(target, "review_digest", None)):
         header["review_digest"] = review_digest(header, rows, review_workspace)
     by_status = Counter(row["status"] for row in rows)
     completed_count = sum(completed(row) for row in rows)
@@ -351,15 +328,13 @@ def markdown(report, target):
     def whole(value):
         return f"{value:,.0f}" if value is not None else "—"
 
-    if "quality_cases" in quality:
-        quality_line = (f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed "
-                        f"across {quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}")
-    else:
+    quality_lines = []
+    if "primary_errors" in quality:
         primary = quality["primary_errors"]
         primary_score = (f"{primary}/{quality.get('primary_denominator', coverage['comparable'])}"
                          if primary is not None else "unavailable")
-        quality_line = (f"Primary errors {primary_score} · "
-                        f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}")
+        quality_lines.append(f"Primary errors {primary_score} · secondary errors {quality['secondary_errors']}/"
+                             f"{quality.get('secondary_denominator', coverage['comparable'])}")
 
     lines = [
         f"## Evaluation for {header['target']}", "",
@@ -371,7 +346,7 @@ def markdown(report, target):
         "", f"Attempted {coverage['attempted']}/{coverage['total']} · "
         f"completed {coverage['completed']} · comparable {coverage['comparable']}",
         "", f"Coverage statuses `{coverage['by_status']}`",
-        "", quality_line,
+        "", *quality_lines,
         f"Independent groups {quality['groups']}",
         "", f"Production cost {amount(cost['usd'])} · {amount(cost['usd_per_item'])} per item · "
         f"{amount(cost['usd_per_1000_items'])} per 1,000 items",
@@ -411,5 +386,5 @@ def markdown(report, target):
     if failed:
         lines.extend(["", "| Incomplete case | Status | Detail |", "| --- | --- | --- |"])
         for row in failed:
-            lines.append(f"| `{row['id']}` | {row['status']} | {row.get('error', ', '.join(row.get('screening_issues', [])))} |")
+            lines.append(f"| `{row['id']}` | {row['status']} | {row.get('error', '')} |")
     return "\n".join(lines) + "\n"

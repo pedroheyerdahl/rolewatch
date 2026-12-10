@@ -2,7 +2,6 @@
 
 A row the fit step decides expects `check` to continue.
 """
-import json
 from collections import Counter
 from pathlib import Path
 
@@ -16,17 +15,13 @@ HAS_IMPACT_GATE = False
 
 
 def cases(args):
-    if args.workspace is not None or args.current_brief:
-        raise ValueError("The incident set holds its own facts and profiles. Omit --workspace and --current-brief.")
-    path = Path(args.dataset)
-    panel, rows = fixture_panel(path)
-    facts = {case["id"]: case["expected_facts"] for case in json.loads(path.read_text(encoding="utf-8"))["cases"]}
+    panel, rows = fixture_panel(Path(args.dataset))
     for row in rows:
         expected = row["expected"]
         criterion = expected.get("screening_criterion")
         decided = criterion if criterion in RULE_FACTS else None
         yield {"id": row["version"], "group": row["group"], "split": row["split"], "panel": panel,
-               "input": {"facts": facts[row["version"].split("--")[0]], "profile": row["input"]["profile"]},
+               "input": {"facts": row["expected_facts"], "profile": row["input"]["profile"]},
                "expected": {"outcome": "excluded" if decided else "continue", "criterion": decided},
                "steps": (), "providers": (), "report_fields": {}}
 

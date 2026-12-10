@@ -425,7 +425,7 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   expect(payload).not.toHaveProperty('dismissed_skills');
   expect(payload).not.toHaveProperty('candidates');
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
-  expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
+  expect(payload).not.toHaveProperty('work_source_quotes');
   await expect(page.getByText('Résumé imported.')).toBeVisible();
 });
 

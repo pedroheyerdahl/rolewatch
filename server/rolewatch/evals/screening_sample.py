@@ -1,4 +1,4 @@
-"""Freeze and replay a private sample of first screening assessments."""
+"""Freeze a private sample of first screening assessments, which the screening target replays."""
 import json
 import random
 from collections import Counter
@@ -6,7 +6,7 @@ from datetime import timedelta, timezone
 
 from ..queues import SCREENING_INPUT
 from ..store import identity_keys
-from .recordings import Recorder, private_path
+from .recordings import private_path, write_json
 
 SAMPLE_VERSION = "screening-sample-v1"
 
@@ -171,7 +171,7 @@ def write_sample(path, conn, workspace, args):
     ):
         raise ValueError("The reviewed screening archive must contain cases with version IDs.")
     sample = freeze(conn, workspace, end=args.window_end, size=args.size, seed=args.seed, prior_cases=prior_cases)
-    Recorder.save(sample_path, sample, replace=False)
+    write_json(sample_path, sample, replace=False, rows=True)
     print(json.dumps({**{key: {k: v for k, v in stats.items() if k != "by_employer"}
                          for key, stats in sample["counts"].items()},
                       "quality_exclusions": sample["quality_exclusions"],

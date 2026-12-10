@@ -107,7 +107,6 @@ export function ResumeImport({
       suggestedSkills,
       languages: spokenLanguages,
       work_history,
-      work_source_quotes,
       education,
       certifications,
     } = result;
@@ -117,7 +116,6 @@ export function ResumeImport({
       skills: skills.length ? skills : undefined,
       dismissed_skills: !skills.length && suggestedSkills.length ? suggestedSkills : undefined,
       work_history: workHistoryForSave(work_history),
-      work_source_quotes,
       education,
       certifications,
     });

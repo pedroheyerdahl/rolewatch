@@ -10,7 +10,7 @@ from ... import worker
 from ...boards import ADAPTERS, validate_source
 from ...collector import PartialBoardRead, collect
 from ...store import digest
-from ..recordings import write_json
+from ..recordings import private_path, write_json
 from ..scorecard import completed, index_cases, total
 
 
@@ -30,6 +30,8 @@ def write(path, data):
 
 
 def build(directory, workspace):
+    """Freeze a workspace's boards and Search Brief as private cases, which stay under data/evals/."""
+    directory = private_path(directory)
     snapshot = read(directory / "pre-filter-snapshots.json")
     if snapshot.get("workspace_id") != str(workspace):
         raise ValueError("The snapshots must belong to the selected workspace.")
@@ -61,16 +63,18 @@ def build(directory, workspace):
                 or any(not any(entry.get("detail_locator", {}).values()) for entry in board["listings"])):
             raise ValueError(f"Incomplete pre-filter listings for board {board['id']}.")
     path = directory / "cases.json"
-    write(path, {"cases": [{"id": board["id"], "input": board, "expected": {"labels": labels_by_board[board["id"]]},
-                            "group": board["source"]["url"], "split": "private"} for board in boards.values()]})
+    write(path, {"private": True, "cases": [
+        {"id": board["id"], "input": board, "expected": {"labels": labels_by_board[board["id"]]},
+         "group": board["source"]["url"], "split": "private"} for board in boards.values()]})
     return path
 
 
 def cases(args):
-    if args.workspace or args.current_brief:
-        raise ValueError("Title triage needs frozen board titles and briefs.")
-    for case in read(args.dataset)["cases"]:
-        yield {**case, "steps": ("title_triage",), "providers": ("openai",)}
+    data = read(args.dataset)
+    # The runner keeps a private set's reports and recordings under data/evals/.
+    private = {"private": True} if data.get("private") else {}
+    for case in data["cases"]:
+        yield {**case, **private, "steps": ("title_triage",), "providers": ("openai",)}
 
 
 def run(case):
@@ -115,7 +119,8 @@ def summary(rows):
         "primary_denominator": counts["protected"],
         "secondary_errors": sum(len(row["wasted_forwards"]) for row in complete),
         "secondary_denominator": counts["wasted"],
-        "labeled_titles": sum(counts.values()), "titles": titles,
+        # The gate counts labeled titles, not boards.
+        "case_count": sum(counts.values()), "titles": titles,
         "failed_batches": sum(row["failed_batches"] for row in complete),
         "downstream": {
             "outcomes": {}, "forwarded": sum(row["forwarded"] for row in complete),
@@ -189,6 +194,44 @@ def audit_summary(sample):
                                              for row in sample) for name in ("baseline", "candidate")}}
 
 
+def markdown_details(report, amount, whole):
+    quality, downstream = report["quality"], report["downstream"]
+    lines = []
+    usage = {}
+    for key in ("model_calls", "input_tokens", "output_tokens"):
+        counts = [row["usage"][key] for row in report["items"]]
+        usage[key] = None if None in counts else sum(counts)
+    lines.extend([
+        "", f"Labeled titles {quality['case_count']}/{quality['titles']} · failed batches {quality['failed_batches']}",
+        f"Calls {whole(usage['model_calls'])} · input tokens {whole(usage['input_tokens'])} · "
+        f"output tokens {whole(usage['output_tokens'])}",
+        f"Estimated downstream detail reads {downstream['detail_reads']} and assessments {downstream['assessments']}",
+        f"Units {downstream['unit_cost_usd']} · estimated all-in cost {amount(downstream['all_in_usd'])}",
+    ])
+    if "comparison" in report:
+        lines.append(f"Newly dropped protected titles {sum(map(len, report['comparison']['new_protected_drops'].values()))}")
+    return lines
+
+
+def measure_downstream(downstream, costs):
+    return {**downstream, "all_in_usd": total([costs["usd"], downstream["cost_usd"]])}
+
+
+def compare(comparison, baseline, candidate):
+    comparable_ids = (item["version"] for item in comparison["items"] if item["status"] == "comparable")
+    comparison["new_protected_drops"] = {
+        case_id: newly_dropped for case_id in comparable_ids
+        if (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
+                                    - set(baseline[case_id]["protected_drops"])))
+    }
+
+
+def gate_verdict(component, **_):
+    # This component omits the description audit and the owner's promotion thresholds.
+    verdict = "needs_owner" if component in ("neutral", "pass") else component
+    return {"verdict": verdict, "component_verdict": component}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, metavar="DIR", help="Build cases from frozen private inputs.")
@@ -217,9 +260,10 @@ def main(argv=None):
             parser.error("--limit must be positive.")
         sample = audit_cases(read(args.dataset)["cases"], read(args.baseline), read(args.candidate),
                              seed=args.seed, limit=args.limit)
-        args.out.mkdir(parents=True, exist_ok=True)
-        write(args.out / "sample.json", {"seed": args.seed, "cases": sample})
-        write(args.out / "review.json", list(fetch_descriptions(sample)))
+        out = private_path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        write(out / "sample.json", {"seed": args.seed, "cases": sample})
+        write(out / "review.json", list(fetch_descriptions(sample)))
     else:
         sample = index_cases([{"id": row["audit_id"], **row} for row in read(args.directory / "sample.json")["cases"]])
         reviews = index_cases([{"id": row["audit_id"], **row} for row in read(args.directory / "review.json")])
@@ -238,40 +282,3 @@ def main(argv=None):
 if __name__ == "__main__":
     main()
 
-
-def markdown_details(report, amount, whole):
-    quality, downstream = report["quality"], report["downstream"]
-    lines = []
-    usage = {}
-    for key in ("model_calls", "input_tokens", "output_tokens"):
-        counts = [row["usage"][key] for row in report["items"]]
-        usage[key] = None if None in counts else sum(counts)
-    lines.extend([
-        "", f"Labeled titles {quality['labeled_titles']}/{quality['titles']} · failed batches {quality['failed_batches']}",
-        f"Calls {whole(usage['model_calls'])} · input tokens {whole(usage['input_tokens'])} · "
-        f"output tokens {whole(usage['output_tokens'])}",
-        f"Estimated downstream detail reads {downstream['detail_reads']} and assessments {downstream['assessments']}",
-        f"Units {downstream['unit_cost_usd']} · estimated all-in cost {amount(downstream['all_in_usd'])}",
-    ])
-    if "comparison" in report:
-        lines.append(f"Newly dropped protected titles {sum(map(len, report['comparison']['new_protected_drops'].values()))}")
-    return lines
-
-
-def measure_downstream(downstream, costs):
-    return {**downstream, "all_in_usd": total([costs["usd"], downstream["cost_usd"]])}
-
-
-def compare(comparison, baseline, candidate):
-    comparable_ids = (item["version"] for item in comparison["items"] if item["status"] == "comparable")
-    comparison["new_protected_drops"] = {
-        case_id: newly_dropped for case_id in comparable_ids
-        if (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
-                                    - set(baseline[case_id]["protected_drops"])))
-    }
-
-
-def gate_verdict(component, **_):
-    # This component omits the description audit and the owner's promotion thresholds.
-    verdict = "needs_owner" if component in ("neutral", "pass") else component
-    return {"verdict": verdict, "component_verdict": component}

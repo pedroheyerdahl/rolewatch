@@ -1,4 +1,5 @@
-"""Build the private posting-facts sample on a restored database.
+"""Build and read the private posting-facts sample: current postings, each with its form read once, and a review
+sheet whose confirmed rows are the references the application_facts and description_facts targets score.
 
     python -m rolewatch.evals.posting_facts_sample --build ../data/evals/posting-facts-v2 --size 200 --seed 1
 """
@@ -13,14 +14,16 @@ from pathlib import Path
 
 from .. import store
 from ..boards import ats_lead
-from ..boards.application import read_form as read_application_form
+from ..boards.application import Form, read_form as read_application_form
 from ..countries import COUNTRIES
 from ..posting_facts import PostingFacts
-from .recordings import Recorder, private_path, write_atomic
+from .recordings import private_path, write_atomic, write_json
 
 SAMPLE_VERSION = "posting-facts-sample-v2"
-# The reader that saved each case's form. Block 6b scores only samples its own reader produced.
+# The reader that saved each case's form. A sample read by another reader holds forms in another shape.
 FORM_READER = "read_form"
+# What the owner may write in the review sheet's confirmed column.
+CONFIRMED = {"yes", "y", "x", "true", "1", "confirmed"}
 EMPLOYER_CAP = 3
 REVIEW_ROWS = 60
 
@@ -80,6 +83,16 @@ def read_form(url):
         for question in form.questions]}
 
 
+def stored_form(application):
+    """The Form a saved form stands for. The incident set cites a question by its position, so that is its ID."""
+    if application["state"] != "read":
+        return Form(state=application["cause"])
+    return Form(state="read", questions=[
+        {"id": f"questions[{index}]", "label": question["text"], "required": question["required"],
+         "options": question["options"]}
+        for index, question in enumerate(application["questions"])])
+
+
 def form_text(form):
     return "\n".join(f"{question['text']} ({'required' if question['required'] else 'optional'})"
                      + (f": {' | '.join(question['options'])}" if question["options"] else "")
@@ -137,7 +150,7 @@ def build(conn, destination, *, workspaces, size, seed):
         raise ValueError("A sample already exists at this destination. Choose a new --build directory.")
     rows = list(conn.execute(CURRENT_POSTINGS, {"workspaces": workspaces or None}))
     if len(rows) < 150:
-        raise ValueError(f"Only {len(rows)} current postings have a saved board payload. The block needs 150.")
+        raise ValueError(f"Only {len(rows)} current postings have a saved board payload. At least 150 are needed.")
     cases = []
     for row in draw(rows, size=size, seed=seed):
         result = row["result"]
@@ -155,11 +168,29 @@ def build(conn, destination, *, workspaces, size, seed):
                "by_board_kind": dict(Counter(case["board_kind"] for case in cases)),
                "workspaces": len({case["workspace"] for case in cases}),
                "forms": dict(Counter(case["form"].get("cause", "read") for case in cases))}
-    Recorder.save(sample_path, {"version": SAMPLE_VERSION, "reader": FORM_READER, "seed": seed, "size": size,
-                                "built_at": datetime.now(timezone.utc).isoformat(),
-                                "summary": summary, "cases": cases}, replace=False)
+    write_json(sample_path, {"version": SAMPLE_VERSION, "reader": FORM_READER, "seed": seed, "size": size,
+                             "built_at": datetime.now(timezone.utc).isoformat(),
+                             "summary": summary, "cases": cases}, replace=False, rows=True)
     write_atomic(review_path, lambda file: file.write(review_sheet(cases)), replace=False)
     return summary
+
+
+def load_sample(directory, *, forms=False):
+    """The sample's cases by ID, refusing a sample of another version, or with forms, of another form reader."""
+    data = json.loads(private_path(directory / "sample.json").read_text(encoding="utf-8"))
+    if data.get("version") != SAMPLE_VERSION or forms and data.get("reader") != FORM_READER:
+        raise ValueError(f"{directory} holds {data.get('version')} read by {data.get('reader')}. Build a {SAMPLE_VERSION} "
+                         f"sample read by {FORM_READER} in a new directory.")
+    return {case["id"]: case for case in data["cases"]}
+
+
+def confirmed_rows(directory):
+    """The review rows the owner confirmed, which are the sample's references. A sheet not filled in yet has none."""
+    review = private_path(directory / "review.csv")
+    if not review.exists():
+        return []
+    with review.open(encoding="utf-8", newline="") as file:
+        return [row for row in csv.DictReader(file) if row["confirmed"].strip().casefold() in CONFIRMED]
 
 
 def main(argv=None):

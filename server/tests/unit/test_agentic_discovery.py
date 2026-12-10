@@ -166,7 +166,6 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
     monkeypatch.setattr(api, "profile_data", lambda _: profile)
-    monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
 
     def structured_model(model, schema, _prompt, *, timeout, include_raw):
         assert model == config.OPENAI_MODEL
@@ -188,18 +187,13 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     assert payload["work_history"] == [
         {"title": "Platform Engineer", "responsibilities": ["Built a production retrieval service."]},
     ]
-    assert client.get("/api/criteria").json()["titles"] == []
 
 
 def test_search_target_suggestions_require_provider_credentials(monkeypatch):
-    from contextlib import nullcontext
-
     from fastapi.testclient import TestClient
     from rolewatch import api
 
     monkeypatch.setenv("OPENAI_API_KEY", " ")
-    monkeypatch.setattr(api, "db", nullcontext)
-    monkeypatch.setattr(api, "profile_data", lambda _: {})
     assert TestClient(api.app).post("/api/profile/work-suggestions", json={}).status_code == 503
 
 

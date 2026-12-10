@@ -39,19 +39,22 @@ assessment, with the application or skip as a weak label. Pass
 Search Brief. Use `--workspace WORKSPACE_ID` if the database has more than one
 workspace. Live calls count toward the selected workspace's provider limits.
 
+The cases are workspace data, so the runner writes them only under the ignored
+`data/evals/` directory. Run it from the repository root against the Compose
+database, with `OPENAI_API_KEY` set for live calls:
+
 ```sh
-mkdir -p data/evals
-docker compose exec -T worker python -m rolewatch.evals screening --max-usd 1 > data/evals/baseline.json
-docker compose exec -T worker python -m rolewatch.evals screening --max-usd 1 \
-  --baseline - < data/evals/baseline.json > data/evals/candidate.json
+export DATABASE_URL=postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+  --max-usd 1 --out "$PWD/data/evals/baseline.json"
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+  --max-usd 1 --baseline "$PWD/data/evals/baseline.json" --out "$PWD/data/evals/candidate.json"
 ```
 
 The candidate runs only when the baseline has a complete result with the same
 input digest and label. The report shows which considered openings would be
 excluded and which skipped openings would enter the inbox. Use
-`comparison.changed_cases` to find changed, missing, or unavailable cases. Keep
-private outputs and recordings in the ignored `data/evals/` directory if you
-save them in the checkout.
+`comparison.changed_cases` to find changed, missing, or unavailable cases.
 
 ## Screening evaluation panel
 
@@ -104,7 +107,9 @@ key in the dashboard, and the eval key has none, so `--max-usd` is the cap that
 stops a run.
 A run searches the same employer headquarters request once, as production does
 for a company. Other Exa steps, such as source discovery, pay for every search.
-The attempt cap defaults to 120 and can be set with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
+Screening on a fixture file caps attempts at 120 unless `--max-calls` is set.
+Other runs have no call cap, and `--max-usd`, which reserves worst-case cost
+before dispatch, is the guard.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
 `--repeat N` reruns every case. Replay defaults to the route saved with the
 recording.

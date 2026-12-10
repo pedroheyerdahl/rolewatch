@@ -77,8 +77,8 @@ STEPS = {
     ),
     "page_fetch": ("discovery_leads.LEADS_PER_BATCH",),
     "audit_search": (
-        "evals.targets.index_coverage.AUDIT_COUNTRIES", "evals.targets.index_coverage.AUDIT_FAMILIES",
-        "evals.targets.index_coverage.AUDIT_RESULTS_PER_QUERY", "evals.targets.index_coverage.AUDIT_DAYS",
+        "index_coverage.AUDIT_COUNTRIES", "index_coverage.AUDIT_FAMILIES",
+        "index_coverage.AUDIT_RESULTS_PER_QUERY", "index_coverage.AUDIT_DAYS",
     ),
     "preferred_selection": (
         "preferred._PROMPT", "preferred.CompanySelection", "preferred.OPENAI_MODEL",
