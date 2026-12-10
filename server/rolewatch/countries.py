@@ -62,11 +62,19 @@ REGIONS = {name.casefold(): COUNTRIES["regions"][key]
     name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
 
 
+# The member states of a union postings hire in, as in `EU + UK`. Kept out of REGIONS, whose edits re-read every
+# indexed description: a read saved before a union was known leaves its place unknown, so the opening stays visible.
+EU_MEMBERS = ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU",
+              "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"]
+UNIONS = dict.fromkeys(("eu", "european union"), EU_MEMBERS)
+
+
 def region(name):
-    """The countries of a world region, also when named by its adjective, as `Eastern European` names Eastern
-    Europe and `Latin American` Latin America."""
+    """The countries of a world region or union, also when named by its adjective, as `Eastern European` names
+    Eastern Europe and `Latin American` Latin America."""
     key = " ".join(name.casefold().split())
-    return REGIONS.get(key) or (key.endswith("n") and (REGIONS.get(key[:-1]) or REGIONS.get(key[:-2]))) or None
+    return REGIONS.get(key) or UNIONS.get(key) or (
+        key.endswith("n") and (REGIONS.get(key[:-1]) or REGIONS.get(key[:-2]))) or None
 
 
 COUNTRY_CODES_BY_FOLDED_NAME = {folded(name): code for name, code in COUNTRY_CODES_BY_NAME.items()}

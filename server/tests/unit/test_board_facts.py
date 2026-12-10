@@ -209,11 +209,12 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
     ("ashby", {"workplaceType": "Remote", "location": "US, Canada, & Latin America"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "United States, Canada, & Brazil"}, "US"),
-    # `or`, `+` and `within` list places too, and a region may be named by its adjective.
+    # `or`, `+` and `within` list places too, a region may be named by its adjective, and the EU names its members.
     ("ashby", {"workplaceType": "Remote", "location": "Remote - US or Brazil"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "US + Brazil"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "Remote (within Latin America)"}, "AR"),
     ("ashby", {"workplaceType": "Remote", "location": "Latin American"}, "AR"),
+    ("ashby", {"workplaceType": "Remote", "location": "EU + Brazil"}, "DE"),
     # Lever's one country field, inside the region its label names, agrees with it.
     ("lever", {"workplaceType": "remote", "country": "AR", "categories": {"location": "Latam"}}, "AR"),
 ])
