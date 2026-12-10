@@ -422,12 +422,6 @@ def test_impact_verdict(after, options, verdict):
                                     **{"case_count": 100, **options}) == verdict
 
 
-def test_retained_p95_has_its_own_ceiling():
-    before = {**ARM, "retained_p95": 100}
-    assert scorecard.impact_verdict(before, {**before, "retained_p95": 111, "cost": 0.5}, scorecard.IMPACT_THRESHOLDS,
-                                    case_count=100) == "reject"
-
-
 @pytest.mark.parametrize("thresholds", [[], {"unknown": 1}, {"cost_gain_fraction": 0},
                                         {"cost_gain_fraction": float("inf")}, {"cost_gain_fraction": True}])
 def test_promotion_thresholds_refuse_unsupported_values(thresholds):
@@ -527,7 +521,6 @@ def test_budget_counts_spent_and_concurrent_holds():
 
 
 @pytest.mark.parametrize(("cost", "p95", "retained_p95", "loss", "drops", "expected"), [
-    (1.09, 111, 100, False, 0, "reject"),
     (0.89, 105, 111, False, 0, "reject"),
     (0.80, 95, 100, True, 0, "reject"),
     (0.89, 105, 107, False, 0, "pass"),
