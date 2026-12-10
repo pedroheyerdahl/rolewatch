@@ -703,3 +703,11 @@ def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_ap
         option(mode, f"Type: {mode.title()}", hiring_area=[place],
                area_quote=area_quote)]})
     assert description_facts.ground(reading, description)[0].work_options.claims[0].value.hiring_area is None
+
+
+def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area():
+    passage = "This role is open to candidates based in Brazil. The salary is USD 100,000 per year."
+    reading = description_facts.LocationReading.model_validate({"work_options": [
+        option("remote", "Type: Remote", hiring_area=["Brazil"], area_quote=passage)]})
+    claim = description_facts.ground(reading, f"Type: Remote\n{passage}")[0].work_options.claims[0]
+    assert claim.value.hiring_area == ["BR"] and passage in claim.quote
