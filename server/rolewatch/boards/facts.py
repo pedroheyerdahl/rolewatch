@@ -56,6 +56,14 @@ _EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", 
 _AREA_LIST = re.compile(r"/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
+# A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
+# some boards list departments such as `Clinical Development` or `Quality` beside the job's real locations.
+_FUNCTION_WORDS = frozenset({
+    "administration", "administrative", "affairs", "and", "business", "clinical", "commercial", "compliance",
+    "development", "digital", "drug", "engineering", "finance", "financial", "general", "human", "legal",
+    "manufacturing", "marketing", "medical", "operations", "people", "quality", "regulatory", "research", "resources",
+    "sales", "services", "strategy", "supply", "chain", "support", "technical", "technology"})
+_FUNCTION_WORD = re.compile(r"[a-z]{1,3}&[a-z]{1,3}|[a-z]+")
 # One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
 _PERIOD = re.compile(r"(?:1\s+|per[\s_-]+)?(year|annual|month|week|day|dai|hour)(?:ly)?(?:[\s_-]+(?:salary|wage))?",
                      re.I)
@@ -151,9 +159,8 @@ def country_named(name):
 
 
 def nation(name):
-    """The country a name can stand for, also where it is a US state's too. Boards write `and` where the country list
-    writes `&`, as in Bosnia and Herzegovina."""
-    return country_code(name, allow_iso_code=False) or country_code(name.replace(" and ", " & "), allow_iso_code=False)
+    """The country a name can stand for, also where it is a US state's too."""
+    return country_code(name, allow_iso_code=False)
 
 
 # Work options
@@ -270,7 +277,14 @@ def label_part(part):
         modes.append(mode_term(match["mode"]))
         core = trimmed(rest)
     where = core if modes else part
-    return modes, "" if re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE else where
+    return modes, "" if no_place(where) else where
+
+
+def no_place(where):
+    """Whether a label's place is a placeholder such as `TBD` or a business function such as `G&A`."""
+    words = _FUNCTION_WORD.findall(where.casefold())
+    return re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE or bool(words) and all(
+        "&" in word or word in _FUNCTION_WORDS for word in words) and not re.search(r"\d", where)
 
 
 def area(piece):
