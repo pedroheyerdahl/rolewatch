@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { apiQuery, invalidateJobs, refreshQueries, send } from './api-client';
 import type { Run, RunSummary } from './types';
 
-export const ACTIVE_RUN_PHASES: Run['phase'][] = ['queued', 'collecting', 'screening'];
+const ACTIVE_RUN_PHASES: Run['phase'][] = ['queued', 'collecting', 'screening'];
 export const ACTIVE_RUN_POLL_MS = 3500;
 export const IDLE_RUN_POLL_MS = 30_000;
 const inboxRunSummaryQuery = apiQuery<RunSummary>('runs/latest?include_onboarding=true', [
