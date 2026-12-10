@@ -249,9 +249,11 @@ def label_parts(label):
 
 
 def own_mode_pieces(text, separator):
-    """`text` split at `separator` when every piece names its own mode and a place, else `text` whole."""
+    """`text` split at `separator` when every piece names its own mode and a place in a known country or region, else
+    `text` whole, so `Remote - Europe or Remote America` stays one unplaced entry instead of a European one."""
     pieces = [piece.strip() for piece in separator.split(text)]
-    return pieces if len(pieces) > 1 and all(modes and where for modes, where in map(label_part, pieces)) else [text.strip()]
+    return pieces if len(pieces) > 1 and all(modes and where and any(located(where, None)[::2])
+                                             for modes, where in map(label_part, pieces)) else [text.strip()]
 
 
 def label_part(part):
