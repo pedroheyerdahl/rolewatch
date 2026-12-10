@@ -71,6 +71,16 @@ class ApplicationRequirement(BaseModel):
     country: Country | None = None
 
 
+# A claim cites a separate passage its value also comes from after this mark, as a remote option's quote cites the
+# residency line that states its hiring area. The quote before the mark is the claim's own statement.
+PASSAGE_MARK = "\n…\n"
+
+
+def own_quote(quote):
+    """The part of a quote that states the claim itself, without the separate passages it also cites."""
+    return quote.split(PASSAGE_MARK)[0]
+
+
 class Claim(BaseModel, Generic[T]):
     value: T
     source: SourceKind

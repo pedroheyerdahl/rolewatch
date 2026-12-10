@@ -8,6 +8,7 @@ from pydantic import create_model
 
 from rolewatch import description_facts, paid_usage
 from rolewatch.paid_usage import response_text
+from rolewatch.posting_facts import PASSAGE_MARK
 from rolewatch.evals import __main__ as cli
 from rolewatch.evals.posting_facts_sample import SAMPLE_VERSION
 from rolewatch.evals.targets import description_facts as target
@@ -457,7 +458,7 @@ def scripted_reading(case):
                 continue
             if field == "work_options":
                 area = value["hiring_area"]
-                quote, _, area_quote = quote.partition("\n…\n")
+                quote, _, area_quote = quote.partition(PASSAGE_MARK)
                 names = places(area, area_quote or quote) if isinstance(area, list) else []
                 reading[field].append(option(
                     value["mode"], quote, hiring_area=[anywhere(quote)] if area == "anywhere" else names,
