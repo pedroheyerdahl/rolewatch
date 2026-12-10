@@ -63,7 +63,7 @@ def build(directory, workspace):
                 or any(not any(entry.get("detail_locator", {}).values()) for entry in board["listings"])):
             raise ValueError(f"Incomplete pre-filter listings for board {board['id']}.")
     path = directory / "cases.json"
-    write(path, {"private": True, "cases": [
+    write(path, {"cases": [
         {"id": board["id"], "input": board, "expected": {"labels": labels_by_board[board["id"]]},
          "group": board["source"]["url"], "split": "private"} for board in boards.values()]})
     return path
@@ -71,8 +71,8 @@ def build(directory, workspace):
 
 def cases(args):
     data = read(args.dataset)
-    # The runner keeps a private set's reports and recordings under data/evals/.
-    private = {"private": True} if data.get("private") else {}
+    # A built panel holds workspace briefs in its private split, whose reports and recordings stay under data/evals/.
+    private = {"private": True} if any(case.get("split") == "private" for case in data["cases"]) else {}
     for case in data["cases"]:
         yield {**case, **private, "steps": ("title_triage",), "providers": ("openai",)}
 

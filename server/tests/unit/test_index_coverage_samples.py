@@ -74,6 +74,10 @@ def test_fallback_location_matches_whole_places():
     assert index_coverage._location_agrees("York, England", "Leeds, England | York, England")
     assert not index_coverage._location_agrees("York, England", "New York, NY, USA")
     assert index_coverage._location_agrees("york ,  England", "Not disclosed")
+    # A shared work mode is no shared place.
+    assert not index_coverage._location_agrees("Remote, Canada", "Warsaw, Poland | Remote, Brazil")
+    assert index_coverage._location_agrees("Remote, Canada", "Remote, Canada")
+    assert index_coverage._location_agrees("Remote", "Warsaw, Poland")
 
 
 def test_an_audit_with_a_failed_cell_is_incomplete(monkeypatch, tmp_path):

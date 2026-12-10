@@ -97,7 +97,7 @@ def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeyp
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     titles = [{"id": index, "title": f"Title {index:03d}"} for index in range(120)]
-    case = {"id": "board", "group": "board", "split": "private",
+    case = {"id": "board", "group": "board", "split": "challenge",
             "input": {"brief": BRIEF, "unseen_titles": titles}, "expected": {"labels": {}}}
     dataset = tmp_path / "cases.json"
     dataset.write_text(json.dumps({"cases": [case]}))
@@ -200,7 +200,8 @@ def test_a_private_title_triage_panel_keeps_its_report_under_data_evals(monkeypa
     from rolewatch.evals import __main__ as runner, recordings
 
     panel = tmp_path / "cases.json"
-    panel.write_text(json.dumps({**title_triage.read(FIXTURES / "title_triage_eval.json"), "private": True}))
+    saved = title_triage.read(FIXTURES / "title_triage_eval.json")
+    panel.write_text(json.dumps({"cases": [{**case, "split": "private"} for case in saved["cases"]]}))
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path / "data" / "evals")
     with pytest.raises(SystemExit, match="2"):
         runner.main(["title_triage", "--dataset", str(panel), "--replay", str(FIXTURES / "recordings/title_triage"),

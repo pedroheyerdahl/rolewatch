@@ -12,6 +12,7 @@ from . import index_store, job_search_apis, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
 from .countries import COUNTRIES, country_code
+from .criteria import MODE_WORDS
 from .index_dedup import places
 from .paid_usage import PaidUsageLimit
 
@@ -41,6 +42,8 @@ AUDIT_DAYS = 7  # Adzuna results posted within this many days.
 AUDIT_STEP = "audit_search"
 # A user find counts as found only when the index held the opening open within this long after per-user search found it.
 FOUND_WINDOW = timedelta(hours=24)
+MODE_PLACES = {store.text_key(word) for words in MODE_WORDS.values() for word in words}
+NO_PLACE = {"", "not disclosed"}
 
 
 def _text(value):
@@ -62,8 +65,12 @@ def reference_keys(ref):
 
 
 def _location_agrees(reference_location, posting_location):
-    """A reference's place agrees with any place a posting lists, and a side that names no place agrees with any."""
-    wanted, listed = places(reference_location), places(posting_location, every_part=True)
+    """A reference's place agrees with any place a posting lists, and a side that names no place agrees with any.
+
+    A work mode is no place, so "Remote, Canada" asks for Canada and a shared "Remote" alone never agrees."""
+    wanted = {next((part for part in map(store.text_key, listed.split(",")) if part not in MODE_PLACES), "")
+              for listed in (reference_location or "").split("|")} - NO_PLACE
+    listed = places(posting_location, every_part=True) - MODE_PLACES
     return not wanted or not listed or bool(wanted & listed)
 
 
