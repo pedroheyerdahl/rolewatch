@@ -40,6 +40,38 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
     return change.variables?.section === section && change.variables.row === row;
   }
 
+  function companyRows(
+    section: 'watch' | 'block',
+    rows: { id: string; name: string }[],
+    removeLabel: (name: string) => string,
+    empty: string,
+    remove: (id: string) => Promise<unknown>,
+  ) {
+    if (!rows.length) return <p>{empty}</p>;
+    return (
+      <ul className="company-list" data-pending-action={busy || undefined}>
+        {rows.map(({ id, name }) => (
+          <li key={id}>
+            <span>{name}</span>
+            <button
+              type="button"
+              className="quiet"
+              disabled={busy}
+              aria-busy={(busy && matchesAction(section, id)) || undefined}
+              aria-label={removeLabel(name)}
+              onClick={() => change.mutate({ section, row: id, perform: () => remove(id) })}
+            >
+              {t('Remove')}
+            </button>
+            {matchesAction(section, id) && change.error && (
+              <ErrorAlert message={change.error.message} />
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
     <div id="companies" className="company-settings">
       {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
@@ -100,35 +132,12 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
             {matchesAction('watch') && change.error && (
               <ErrorAlert message={change.error.message} />
             )}
-            {settings.watched.length ? (
-              <ul className="company-list" data-pending-action={busy || undefined}>
-                {settings.watched.map((company) => (
-                  <li key={company.id}>
-                    <span>{company.name}</span>
-                    <button
-                      type="button"
-                      className="quiet"
-                      disabled={busy}
-                      aria-busy={(busy && matchesAction('watch', company.id)) || undefined}
-                      aria-label={t('Stop watching {name}', { name: company.name })}
-                      onClick={() =>
-                        change.mutate({
-                          section: 'watch',
-                          row: company.id,
-                          perform: () => api(`sources/${company.id}`, { method: 'DELETE' }),
-                        })
-                      }
-                    >
-                      {t('Remove')}
-                    </button>
-                    {matchesAction('watch', company.id) && change.error && (
-                      <ErrorAlert message={change.error.message} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>{t('No job boards watched.')}</p>
+            {companyRows(
+              'watch',
+              settings.watched.map(({ id, name }) => ({ id, name })),
+              (name) => t('Stop watching {name}', { name }),
+              t('No job boards watched.'),
+              (id) => api(`sources/${id}`, { method: 'DELETE' }),
             )}
           </>
         )}
@@ -175,36 +184,12 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
             </button>
           </form>
           {matchesAction('block') && change.error && <ErrorAlert message={change.error.message} />}
-          {settings.blocked.length ? (
-            <ul className="company-list" data-pending-action={busy || undefined}>
-              {settings.blocked.map((company) => (
-                <li key={company}>
-                  <span>{company}</span>
-                  <button
-                    type="button"
-                    className="quiet"
-                    disabled={busy}
-                    aria-busy={(busy && matchesAction('block', company)) || undefined}
-                    aria-label={t('Stop avoiding {name}', { name: company })}
-                    onClick={() =>
-                      change.mutate({
-                        section: 'block',
-                        row: company,
-                        perform: () =>
-                          send('companies/block', 'PUT', { name: company, blocked: false }),
-                      })
-                    }
-                  >
-                    {t('Remove')}
-                  </button>
-                  {matchesAction('block', company) && change.error && (
-                    <ErrorAlert message={change.error.message} />
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{t('No companies to avoid.')}</p>
+          {companyRows(
+            'block',
+            settings.blocked.map((name) => ({ id: name, name })),
+            (name) => t('Stop avoiding {name}', { name }),
+            t('No companies to avoid.'),
+            (name) => send('companies/block', 'PUT', { name, blocked: false }),
           )}
         </section>
       )}
