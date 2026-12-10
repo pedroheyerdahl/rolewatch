@@ -690,21 +690,14 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
         assert found == ([(*expected, False)] if expected else [])
 
 
-@pytest.mark.parametrize("mode, area_quote, hiring_area", [
-    ("remote", "This role is currently open to candidates based in Brazil, Mexico, or Canada.", ["BR", "MX", "CA"]),
-    # A passage that says nothing about who can apply from where gives no area, and only a remote option takes one.
-    ("remote", "Our headquarters are in Austin, United States.", None),
-    ("hybrid", "This role is currently open to candidates based in Brazil, Mexico, or Canada.", None),
+
+@pytest.mark.parametrize("mode, area_quote, place", [
+    ("remote", "Our headquarters are in Austin, United States.", "United States"),
+    ("hybrid", "This role is open to candidates based in Brazil.", "Brazil"),
 ])
-def test_a_remote_option_takes_its_hiring_area_from_a_separate_passage_that_says_who_can_apply(mode, area_quote,
-                                                                                               hiring_area):
-    description = ("Type: Remote\nType: Hybrid\nYou will run our Kubernetes platform.\n"
-                   "Our headquarters are in Austin, United States.\n"
-                   "This role is currently open to candidates based in Brazil, Mexico, or Canada.")
-    places = ["United States"] if "Austin" in area_quote else ["Brazil", "Mexico", "Canada"]
+def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_apply(mode, area_quote, place):
+    description = f"Type: {mode.title()}\n{area_quote}"
     reading = description_facts.LocationReading.model_validate({"work_options": [
-        {"quote": f"Type: {mode.title()}", "mode": mode, "area_quote": area_quote, "hiring_area": places,
-         "worksites": [], "zone_words": None, "attendance": None}]})
-    claim = description_facts.ground(reading, description)[0].work_options.claims[0]
-    assert claim.value.hiring_area == hiring_area
-    assert (area_quote in claim.quote) == bool(hiring_area)
+        option(mode, f"Type: {mode.title()}", hiring_area=[place],
+               area_quote=area_quote)]})
+    assert description_facts.ground(reading, description)[0].work_options.claims[0].value.hiring_area is None

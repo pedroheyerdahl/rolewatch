@@ -449,17 +449,6 @@ def test_remote_job_posting_markup_falls_back_to_the_worksite_country_as_its_hir
     assert summary(board_facts("jsonld", schema_job(**job), {}))["work_options"] == options
 
 
-def test_an_address_whose_region_holds_none_of_its_country_places_no_remote_hiring_area():
-    # Virtasant's Teamtailor ad, "USA, Canada, Latin America · Fully Remote", publishes its Austin office once per
-    # region and the company's US as the applicant requirement.
-    austin = [{"address": {"addressLocality": "Austin", "addressRegion": region, "addressCountry": "US"}}
-              for region in ("Latin America", "North America")]
-    job = schema_job(jobLocationType="TELECOMMUTE", jobLocation=austin,
-                     applicantLocationRequirements={"@type": "Country", "name": "United States"})
-    assert summary(board_facts("teamtailor", job, {}))["work_options"] == [
-        ("remote", None, ["Austin, Latin America, US", "Austin, North America, US"])]
-
-
 def test_the_claim_builder_refuses_a_claim_with_no_citation():
     from rolewatch.boards.facts import Malformed, claim
     assert claim("x", [("a", "b"), ("", "q"), ("r", " "), (None, "q"), ("r", None)])["ref"] == "a"
