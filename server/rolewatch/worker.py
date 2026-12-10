@@ -642,9 +642,9 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
     active_assessments = set()
     maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None
     crawls = dict.fromkeys(index_store.CRAWL_SCOPES)
-    facts = board_facts_refresh = shadow = None
-    retry_reads = False
-    last_tick = last_facts_poll = last_reads_selection = None
+    facts = board_facts_refresh = shadow = embedding = None
+    retry_reads, embedded = False, 0
+    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = None
     while True:
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
@@ -697,6 +697,14 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
                 facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget,
                                     select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
+            # Embeddings fill in on their own schedule too: every hour, and at once again while a pass embedded some.
+            embedding_hour = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
+            if embedding is None or embedding.done():
+                if embedding is not None:
+                    embedded = embedding.result()
+                if embedded or embedding_hour != last_embedding_hour:
+                    embedding = runs.submit(copy_context().run, index_crawl.embed_tick)
+                    last_embedding_hour = embedding_hour
             if workday_file is None or workday_file.done():
                 if workday_file is not None:
                     workday_file.result()

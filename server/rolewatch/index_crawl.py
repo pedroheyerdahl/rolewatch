@@ -407,8 +407,8 @@ def description_facts_claim():
 
 
 def run_index_facts(budget, *, announce=None, select=False):
-    """Collect the batch in flight. Then, when selecting or when that batch completed, submit the next batch of unread
-    versions the day's budget fits, and save the coverage on the latest crawl.
+    """Collect the batches in flight. Then, when selecting or when one completed, submit more batches of unread versions
+    while the day's budget has room, up to MAX_BATCHES in flight, and save the coverage on the latest crawl.
 
     Selection and coverage read stored keys, not posting text, so they take seconds and hold no lease. Only the
     provider steps hold the facts lease."""
@@ -418,8 +418,8 @@ def run_index_facts(budget, *, announce=None, select=False):
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
             paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
-        job = settled = None
-        # A zero-budget backlog report makes no paid call, so it leaves a pending batch to the worker.
+        jobs, settled = [], []
+        # A zero-budget backlog report makes no paid call, so it leaves pending batches to the worker.
         if client and not (announce and budget <= 0):
             with description_facts_claim() as claim_id:
                 if claim_id is None:
@@ -428,26 +428,28 @@ def run_index_facts(budget, *, announce=None, select=False):
                     else:
                         return  # Another process is collecting or submitting.
                 else:
-                    # Read the batch under the lease, so a collector never settles a batch another process replaced.
+                    # Read the batches under the lease, so a collector never settles a batch another process replaced.
                     with db(control=True) as conn:
-                        job = index_facts_batch.pending(conn)
-                    settled = job and index_facts_batch.collect(client, job, claim_id)
-        in_flight = bool(job) and not settled
-        if not (select or settled or announce):
+                        jobs = index_facts_batch.pending(conn)
+                    settled = [index_facts_batch.collect(client, job, claim_id) for job in jobs]
+        in_flight = len(jobs) - sum(map(bool, settled))
+        if not (select or any(settled) or announce):
             return
         with db(control=True) as conn:
-            room = not in_flight and budget > 0 and client is not None and \
+            capacity = in_flight < index_facts_batch.MAX_BATCHES
+            funded = budget > 0 and client is not None and \
                 paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
-            # Even with no budget to read, or a batch in flight, each new crawl gets the coverage report.
+            # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
             # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
+        room = capacity and funded
         report_due = crawl is not None and not crawl["reported"]
-        if not (room or settled or announce or report_due):
-            if not in_flight and budget > 0 and client is not None:
+        if not (room or any(settled) or announce or report_due):
+            if capacity and budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
             return
         # A failed or expired batch waits for the next selection rather than resubmitting at once.
-        submit = room and (select or not job or settled == "completed")
+        submit = room and (select or not jobs or "completed" in settled)
         backlogs = ({}, {})
         if submit or announce:
             with db(control=True) as conn:
@@ -481,21 +483,29 @@ def run_index_facts(budget, *, announce=None, select=False):
 
 
 def submit_reads(client, step_digest, backlogs, announce):
-    """Submit the next batch under the facts lease, unless another process holds it or a batch is pending."""
+    """Submit batches under the facts lease until the budget or MAX_BATCHES is reached, or nothing unread is left
+    that no batch holds. Another process holding the lease leaves the reads to it."""
     with description_facts_claim() as claim_id:
-        with db(control=True) as conn:
-            if claim_id is None or index_facts_batch.pending(conn):
-                if announce:
-                    announce(BUSY)
+        if claim_id is None:
+            if announce:
+                announce(BUSY)
+            return
+        submitted_any = False
+        while True:
+            with db(control=True) as conn:
+                if len(index_facts_batch.pending(conn)) >= index_facts_batch.MAX_BATCHES:
+                    return
+            try:
+                submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
+            except paid_usage.PaidUsageLimit:
+                # The reservation rechecks the dollar budget after sizing.
+                event("index_facts_idle", reason="budget_spent")
                 return
-        try:
-            submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
-        except paid_usage.PaidUsageLimit:
-            # The reservation rechecks the dollar budget after sizing.
-            submitted = None
-            event("index_facts_idle", reason="budget_spent")
-        if submitted == 0:
-            event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
+            if submitted == 0:
+                if not submitted_any:
+                    event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
+                return
+            submitted_any = True
 
 
 def poll_index_facts(budget, *, select):
@@ -588,7 +598,7 @@ def run_crawl(run):
     finally:
         source_http.request_slot.reset(slots)
     if not full or rolling:
-        return dict(totals)  # Deduplication and embedding run as the next full boards crawl ends.
+        return dict(totals)  # Deduplication runs as the next full boards crawl ends.
     totals.update(settle_openings(check_cancelled))
     return dict(totals)
 
@@ -635,11 +645,19 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
 
 
 def settle_openings(check_cancelled):
-    """Merge repeats among new openings and embed the ones missing an embedding, as every full crawl ends."""
-    totals = index_dedup.dedup_new_openings(check_cancelled)
-    if model_configured():
-        totals["embedded"] = index_match.embed_openings(check_cancelled)
-    return totals
+    """Merge repeats among new openings, as every full crawl ends."""
+    return index_dedup.dedup_new_openings(check_cancelled)
+
+
+def embed_tick():
+    """Embed the open postings that have no embedding, on the worker's own schedule instead of when a crawl ends.
+    Returns how many it embedded, so the worker chains the next pass while embeddings are still catching up."""
+    if not model_configured():
+        return 0
+    try:
+        return index_match.embed_openings(store.check_worker_stopping)
+    except CancelledError:
+        return 0  # The worker is stopping.
 
 
 def _error_detail(exc):
