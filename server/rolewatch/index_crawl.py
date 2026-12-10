@@ -336,6 +336,7 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
+RETRY = object()  # run_index_facts returns it when another process held the lease.
 SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
 
 
@@ -436,7 +437,7 @@ def run_index_facts(budget, *, announce=None, select=False):
                     if announce:
                         announce(BUSY)
                     else:
-                        return  # Another process is collecting or submitting.
+                        return RETRY  # Another process is collecting or submitting.
                 else:
                     # Read the batches under the lease, so a collector never settles a batch another process replaced.
                     with db(control=True) as conn:
@@ -468,8 +469,8 @@ def run_index_facts(budget, *, announce=None, select=False):
                 # The backlog report counts them all.
                 backlogs = unread_backlogs(conn, step_digest, math.inf if announce else
                                            SCAN_WINDOW + sum(len(job["items"]) for job, done in zip(jobs, settled, strict=True) if not done))
-        if submit and any(backlogs):
-            submit_reads(client, step_digest, backlogs, announce)
+        if submit and any(backlogs) and submit_reads(client, step_digest, backlogs, announce) is RETRY:
+            return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
         with db(control=True) as conn:
@@ -503,7 +504,8 @@ def submit_reads(client, step_digest, backlogs, announce):
         if claim_id is None:
             if announce:
                 announce(BUSY)
-            return
+                return None
+            return RETRY
         submitted_any = False
         while True:
             with db(control=True) as conn:
@@ -523,10 +525,11 @@ def submit_reads(client, step_digest, backlogs, announce):
 
 
 def poll_index_facts(budget, *, select):
-    """Run one facts poll. Returns True when a lost lease cut a step short, so the next poll selects again instead
-    of leaving the reads until the next scheduled selection. A failure waits for that selection."""
+    """Run one facts poll. Returns True when a lost lease cut a step short, or another process held the lease, so the
+    next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that selection."""
     try:
-        run_index_facts(budget, select=select)
+        if run_index_facts(budget, select=select) is RETRY:
+            return True
     except CancelledError:
         # A lost lease, or the worker stopping. The traceback's last frame names which one.
         frame = traceback.extract_tb(sys.exc_info()[2])[-1]

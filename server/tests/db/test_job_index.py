@@ -1982,6 +1982,13 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
         conn.execute("DELETE FROM rolewatch_index.saved_facts")
     monkeypatch.setattr(index_crawl, "unread_backlogs", select)
 
+    # A poll that finds another process holding the lease asks the next poll to select, rather than losing the selection.
+    with store.db(control=True) as conn:
+        assert index_store.claim_description_facts(conn, uuid4())
+    assert index_crawl.poll_index_facts(Decimal(1), select=True)
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.description_facts_lease")
+
     # The selection holds no lease, however long it runs. Losing the lease while submitting asks the next poll to select.
     renew = index_store.renew_description_facts
 
