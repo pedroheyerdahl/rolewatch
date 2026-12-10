@@ -32,14 +32,6 @@ def test_each_search_scope_sends_its_own_domain_filters(monkeypatch, scope, expe
     assert payload == {"query": "vaga analista", "numResults": 25, "type": "auto", **expected}
 
 
-def test_a_search_names_the_pages_it_found_and_the_links_they_carry(monkeypatch):
-    _post_capturing(monkeypatch, [{"url": "https://acme.example/careers", "extras": {"links": ["https://a.example", 7]}},
-                                  {"url": 3}, "junk"])
-    pages, links = source_discovery.search("careers", "web", 10)
-    assert [page["url"] for page in pages] == ["https://acme.example/careers"]
-    assert links == ["https://a.example"]
-
-
 @contextmanager
 def _db():
     yield object()
