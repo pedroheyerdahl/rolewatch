@@ -65,7 +65,7 @@ def coverage_row(sample, url, title, location, found=False):
 def test_capture_recapture_pairs_each_opening_once():
     rows = [coverage_row("audit", "https://acme.example/a", "Nurse", "Leeds", found=True),
             coverage_row("audit", "https://acme.example/b", "Nurse", "Leeds"),
-            coverage_row("licensed", "https://board.example/c", "Nurse", "Leeds")]
+            coverage_row("licensed", "https://board.example/c", "Nurse", "York, England | Leeds, England")]
     cell, = index_coverage.capture_recapture(rows)
     assert (cell["overlap"], cell["estimated_total"], cell["index_share"]) == (1, 2.0, 0.5)
 

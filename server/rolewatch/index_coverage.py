@@ -56,19 +56,24 @@ def reference(sample, url, employer, title, location="", country=None, family=No
             "found_at": found_at.isoformat() if found_at else None, "source_kind": lead[0]["kind"] if lead else "web"}
 
 
+def _reference_places(location):
+    """The most specific place each listed location names. A work mode is no place, so "Remote, Canada" names Canada."""
+    return {next((part for part in map(store.text_key, listed.split(",")) if part not in MODE_PLACES), "")
+            for listed in (location or "").split("|")} - NO_PLACE
+
+
 def reference_keys(ref):
-    """Identity keys the index would hold for this opening, plus an employer, title, and place alias."""
+    """Identity keys the index would hold for this opening, plus an employer, title, and place alias per place it
+    names, or one with no place when it names none, so references that share any place pair."""
     keys = store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
-    place = "|".join(sorted(places(ref["location"])))
-    return keys, "et:" + store.digest([ref["employer"].casefold(), ref["title"].casefold(), place])
+    employer, title = ref["employer"].casefold(), ref["title"].casefold()
+    return keys, ["et:" + store.digest([employer, title, place])
+                  for place in sorted(_reference_places(ref["location"])) or [""]]
 
 
 def _location_agrees(reference_location, posting_location):
-    """A reference's place agrees with any place a posting lists, and a side that names no place agrees with any.
-
-    A work mode is no place, so "Remote, Canada" asks for Canada and a shared "Remote" alone never agrees."""
-    wanted = {next((part for part in map(store.text_key, listed.split(",")) if part not in MODE_PLACES), "")
-              for listed in (reference_location or "").split("|")} - NO_PLACE
+    """A reference's place agrees with any place a posting lists, and a side that names no place agrees with any."""
+    wanted = _reference_places(reference_location)
     listed = places(posting_location, every_part=True) - MODE_PLACES
     return not wanted or not listed or bool(wanted & listed)
 
@@ -276,9 +281,9 @@ def scorecard(conn, rows):
 
 def scored(ref, result):
     """One reference's scorecard row: its lookup result, the cells it counts in, and the keys capture-recapture pairs on."""
-    keys, alias = reference_keys(ref)
+    keys, aliases = reference_keys(ref)
     return {**result, **{key: ref[key] for key in ("sample", "country", "family", "source_kind")},
-            "match_keys": [*keys, alias]}
+            "match_keys": [*keys, *aliases]}
 
 
 def score_references(conn, references):
@@ -379,8 +384,10 @@ def audit_references(engines):
                     ref = reference("audit", url, employer, title, location or "", country=country, family=family)
                     # Two engines can list one opening. Count it once, or the sample would recapture itself.
                     # One engine's listings with different URLs stay distinct.
-                    if aliases.setdefault((country, reference_keys(ref)[1]), engine) != engine:
+                    shared = [(country, alias) for alias in reference_keys(ref)[1]]
+                    if any(aliases.get(key, engine) != engine for key in shared):
                         continue
+                    aliases.update(dict.fromkeys(shared, engine))
                     references[url] = ref
                     added += 1
                 cells.append({**cell, "references": added})
