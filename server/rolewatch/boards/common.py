@@ -6,7 +6,6 @@ from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
-from bs4 import BeautifulSoup
 from publicsuffixlist import PublicSuffixList
 
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
@@ -40,11 +39,6 @@ class VisibleText(HTMLParser):
     def handle_data(self, data):
         if not self.hidden:
             self.parts.append(data)
-
-
-def element_text(html, selector):
-    """The plain text of the first element a CSS selector matches, or an empty string."""
-    return plain(BeautifulSoup(html, "html.parser").select_one(selector))
 
 
 def plain(value):

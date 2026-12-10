@@ -1,8 +1,10 @@
 """Breezy listings and public opening pages."""
 import re
 
+from bs4 import BeautifulSoup
+
 from .. import source_http
-from .common import Adapter, TENANT, element_text, plain
+from .common import Adapter, TENANT, plain
 
 _BREEZY_DOMAIN = "breezy.hr"
 _BREEZY_HOST = re.compile(rf"({TENANT})\.{re.escape(_BREEZY_DOMAIN)}")
@@ -33,7 +35,7 @@ def _breezy_detail(source, row):
     if not match or match["req"] != row.get("id") or not row.get("name"):
         raise ValueError("Invalid Breezy listing identity")
     url = source["url"][:-len("/json")] + match[0]
-    description = element_text(source_http.fetch_text(url), "div.description")
+    description = plain(BeautifulSoup(source_http.fetch_text(url), "html.parser").select_one("div.description"))
     if not description:
         raise ValueError("Breezy opening lacks a published description")
     locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
