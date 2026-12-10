@@ -192,14 +192,15 @@ def next_stage(state, result: Check):
 
 
 def unconfirmed_rules(state):
-    """The rules whose exclusion the description could overturn, when the description failed to read."""
+    """The rules whose exclusion the description could overturn, when the description failed to read. A read a spending
+    limit deferred is no answer either way, so the other sources' exclusion stands."""
     description = state.get("stages", {}).get(FIT_INPUT_STAGE)
     if description is None:
         return {}
     unconfirmed = {}
     for rule, fields in DESCRIPTION_RULES.items():
         for fact in fields:
-            if (cause := getattr(description, fact).unread_cause) in ("read_failed", "deferred"):
+            if (cause := getattr(description, fact).unread_cause) == "read_failed":
                 unconfirmed[rule] = (fact, cause)
                 break
     return unconfirmed

@@ -3,6 +3,8 @@ from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, timezone
 from time import monotonic
+from typing import NamedTuple
+from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
 from psycopg.errors import DeadlockDetected
@@ -1231,23 +1233,19 @@ def match_postings(conn, refs, *, lock=False):
                                               "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
 
 
-def unranked_openings(conn, ranked_or_excluded):
-    return [row["id"] for row in conn.execute("""
-        SELECT id FROM rolewatch_index.openings
-        WHERE state='open' AND id NOT IN (SELECT unnest(%s::bigint[])) ORDER BY id
-    """, (ranked_or_excluded,))]
-
-
 def match_facts(conn, opening_ids, step_digests):
     rows = conn.execute(f"""
-        SELECT o.id,v.version,{index_version.CURRENT_BOARD_FACTS} AS board_facts,reads.facts
+        SELECT o.id,v.version,{index_version.CURRENT_BOARD_FACTS} AS board_facts,reads.facts,reads.saved,
+               array_remove(ARRAY[digests.full,digests.screened],NULL) AS read_digests
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        CROSS JOIN LATERAL (SELECT v.read_digest AS full,{SCREENED_FACT_READ_DIGEST} AS screened) digests
         LEFT JOIN LATERAL (
-            SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest={SCREENED_FACT_READ_DIGEST}) AS facts
+            SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest=digests.screened) AS facts,
+                   array_agg(saved_at ORDER BY step_digest,read_digest) AS saved
             FROM rolewatch_index.saved_facts
-            WHERE read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST}) AND step_digest=ANY(%(steps)s)
+            WHERE read_digest IN (digests.full,digests.screened) AND step_digest=ANY(%(steps)s)
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
@@ -1290,6 +1288,84 @@ def coverage_rows(conn, step_digest):
             WHERE o.state='open'
         """, (step_digest,))
         yield from cursor
+
+
+def keys_due_versions(conn, step_digest, detail_digest, keys_revision):
+    """Stream the open index's current versions with a saved read at the step whose location keys are missing or no
+    longer match their board, rules, or saved location and detail reads, newest first."""
+    with conn.cursor("keys_due_versions") as cursor:
+        cursor.execute(f"""
+            SELECT v.opening_id
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=v.read_digest
+            CROSS JOIN LATERAL (
+                SELECT array_agg(saved_at ORDER BY step_digest,read_digest) AS saved FROM rolewatch_index.saved_facts
+                WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST})
+            ) reads
+            WHERE o.state='open' AND NOT EXISTS (
+                SELECT FROM rolewatch_index.location_keys k
+                WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
+                  AND k.board_read=(v.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
+                  AND k.reads_saved=reads.saved)
+            ORDER BY v.seen_at DESC,v.opening_id DESC
+        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
+              "board_revision": index_version.BOARD_FACTS_REVISION})
+        yield from cursor
+
+
+def stale_key_openings(conn, step_digests):
+    """The openings with location keys and a location or detail read saved at or after the last keys scan's snapshot
+    horizon, which that scan may not have seen."""
+    return [row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT k.opening_id FROM rolewatch_index.saved_facts f
+        JOIN rolewatch_index.location_keys k ON k.read_digests @> ARRAY[f.read_digest]
+        WHERE f.step_digest=ANY(%s) AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan)
+    """, (list(step_digests),))]
+
+
+class LocationKeys(NamedTuple):
+    """A facts scan's location keys: its ID, its snapshot horizon, the (opening ID, version, board read, read digests,
+    reads saved, keys) rows it computed, and the openings whose keys were due but left for a later scan."""
+    scan_id: UUID
+    horizon: str
+    rows: list
+    left: list
+
+
+def start_location_keys_scan(conn):
+    """Register a new facts scan as the only one that may publish. Commit this before the scan reads, so a scan that
+    publishes before it read nothing this one cannot see. Until a first publish, the horizon holds every read stale."""
+    scan_id = uuid4()
+    conn.execute("""INSERT INTO rolewatch_index.location_keys_scan (scan_id,snapshot_xmin) VALUES (%s,'0')
+                    ON CONFLICT (id) DO UPDATE SET scan_id=EXCLUDED.scan_id""", (scan_id,))
+    return scan_id
+
+
+def save_location_keys(conn, keys, revision):
+    """Publish a scan's keys under the keys revision, drop the stale keys it left, and record its horizon: every key
+    row then holds every read saved before it. Only the last scan to start may publish, so an older scan's keys never
+    replace keys computed from newer reads, and publishes run one at a time. Returns whether the scan was published."""
+    if not conn.execute("""UPDATE rolewatch_index.location_keys_scan SET snapshot_xmin=%s
+                           WHERE scan_id=%s RETURNING 1""", (keys.horizon, keys.scan_id)).fetchone():
+        return False
+    with conn.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,read_digests,reads_saved,keys)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,
+                read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys
+        """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in keys.rows])
+    conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=ANY(%s)", (keys.left,))
+    return True
+
+
+def prune_location_keys(conn):
+    """Drop the keys of versions that are no longer an open opening's current version."""
+    return conn.execute("""
+        DELETE FROM rolewatch_index.location_keys k WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.openings o WHERE (o.id,o.current_version)=(k.opening_id,k.version) AND o.state='open'
+        )""").rowcount
 
 
 def saved_reads(conn, step_digest, read_digests):

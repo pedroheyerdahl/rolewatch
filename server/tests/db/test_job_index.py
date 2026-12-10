@@ -74,6 +74,13 @@ def index_rows(sql, *args):
         return conn.execute(sql, args).fetchall()
 
 
+def settled_scan(conn):
+    """A facts scan whose horizon is past every read saved so far. Another test's open transaction can hold the real
+    horizon back, which keeps keys stale and the opening in the pool."""
+    keys = index_crawl.location_keys_scan(conn)
+    return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
+
+
 def openings():
     return {row["title"]: row["state"] for row in index_rows("SELECT title,state FROM rolewatch_index.openings")}
 
@@ -122,7 +129,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         vectors = index_match.query_vectors(brief, index_match.RANKING_ENGINE)
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, vectors) == [(opening["id"], 1.0)]
+        assert index_match.rank(conn, brief, vectors, Settings()) == [(opening["id"], 1.0)]
 
     boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
     crawl(12)
@@ -136,8 +143,8 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     crawl(24)
     crawl(36)
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
-        assert index_match.rank(conn, brief, vectors, opening_ids=[opening["id"] + 1]) == []
+        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
+        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"] + 1]) == []
     assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
     assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
@@ -264,8 +271,8 @@ def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatc
     ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     brief = {"titles": ["Airflow"], "skills": []}
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, [[1, 0]]) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
-        assert index_match.rank(conn, brief, [[1, 0]], opening_ids=[ids["Shop Manager"]]) == []
+        assert index_match.rank(conn, brief, [[1, 0]], Settings()) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
+        assert index_match.rank(conn, brief, [[1, 0]], Settings(), opening_ids=[ids["Shop Manager"]]) == []
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
@@ -541,7 +548,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
     archived = {**posting, "raw": {}, "description": "Maintain data pipelines."}
     old_display = {**posting, "workplace": "onsite"}
     batch_display = {**posting, "workplace": "hybrid"}
-    model, location = index_match.embedding_model(), index_match._fact_steps()[0]
+    model, location = index_match.embedding_model(), index_match.fact_steps()[0]
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
         source = conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE url=%s", (BOARD,)).fetchone()
@@ -562,7 +569,8 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
                         (input_file_id,hold_day,hold_dollars,step_digest,items)
                         VALUES ('file',current_date,1,%s,%s)""",
                      (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
-        store.save_posting_facts(location, description_facts.read_key(posting), PostingFacts(), conn=conn)
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
+                     (location, description_facts.read_key(posting), Jsonb(PostingFacts().model_dump(mode="json"))))
 
     assert store.migrate() == store.MIGRATIONS[-1][0] - 34
     assert all(row["read_digest"] == description_facts.read_key(row["posting"])
@@ -587,7 +595,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         assert version != "current" and location in saved
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
         assert board.work_options.state == "unread"
-        assert index_match.rank(conn, {}, [[1, 0]]) == [(opening, 1.0)]
+        assert index_match.rank(conn, {}, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
         items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
         archive_ref, duplicate_ref = tuple(items["input"][:2]), tuple(items["duplicate"][:2])
@@ -2145,7 +2153,7 @@ def test_pending_extractor_keeps_fresh_alternatives_to_its_expired_sample(dispos
         assert index_store.extractor_state(conn, source_id)["sample_urls"] == [fresh, *expired[:limit - 1]]
 
 
-def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(boards, monkeypatch):
+def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
     settings = Settings(residence="BR", work_arrangements=["remote"], employment_types=["full-time"])
     ashby = "https://api.ashbyhq.com/posting-api/job-board/acme"
     us_remote = {"workplaceType": "Remote", "location": "United States", "employmentType": "Contract",
@@ -2161,7 +2169,7 @@ def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(b
     step = description_facts.LOCATION_STEP
     with store.db(control=True) as conn:
         index_store.register_source(conn, "ashby", ashby, "Acme", "workspace")
-        list_posting(conn, BOARD, excluded)
+        excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
         store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
@@ -2171,6 +2179,65 @@ def test_match_fills_the_cut_past_an_excluded_page_and_keeps_unread_board_tags(b
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
+    # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
+    # or from before a newer saved read, are ignored until a scan recomputes them.
+    revision = index_match.location_keys_revision()
+    with store.db(control=True) as conn:
+        index_store.save_location_keys(conn, settled_scan(conn), revision)
+        assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
+        monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
+    brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
+                   quote=text)
+    # Replacing the location read itself keeps the opening, in ranking and in the unranked tail, until a scan reads the
+    # new facts. That scan keeps it for Brazil, and restoring the US-only read hides it again after the next scan.
+    monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 3, raising=False)
+    for claim_, kept in ((brazil, True), (quoted, False)):
+        with store.db(control=True) as conn:
+            store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
+                                     PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
+            assert excluded_id in index_match.unranked(conn, settings, [])
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            # The page check, which reads the facts directly, decides it.
+            assert (excluded_id in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)) == kept
+        with store.db(control=True) as conn:
+            index_store.save_location_keys(conn, settled_scan(conn), revision)
+            assert (excluded_id in index_match.unranked(conn, settings, [])) == kept
+    # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.location_keys")
+    with store.db(control=True) as screening:
+        store.save_posting_facts(index_match.fact_steps()[1], description_facts.read_key(excluded),
+                                 PostingFacts(work_options=Fact(claims=[brazil])), conn=screening)
+        with store.db(control=True) as scan:
+            stale = index_crawl.location_keys_scan(scan)
+            assert [row[0] for row in stale.rows] == [excluded_id]
+            index_store.save_location_keys(scan, stale, revision)
+    with store.db(control=True) as conn:
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        # The next scan sees the read and keeps the opening for Brazil.
+        keys = index_crawl.location_keys_scan(conn)
+        index_store.save_location_keys(conn, keys, revision)
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+    # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
+    # keys are discarded instead of hiding the opening.
+    detail = index_match.fact_steps()[1]
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.location_keys")
+        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (detail,))
+    with store.db(control=True) as conn:
+        slow = index_crawl.location_keys_scan(conn)
+    assert [row[0] for row in slow.rows] == [excluded_id]
+    with store.db(control=True) as conn:
+        store.save_posting_facts(detail, description_facts.read_key(excluded),
+                                 PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
+    for _ in range(2):
+        with store.db(control=True) as conn:
+            assert index_store.save_location_keys(conn, index_crawl.location_keys_scan(conn), revision)
+    with store.db(control=True) as conn:
+        assert not index_store.save_location_keys(conn, slow, revision)
+        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
 
 @pytest.fixture
 def match_search(boards, monkeypatch):
@@ -2241,15 +2308,26 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE job_id=%s""", (weak,))
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
+    # A read limits the restored positive to the US, and the location keys leave it out before ranking. It still
+    # counts against recall, through the audit's check.
+    us_only = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description",
+                    quote="US only")
+    with store.db(control=True) as conn:
+        store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
+                                 PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
+    with store.db(control=True) as conn:
+        index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
 
     run_id = run("shadow")
     index_cascade.shadow_tick()
     report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id)
     assert report["report"]["positive"] == [row["id"] for row in postings[:2]]
-    assert report["report"]["eligible_openings"] == [row["id"] for row in postings]
+    assert postings[1]["id"] not in report["report"]["ranked_labels"]
+    assert report["report"]["eligible_openings"] == [postings[0]["id"], postings[2]["id"]]
     score = shadow_report(1, {})
-    assert score["strong_positives"] == 2
-    assert score["cuts"]["1000"]["recall"]["hits"] == 2
+    assert score["strong_positives"] == score["positives_with_ranking"] == 2
+    assert score["cuts"]["1000"]["recall"]["hits"] == 1
+    assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [postings[1]["id"]]
     assert index_rows("SELECT count(*) AS n FROM run_postings WHERE run_id=%s", run_id) == [{"n": 0}]
     assert index_rows("SELECT workspace_id,provider,calls FROM rolewatch_control.provider_usage") == [
         {"workspace_id": INDEX_WORKSPACE_ID, "provider": "embedding", "calls": 1},

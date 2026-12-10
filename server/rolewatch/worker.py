@@ -30,7 +30,7 @@ from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .schedule import due_slot, schedule_zone
@@ -395,6 +395,7 @@ def assess(task, graph):
             if not screening_runs.prepare_assessment(conn, task):
                 return
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
+              system_work() if task["run_kind"] == "rescreen" else nullcontext(),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
             process_assessment(task, graph, attempt=attempt)

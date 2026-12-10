@@ -37,7 +37,7 @@ from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-title-and-dash-places"
+POLICY = "2026-12-office-worksites"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -50,7 +50,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
-              (38, workday_feed.migrate))
+              (38, workday_feed.migrate), (39, index_match.location_keys))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -214,7 +214,8 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, 
     """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
-                        ON CONFLICT (step_digest, read_digest) DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
+                        ON CONFLICT (step_digest, read_digest)
+                        DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
 
 
