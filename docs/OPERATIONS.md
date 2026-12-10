@@ -401,11 +401,13 @@ straight to screening. Only candidates without a current assessment cost money.
 From the repository root, run the offline backtest against a local restore:
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/index-backtest.json"
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match \
+  --backtest "$PWD/data/evals/index-backtest.json" --recorded-queries PRIVATE_REPLAY_DIR
 ```
 
-Pass `--recorded-queries` with a private shared provider-reply directory to
-replay exact query embeddings. The restore must hold the production posting
+`--recorded-queries` names a private shared provider-reply directory that
+replays exact query embeddings; without it the backtest only checks labels and
+reports no ranking recall. The restore must hold the production posting
 embeddings for the matching model. The backtest reports missing embedding
 evidence and still checks each labeled opening. Pass `--decisions` with a
 private owner `decisions.json` to report that panel separately, and `--labels`
@@ -440,8 +442,9 @@ application, and each job only those sightings kept open, that the index holds
 that opening, and the untracked sightings stop counting as open. Applications
 are linked even when nothing sights them any more, because matching skips jobs
 the user already decided on. Rolling the release back does not
-undo the hand-over; the previous release then shows those jobs as closed until a
-search finds them again.
+undo the hand-over; the previous release then shows those jobs as closed, and an
+application whose cleared sighting was on a web page stays closed even when a
+later search finds the job again.
 
 ### Versioned index board facts
 

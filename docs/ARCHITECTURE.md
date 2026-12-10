@@ -56,7 +56,8 @@ version by running the location rules over its facts. Unknown facts never
 exclude at this step. Each run evaluates the
 same free stages over the whole index. Only candidates without a current
 assessment go through title triage and screening, so a repeat run pays only for
-openings that newly entered the set. A matched opening becomes a workspace job
+openings that newly entered the set, candidates whose posting or profile
+changed, and assessments due a retry. A matched opening becomes a workspace job
 linked to its index opening, and the index decides when it closes.
 
 ### Watched boards

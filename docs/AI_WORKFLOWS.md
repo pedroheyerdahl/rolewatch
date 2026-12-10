@@ -343,7 +343,8 @@ Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
 `python -m rolewatch.evals.targets.index_match --backtest ../data/evals/FILE.json --recorded-queries DIR`, run from `server/`, audits the
 current index against strong labels: applications, restores and explicit saves,
-plus hand labels and the decision set. It ranks only with recorded query
+plus hand labels (`--labels`) and the decision set (`--decisions`) when those
+private files are passed. It ranks only with recorded query
 replies and reports recall at each cut and the positives `check` drops. A
 positive is an open opening the workspace applied to, restored, saved, or
 hand-labeled; dismissed openings form a separate comparison. Each figure is
