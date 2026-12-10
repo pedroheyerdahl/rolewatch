@@ -1590,6 +1590,31 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         workday_feed.feed_tick(now=now + timedelta(minutes=2))
     store._worker_stopping.reset(token)
     assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A download that fails as the worker stops is a stop too, so the file is released rather than held for hours.
+    stopping = Event()
+
+    class FailsAsWorkerStops:
+        returncode = None
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            stopping.set()
+            self.returncode = 1
+
+    monkeypatch.setattr(workday_feed.subprocess, "Popen", FailsAsWorkerStops)
+    token = store._worker_stopping.set(stopping)
+    with pytest.raises(CancelledError):
+        workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
+    store._worker_stopping.reset(token)
+    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
+    with pytest.raises(SystemExit):
+        workday_feed.main([str(path), "--file-id", "1"])
     # The next worker resumes after the saved row group: only the cook is new. Its import runs here in the test's own
     # process, where the download can be faked.
     def import_here(file_id, summary_path):
@@ -1597,7 +1622,7 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         return json.loads(summary_path.read_text())
 
     monkeypatch.setattr(workday_feed, "_import_apart", import_here)
-    assert workday_feed.feed_tick(now=now + timedelta(hours=2))["new_openings"] == 1
+    assert workday_feed.feed_tick(now=now + timedelta(hours=3))["new_openings"] == 1
     assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups FROM rolewatch_index.feed_files") == [
         {"done": True, "saved_groups": 2}]
 

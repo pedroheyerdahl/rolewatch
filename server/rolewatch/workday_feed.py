@@ -229,6 +229,7 @@ def _import_apart(file_id, summary_path):
             child.terminate()
             child.wait()
     if child.returncode:
+        store.check_worker_stopping()  # A child that failed as the worker stops, a download cut short say, is a stop.
         raise RuntimeError(f"Workday file import exited with {child.returncode}")
     return json.loads(summary_path.read_text())
 
@@ -286,15 +287,15 @@ def feed_tick(*, now=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Import a Workday dataset file into the index, or count what an "
                                                  "import would add.")
-    parser.add_argument("path", type=Path, nargs="?",
-                        help="A downloaded file, pinned by its hash in the report. Without one, --file-id's file is "
-                             "downloaded.")
+    parser.add_argument("path", type=Path, nargs="?", help="A downloaded file, pinned by its hash in the report.")
     parser.add_argument("--dry-run", action="store_true", help="Count sites and rows without writing.")
     parser.add_argument("--summary", type=Path, help="Write the summary here instead of printing it.")
-    parser.add_argument("--file-id", type=int, help="The file's feed_files ID, to record and resume saved row groups.")
+    parser.add_argument("--file-id", type=int, help="Download the feed_files row's file and import it, recording and "
+                                                    "resuming its saved row groups.")
     args = parser.parse_args(argv)
-    if args.path is None and args.file_id is None:
-        parser.error("give a file or --file-id")
+    if (args.path is None) == (args.file_id is None):
+        # A file ID downloads its own file, so a checkpoint only ever counts row groups of the file it names.
+        parser.error("give either a downloaded file or --file-id")
     with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool), \
             tempfile.TemporaryDirectory() as directory:
         if args.path is None:
