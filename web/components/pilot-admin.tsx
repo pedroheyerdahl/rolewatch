@@ -1,7 +1,6 @@
 'use client';
 
 import { adminMessages } from '../lib/admin-messages';
-import { translate } from '../lib/locale';
 import { useLocale, useT } from './locale-provider';
 
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,7 +11,7 @@ import { RUN_PHASES } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { workspaceMessages } from '../lib/workspace-messages';
 import { AdminFeedbackLink } from './admin-feedback';
-import { ApiErrorText, ErrorAlert, RetryAlert } from './workflow-feedback';
+import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { WorkspaceSelect } from './workspace-select';
 
@@ -22,7 +21,7 @@ type Workspace = {
   id: string;
   auth_subject: string;
   email: string | null;
-  invite_source?: string | null;
+  invite_source: string | null;
   joined_at: string | null;
   last_activity_at: string | null;
   blocked_at: string | null;
@@ -32,11 +31,10 @@ type Workspace = {
   searches: number;
   matches: number;
   applications: number;
-  // These counts can be absent while the web service is ahead of the API.
-  opened_posts?: number;
-  skipped?: number;
+  opened_posts: number;
+  skipped: number;
   openai_calls: number;
-  openai_estimated_dollars?: number | null;
+  openai_estimated_dollars: number | null;
   exa_calls: number;
   exa_estimated_dollars: number | null;
 };
@@ -47,10 +45,10 @@ type AdminOverview = {
   workspaces: Workspace[];
   invite_only: boolean;
   workspace_limit: number | null;
-  invitations?: (PendingInvitation & { email_sent_at: string | null; source?: string | null })[];
-  invite_requests?: { email: string; requested_at: string; source?: string | null }[];
+  invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
+  invite_requests: { email: string; requested_at: string; source: string | null }[];
   providers: { openai: Usage; exa: Usage };
-  index?: {
+  index: {
     active_sources: number;
     paused_sources: number;
     open_openings: number;
@@ -70,6 +68,10 @@ type Invitation = { email: string } & (
   | { status: 'waiting_for_capacity' }
   | { status: 'already_joined' | 'already_used' }
 );
+
+function unsentEmail(result: Invitation) {
+  return result.status === 'ready' && result.email_sent === false ? result.email : undefined;
+}
 
 const inviteMessages = {
   already_joined: '{name} already has access.',
@@ -232,7 +234,7 @@ export function PilotAdmin() {
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
-  const [failedApprovalEmail, setFailedApprovalEmail] = useState<string>();
+  const [failedEmail, setFailedEmail] = useState<string>();
   const [inviteEmail, setInviteEmail] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -264,13 +266,10 @@ export function PilotAdmin() {
   const emailInvite = useMutation({
     mutationKey: sendInviteKey,
     mutationFn: async (invitation: PendingInvitation & { resend_if_sent_at: string | null }) => {
-      const result = await send<Invitation>('admin/invitations/email', 'POST', invitation);
-      if (result.status === 'ready' && result.email_sent === false) {
-        throw new Error('Rolewatch couldn’t email {email}. Try sending the email again.');
-      }
-      return result;
+      return send<Invitation>('admin/invitations/email', 'POST', invitation);
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      setFailedEmail(unsentEmail(result));
       await client.invalidateQueries({ queryKey: adminQueryKey });
       invitationsHeading.current?.focus({ preventScroll: true });
     },
@@ -313,9 +312,6 @@ export function PilotAdmin() {
   const query = search.trim().toLowerCase();
   const requests = data?.invite_requests ?? [];
   const invitations = data?.invitations ?? [];
-  const failedEmail = invitations.find(
-    (row) => row.email === failedApprovalEmail && !row.email_sent_at,
-  )?.email;
   const rows =
     data?.workspaces.filter(
       (row) =>
@@ -328,7 +324,7 @@ export function PilotAdmin() {
     <section className="pilot-admin" aria-labelledby="pilot-admin-title">
       <header className="app-toolbar pilot-admin-toolbar">
         <h1 id="pilot-admin-title">{workspaceText('Admin')}</h1>
-        {data?.invitations && (
+        {data && (
           <button ref={inviteButton} type="button" onClick={() => setInviteEmail('')}>
             {t('Invite user')}
           </button>
@@ -341,9 +337,7 @@ export function PilotAdmin() {
           onClose={() => setInviteEmail(null)}
           emailOnApproval={!data?.at_capacity}
           onSaved={async (result) => {
-            setFailedApprovalEmail(
-              result.status === 'ready' && result.email_sent === false ? result.email : undefined,
-            );
+            setFailedEmail(unsentEmail(result));
             if (cancelInvite.variables?.email === result.email) cancelInvite.reset();
             if (emailInvite.variables?.email === result.email) emailInvite.reset();
             await client.invalidateQueries({ queryKey: adminQueryKey });
@@ -383,26 +377,24 @@ export function PilotAdmin() {
               <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
             </div>
           </dl>
-          {data.index && (
-            <dl className="pilot-admin-limits" aria-label={t('Job index')}>
-              <div>
-                <dt>{t('Active index sources')}</dt>
-                <dd>{number.format(data.index.active_sources)}</dd>
-              </div>
-              <div>
-                <dt>{t('Paused index sources')}</dt>
-                <dd>{number.format(data.index.paused_sources)}</dd>
-              </div>
-              <div>
-                <dt>{t('Open openings')}</dt>
-                <dd>{number.format(data.index.open_openings)}</dd>
-              </div>
-              <div>
-                <dt>{t('New on the last crawl')}</dt>
-                <dd>{number.format(data.index.new_on_last_crawl)}</dd>
-              </div>
-            </dl>
-          )}
+          <dl className="pilot-admin-limits" aria-label={t('Job index')}>
+            <div>
+              <dt>{t('Active index sources')}</dt>
+              <dd>{number.format(data.index.active_sources)}</dd>
+            </div>
+            <div>
+              <dt>{t('Paused index sources')}</dt>
+              <dd>{number.format(data.index.paused_sources)}</dd>
+            </div>
+            <div>
+              <dt>{t('Open openings')}</dt>
+              <dd>{number.format(data.index.open_openings)}</dd>
+            </div>
+            <div>
+              <dt>{t('New on the last crawl')}</dt>
+              <dd>{number.format(data.index.new_on_last_crawl)}</dd>
+            </div>
+          </dl>
           {decline.isSuccess && (
             <p className="pilot-admin-feedback" role="status">
               {t('Request declined.')}
@@ -429,9 +421,9 @@ export function PilotAdmin() {
                           className="quiet"
                           type="button"
                           aria-label={t('Invite {email}', { email })}
-                          aria-disabled={isDeclining || !data.invitations || undefined}
+                          aria-disabled={isDeclining || undefined}
                           onClick={() => {
-                            if (!isDeclining && data.invitations) setInviteEmail(email);
+                            if (!isDeclining) setInviteEmail(email);
                           }}
                         >
                           {t('Invite')}
@@ -574,15 +566,13 @@ export function PilotAdmin() {
                           {number.format(row.matches)}
                         </td>
                         <td role="cell" data-label={t('Post opened')}>
-                          {row.opened_posts == null
-                            ? t('Unrecorded')
-                            : number.format(row.opened_posts)}
+                          {number.format(row.opened_posts)}
                         </td>
                         <td role="cell" data-label={t('Applied')}>
                           {number.format(row.applications)}
                         </td>
                         <td role="cell" data-label={t('Skipped')}>
-                          {row.skipped == null ? t('Unrecorded') : number.format(row.skipped)}
+                          {number.format(row.skipped)}
                         </td>
                         {(
                           [
@@ -682,15 +672,7 @@ export function PilotAdmin() {
                 </p>
               )}
               {cancelInvite.error && <ErrorAlert message={cancelInvite.error.message} />}
-              {emailInvite.error && (
-                <p className="error" role="alert">
-                  <ApiErrorText
-                    message={translate(locale, adminMessages, emailInvite.error.message, {
-                      email: emailInvite.variables?.email ?? '',
-                    })}
-                  />
-                </p>
-              )}
+              {emailInvite.error && <ErrorAlert message={emailInvite.error.message} />}
               {emailInvite.data?.status === 'ready' &&
                 emailInvite.data.email_sent &&
                 invitations.some((row) => row.email === emailInvite.data?.email) && (
@@ -703,7 +685,7 @@ export function PilotAdmin() {
                     )}
                   </p>
                 )}
-              {failedEmail && (
+              {failedEmail && invitations.some((row) => row.email === failedEmail) && (
                 <p className="error" role="alert">
                   {t('Rolewatch couldn’t email {email}. Try sending the email again.', {
                     email: failedEmail,

@@ -11,7 +11,7 @@ import { RetryAlert } from './workflow-feedback';
 type ProductFeedbackPage = {
   entries: { id: number; message: string; received_at: string }[];
   next_before: number | null;
-  new_count?: number;
+  new_count: number;
 };
 
 function productFeedbackQuery(before?: number) {
@@ -64,7 +64,7 @@ export function AdminFeedbackInbox() {
     },
   });
   const newestUnseen =
-    !before && isSuccess && (data.new_count ?? 0) > 0 ? entries[0]?.id : undefined;
+    !before && isSuccess && data.new_count > 0 ? entries[0]?.id : undefined;
 
   useEffect(() => {
     if (newestUnseen !== undefined) markSeen(newestUnseen);
