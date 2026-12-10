@@ -92,6 +92,17 @@ def country_code(value, *, allow_iso_code=True):
     )
 
 
+def country_named(name, *, allow_iso_code=False):
+    """The country a name stands for: its name as any list spells it, its three-letter code in capitals as in
+    `CZE - Remote`, or a demonym, as `Canadian` in `Canadian residents`. A two-letter code counts only where the caller
+    allows it. A name that is also a US state, such as Georgia, names no country for certain."""
+    if not isinstance(name, str) or name.strip().casefold() in STATE_NAMES:
+        return None
+    name = name.strip()
+    return (country_code(name, allow_iso_code=allow_iso_code) or COUNTRIES["alpha3"].get(name)
+            or COUNTRIES["demonyms"].get(name.title()))
+
+
 def state_countries(places):
     """For each place, the country of the US state or Canadian province it names, by name or by code as boards write
     it, else None, as `FL, NY, and TX` are all in the United States. A place that is also a country, as the code `GA`

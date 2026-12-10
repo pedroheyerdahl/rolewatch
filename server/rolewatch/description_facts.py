@@ -19,7 +19,7 @@ from pydantic import AfterValidator, BaseModel, Field, create_model
 from . import countries as country_data
 from . import posting_facts
 from .config import OPENAI_MODEL
-from .countries import COUNTRIES, country_code, state_countries, subdivision_country
+from .countries import state_countries, subdivision_country
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
 from .posting_facts import (PASSAGE_MARK, ApplicationRequirement, Claim, EmploymentType, Fact, PayRange, PostingFacts,
                            Statement, WorkArrangement, WorkOption, matching_posting_quote)
@@ -450,10 +450,8 @@ def place_countries(places, parts=False):
 
 
 def country(name):
-    """The country a place names, or the country of a demonym such as "Canadian" in "Canadian residents"."""
-    if not name or bare(name).casefold() in country_data.STATE_NAMES:
-        return None
-    return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
+    """The country a place names, also by a code or a demonym such as "Canadian" in "Canadian residents"."""
+    return country_data.country_named(bare(name), allow_iso_code=True) if name else None
 
 
 def amount(text):
