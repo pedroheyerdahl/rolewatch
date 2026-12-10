@@ -11,7 +11,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .countries import COUNTRIES
+from .boards.facts import PLACE_PIECE, located
+from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
@@ -306,7 +307,8 @@ def locations(facts, settings) -> list[Location]:
         # board places either.
         sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
-        areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
+        areas = [(claim, area) for claim in group
+                 if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
         implied = [] if areas else questions
@@ -318,6 +320,39 @@ def locations(facts, settings) -> list[Location]:
             contradicted=contradicted(home, areas, ranges),
         ))
     return result
+
+
+def office_countries(option, options):
+    """Where a hybrid or on-site option that states no hiring area is worked: the countries of its worksites, when
+    every worksite reads in a known country. A site whose later parts name a country, state or province, as "Wrocław,
+    Poland" or "Santa Clara, CA" do, reads by the board's place rules. A bare city reads only as the board places the same
+    city, since the most populous city of a name, as Cuba's Santa Clara, is often the wrong one."""
+    if option.mode not in ("hybrid", "onsite") or not option.worksites:
+        return None
+    countries = []
+    for site in option.worksites:
+        city, *qualifiers = (piece.strip() for piece in PLACE_PIECE.split(site))
+        if any(subdivision_country(piece) or country_code(piece) for piece in qualifiers):
+            areas, _, reached, _ = located(site, None)
+            found = areas or reached
+        else:
+            found = placed_sites(options).get(folded(city))
+        if not found:
+            return None
+        countries += found
+    return list(dict.fromkeys(countries))
+
+
+def placed_sites(claims):
+    """The board's worksites in known countries, by city, for a description that names only the city."""
+    sites = {}
+    for claim in claims:
+        if claim.source == "board_field" and claim.value.worksite_countries:
+            for site in claim.value.worksites:
+                areas, _, reached, _ = located(site, None)
+                # A city the board lists in several countries, as Cambridge in the US and the UK, is in each.
+                sites.setdefault(folded(PLACE_PIECE.split(site)[0].strip()), []).extend(areas or reached)
+    return sites
 
 
 def contradicted(home, areas, ranges):

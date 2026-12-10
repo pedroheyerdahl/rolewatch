@@ -41,7 +41,7 @@ _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
-_PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 # The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
 _TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
 # A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
@@ -297,7 +297,7 @@ def located(where, country):
     if named and (not country or named == country):
         return [named], None, [], bool(country)
     # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
-    pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
+    pieces = [piece.strip() for piece in PLACE_PIECE.split(where)]
     reached = [country] if country else place_country(pieces)
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
