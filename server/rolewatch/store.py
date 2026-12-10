@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
-from .boards.facts import MAPPINGS, board_facts
+from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
@@ -940,7 +940,7 @@ def board_kind(posting, lead):
 
 def posting_board_facts(kind, raw, posting):
     """The facts the board's own fields state, read once when the posting is versioned."""
-    return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
+    return board_facts(kind, raw, posting).model_dump(mode="json")
 
 
 def with_board_facts(posting, job=None, reread=False, *, conn=None):

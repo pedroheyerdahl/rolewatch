@@ -87,7 +87,7 @@ def _fill_snapshot(conn, postings, chars, retry, eligible_ids):
 def run(case):
     brief, arm = case["input"]["brief"], case["input"]["arm"]
     numerator, denominator = LENGTH_ARMS[arm]
-    chars = index_match.EMBEDDING_TEXT_CHARS * numerator // denominator
+    chars = index_version.EMBEDDING_TEXT_CHARS * numerator // denominator
     dense = index_match.query_vectors(brief, "dense")
     per_title = index_match.query_vectors(brief, "dense_per_title")
     rankings, latency = {}, {}
@@ -252,7 +252,7 @@ def build(workspace, *, filtered=False):
         postings = conn.execute(sql.SQL("""
             SELECT id, posting->>'title' AS title, left(coalesce(posting->>'description', ''), %s) AS description
             FROM ({postings}) p ORDER BY id
-        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_match.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
+        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_version.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
         labels = conn.execute(f"""
             WITH workspace_jobs AS (
                 SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
