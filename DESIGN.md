@@ -83,7 +83,7 @@ on a missing translation. Write the English text as the key and give a
 `[pt-BR, es]` pair in the area's message catalog in `web/lib`, then read it with
 `useT`. Put terms that several screens share in
 [domain-messages.ts](web/lib/domain-messages.ts) and spread them into each
-catalog. Show server text with `ApiErrorText` or `ErrorAlert`, which translate
+catalog. Show server text with `ErrorAlert`, which translates
 known API messages. The language choice lives in the locale cookie.
 
 ## Admin
