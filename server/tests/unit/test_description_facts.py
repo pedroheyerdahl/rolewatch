@@ -728,3 +728,15 @@ def test_code_detects_the_language_of_a_long_enough_description():
                   "em qualidade, confiabilidade e documentação das informações usadas por todos os times.")
     assert description_facts.posting_language(portuguese) == "pt"
     assert description_facts.posting_language("Remote data role.") is None
+
+
+@pytest.mark.parametrize(("portuguese", "english", "language"), [(3, 1, "pt"), (2, 1, None), (0, 2, "en")])
+def test_a_posting_language_is_the_one_holding_three_quarters_of_the_words(portuguese, english, language):
+    def section(text):
+        return " ".join((text * 4).split()[:description_facts.LANGUAGE_SECTION_WORDS])
+
+    pt = section("Estamos em busca de uma pessoa engenheira de dados para construir pipelines de ingestão e "
+                 "disponibilização de dados em larga escala, com foco em confiabilidade e governança.")
+    en = section("We are looking for a data engineer to build ingestion pipelines and deliver data at scale, "
+                 "with a focus on reliability and governance across the whole platform.")
+    assert description_facts.posting_language(" ".join([pt] * portuguese + [en] * english)) == language
