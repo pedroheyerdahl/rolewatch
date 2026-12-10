@@ -1556,29 +1556,75 @@ def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_
     assert len(checks) == 2
 
 
-def test_the_workday_file_imports_in_its_own_process_and_a_stopping_worker_hands_it_on(boards, monkeypatch, tmp_path):
+def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_it(boards, monkeypatch, tmp_path):
     from threading import Event
 
     from rolewatch import workday_feed
 
-    path = write_feed(tmp_path / "workday.parquet", [feed_row("JR26-51933", "Nurse", datetime(2026, 12, 9, tzinfo=UTC))])
+    seen = datetime(2026, 12, 9, tzinfo=UTC)
+    # Two row groups: the nurse and the porter, then the cook.
+    path = write_feed(tmp_path / "workday.parquet", [feed_row("JR26-51933", "Nurse", seen),
+                                                     feed_row("JR26-1", "Porter", seen), feed_row("JR26-2", "Cook", seen)])
     file = {"published": "2026-12-09T00:00:00Z", "url": "https://example.test/jobs.parquet", "sha256": "abc"}
+    checks = []
     monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
-    monkeypatch.setattr(workday_feed, "latest_file", lambda: file)
+    monkeypatch.setattr(workday_feed, "latest_file", lambda: checks.append(1) or file)
     monkeypatch.setattr(workday_feed, "download", lambda *_: path)
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    # A worker a deploy is stopping still holds the file, which saved its first row group: the next worker checks
+    # again a minute later, not an hour.
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.feed_files (dataset,published,url,sha256,saved_groups)
+                        VALUES ('stapply_workday','2026-12-09','x','abc',1)""")
+    now = datetime.now(UTC)
+    for minutes in (0, 0.5, 1):
+        assert workday_feed.feed_tick(now=now + timedelta(minutes=minutes)) is None
+    assert len(checks) == 2
+    # It releases the file within its drain. The next worker that stops while its import's process still downloads
+    # releases it too, and that process stops with it.
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at='epoch' RETURNING id")
     stopping = Event()
     stopping.set()
-    # A deploy stops the worker mid-import: the import's process stops with it and the claim is released.
-    monkeypatch.setattr(workday_feed, "_checked_at", None)
     token = store._worker_stopping.set(stopping)
     with pytest.raises(CancelledError):
-        workday_feed.feed_tick()
+        workday_feed.feed_tick(now=now + timedelta(minutes=2))
     store._worker_stopping.reset(token)
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings")[0]["n"] == 0
-    # The next worker imports the file at once.
-    monkeypatch.setattr(workday_feed, "_checked_at", None)
-    assert workday_feed.feed_tick()["new_openings"] == 1
-    assert index_rows("SELECT finished_at IS NOT NULL AS done FROM rolewatch_index.feed_files") == [{"done": True}]
+    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A download that fails as the worker stops is a stop too, so the file is released rather than held for hours.
+    stopping = Event()
+
+    class FailsAsWorkerStops:
+        returncode = None
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            stopping.set()
+            self.returncode = 1
+
+    monkeypatch.setattr(workday_feed.subprocess, "Popen", FailsAsWorkerStops)
+    token = store._worker_stopping.set(stopping)
+    with pytest.raises(CancelledError):
+        workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
+    store._worker_stopping.reset(token)
+    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
+    with pytest.raises(SystemExit):
+        workday_feed.main([str(path), "--file-id", "1"])
+    # The next worker resumes after the saved row group: only the cook is new. Its import runs here in the test's own
+    # process, where the download can be faked.
+    def import_here(file_id, summary_path):
+        workday_feed.main(["--file-id", str(file_id), "--summary", str(summary_path)])
+        return json.loads(summary_path.read_text())
+
+    monkeypatch.setattr(workday_feed, "_import_apart", import_here)
+    assert workday_feed.feed_tick(now=now + timedelta(hours=3))["new_openings"] == 1
+    assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups FROM rolewatch_index.feed_files") == [
+        {"done": True, "saved_groups": 2}]
 
 
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(boards, monkeypatch):
