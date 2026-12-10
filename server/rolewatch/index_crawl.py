@@ -127,7 +127,7 @@ def read_source(source, *, outcomes):
 
     try:
         postings = collect(source, known_postings=known, refresh=refresh, without_posting=set(pages),
-                           retry_pages={key for key, retry in pages.items() if retry}, outcomes=outcomes)
+                           retry_pages=[key for key, retry in pages.items() if retry], outcomes=outcomes)
     except PartialBoardRead as failure:
         count_reads(failure.postings)
         raise

@@ -1251,13 +1251,14 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     assert outcomes["unread_details"] is True
     assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
 
-    # Pages to retry get a share of the budget, so ones that keep failing cannot keep untried pages unread.
+    # Pages to retry get a share of the budget, the longest waiting first, so ones that keep failing cannot keep
+    # untried pages or the other pages to retry unread.
     monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2))
-    retry = {posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("chauffeur-ce", "teamleider")}
+    retry = [posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("teamleider", "chauffeur-ce")]
     reads.clear()
     collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
-                      without_posting=retry, retry_pages=retry, outcomes={})
-    assert reads[2:] == [f"{CAREERS}/vacatures/chauffeur-ce/", f"{CAREERS}/vacatures/magazijnmedewerker/"]
+                      without_posting=set(retry), retry_pages=retry, outcomes={})
+    assert sorted(reads[2:]) == [f"{CAREERS}/vacatures/magazijnmedewerker/", f"{CAREERS}/vacatures/teamleider/"]
 
     # A known page that drops its markup keeps its posting until the posting's validThrough passes.
     jsonld_site.pages[f"{CAREERS}/vacatures/planner/"] = "<html><body>Planner</body></html>"

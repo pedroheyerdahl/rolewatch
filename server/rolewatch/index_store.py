@@ -639,9 +639,10 @@ def details_due(conn, source, age):
 
 
 def pages_without_posting(conn, source_id):
-    """A source's pages without a posting, each with whether it is a page to retry."""
-    return {row["key"]: row["retry"] for row in conn.execute(
-        "SELECT key,retry FROM rolewatch_index.pages_without_posting WHERE source_id=%s", (source_id,))}
+    """A source's pages without a posting, each with whether it is a page to retry, the least recently checked first."""
+    return {row["key"]: row["retry"] for row in conn.execute("""
+        SELECT key,retry FROM rolewatch_index.pages_without_posting WHERE source_id=%s ORDER BY checked_at,key
+    """, (source_id,))}
 
 
 def _record_pages_without_posting(conn, source_id, keys, posting_keys, retry=()):

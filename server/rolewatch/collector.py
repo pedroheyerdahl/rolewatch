@@ -112,8 +112,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
 
     With known_postings (posting key to posting), a detail board reuses those postings instead of reading
     their details again, and skips the pages listed in without_posting, except the ones refresh(key) selects.
-    retry_pages, among those, are new pages whose last read failed in passing. A board with a new-page budget retries
-    them from a share of it, so pages that keep failing cannot keep its untried pages unread.
+    retry_pages, among those, are new pages whose last read failed in passing, the longest waiting first. A board with
+    a new-page budget retries the longest waiting of them from a share of it, so pages that keep failing cannot keep
+    its untried pages, or the other pages to retry, unread.
     outcomes, when given, collects the keys of known postings whose page now holds none ("gone"), of other pages
     that hold none ("without_posting") and of new pages to retry ("retry"). saved_urls, or else the known_postings URLs, are pages of openings a Workday
     listing may name without a link."""
@@ -139,11 +140,16 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         reused, keys = {}, {}
         if known_postings or adapter.new_detail_limit is not None:
             known_postings = known_postings or {}
-            unread, new, retries = [], 0, 0
+            unread, new = [], 0
             limit = adapter.new_detail_limit
+            keys = {target: posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
+                    for target in targets}
+            # The pages to retry that waited longest get this read's share, so every one of them gets its turn.
+            listed = set(keys.values())
+            retrying = [key for key in retry_pages if key in listed]
+            retrying = set(retrying if limit is None else retrying[:max(1, limit // RETRY_SHARE)])
             for target in targets:
-                key = keys[target] = posting_key(kind, source["url"],
-                                                 str(adapter.target_requisition(source, target)).lower())
+                key = keys[target]
                 retry = key in retry_pages
                 if (key in known_postings or key in without_posting) and not retry:
                     if not refresh(key):
@@ -152,12 +158,11 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                         continue
                 elif limit is not None:
                     # The rest are new to the index, so leaving them for the next crawl closes nothing.
-                    if new == limit or (retry and retries == max(1, limit // RETRY_SHARE)):
+                    if new == limit or (retry and key not in retrying):
                         if outcomes is not None:
                             outcomes["unread_details"] = True
                         continue
                     new += 1
-                    retries += retry
                 unread.append(target)
             targets = unread
         rows, error = [], None
