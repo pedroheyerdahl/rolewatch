@@ -3,10 +3,12 @@ import os
 from collections import defaultdict
 from functools import cache
 from hashlib import sha256
-from itertools import batched
+from itertools import batched, islice
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from time import monotonic
 
+import psycopg
 from openai import OpenAIError
 from psycopg import sql
 
@@ -18,7 +20,7 @@ from .eligibility import check, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
-from .store import bind_workspace, db
+from .store import bind_workspace, database_url, db
 from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -80,6 +82,33 @@ RANK_POOL = sql.SQL("""
       AND {kept}
 """).format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
 
+# The open current versions a search may rank: the same pool as RANK_POOL, without reading posting text.
+ELIGIBLE = sql.SQL("""
+    SELECT p.id, p.embedding_key FROM ({postings}) p
+    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id <> ALL(%(excluded)s::bigint[]) AND {kept}
+""").format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
+
+# One query vector's nearest embedded texts among the eligible openings, read in distance order from the HNSW index
+# (ann_index()) and kept only while an eligible opening carries the text. The index reads the cast to the
+# embedding's dimensions; without it, the same query sorts every embedding exactly.
+NEAREST = """
+    WITH nearest AS MATERIALIZED (
+        SELECT e.text_digest, e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims}) AS distance
+        FROM rolewatch_index.embeddings e
+        WHERE e.model = {model} AND EXISTS (SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest)
+        ORDER BY e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims})
+        LIMIT %(depth)s
+    )
+    SELECT p.id, n.text_digest, n.distance FROM nearest n JOIN ({eligible}) p ON p.embedding_key = n.text_digest
+"""
+# The first nearest depth per vector, as a multiple of the candidates the match fills. Each deeper pass reads
+# DEEPEN times as far, while the check still needs candidates.
+FIRST_DEPTH = 2
+DEEPEN = 2
+# Iterative scans keep reading the graph past ef_search until the filtered pool fills the depth. A tuple cap or a
+# memory cap that ends the scan early would pass for an exhausted pool, so neither binds.
+ANN_SEARCH = {"hnsw.ef_search": "400", "hnsw.iterative_scan": "strict_order", "hnsw.max_scan_tuples": "2000000000",
+              "work_mem": "64MB"}
 
 def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
@@ -242,11 +271,60 @@ def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
+def nearest(conn, vector, params, depth):
+    """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
+    nearest the query vector, nearest first."""
+    query = sql.SQL(NEAREST).format(dims=sql.Literal(len(vector)), model=sql.Literal(embedding_model()),
+                                    eligible=ELIGIBLE)
+    rows = conn.execute(query, params | {"vector": vector_text(vector), "depth": depth})
+    return sorted(((row["id"], row["text_digest"], row["distance"]) for row in rows), key=lambda row: (row[2], row[0]))
+
+
+def ranked(conn, vectors, params, depth):
+    """Yield (opening ID, score) best first, where the score is 1 minus the opening's least distance to any query
+    vector, ties by ID: the order of sorting the whole pool.
+
+    The `depth` best openings are among each vector's `depth` nearest texts, so a pass settles that many places
+    exactly, and only a check that still needs candidates reads a deeper pass. A pass that ends short of its
+    depth for every vector has read the whole embedded pool."""
+    if not vectors:
+        return
+    yielded = set()
+    while True:
+        best, exhausted = {}, True
+        for vector in vectors:
+            rows = nearest(conn, vector, params, depth)
+            exhausted &= len({digest for _, digest, _ in rows}) < depth
+            for opening, _, distance in rows:
+                best[opening] = min(best.get(opening, distance), distance)
+        order = sorted(best.items(), key=lambda item: (item[1], item[0]))
+        for opening, distance in order if exhausted else order[:depth]:
+            if opening not in yielded:
+                yielded.add(opening)
+                yield opening, 1 - distance
+        if exhausted:
+            return
+        depth *= DEEPEN
+
+
+def search_settings(conn):
+    """Bound the transaction's HNSW scans by the depth asked, not by pgvector's defaults."""
+    for name, value in ANN_SEARCH.items():
+        conn.execute("SELECT set_config(%s, %s, true)", (name, value))
+
+
+def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
+    return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
+            "excluded": list(excluded), "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
+            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
+
+
 def rank(conn, brief, vectors, settings, limit=None, *, opening_ids=None, excluded=()):
     """Return (opening ID, score) pairs from the open index in the caller's snapshot, leaving out the openings
     whose location keys rule out the search."""
+    search_settings(conn)
     params = _pool_params(conn, settings, opening_ids=opening_ids, excluded=excluded)
-    return rank_pool(conn, RANK_POOL, params, brief, RANKING_ENGINE, limit, vectors)
+    return list(islice(ranked(conn, vectors, params, FIRST_DEPTH * (limit or MATCH_CANDIDATES)), limit))
 
 
 def unranked(conn, settings, ranked_or_excluded):
@@ -254,6 +332,64 @@ def unranked(conn, settings, ranked_or_excluded):
     rows = conn.execute(sql.SQL("SELECT id FROM ({pool}) p WHERE embedding IS NULL ORDER BY id").format(pool=RANK_POOL),
                         _pool_params(conn, settings, excluded=ranked_or_excluded))
     return [row["id"] for row in rows]
+
+
+def pool_order(conn, settings, vectors, excluded, depth, counts):
+    """Yield the pool's openings in match order: ranked best first, then, only once ranking has read the whole
+    embedded pool, the openings without an embedding. `counts["embedded"]` holds how many were ranked."""
+    params = _pool_params(conn, settings, excluded=excluded)
+    order = []
+    for opening, _ in ranked(conn, vectors, params, depth):
+        order.append(opening)
+        counts["embedded"] = len(order)
+        yield opening
+    yield from unranked(conn, settings, [*excluded, *order])
+
+
+def ann_index_name(model):
+    return f"embeddings_ann_{sha256(model.encode()).hexdigest()[:12]}"
+
+
+# Search indexes ranking reads: the HNSW index on the current model's embeddings and the lookup from an embedded
+# text to the versions that carry it. Each builds CONCURRENTLY outside the migrations, since an HNSW build over the
+# index's embeddings outlasts their statement timeout and a plain build would block the crawl's writes.
+def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
+    model = embedding_model()
+    return {
+        ann_index_name(model): sql.SQL(
+            "CREATE INDEX CONCURRENTLY {name} ON rolewatch_index.embeddings "
+            "USING hnsw ((embedding::halfvec({dims})) halfvec_cosine_ops) WHERE model = {model}"
+        ).format(name=sql.Identifier(ann_index_name(model)), dims=sql.Literal(dimensions), model=sql.Literal(model)),
+        "posting_versions_embedding_key": sql.SQL(
+            "CREATE INDEX CONCURRENTLY posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key)"),
+    }
+
+
+def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
+    """Build each missing search index, replacing one an interrupted build left invalid. Returns the names built.
+    One process builds at a time; another finds the lock held and leaves the build to it."""
+    built = []
+    with psycopg.connect(database_url(), autocommit=True) as conn:
+        if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
+            return built
+        # A serial build keeps the graph in this session's memory: parallel builds need the host's small /dev/shm.
+        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET maintenance_work_mem = '2GB'")
+        conn.execute("SET max_parallel_maintenance_workers = 0")
+        for name, create in search_indexes(dimensions).items():
+            row = conn.execute("""SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
+                                  WHERE c.relname = %s AND c.relnamespace = 'rolewatch_index'::regnamespace""",
+                               (name,)).fetchone()
+            if row is not None and row[0]:
+                continue
+            if row is not None:
+                conn.execute(sql.SQL("DROP INDEX CONCURRENTLY rolewatch_index.{}").format(sql.Identifier(name)))
+            started = monotonic()
+            event("index_search_index_building", index=name)
+            conn.execute(create)
+            event("index_search_index_built", index=name, seconds=round(monotonic() - started))
+            built.append(name)
+    return built
 
 
 def index_facts(board, saved, location, detail):
@@ -319,13 +455,14 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
     location, detail = fact_steps()
     candidates, versions, rejected = [], {}, {}
     with db(control=True, read_snapshot=True) as conn:
-        ranked = [opening for opening, _ in rank(conn, brief, vectors, settings, excluded=excluded)]
-        # An embedding backlog must not hide verified openings.
-        embedded = len(ranked)
-        ranked.extend(unranked(conn, settings, [*excluded, *ranked]))
+        search_settings(conn)
+        # Ranking reads only as deep as the check needs. An embedding backlog must not hide verified openings.
+        counts, ranked = {"embedded": 0}, []
+        order = pool_order(conn, settings, vectors, excluded, FIRST_DEPTH * limit, counts)
         pending = set(watched) if audit else set()
         checked = 0
-        for page in batched(ranked, MATCH_PAGE):
+        for page in batched(order, MATCH_PAGE):
+            ranked.extend(page)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
                 checked += 1
                 opening = row["id"]
@@ -342,14 +479,14 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
             if len(candidates) == limit:
                 break
         if audit:
-            # Audit every labeled opening, including those ranked below the last cut and those the location keys
+            # Audit every labeled opening, including those the check never reached and those the location keys
             # left out of the pool, so each open label counts toward recall.
             drops, kept = _label_checks(conn, pending, settings, location, detail)
             rejected.update(drops)
             evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
                             ranked_labels=sorted(watched.intersection(ranked)),
                             unpooled_labels=sorted(kept.difference(ranked)),
-                            pool_size=len(ranked), embedded_pool=embedded, ranked=True, check_drops=rejected)
+                            pool_size=len(ranked), embedded_pool=counts["embedded"], ranked=True, check_drops=rejected)
         elif evidence is not None:
             evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
     return candidates

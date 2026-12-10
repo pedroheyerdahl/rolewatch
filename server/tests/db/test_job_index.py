@@ -17,6 +17,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openai import APIStatusError, OpenAIError
+from psycopg import sql
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
@@ -29,6 +30,7 @@ from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identi
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
+from rolewatch.index_match import ensure_search_indexes
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption, merge
@@ -278,15 +280,39 @@ def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(bo
     ]
 
 
-def test_fused_rank_finds_lexical_postings_without_embeddings(boards, monkeypatch):
-    boards.rows[BOARD] = [listing(1, title="Airflow Engineer"), listing(2, title="Shop Manager")]
+def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards):
+    boards.rows[BOARD] = [listing(number) for number in range(1, 121)]
     crawl()
-    monkeypatch.setattr(index_match, "RANKING_ENGINE", "fused")
-    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
-    brief = {"titles": ["Airflow"], "skills": []}
+    model = index_match.embedding_model()
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, [[1, 0]], Settings()) == [(ids["Airflow Engineer"], 1 / (index_match.RRF_K + 1))]
-        assert index_match.rank(conn, brief, [[1, 0]], Settings(), opening_ids=[ids["Shop Manager"]]) == []
+        conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+                        SELECT v.embedding_key,%s,ARRAY[cos(o.id),sin(o.id)]::halfvec
+                        FROM rolewatch_index.openings o
+                        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
+                     (model,))
+    assert sorted(ensure_search_indexes(dimensions=2)) == sorted(index_match.search_indexes(2))
+    assert ensure_search_indexes(dimensions=2) == []
+    vectors = [[1, 0], [0, 1]]
+    with store.db(control=True) as conn:
+        exact = [(row["id"], row["score"]) for row in conn.execute("""
+            SELECT o.id,1-least(e.embedding <=> '[1,0]',e.embedding <=> '[0,1]') AS score
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
+        # A first pass settles the cut; reading the whole pool takes deeper passes and keeps the same order.
+        assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == exact[:10]
+        assert index_match.rank(conn, {}, vectors, Settings(), limit=1) == exact[:1]
+        conn.execute("SET LOCAL enable_seqscan = off")
+        plan = conn.execute(sql.SQL("EXPLAIN {}").format(sql.SQL(index_match.NEAREST).format(
+            dims=sql.Literal(2), model=sql.Literal(model), eligible=index_match.ELIGIBLE)),
+            index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
+        assert index_match.ann_index_name(model) in str(plan)
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, {}, vectors, Settings()) == exact
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
+                     (f"rolewatch_index.{index_match.ann_index_name(model)}",))
+    assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):

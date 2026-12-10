@@ -391,6 +391,16 @@ ends, and the next check retries any open postings still missing embeddings.
 
 Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
+Ranking reads an HNSW index on the embeddings and an index from an embedded
+text to its posting versions. Before each embedding pass the worker builds
+either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
+one an interrupted build left invalid. The first build over the hosted index
+takes tens of minutes and a few GB of disk. It logs
+`index_search_index_building` and `index_search_index_built`, or
+`index_search_index_failed`, after which the next pass retries. Ranking gives
+the same order without the indexes, only slower. A new embedding model gets its
+own HNSW index on the next pass.
+
 ### Index matching
 
 Every run matches the shared index after it refreshes the watched boards.

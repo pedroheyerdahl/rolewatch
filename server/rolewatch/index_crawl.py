@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import psycopg
 from openai import OpenAI
 
 from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
@@ -600,10 +601,16 @@ def settle_openings(check_cancelled):
 
 
 def embed_tick():
-    """Embed the open postings that have no embedding, on the worker's own schedule instead of when a crawl ends.
+    """Build any missing search index, then embed the open postings that have no embedding, on the worker's own
+    schedule instead of when a crawl ends.
     Returns how many it embedded, so the worker chains the next pass while embeddings are still catching up."""
     if not model_configured():
         return 0
+    try:
+        index_match.ensure_search_indexes()
+    except psycopg.Error as exc:
+        # Ranking stays exact without the index, only slower. The next pass retries the build.
+        event("index_search_index_failed", level="warn", reason=failure_reason(exc))
     try:
         return index_match.embed_openings(store.check_worker_stopping)
     except CancelledError:
