@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from tests.search_fixtures import process_next
 
-from rolewatch import api, screening_runs, store, worker
+from rolewatch.schedule import CATCH_UP
+from rolewatch import api, screening_runs, stops, store, worker
 
 
 @pytest.fixture
@@ -46,11 +47,13 @@ def test_later_slot_queues_once_while_previous_collection_is_busy(conn, schedule
     assert screening_runs.claim_run(conn, uuid4())["kind"] == "live"
 
 
-def test_scheduled_slot_expires_while_waiting_to_queue(conn, monkeypatch, scheduled, slot):
-    monkeypatch.setattr(worker, "datetime", Mock(now=Mock(
-        return_value=slot + timedelta(minutes=1),
-    )))
-    assert not worker.queue_scheduled_run(slot)
+def test_a_missed_slot_queues_once_while_the_catch_up_window_lasts(conn, scheduled, slot):
+    late = slot + timedelta(hours=3, minutes=7)
+    assert worker.queue_scheduled_run(slot, now=late)
+    assert not worker.queue_scheduled_run(slot, now=late + timedelta(seconds=5))
+    assert conn.execute("SELECT scheduled_for FROM runs").fetchall() == [{"scheduled_for": slot}]
+    conn.execute("DELETE FROM runs")
+    assert not worker.queue_scheduled_run(slot, now=slot + CATCH_UP + timedelta(minutes=1))
     assert not conn.execute("SELECT 1 FROM runs").fetchone()
 
 
@@ -158,3 +161,27 @@ def test_off_slot_poll_does_not_wait_for_profile_edits(workspace_database, slot,
         store.search_rule(editor, lock=True)
         worker.maintenance_tick()
     enqueue.assert_not_called()
+
+
+def test_each_slot_past_the_catch_up_window_without_a_run_of_its_own_is_reported_dropped_once(workspace_database, slot):
+    with TestClient(api.app) as client:
+        assert client.put("/api/criteria", json={"residence": "BR", "skills": ["Build pipelines"]}).status_code == 200
+        assert client.put("/api/schedule", json={"mode": "daily", "times": ["08:00"], "timezone": "UTC"}).status_code == 200
+    with store.db(control=True) as conn:
+        late = slot + CATCH_UP + timedelta(minutes=1)
+        assert [dropped for _, dropped in stops._dropped_search_slots(conn, late)] == [slot]
+        assert not stops._dropped_search_slots(conn, slot + timedelta(hours=1))
+        # A search queued for a later slot after a restart does not cover the expired one.
+        conn.execute("""INSERT INTO runs(workspace_id,id,kind,scheduled_for)
+                        SELECT workspace_id,gen_random_uuid(),'search',%s FROM profile""", (slot + timedelta(days=1),))
+        assert [dropped for _, dropped in stops._dropped_search_slots(conn, late + timedelta(days=1))] == [slot]
+        conn.execute("UPDATE runs SET scheduled_for=%s", (slot,))
+        assert not stops._dropped_search_slots(conn, late)
+        # Checks before and after midnight UTC write one stop for the slot.
+        workspace_id = conn.execute("SELECT workspace_id FROM profile").fetchone()["workspace_id"]
+    for _ in range(2):
+        stops.record("watchdog", "search_slot_dropped", workspace_id, day=slot.date())
+        stops._seen.clear()
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_control.stops WHERE reason='search_slot_dropped'"
+                            ).fetchone()["n"] == 1
