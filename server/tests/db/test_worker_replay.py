@@ -3,7 +3,7 @@ import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
 from time import monotonic, sleep
@@ -397,7 +397,7 @@ def remote_option(quote, hiring_area):
     ("description_error", ["description_location", "description_facts"], None, "queued"),
     ("fit_interrupted", ["description_location", "description_facts", "screening_fit"], None, "queued"),
 ])
-def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
+def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):  # noqa: C901
     """Each stage of the funnel through the worker: what it calls, what it saves, and how a failure is retried."""
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     if path == "research":
@@ -423,7 +423,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         step = description_facts.LOCATION_STEP
         store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
 
-    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(timezone.utc).date(), reason="shared_openai")
+    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason="shared_openai")
     seen = []
 
     def observe(provider, step, request, _maximum, _live_call):
@@ -779,7 +779,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()
             assert saved["state"] == "queued" and saved["budget_deferred"]
-            assert saved["retry_at"] > datetime.now(timezone.utc)
+            assert saved["retry_at"] > datetime.now(UTC)
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
 
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
@@ -805,7 +805,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
                 assessment = conn.execute("SELECT state,attempts,retry_at,budget_deferred FROM assessments").fetchone()
                 assert assessment["state"] == "queued"
                 assert assessment["attempts"] == 1 and not assessment["budget_deferred"]
-                assert assessment["retry_at"] > datetime.now(timezone.utc)
+                assert assessment["retry_at"] > datetime.now(UTC)
                 conn.execute("UPDATE assessments SET retry_at=now()")
             if not settles:
                 for _ in range(1, screening_runs.MAX_ATTEMPTS):

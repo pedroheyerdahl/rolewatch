@@ -251,7 +251,7 @@ def _summary(stops):
     for stop in stops:
         groups.setdefault((stop["kind"], stop["reason"]), []).append(stop)
     lines = []
-    for (kind, reason), group in groups.items():
+    for (_kind, reason), group in groups.items():
         first, last = (group[0]["first_at"], group[-1]["first_at"])
         accounts = sorted({stop["email"] for stop in group if stop["email"]})
         detail = ", ".join(part for part in (reason, accounts and f"{len(accounts)} accounts: " + ", ".join(accounts[:3])

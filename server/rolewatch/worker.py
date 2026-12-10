@@ -7,7 +7,7 @@ from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from functools import partial
 from heapq import nsmallest
 from itertools import batched
@@ -158,7 +158,7 @@ def enrich_board_pay(run_id, source, postings, skipped):
     return [enriched.get(posting["key"], posting) for posting in postings]
 
 
-def source_run(run, *, tracked_board_keys=None):
+def source_run(run, *, tracked_board_keys=None):  # noqa: C901
     def check_cancelled():
         with db() as conn:
             check_run_cancelled(conn, run["id"])
@@ -447,7 +447,7 @@ def maintain_workspace():
 
 def schedule_check_period() -> int:
     # Align polling with wall-clock boundaries so a new slot gets the first look.
-    return int(datetime.now(timezone.utc).timestamp()) // SCHEDULE_CHECK_SECONDS
+    return int(datetime.now(UTC).timestamp()) // SCHEDULE_CHECK_SECONDS
 
 
 def queue_scheduled_run(slot, *, now=None) -> bool:
@@ -458,7 +458,7 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
         rule = search_rule(conn, lock=True)
         if rule is None or workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
             return False
-        queued_at = now if now is not None else datetime.now(timezone.utc)
+        queued_at = now if now is not None else datetime.now(UTC)
         if due_slot(queued_at, rule) != slot:
             return False
         midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -497,7 +497,7 @@ def maintenance_tick():
     for run in recovered:
         event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for schedule in schedules:
         workspace_id = schedule["workspace_id"]
         try:
@@ -539,7 +539,7 @@ def run_claimed(run):
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
         event("run_claimed", kind=run["kind"],
-              queue_age_ms=max(0, round((datetime.now(timezone.utc) - run["created_at"]).total_seconds() * 1000)))
+              queue_age_ms=max(0, round((datetime.now(UTC) - run["created_at"]).total_seconds() * 1000)))
         if run["first_claim"] and run["scheduled_for"] is not None:
             waited = run["collection_started_at"] - run["scheduled_for"]
             if waited >= timedelta(minutes=1):
@@ -637,7 +637,7 @@ def deliver_emails(admin):
     deliver_first_matches_email()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):
+def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):  # noqa: C901
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None

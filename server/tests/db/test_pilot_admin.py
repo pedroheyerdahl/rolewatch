@@ -4,7 +4,7 @@ import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, time, timezone
+from datetime import datetime, time, UTC
 from decimal import Decimal
 from io import BytesIO
 from threading import Event
@@ -390,7 +390,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
                         VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
-                     (f"discovery-{datetime.now(timezone.utc).date().isoformat()}",))
+                     (f"discovery-{datetime.now(UTC).date().isoformat()}",))
         # One proxy IP reads its Workday sites, but the other's sites had no completed read in 14 hours.
         conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,last_complete_read)
                         VALUES ('workday','https://t.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs','T','harvest',NULL),
@@ -759,7 +759,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     assert sum(allowed.values()) == len(exa_transport.requests) == 1
     with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
         invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    assert error.value.retry_at > datetime.now(timezone.utc)
+    assert error.value.retry_at > datetime.now(UTC)
 
     admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
     assert admin["providers"] == {"openai": {"calls": 1, "limit": 1}, "exa": {"calls": 1, "limit": 1}}

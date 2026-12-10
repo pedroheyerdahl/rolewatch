@@ -14,7 +14,7 @@ OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
 LIFETIME_BUDGET_ERROR = 'account_lifetime'
 
-_context = ContextVar('telemetry_context', default={})
+_context = ContextVar('telemetry_context', default={})  # noqa: B039
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id', 'route', 'method', 'status',
            'reason', 'stage', 'step', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',

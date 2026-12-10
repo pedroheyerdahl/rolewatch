@@ -120,7 +120,7 @@ def _resume_language_name(label: str) -> str:
     return "".join(parts).rstrip()
 
 
-def model_suggestions(text):
+def model_suggestions(text):  # noqa: C901
     try:
         model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
                                  timeout=40, reasoning_effort=REASONING_EFFORT)

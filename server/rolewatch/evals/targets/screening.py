@@ -251,7 +251,7 @@ def rows_with_board_facts(workspace, rows):
     return rows
 
 
-def cases(args):
+def cases(args):  # noqa: C901
     if args.baseline_report is not None and not args.dataset:
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
                    for item in args.baseline_report["items"]):
