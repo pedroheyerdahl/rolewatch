@@ -39,6 +39,8 @@ VALIDATION_CONCURRENCY = 4  # per ATS kind
 SITE_VALIDATION_CONCURRENCY = 16  # JobPosting sites, each on its own host
 HARVEST_CHECK_SECONDS = 6 * 60 * 60
 _next_check = 0.0
+# Host pacing for validation reads, kept across batches so a host's backoff holds until it ends.
+_validation_slots = source_http.HostSlots()
 
 
 def harvest_domains():
@@ -254,7 +256,7 @@ def register_boards(label, boards, listed, origin):
     event("index_harvest_validating", crawl=label, candidates=len(boards), reads=len(pending))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
     pools = {}
-    slots = source_http.request_slot.set(source_http.HostSlots())  # Pool threads copy it as they start a read.
+    slots = source_http.request_slot.set(_validation_slots)  # Pool threads copy it as they start a read.
 
     def pool(kind):
         if kind not in pools:
