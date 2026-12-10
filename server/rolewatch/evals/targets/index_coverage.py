@@ -12,7 +12,7 @@ from statistics import median
 from urllib.parse import urlsplit
 
 from ... import index_harvest, index_store, job_search_apis, store
-from ...boards import ats_lead, career
+from ...boards import ats_lead, career, jsonld
 from ...config import INDEX_WORKSPACE_ID, provider_call_limit
 from ...countries import COUNTRIES, country_code
 from ...paid_usage import PaidUsageLimit, provider_observer
@@ -380,7 +380,8 @@ def markdown_details(report, _amount, _whole):
                                           for sample, n in cell["unmeasured"].items()) + ")"
             lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {recall} |")
     for sample, hosts in quality.get("unscored_links", {}).items():
-        lines.extend(["", f"Unscored {sample} links: {sum(hosts.values())} (not an employer or ATS posting)", "",
+        lines.extend(["", f"Unscored {sample} links: {sum(hosts.values())} (recall covers ATS requisitions and open "
+                      "employer pages with JobPosting markup only; these are other links)", "",
                       "| Host | Records |", "| --- | ---: |"])
         lines.extend(f"| {host} | {count} |" for host, count in list(hosts.items())[:UNSCORED_SHOWN])
     paths = quality["workday_paths"]
@@ -455,22 +456,26 @@ def _employer_link(url, employer_domain):
     return bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *EMPLOYER_CAREERS_HOSTS, *domain])
 
 
-def _page_names_posting(url):
-    """Whether the page itself carries one schema.org JobPosting. A gone page (404/410) names none; an unreachable
-    page raises OSError (or ValueError for a link urllib can't send), so the caller can leave it unscored."""
-    return len(career.page_job_postings(url) or []) == 1
+def _page_posting(url):
+    """The page's one schema.org JobPosting, kept as its deadline ({"validThrough": ...}), or False when the page
+    carries none, several, or is gone (404/410). An unreachable page raises OSError (or ValueError for a link urllib
+    can't send), so the caller can leave it unscored. A page without the markup is not read any other way, so the
+    licensed sample measures ATS postings and structured-data postings only."""
+    postings = career.page_job_postings(url) or []
+    return len(postings) == 1 and {"validThrough": postings[0].get("validThrough")}
 
 
 def _posting_checks(urls, root):
-    """{url: names a posting} for employer links without an ATS requisition, from the sample's cache, fetching each
-    unchecked page once. A page that could not be read is left out, and is not cached, so the next build retries it."""
+    """{url: posting deadline or False} for employer links without an ATS requisition, from the sample's cache,
+    fetching each unchecked page once. A page that could not be read is left out, and is not cached, so the next
+    build retries it. The deadline is cached rather than an open/closed answer, so a later build sees it pass."""
     path = root / POSTING_CHECKS
     checks = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     unchecked = sorted(set(urls) - checks.keys())
 
     def check(url):
         try:
-            return url, _page_names_posting(url)
+            return url, _page_posting(url)
         except (OSError, ValueError):
             return url, None
 
@@ -485,9 +490,11 @@ def _posting_checks(urls, root):
 
 def licensed_references(root=LICENSED_ROOT):
     """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting:
-    an ATS requisition, or a page on the employer's site that carries one schema.org JobPosting.
+    an ATS requisition, or a page on the employer's site that carries one schema.org JobPosting whose validThrough
+    has not passed (the index's own expiry rule).
 
-    Other links (job boards, careers home pages, signup pages, unreachable pages) are not scored; the notes count them by host, so a large unscored host is visible. A country with
+    Other links (job boards, careers home pages, signup pages, expired, gone or unreachable pages, and employer pages
+    without JobPosting markup) are not scored; the notes count them by host, so a large unscored host is visible. A country with
     open records but no reference is unmeasured, not covered: buy a sample for that country (idx-2b)."""
     jobs = []
     for path in sorted(root.glob("*.json")):
@@ -509,7 +516,8 @@ def licensed_references(root=LICENSED_ROOT):
     for job, url, own in rows:
         country = job.get("country_code") or UNKNOWN
         records[country] += 1
-        if not (own and (_requisition(url) or checks.get(url))):
+        posting = checks.get(url)
+        if not (own and (_requisition(url) or (posting and not jsonld.expired(posting)))):
             unscored[_host(url) or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],

@@ -102,13 +102,17 @@ def test_cases_reject_an_unknown_sample(tmp_path):
 def test_licensed_references_score_employer_openings_and_name_unmeasured_countries(tmp_path, monkeypatch):
     record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU",
               "company_domain": "acme.example"}
-    posting = [{"@type": "JobPosting"}]
-    pages = {"https://jobs.acme.example/offene-stellen/helfer-fahrzeugvorbereitung-bus": posting,
+    posting = [{"@type": "JobPosting", "validThrough": "2099-01-31"}]
+    # A page that names one opening without JobPosting markup (like IVB's) is not scored: the sample measures ATS
+    # requisitions and structured-data postings only.
+    pages = {"https://jobs.acme.example/offene-stellen/helfer-fahrzeugvorbereitung-bus": [],
+             "https://jobs.acme.example/stellen/fahrer": posting,
              "https://jobs.acme.example/vacatures/jurist-regres/": posting,
              "https://careers.acme.example/registered-nurse-52297": posting,
              "https://recrutement.lapostegroupe.com/offre/7": posting,
              "https://jobs.acme.example/pro/cleaner-signup": [],
              "https://jobs.acme.example/careers": posting * 2,
+             "https://jobs.acme.example/vacatures/expired/": [{"@type": "JobPosting", "validThrough": "2026-12-01"}],
              "https://jobs.acme.example/jobs/9": None}
     fetched = []
 
@@ -131,14 +135,18 @@ def test_licensed_references_score_employer_openings_and_name_unmeasured_countri
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
     assert [ref["url"] for ref in references] == ["https://apply.workable.com/acme/j/ABC123/",
-                                                   "https://jobs.acme.example/offene-stellen/helfer-fahrzeugvorbereitung-bus",
+                                                   "https://jobs.acme.example/stellen/fahrer",
                                                    "https://jobs.acme.example/vacatures/jurist-regres/",
                                                    "https://careers.acme.example/registered-nurse-52297",
                                                    "https://recrutement.lapostegroupe.com/offre/7"]
-    assert notes == {"unscored_links": {"jobs.acme.example": 4, "mycareersfuture.gov.sg": 1, "no link": 1,
+    assert notes == {"unscored_links": {"jobs.acme.example": 6, "mycareersfuture.gov.sg": 1, "no link": 1,
                                         "linkedin.com": 1},
                      "references_by_country": {"AU": 5}, "unmeasured_countries": {"BR": 1}}
     assert sorted(fetched) == sorted([*pages, "https://jobs.acme.example/jobs/8"])
+
+    checked = json.loads((tmp_path / index_coverage.POSTING_CHECKS).read_text())
+    assert checked["https://jobs.acme.example/vacatures/expired/"] == {"validThrough": "2026-12-01"}
+    assert checked["https://jobs.acme.example/pro/cleaner-signup"] is False
 
     fetched.clear()  # A rebuild reads checked pages from the sample's cache and retries only the unreachable one.
     assert index_coverage.licensed_references(tmp_path) == (references, notes)
