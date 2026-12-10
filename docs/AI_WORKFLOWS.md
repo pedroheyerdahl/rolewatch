@@ -1,6 +1,6 @@
 # Rolewatch AI workflows
 
-This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Some decisions here are not built yet. [Section 8](#8-status) lists them and links each to the work item that closes it. Runs find openings in one shared job index (sections 5.2, 5.11 and 5.12). The [job index rollout](job-index-rollout/README.md) records how it was built.
+This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Runs find openings in one shared job index (sections 5.2, 5.11 and 5.12). The [job index rollout](job-index-rollout/README.md) records how it was built.
 
 ## 1. What the product has to deliver
 

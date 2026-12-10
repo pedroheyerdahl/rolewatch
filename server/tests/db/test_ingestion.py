@@ -214,7 +214,7 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
 
 @pytest.mark.parametrize(("outcome", "previously_seen"), [
     ("open", True), ("closed", True), ("unavailable", True), ("closed", False), ("unavailable", False),
-    ("unlinked_workday", True), ("unlinked_workday", False),
+    ("mixed_workday", True), ("unlinked_workday", True), ("unlinked_workday", False),
 ])
 def test_watched_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,
                                                                   outcome, previously_seen):
@@ -222,7 +222,13 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
     from rolewatch.store import add_source
 
     client, _ = search_stack
-    if outcome == "unlinked_workday":
+    if outcome == "mixed_workday":
+        urls = [f"https://mixed.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{number}" for number in (1, 2)]
+        board, _ = ats_lead(urls[0])
+        postings = [{**POSTING, "url": url, "key": posting_key("workday", board["url"], req)}
+                    for url, req in zip(urls, ("jr1", "jr2"), strict=True)]
+        states = ["not_listed", "board_unavailable"]
+    elif outcome == "unlinked_workday":
         url = "https://unlinked.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR1"
         board, _ = ats_lead(url)
         postings = [{**POSTING, "url": url, "key": posting_key("workday", board["url"], "jr1")}]
@@ -237,7 +243,9 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
     for posting in postings:
         job_id, _, _ = ingest_posting(conn, posting, profile, prior)
         job_ids.append(job_id)
-        assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+        # Unapplied jobs a partial read can close by their own page; applications wait for a complete read.
+        if outcome != "mixed_workday":
+            assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     if previously_seen:
         record_presence(conn, digest(board["url"])[:20], job_ids)
     add_source(conn, postings[0]["company"], board["kind"], board["url"])
@@ -245,16 +253,23 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
     expire_claims(conn)
 
     def fetch_workday(url, payload=None):
-        if payload is not None:  # The listing still has the requisition, without a link to it.
-            return {"total": 1, "jobPostings": [{"bulletFields": ["JR1"]}]}
-        return {"jobPostingInfo": {"jobReqId": "JR1", "title": POSTING["title"], "canApply": True,
-                                   "location": "Remote", "jobDescription": "<p>Build agents.</p>"}}
+        if outcome == "unlinked_workday":
+            if payload is not None:  # The listing still has the requisition, without a link to it.
+                return {"total": 1, "jobPostings": [{"bulletFields": ["JR1"]}]}
+            return {"jobPostingInfo": {"jobReqId": "JR1", "title": POSTING["title"], "canApply": True,
+                                       "location": "Remote", "jobDescription": "<p>Build agents.</p>"}}
+        if payload is not None:  # The listing names only JR2, without a link.
+            return {"total": 1, "jobPostings": [{"bulletFields": ["JR2"]}]}
+        # JR1's page is gone, so the read closes it, though JR2's read timed out.
+        if url.endswith("JR1"):
+            raise HTTPError(url, 404, "Posting unavailable", None, None)
+        raise TimeoutError("Posting timed out")
 
     checks = []
 
     def collect(source, **options):
         checks.append(source["url"])
-        if outcome == "unlinked_workday":
+        if outcome.endswith("_workday"):
             return collector.collect(source, **options)
         if outcome == "unavailable":
             raise OSError("Temporary failure")
@@ -270,11 +285,12 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
                    if "board_unavailable" in states else {"state": "complete", "error": None})
     for job_id, state in zip(job_ids, states, strict=True):
         detail = client.get(f"/api/jobs/{job_id}").json()
+        applied = outcome != "mixed_workday"
         assert (detail["status"], detail["posting_status"], detail["has_live_source"]) == (
-            "Submitted", "Closed" if state == "not_listed" else None,
+            "Submitted" if applied else "Not applied yet", "Closed" if applied and state == "not_listed" else None,
             (previously_seen or outcome == "unlinked_workday") and state != "not_listed",
         )
-    if "not_listed" in states:
+    if "not_listed" in states and outcome != "mixed_workday":
         params = {"queue": "applications", "status": "Closed"}
         status_facets = client.get("/api/jobs/metadata", params=params).json()["facets"]["status"]
         assert {"value": "Closed", "count": 1} in status_facets
