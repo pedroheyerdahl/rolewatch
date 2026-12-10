@@ -13,11 +13,6 @@ type LandingCopy = {
   title: string;
   description: string;
   previewAlt: string;
-  skipLink: string;
-  account: string;
-  workspace: string;
-  signIn: string;
-  signUp: string;
   requestInvite: string;
   findMatches: string;
   analyticsChoice: { off: string; on: string };
@@ -51,11 +46,6 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     description:
       'Rolewatch’s AI searches beyond job boards and screens openings for fit. Review your best matches and track applications in one inbox.',
     previewAlt: 'The Rolewatch job inbox and a selected role’s fit assessment',
-    skipLink: 'Skip to content',
-    account: 'Account',
-    workspace: 'Open workspace',
-    signIn: 'Sign in',
-    signUp: 'Sign up',
     requestInvite: 'Request an invite',
     findMatches: 'Start my search',
     analyticsChoice: {
@@ -146,11 +136,6 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     description:
       'O Rolewatch usa IA para encontrar vagas no Brasil e remotas em empresas de fora que contratam quem mora aqui. Veja quais combinam com você e acompanhe suas candidaturas.',
     previewAlt: 'Lista de vagas do Rolewatch e análise de compatibilidade de uma vaga',
-    skipLink: 'Ir para o conteúdo',
-    account: 'Conta',
-    workspace: 'Ver minhas vagas',
-    signIn: 'Entrar',
-    signUp: 'Criar conta',
     requestInvite: 'Pedir um convite',
     findMatches: 'Começar minha busca',
     analyticsChoice: {
@@ -247,11 +232,6 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     description:
       'Rolewatch busca vacantes con IA más allá de los portales de empleo. Revisa las ofertas que encajan con tu perfil y sigue tus postulaciones en un solo lugar.',
     previewAlt: 'Bandeja de vacantes de Rolewatch y análisis de compatibilidad de una oferta',
-    skipLink: 'Ir al contenido',
-    account: 'Cuenta',
-    workspace: 'Ver mis vacantes',
-    signIn: 'Entrar',
-    signUp: 'Crear cuenta',
     requestInvite: 'Solicitar una invitación',
     findMatches: 'Empezar mi búsqueda',
     analyticsChoice: {

@@ -35,8 +35,6 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
         pay_currency: null,
         salary_minimum: null,
         work_arrangements: [],
-        target_levels: undefined,
-        avoid_required_duties: undefined,
       },
     });
   });

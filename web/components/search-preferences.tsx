@@ -333,9 +333,9 @@ export function SearchPreferences({
     employer_locations: locations,
     employment_types: selectedEmploymentTypes,
     excluded_posting_languages: selectedLanguages,
+    work_arrangements: selectedArrangements,
+    target_levels: targetLevels,
   } = criteria;
-  const selectedArrangements = criteria.work_arrangements ?? [];
-  const targetLevels = criteria.target_levels ?? [];
   const canAddCountry = authorizationOptions.length > 1;
   const query = locationSearch.trim().toLowerCase();
   const nameQuery = countryAliases.get(query) ?? query;

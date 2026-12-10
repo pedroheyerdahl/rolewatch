@@ -1,6 +1,8 @@
+import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const feedbackMessages = {
+  ...domainMessages,
   Beta: ['Beta', 'Beta'],
   'Public beta': ['Beta público', 'Beta pública'],
   'Rolewatch is in beta.': ['O Rolewatch está em beta.', 'Rolewatch está en beta.'],
@@ -20,8 +22,6 @@ export const feedbackMessages = {
     '¿Qué falló o qué podría funcionar mejor?',
   ],
   Send: ['Enviar', 'Enviar'],
-  'Sending…': ['Enviando…', 'Enviando…'],
-  Cancel: ['Cancelar', 'Cancelar'],
   'Thanks, we got your feedback.': [
     'Obrigado, recebemos seu feedback.',
     'Gracias, recibimos tus comentarios.',

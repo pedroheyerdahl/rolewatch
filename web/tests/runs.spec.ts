@@ -282,7 +282,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   await page.goto('/runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
   const notice = progress.getByText(/Rolewatch will retry automatically/);
-  await expect(notice).toContainText('10000 jobs');
+  await expect(notice).toContainText('10,000 jobs');
   await expect(
     progress.getByText('Your account can make 2,500 screening calls a day.', { exact: false }),
   ).toBeVisible();

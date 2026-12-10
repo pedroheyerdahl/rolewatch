@@ -1,4 +1,10 @@
+import { domainMessages } from '../../lib/domain-messages';
+import type { Messages } from '../../lib/locale';
+
 export const publicMessages = {
+  ...domainMessages,
+  'Skip to content': ['Ir para o conteúdo', 'Ir al contenido'],
+  'Open workspace': ['Ver minhas vagas', 'Ver mis vacantes'],
   'Don’t let your next job fly': ['Encontre vagas que passam', 'Encuentra empleos que pasan'],
   'under the radar.': ['despercebidas.', 'desapercibidos.'],
   'Discover openings beyond your usual job boards.': [
@@ -139,6 +145,6 @@ export const publicMessages = {
     'Esse código está incorreto ou expirou.',
     'Ese código es incorrecto o ha caducado.',
   ],
-} as const;
+} as const satisfies Messages;
 
 export type PublicMessage = keyof typeof publicMessages;

@@ -1,7 +1,8 @@
+import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const workspaceMessages = {
-  Account: ['Conta', 'Cuenta'],
+  ...domainMessages,
   'Account menu': ['Menu da conta', 'Menú de la cuenta'],
   '{name}, account menu': ['Menu da conta de {name}', 'Menú de la cuenta de {name}'],
   'Local workspace': ['Espaço de trabalho local', 'Espacio de trabajo local'],
@@ -10,15 +11,11 @@ export const workspaceMessages = {
   Light: ['Claro', 'Claro'],
   Dark: ['Escuro', 'Oscuro'],
   'Contact support': ['Falar com o suporte', 'Contactar con soporte'],
-  ' (opens in a new tab)': [' (abre em uma nova aba)', ' (se abre en una nueva pestaña)'],
   'Log out': ['Sair', 'Cerrar sesión'],
   'The local workspace has no sign-in session': [
     'O espaço de trabalho local não exige login',
     'El espacio de trabajo local no requiere iniciar sesión',
   ],
-  Profile: ['Perfil', 'Perfil'],
-  'Add your experience': ['Adicione sua experiência', 'Añade tu experiencia'],
-  'Search preferences': ['Preferências de busca', 'Preferencias de búsqueda'],
   'Confirm your search preferences': [
     'Confirme suas preferências de busca',
     'Confirma tus preferencias de búsqueda',
@@ -32,16 +29,12 @@ export const workspaceMessages = {
     'No se pudieron cargar los totales de la bandeja de entrada.',
   ],
   'Job inbox': ['Caixa de entrada', 'Bandeja de entrada'],
-  Applications: ['Candidaturas', 'Candidaturas'],
   Skipped: ['Ignoradas', 'Omitidas'],
   'Screened out': ['Excluídas na triagem', 'Descartadas'],
-  'Stats & Trends': ['Estatísticas e tendências', 'Estadísticas y tendencias'],
-  'Search runs': ['Histórico de buscas', 'Historial de búsquedas'],
   Admin: ['Administração', 'Administración'],
   'Expand navigation': ['Expandir navegação', 'Expandir navegación'],
   'Collapse navigation': ['Recolher navegação', 'Contraer navegación'],
   Workspace: ['Espaço de trabalho', 'Espacio de trabajo'],
   Menu: ['Menu', 'Menú'],
   'Close menu': ['Fechar menu', 'Cerrar menú'],
-  'Screening feedback': ['Feedback sobre a triagem', 'Comentarios sobre el filtrado'],
 } as const satisfies Messages;

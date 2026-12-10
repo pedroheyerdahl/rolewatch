@@ -10,9 +10,9 @@ import {
   signupEntryPath,
   workosSessionCookieName,
 } from '../../lib/auth-mode';
-import type { Locale } from '../../lib/locale';
+import { translator, type Locale } from '../../lib/locale';
 import { campaignPath, landingPaths } from '../../lib/public-site';
-import { landingCopy } from './landing-copy';
+import { publicMessages } from './public-messages';
 
 export const canOpenWorkspace = cache(async () => {
   if (!pilotEnabled()) return true;
@@ -33,12 +33,12 @@ export async function PublicHeader({
   signupHref?: string;
   trackSignup?: boolean;
 }) {
-  const copy = landingCopy[locale];
+  const t = translator(locale, publicMessages);
   const openWorkspace = await canOpenWorkspace();
   return (
     <>
       <a className="skip-link" href="#public-content">
-        {copy.skipLink}
+        {t('Skip to content')}
       </a>
       <header className="public-header page-width">
         <Link
@@ -50,18 +50,18 @@ export async function PublicHeader({
           Rolewatch
         </Link>
         <div className="public-header-actions">
-          <nav className="auth-links" aria-label={copy.account}>
+          <nav className="auth-links" aria-label={t('Account')}>
             {openWorkspace ? (
-              <LandingLink href="/inbox">{copy.workspace}</LandingLink>
+              <LandingLink href="/inbox">{t('Open workspace')}</LandingLink>
             ) : (
               <>
-                <Link href={campaignPath('/sign-in', campaign)}>{copy.signIn}</Link>
+                <Link href={campaignPath('/sign-in', campaign)}>{t('Sign in')}</Link>
                 {openSignupEnabled() && (
                   <LandingLink
                     href={signupHref}
                     event={trackSignup ? 'signup-cta-clicked' : undefined}
                   >
-                    {copy.signUp}
+                    {t('Sign up')}
                   </LandingLink>
                 )}
               </>
