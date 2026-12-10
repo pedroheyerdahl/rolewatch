@@ -117,9 +117,10 @@ def database_url() -> str:
     options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
     # Compilation can dominate execution time for short queries with high estimated costs.
     # A process killed mid-transaction can leave its session open. The idle timeout releases an idle session's locks,
-    # and the TCP timeout ends a session left writing results to a client that is gone.
+    # and the TCP timeout ends a session left writing results to a client that is gone. Parallel workers share
+    # the host's small /dev/shm, and large index scans exhausted it ("could not resize shared memory segment").
     return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min "
-                                      "-c tcp_user_timeout=60s".strip())
+                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0".strip())
 
 
 def connection_pool(*, max_size=8, conninfo=None):
