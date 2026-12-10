@@ -61,7 +61,7 @@ REQUIREMENT_WORDS = {
 # A separate passage gives a remote option's hiring area only when it says who can apply from where. "Based in" alone
 # also describes an employer ("Our company is based in the United States"), so the words address the hire.
 AREA_WORDS = ("reside", "resident", "residents", "residing", "live in", "living in", "candidate", "candidates",
-              "applicant", "applicants", "you", "eligible", "open to", "hiring", "hire", "work from")
+              "applicant", "applicants", "eligible", "open to", "hiring", "hire", "work from")
 EMPLOYMENT_WORDS = {
     "full-time": ("full-time", "full time", "fulltime", "tempo integral"),
     "part-time": ("part-time", "part time", "meio período"),
@@ -834,9 +834,9 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
             continue
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
-        if name == "work_options" and value and value.hiring_area and not written(item.hiring_area, quote) and \
-                (passage := area_passage(item, description)):
-            # The claim cites the passage its hiring area came from too.
+        if name == "work_options" and value and value.hiring_area and (passage := area_passage(item, description)) \
+                and written(item.hiring_area, passage[1]):
+            # The claim cites the separate passage that states its hiring area too.
             quote = f"{quote}\n…\n{passage[0]}"
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
