@@ -124,7 +124,7 @@ workspaces in either mode, set
 worker. The cap includes existing workspaces and also requires the limits for
 each enabled provider.
 A daily call limit is split evenly across the workspaces (or the signup cap, if higher). The admin
-account and re-screens take no share. They count toward the whole limit.
+account is never refused for its share, and neither is a re-screen. Their calls still count toward the whole limit, and a re-screen's calls also add to its workspace's own count.
 
 OpenAI calls in the job index workspace use the index's own budgets and crawl
 bounds. The shared OpenAI daily limit covers customer workspaces.
