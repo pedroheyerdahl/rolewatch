@@ -1,4 +1,5 @@
 import json
+import threading
 from array import array
 from base64 import b64encode
 from concurrent.futures import CancelledError
@@ -198,6 +199,24 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
+
+
+def test_embedding_pages_run_at_once_and_a_failure_stops_the_pass_with_one_event(boards, monkeypatch, caplog):
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    together = threading.Barrier(2, timeout=10)
+
+    def embed(*_args, **_kwargs):
+        # Each opening is its own page. Neither request fails until both are in flight.
+        together.wait()
+        raise OpenAIError("Embedding provider unavailable")
+
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    caplog.clear()
+    assert index_crawl.embed_tick() == 0
+    assert [record.message for record in caplog.records].count("index_embedding_failed") == 1
 
 
 def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards, monkeypatch):
