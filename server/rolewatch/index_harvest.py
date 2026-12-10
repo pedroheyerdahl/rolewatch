@@ -13,12 +13,12 @@ from datetime import UTC, datetime
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request
 
-from . import index_crawl, index_store, source_http
+from . import index_store, source_http
 from .boards import ADAPTERS, ats_lead, board_name, jsonld, validate_source, watchable_board, workday
 from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
+from .collector import collect
 from .store import check_worker_stopping, db
 from .telemetry import event, failure_reason
 
@@ -39,6 +39,8 @@ VALIDATION_CONCURRENCY = 4  # per ATS kind
 SITE_VALIDATION_CONCURRENCY = 16  # JobPosting sites, each on its own host
 HARVEST_CHECK_SECONDS = 6 * 60 * 60
 _next_check = 0.0
+# Host pacing for validation reads, kept across batches so a host's backoff holds until it ends.
+_validation_slots = source_http.HostSlots()
 
 
 def harvest_domains():
@@ -53,7 +55,7 @@ def _read(url, parse, *, headers=(), stream=False):
     """Read and parse one index file. A reply cut short or answered 5xx is read again."""
     for retry in (*INDEX_RETRY_SECONDS, None):
         sleep(INDEX_REQUEST_DELAY_SECONDS)
-        request = Request(url, headers={"User-Agent": source_http.USER_AGENT, **dict(headers)})
+        request = source_http.build_request(url, "*/*", headers=headers)
         try:
             if stream:
                 with source_http.open_response(request, INDEX_TIMEOUT_SECONDS) as response:
@@ -157,7 +159,6 @@ def _outcome(error):
 
 
 def _validate(board):
-    source_http.request_slot.set(index_crawl.host_slot)
     if board["kind"] == "jsonld":
         # A site is validated by finding its job sitemaps, which become its sources.
         sources = []
@@ -173,7 +174,7 @@ def _validate(board):
         # A detail board's listing names its openings. A full read would fetch every opening's page.
         adapter.detail_targets({**board, "url": validate_source(board["kind"], board["url"])}, {}, exact_only=False)
     else:
-        index_crawl.read_source(board)  # A finished future keeps its result, so drop the listing here.
+        collect(board)  # A finished future keeps its result, so drop the listing here.
 
 
 def boards_in(urls, label):
@@ -196,21 +197,28 @@ def boards_in(urls, label):
     return boards, listed
 
 
+def boards_and_sites(label, urls, site_urls):
+    """The boards the URLs name and the Workday sites their tenants list, plus the hosts of site_urls off the ATS hosts
+    as sites to look for job sitemaps on."""
+    boards, listed = boards_in(urls, label)
+    for url in site_urls:
+        if not ats_lead(url) and (site := site_candidate(urlsplit(url).hostname)):
+            boards.setdefault(site["url"], site)
+    return boards, listed
+
+
 def harvest(crawl):
     """Find boards and sites in one crawl, validate the unknown ones with one read each, and return counts per kind.
 
     A Web Data Commons release, named WDC-YYYY-12, is harvested for JobPosting sites only."""
     if crawl.startswith(WDC_PREFIX):
-        boards, listed, hosts = {}, set(), wdc_domains(crawl.removeprefix(WDC_PREFIX))
+        urls, site_urls = [], [f"https://{host}" for host in wdc_domains(crawl.removeprefix(WDC_PREFIX))]
     else:
-        boards, listed = boards_in(captured_urls(crawl, harvest_domains()), crawl)
+        urls = captured_urls(crawl, harvest_domains())
         # Postings that harvested boards publish on employers' own careers hosts point at sites to look at.
         with db(control=True) as conn:
-            hosts = [row["host"] for row in index_store.posting_hosts(conn) if not ats_lead(row["url"])]
-    for host in hosts:
-        if site := site_candidate(host):
-            boards.setdefault(site["url"], site)
-    return register_boards(crawl, boards, listed, "harvest")[0]
+            site_urls = [row["url"] for row in index_store.posting_hosts(conn)]
+    return register_boards(crawl, *boards_and_sites(crawl, urls, site_urls), "harvest")[0]
 
 
 def register_boards(label, boards, listed, origin):
@@ -248,6 +256,7 @@ def register_boards(label, boards, listed, origin):
     event("index_harvest_validating", crawl=label, candidates=len(boards), reads=len(pending))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
     pools = {}
+    slots = source_http.request_slot.set(_validation_slots)  # Pool threads copy it as they start a read.
 
     def pool(kind):
         if kind not in pools:
@@ -272,28 +281,36 @@ def register_boards(label, boards, listed, origin):
             executor.shutdown(wait=False, cancel_futures=True)
         for executor in pools.values():
             executor.shutdown()
+        source_http.request_slot.reset(slots)
     return {kind: dict(counts) for kind, counts in sorted(report.items())}, added
+
+
+def run_labeled(label, work, event_name, extra=lambda report: {}, **fields):
+    """Run one labeled harvest or discovery day unless it finished or another worker runs it.
+
+    Returns work()'s report, or None when skipped, and records it under the label for the next check."""
+    with db(control=True) as conn:
+        if not index_store.claim_harvest(conn, label):
+            return None
+    started = monotonic()
+    try:
+        report = work()
+    except CancelledError:
+        raise  # A stopped worker's run stays running until another process takes it over.
+    except Exception:
+        with db(control=True) as conn:
+            index_store.finish_harvest(conn, label, None)
+        raise
+    with db(control=True) as conn:
+        index_store.finish_harvest(conn, label, report)
+    totals = sum((Counter(counts) for kind, counts in report.items() if kind != "searches"), Counter())
+    event(event_name, duration_ms=round((monotonic() - started) * 1000), **fields, **extra(report), **totals)
+    return report
 
 
 def run_harvest(crawl):
     """Harvest a crawl unless it is harvested or running. Returns the report, or None when skipped."""
-    with db(control=True) as conn:
-        if not index_store.claim_harvest(conn, crawl):
-            return None
-    started = monotonic()
-    try:
-        report = harvest(crawl)
-    except CancelledError:
-        raise  # A stopped worker's harvest stays running until another process takes it over.
-    except Exception:
-        with db(control=True) as conn:
-            index_store.finish_harvest(conn, crawl, None)
-        raise
-    with db(control=True) as conn:
-        index_store.finish_harvest(conn, crawl, report)
-    totals = sum((Counter(counts) for counts in report.values()), Counter())
-    event("index_harvest_completed", crawl=crawl, duration_ms=round((monotonic() - started) * 1000), **totals)
-    return report
+    return run_labeled(crawl, lambda: harvest(crawl), "index_harvest_completed", crawl=crawl)
 
 
 def newest_crawl():

@@ -141,7 +141,7 @@ def employment_terms(label):
 
 @dataclass(frozen=True)
 class Adapter:
-    route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]
+    route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str]]
     opening: tuple[str, str, str | None] | None = None
     public_host: tuple[str, ...] | None = None
     search_domains: tuple[str, ...] = ()
@@ -154,8 +154,6 @@ class Adapter:
     salary: Callable = lambda _raw: ("Not disclosed", None)
     screening: Callable | None = None
     read_board: Callable | None = None
-    list_rows: Callable | None = None
-    merge_openings: Callable | None = None
     detail_targets: Callable | None = None
     fetch_detail: Callable | None = None
     # Maps a detail target to its requisition, so a crawl can reuse details it already holds.

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import index_match
+from rolewatch import index_match, index_store
 from rolewatch.eligibility import LOCATION_RULES, MODE_SETS, Settings, check, location_keys, search_keys
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
@@ -90,3 +90,15 @@ def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
             excluded = result.outcome == "excluded" and result.criterion in LOCATION_RULES
             matched = keys is None or bool(set(keys) & set(search_keys(settings)))
             assert matched != excluded, (modes, residence)
+
+
+@pytest.mark.parametrize(("options", "needs_read"), [
+    ([], True),
+    ([option(mode=None, worksites=["Berlin"])], True),
+    ([option(mode="remote")], True),
+    ([option(mode="hybrid", hiring_area=["DE"])], False),
+    ([option(mode="remote", hiring_area=["US"]), option(mode="hybrid")], True),
+    ([option(mode="remote", hiring_area=["US"]), option(mode="onsite")], False),
+])
+def test_a_description_read_is_bought_only_when_the_board_leaves_the_mode_or_hiring_area_open(options, needs_read):
+    assert index_store.needs_description_facts(PostingFacts(work_options=Fact(claims=options))) is needs_read

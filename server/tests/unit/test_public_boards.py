@@ -650,6 +650,46 @@ def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(mo
         collector.collect(board, exact_urls=[urls[1]])
 
 
+def test_oracle_listing_skips_deleted_requisitions_and_fails_on_a_repeated_page(monkeypatch):
+    from rolewatch.boards import oracle
+
+    pages = iter([{"requisitionList": [{"Id": "1"}, {"Id": "2_2_ORA_DELETED"}]}])
+    monkeypatch.setattr(oracle, "_listing_page", lambda _source, _offset: next(pages))
+    assert oracle._targets({"url": _ORACLE}, (), exact_only=False) == ["1"]
+    monkeypatch.setattr(oracle, "LISTING_PAGE_SIZE", 1)
+    repeated = {"requisitionList": [{"Id": "1"}]}
+    monkeypatch.setattr(oracle, "_listing_page", lambda _source, _offset: repeated)
+    with pytest.raises(ValueError, match="repeated a listing page"):
+        oracle._targets({"url": _ORACLE}, (), exact_only=False)
+
+
+def test_a_workday_403_with_the_closed_posting_code_is_a_closed_posting_and_any_other_is_an_error(monkeypatch):
+    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    path = "/job/Remote/Engineer_JR1"
+
+    def forbidden(body):
+        def fetch(_url, payload=None):
+            raise HTTPError(board, 403, "Forbidden", {}, BytesIO(body))
+        return fetch
+
+    monkeypatch.setattr(workday, "fetch_json", forbidden(b'{"errorCode": "S22"}'))
+    assert workday._workday_detail({"url": board}, path) is None
+    monkeypatch.setattr(workday, "fetch_json", forbidden(b'{"errorCode": "other"}'))
+    with pytest.raises(HTTPError):
+        workday._workday_detail({"url": board}, path)
+
+
+def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_known(monkeypatch):
+    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    rows = [{"externalPath": "/job/Remote/Known_JR1", "title": "Janitor"},
+            {"externalPath": "/job/Remote/New_JR2", "title": "Janitor"}]
+    monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 2, "jobPostings": rows})
+    known = {ADAPTERS["workday"].posting_key("workday", board, "jr1")}
+    targets = workday._workday_targets({"url": board}, (), exact_only=False,
+                                       skip_titles=lambda titles: set(titles), known_keys=known)
+    assert targets == ["/job/Remote/Known_JR1"]
+
+
 def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
     board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
 
@@ -1278,6 +1318,41 @@ def test_jsonld_site_whose_robots_txt_refuses_the_crawler_is_blocked(jsonld_site
     pages[f"{CAREERS}/robots.txt"] = 403
     with pytest.raises(jsonld.SiteBlocked):
         jsonld.discover("werkenbij.vanderzee.nl")
+
+
+def test_jsonld_site_with_no_robots_txt_is_open_and_one_that_cannot_answer_is_tried_again(jsonld_site):
+    host = "werkenbij.vanderzee.nl"
+    jsonld_site.pages[f"{CAREERS}/robots.txt"] = 400
+    assert jsonld._robots(host).can_fetch(f"{CAREERS}/vacatures/intern/", source_http.ROBOTS_AGENT)
+    jsonld_site.pages[f"{CAREERS}/robots.txt"] = 429
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld._robots(host)
+    # Discovery keeps that temporary failure when the other host has no sitemap, so the harvest tries again.
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 404
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/sitemap.xml"] = 404
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld.discover(host)
+    # A refusal from the other host does not turn that temporary failure into a block.
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 403
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld.discover(host)
+
+
+def test_a_sitemap_listing_more_urls_than_the_protocol_allows_is_invalid(monkeypatch):
+    urls = "".join(f"<url><loc>{CAREERS}/vacatures/{n}/</loc></url>" for n in range(jsonld.MAX_SITEMAP_ENTRIES + 1))
+    monkeypatch.setattr(source_http, "fetch", lambda *_args, **_kwargs: f"<urlset>{urls}</urlset>".encode())
+    with pytest.raises(ValueError, match="more than 50000 URLs"):
+        jsonld._sitemap(CAREERS_SITEMAP)
+
+
+def test_jsonld_discovery_samples_no_page_of_a_sitemap_it_cannot_register(jsonld_site, monkeypatch):
+    sampled = []
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = URLError("Name or service not known")
+    monkeypatch.setattr(jsonld, "_registrable", lambda _sitemap: False)
+    monkeypatch.setattr(jsonld, "read_page", lambda _source, url: sampled.append(url))
+    with pytest.raises(ValueError, match="lists no JobPosting pages"):
+        jsonld.discover("werkenbij.vanderzee.nl")
+    assert sampled == []
 
 
 @pytest.mark.parametrize(("failure", "raised"), [(503, HTTPError), (TimeoutError(), TimeoutError), (404, ValueError)])

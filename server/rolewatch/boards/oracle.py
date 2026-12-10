@@ -91,6 +91,6 @@ def _detail(source, req):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(rf"/hcmUI/CandidateExperience/en/sites/({_SITE})"), ""),
+    (_HOST, re.compile(rf"/hcmUI/CandidateExperience/en/sites/({_SITE})")),
     lead=_lead, detail_targets=_targets, fetch_detail=_detail, search_domains=(_DOMAIN,),
 )

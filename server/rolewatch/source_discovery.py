@@ -17,11 +17,14 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
 from .boards import ats_lead
+from .boards.common import host_of
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
-from .index_harvest import boards_in, candidate_board, harvest_domains, register_boards, site_candidate
+from .index_harvest import (boards_and_sites, candidate_board, harvest_domains, register_boards, run_labeled,
+                            site_candidate)
 from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
-from .store import bind_workspace, check_worker_stopping, db
+from .store import bind_workspace, check_worker_stopping, db, text_key
 from .telemetry import event, failure_reason
+from .text import text_key
 
 BUDGET = "source_discovery"
 # A day of discovery is recorded like a harvest, under this label and the UTC date.
@@ -72,10 +75,6 @@ class SourcePlan(BaseModel):
     queries: list[SourceQuery] = Field(max_length=QUERIES_PER_PLAN)
 
 
-def _name_key(name):
-    return " ".join(name.casefold().split())
-
-
 def plan_queries():
     """The source_discovery_planner step: the next searches, minus any already run."""
     with db(control=True) as conn:
@@ -89,10 +88,10 @@ def plan_queries():
     except (ModelRefusalError, LengthFinishReasonError, ValidationError) as error:
         event("source_discovery_plan_failed", level="warn", reason=failure_reason(error))
         return []
-    seen = {_name_key(row["query"]) for row in history}
+    seen = {text_key(row["query"]) for row in history}
     queries = []
     for item in plan.queries:
-        if (key := _name_key(item.query)) not in seen:
+        if (key := text_key(item.query)) not in seen:
             seen.add(key)
             queries.append({"query": item.query, "scope": item.scope})
     return queries
@@ -117,19 +116,10 @@ def search(query, scope, results):
     return pages, links
 
 
-def _boards_named(label, urls, site_urls):
-    """The boards the URLs name, and the hosts of site_urls off the ATS hosts as sites to look for job sitemaps on."""
-    boards, listed = boards_in(urls, label)
-    for url in site_urls:
-        if not ats_lead(url) and (site := site_candidate(urlsplit(url).hostname)):
-            boards.setdefault(site["url"], site)
-    return boards, listed
-
-
 def _candidates(label, query, scope, results):
     pages, links = search(query, scope, results)
     urls = [page["url"] for page in pages]
-    boards, listed = _boards_named(label, urls + links, urls if scope != "ats" else ())
+    boards, listed = boards_and_sites(label, urls + links, urls if scope != "ats" else ())
     return {"query": query, "scope": scope, "results": len(pages), "boards": boards, "listed": listed}
 
 
@@ -145,14 +135,9 @@ def _read_by_index(sources):
     any job sitemap on its host that is not an aggregator's."""
     with db(control=True) as conn:
         known = index_store.employer_source_urls(conn)
-    hosts = {_site_host(url) for url in known}
+    hosts = {host_of(url) for url in known}  # Without www., since a site's sitemaps may be registered on either.
     return {source["url"] for source in sources
-            if source["url"] in known or (source["kind"] == "jsonld" and _site_host(source["url"]) in hosts)}
-
-
-def _site_host(url):
-    """A site's host without www., since a site's sitemaps may be registered on either."""
-    return urlsplit(url).hostname.removeprefix("www.")
+            if source["url"] in known or (source["kind"] == "jsonld" and host_of(source["url"]) in hosts)}
 
 
 def due_employers():
@@ -162,7 +147,7 @@ def due_employers():
         waiting = index_store.employers_waiting(conn)
     candidates = []
     for miss in misses:
-        key = _name_key(miss.get("employer") or "")
+        key = text_key(miss.get("employer") or "")
         if key and key not in waiting:
             candidates.append({"key": key, "employer": miss["employer"], "url": miss["url"],
                                "own": _own_source(miss["url"])})
@@ -232,7 +217,7 @@ def discover(label):
         # The board or site a miss's own link names is read first, since that is free. Only employers it does not
         # resolve cost a search for their careers page.
         urls = [employer["url"] for employer in batch]
-        _register(label, *_boards_named(label, urls, urls), report)
+        _register(label, *boards_and_sites(label, urls, urls), report)
         read = _read_by_index(employer["own"] for employer in batch if employer["own"])
         unresolved = [employer for employer in batch if not (employer["own"] and employer["own"]["url"] in read)]
         searched, stop = run_round(label, [(f"{employer['employer']} careers", "employer", EMPLOYER_RESULTS)
@@ -262,25 +247,12 @@ def discover(label):
 
 def run_day(label, dollars):
     """Run a day's discovery unless it finished or another worker runs it. Returns the report, or None when skipped."""
-    with db(control=True) as conn:
-        if not index_store.claim_harvest(conn, label):
-            return None
-    started = monotonic()
-    try:
+    def work():
         with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(BUDGET, dollars):
-            report = {kind: dict(counts) for kind, counts in sorted(discover(label).items())}
-    except CancelledError:
-        raise  # A stopped worker's day is taken over once its heartbeat is stale.
-    except Exception:
-        with db(control=True) as conn:
-            index_store.finish_harvest(conn, label, None)
-        raise
-    with db(control=True) as conn:
-        index_store.finish_harvest(conn, label, report)
-    totals = sum((Counter(counts) for kind, counts in report.items() if kind != "searches"), Counter())
-    event("source_discovery_completed", day=label, duration_ms=round((monotonic() - started) * 1000),
-          searches=report.get("searches", {}).get("count", 0), **totals)
-    return report
+            return {kind: dict(counts) for kind, counts in sorted(discover(label).items())}
+
+    return run_labeled(label, work, "source_discovery_completed", lambda report: {
+        "searches": report.get("searches", {}).get("count", 0)}, day=label)
 
 
 def discovery_tick():

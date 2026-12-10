@@ -296,10 +296,22 @@ def index_metrics(conn):
 
 
 def scorecard(conn, rows):
+    """Recall over the scored references, plus what each sample left unscored.
+
+    A notes row carries a sample's build notes. A country it has records for but no reference is named under
+    `unmeasured` in that country's cell, beside whatever other samples measured there (recall None if none did)."""
+    notes = [row for row in rows if "notes" in row]
+    rows = [row for row in rows if "notes" not in row]
+    by_country = _by(rows, "country")
+    for row in notes:
+        for country, records in row["notes"].get("unmeasured_countries", {}).items():
+            by_country.setdefault(country, _recall([])).setdefault("unmeasured", {})[row["sample"]] = records
+    unscored = {row["sample"]: row["notes"]["unscored_links"] for row in notes if "unscored_links" in row["notes"]}
     return {"recall": _recall(rows),
-            "recall_by": {field: _by(rows, field) for field in ("sample", "country", "family", "source_kind")},
+            "recall_by": {field: _by(rows, field) for field in ("sample", "family", "source_kind")}
+            | {"country": dict(sorted(by_country.items()))},
             "workday_paths": workday_paths(rows), "capture_recapture": capture_recapture(rows),
-            **index_metrics(conn)}
+            **({"unscored_links": unscored} if unscored else {}), **index_metrics(conn)}
 
 
 def scored(ref, result):

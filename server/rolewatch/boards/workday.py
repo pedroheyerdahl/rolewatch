@@ -308,7 +308,7 @@ def _workday_detail(source, path):
 
 
 ADAPTER = Adapter(
-    (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({TENANT})/{SITE_SLUG}/jobs/?"), ""),
+    (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({TENANT})/{SITE_SLUG}/jobs/?")),
     detail_targets=_workday_targets, fetch_detail=_workday_detail, lead=_workday_lead,
     url_requisition=lambda parts, path: (lead := _workday_lead(parts, path, exact=True)) and lead[2],
     target_requisition=_target_requisition,
