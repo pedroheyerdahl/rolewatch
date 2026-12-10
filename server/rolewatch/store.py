@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
-from .boards.facts import MAPPINGS, board_facts
+from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
@@ -617,6 +617,18 @@ def search_rule(conn, *, lock=False):
                         (" FOR UPDATE" if lock else "")).fetchone()["rule"]
 
 
+def scheduled_searches(conn):
+    """Each searchable workspace's schedule with the slots it queued in the last four days. Needs control access."""
+    rows = conn.execute("""
+        SELECT p.workspace_id,p.data->'search_schedule' AS rule,p.data->'criteria' AS criteria,
+               ARRAY(SELECT r.scheduled_for FROM runs r WHERE r.workspace_id=p.workspace_id
+                      AND r.scheduled_for>now()-interval '4 days') AS queued_slots
+        FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
+        WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
+    """).fetchall()
+    return [row for row in rows if row["rule"] and not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
+
+
 def saved_criteria(conn):
     saved = conn.execute("SELECT data->'criteria' AS criteria FROM profile").fetchone()["criteria"]
     return criteria_from({"criteria": saved or {}})
@@ -940,7 +952,7 @@ def board_kind(posting, lead):
 
 def posting_board_facts(kind, raw, posting):
     """The facts the board's own fields state, read once when the posting is versioned."""
-    return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
+    return board_facts(kind, raw, posting).model_dump(mode="json")
 
 
 def with_board_facts(posting, job=None, reread=False, *, conn=None):

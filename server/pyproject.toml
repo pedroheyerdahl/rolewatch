@@ -52,11 +52,6 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
-[tool.ruff.lint.per-file-ignores]
-# Editing a board-facts reader changes BOARD_FACTS_REVISION, so the worker re-derives board facts for every
-# opening. Cleanup phase P2 edits these files anyway, fixes their findings and deletes this entry.
-"rolewatch/{boards/facts,boards/forem,boards/workday,posting_facts}.py" = ["B", "UP", "SIM", "C901"]
-
 [tool.deptry]
 # psycopg_pool comes with psycopg[pool].
 package_module_name_map = { beautifulsoup4 = "bs4", pyjwt = "jwt", psycopg = ["psycopg", "psycopg_pool"] }

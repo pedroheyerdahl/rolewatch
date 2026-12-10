@@ -12,6 +12,7 @@ from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
 from .common import Adapter, SITE_SLUG, TENANT, https_parts, pages, plain
+from .facts import workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
@@ -247,18 +248,9 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
     return sorted(targets)
 
 
-def requisition_country(info):
-    """The country Workday gives for the primary location, as its path in the info and its code and name."""
-    requisition_location = info.get("jobRequisitionLocation")
-    country = requisition_location.get("country") if isinstance(requisition_location, dict) else None
-    path = "jobRequisitionLocation.country" if country else "country"
-    country = country or info.get("country")
-    return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
-
-
 def location_fields(info):
     primary = info.get("location")
-    _, code, descriptor = requisition_country(info)
+    _, code, descriptor = workday_requisition_country(info)
     country_name = (COUNTRIES["names"].get(code) if isinstance(code, str) else None) or descriptor
     places = []
     if isinstance(primary, str) and primary and isinstance(country_name, str) and country_name:
@@ -276,9 +268,13 @@ def location_fields(info):
     return places, workplace if len(places) <= 1 else None
 
 
-def posting_fields(raw):
-    places, workplace = location_fields(raw["jobPostingInfo"])
-    return {**raw, "place_labels": places, "screening_locations": places, "workplaceType": workplace}
+def detail_row(info, url, company=None):
+    """The row an opening's details make, with the location labels and workplace they state."""
+    places, workplace = location_fields(info)
+    return {"jobPostingInfo": info, "id": str(info["jobReqId"]), "title": info["title"], "url": url, "company": company,
+            "applyUrl": url + "/apply", "description": info["jobDescription"], "first_published": info.get("startDate"),
+            "timeType": info.get("timeType"), "place_labels": places, "screening_locations": places,
+            "workplaceType": workplace}
 
 
 def _workday_detail(source, path):
@@ -306,13 +302,9 @@ def _workday_detail(source, path):
         raise ValueError("Invalid Workday posting response")
     if info.get("posted") is False or info.get("canApply") is False:
         return None
-    job_id, description = info.get("jobReqId"), info.get("jobDescription")
-    if not job_id or not info.get("title") or not description:
+    if not info.get("jobReqId") or not info.get("title") or not info.get("jobDescription"):
         raise ValueError("Workday posting lacks an ID, title or description")
-    return {"jobPostingInfo": info, "id": str(job_id), "title": info["title"], "url": public_url,
-            "company": data.get("hiringOrganization"),
-            "applyUrl": public_url + "/apply", "description": description,
-            "first_published": info.get("startDate"), "timeType": info.get("timeType")}
+    return detail_row(info, public_url, data.get("hiringOrganization"))
 
 
 ADAPTER = Adapter(

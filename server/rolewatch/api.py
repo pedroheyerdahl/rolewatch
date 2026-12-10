@@ -24,10 +24,8 @@ from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, loca
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
-from .countries import COUNTRIES
-from .criteria import (
-    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
-)
+from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
+from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .discovery import suggest_search_targets
 from .index_store import activate_board_facts_reader, index_summary, watch_board
 from .invitation_email import send_invitation_email

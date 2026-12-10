@@ -243,7 +243,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     places = ["United States", "Canada", "some countries in South America"]
     assert description_facts.countries(places, parts=True) == [
-        "US", "CA", *description_facts.criteria.REGIONS["south america"]]
+        "US", "CA", *description_facts.country_data.REGIONS["south america"]]
     # A pay range for part of a region may not cover the candidate's country, so the market stays unknown, even
     # when the market copied from the quote is the region alone.
     assert description_facts.countries(places) is None
@@ -321,7 +321,7 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     # A region with a leading "the", or a name for a group of regions, maps to its countries.
     (option("remote", "We hire remotely throughout the Americas and Latin America.",
             hiring_area=["the Americas", "Latin America"]),
-     ("remote", list(dict.fromkeys(description_facts.criteria.REGIONS["americas"] + description_facts.criteria.REGIONS["latin america"])))),
+     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["americas"] + description_facts.country_data.REGIONS["latin america"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
@@ -456,7 +456,7 @@ def anywhere(quote):
 
 def places(codes, quote):
     """Each country as the quote writes it. A country the quote does not name is left out, as a model would."""
-    words = [(code, [description_facts.COUNTRIES["names"][code], code, "U.S.", "Brasil"]) for code in codes or []]
+    words = [(code, [description_facts.country_data.COUNTRIES["names"][code], code, "U.S.", "Brasil"]) for code in codes or []]
     found = [next((word for word in options if description_facts.in_quote(word, quote)
                    and description_facts.country(word) == code), None) for code, options in words]
     return [word for word in found if word]
@@ -721,3 +721,10 @@ def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area(pay)
         option("remote", "Type: Remote", hiring_area=["Brazil"], area_quote=passage)]})
     claim = description_facts.ground(reading, f"Type: Remote\n{passage}")[0].work_options.claims[0]
     assert claim.value.hiring_area == ["BR"] and passage in claim.quote
+
+
+def test_code_detects_the_language_of_a_long_enough_description():
+    portuguese = ("Procuramos uma pessoa engenheira de dados para construir e manter os pipelines da empresa, com foco "
+                  "em qualidade, confiabilidade e documentação das informações usadas por todos os times.")
+    assert description_facts.posting_language(portuguese) == "pt"
+    assert description_facts.posting_language("Remote data role.") is None
