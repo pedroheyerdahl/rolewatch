@@ -29,6 +29,9 @@ USER_FINDS_DAYS = 30
 BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=timezone.utc)
 LICENSED_DAYS = 7
 LICENSED_ROOT = PRIVATE_EVALS / "licensed"
+# Job boards and aggregators whose listings repost employers' jobs. A licensed record linking to one is no reference.
+JOB_BOARDS = ("linkedin", "indeed", "glassdoor", "seek", "xing", "stepstone", "ziprecruiter", "monster", "jobstreet",
+              "naukri", "totaljobs", "jooble", "careerjet", "simplyhired", "infojobs", "catho", "bebee", "jora")
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
@@ -183,10 +186,17 @@ def cases(args):
                 raise ValueError(f"Unknown sample {ref['sample']!r} in {path}.")
             yield {"id": f"{ref['sample']}:{store.digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
                    "split": "test", "input": ref, "expected": {}, "steps": (), "providers": ()}
+        # A country the sample holds records for but nothing to score: the scorecard must name it, not drop it.
+        for country, records in data.get("unmeasured_countries", {}).items():
+            yield {"id": f"{data['sample']}:unmeasured:{country}", "group": f"unmeasured:{country}", "split": "test",
+                   "input": {"sample": data["sample"], "country": country, "unmeasured_records": records},
+                   "expected": {}, "steps": (), "providers": ()}
 
 
 def run(case):
     ref = case["input"]
+    if "unmeasured_records" in ref:
+        return {"unmeasured_records": ref["unmeasured_records"]}
     with store.db(control=True) as conn:
         found = lookup_all(conn, [ref])[0]
     if not found["found"]:
@@ -196,6 +206,8 @@ def run(case):
 
 def score(case, output):
     ref = case["input"]
+    if "unmeasured_records" in ref:
+        return {**output, "sample": ref["sample"], "country": ref["country"]}
     keys, alias = reference_keys(ref)
     return {**output, **{key: ref[key] for key in ("sample", "country", "family", "source_kind")},
             "match_keys": [*keys, alias]}
@@ -314,8 +326,15 @@ def index_metrics(conn):
 
 
 def scorecard(conn, rows):
+    """Recall over the scored references. A country with records but no reference is listed with recall None."""
+    unmeasured = {row["country"]: row["unmeasured_records"] for row in rows if "unmeasured_records" in row}
+    rows = [row for row in rows if "unmeasured_records" not in row]
+    by_country = _by(rows, "country") | {country: {"found": 0, "references": 0, "recall": None,
+                                                    "unmeasured_records": records}
+                                         for country, records in unmeasured.items()}
     return {"recall": _recall(rows),
-            "recall_by": {field: _by(rows, field) for field in ("sample", "country", "family", "source_kind")},
+            "recall_by": {field: _by(rows, field) for field in ("sample", "family", "source_kind")}
+            | {"country": dict(sorted(by_country.items()))},
             "workday_paths": workday_paths(rows), "capture_recapture": capture_recapture(rows),
             **index_metrics(conn)}
 
@@ -324,8 +343,9 @@ def summary(rows):
     valid = [row for row in rows if completed(row)]
     with store.db(control=True) as conn:
         card = scorecard(conn, valid)
-    return {"primary_errors": sum(not row["found"] for row in valid), "secondary_errors": 0,
-            "primary_denominator": len(valid), "secondary_denominator": 0, **card}
+    scored = [row for row in valid if "unmeasured_records" not in row]
+    return {"primary_errors": sum(not row["found"] for row in scored), "secondary_errors": 0,
+            "primary_denominator": len(scored), "secondary_denominator": 0, **card}
 
 
 def score_references(conn, references):
@@ -343,7 +363,8 @@ def markdown_details(report, _amount, _whole):
              "| Breakdown | Value | Found | References | Recall |", "| --- | --- | ---: | ---: | ---: |"]
     for field, groups in quality["recall_by"].items():
         for value, cell in groups.items():
-            lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {cell['recall']:.1%} |")
+            recall = "unmeasured" if cell["recall"] is None else f"{cell['recall']:.1%}"
+            lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {recall} |")
     paths = quality["workday_paths"]
     lines.extend(["", f"Workday by read path, of {paths['references']} references", "",
                   "| Path | Found | Recall |", "| --- | ---: | ---: |"])
@@ -391,20 +412,17 @@ def user_finds_references(conn):
     return list(references.values())
 
 
-def _first_party(url, domain):
-    """An ATS posting, or a page on the employer's own domain. A job board's listing is neither."""
-    if ats_lead(url):
-        return True
-    host = (urlsplit(url).hostname or "").casefold().removeprefix("www.")
-    domain = (domain or "").casefold().removeprefix("www.")
-    return bool(domain) and (host == domain or host.endswith("." + domain))
+def _job_board(url):
+    """The job board a link points at, when it is one of JOB_BOARDS, else None."""
+    labels = (urlsplit(url).hostname or "").casefold().split(".")
+    return next((board for board in JOB_BOARDS if board in labels), None)
 
 
 def licensed_references(root=LICENSED_ROOT):
     """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting.
 
-    A listing on a job board (LinkedIn, SEEK, XING) is not a posting the index could hold, so it is no reference;
-    the notes count those by host. A country with open records but no reference is unmeasured, not covered:
+    A listing on a job board (JOB_BOARDS) is not a posting the index could hold, so it is no reference; the notes
+    count those by board. Any other link counts, even one the index cannot parse, since missing it is a real gap. A country with open records but no reference is unmeasured, not covered:
     buy a sample for that country (idx-2b)."""
     jobs = []
     for path in sorted(root.glob("*.json")):
@@ -421,9 +439,8 @@ def licensed_references(root=LICENSED_ROOT):
         country = job.get("country_code") or UNKNOWN
         records[country] += 1
         url = job.get("final_url")
-        domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
-        if not url or not _first_party(url, domain):
-            listings[urlsplit(url or job.get("url") or "").hostname or "no link"] += 1
+        if not url or (board := _job_board(url)):
+            listings[board if url else _job_board(job.get("url") or "") or "no employer link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
                                              job.get("location") or "", country=country,

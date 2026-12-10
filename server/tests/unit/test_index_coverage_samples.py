@@ -99,17 +99,26 @@ def test_cases_reject_an_unknown_sample(tmp_path):
         list(index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))
 
 
-def test_licensed_references_keep_employer_postings_and_name_unmeasured_countries(tmp_path):
-    record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU",
-              "company_domain": "acme.example"}
+def test_licensed_references_skip_job_boards_and_name_unmeasured_countries(tmp_path, monkeypatch):
+    record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU"}
     (tmp_path / "page.json").write_text(json.dumps({"data": [
-        {**record, "final_url": "https://job-boards.greenhouse.io/acme/jobs/1"},
-        {**record, "final_url": "https://careers.acme.example/jobs/2"},
+        {**record, "final_url": "https://apply.workable.com/j/ABC123"},
+        {**record, "final_url": "https://jobs.acme.example/?locale=de_DE"},
         {**record, "final_url": "https://www.seek.com.au/job/3"},
-        {**record, "final_url": "https://careers.acme.example/jobs/4", "closed_at": "2026-12-09T12:00:00"},
+        {**record, "final_url": "https://jobs.acme.example/4", "closed_at": "2026-12-09T12:00:00"},
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
-    assert [ref["url"] for ref in references] == ["https://job-boards.greenhouse.io/acme/jobs/1",
-                                                   "https://careers.acme.example/jobs/2"]
-    assert notes == {"job_board_listings": {"www.seek.com.au": 1, "www.linkedin.com": 1},
-                     "references_by_country": {"AU": 2}, "unmeasured_countries": {"BR": 1}}
+    assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
+                                                   "https://jobs.acme.example/?locale=de_DE"]
+    assert notes == {"job_board_listings": {"seek": 1, "linkedin": 1}, "references_by_country": {"AU": 2},
+                     "unmeasured_countries": {"BR": 1}}
+
+    (tmp_path / "cases.json").write_text(json.dumps({"sample": "licensed", "references": references, **notes}))
+    monkeypatch.setattr(index_coverage, "index_metrics", lambda conn: {})
+    rows = []
+    for case in index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")):
+        output = ({"found": True} if "url" in case["input"] else index_coverage.run(case))
+        rows.append(index_coverage.score(case, output))
+    countries = index_coverage.scorecard(None, rows)["recall_by"]["country"]
+    assert countries["BR"] == {"found": 0, "references": 0, "recall": None, "unmeasured_records": 1}
+    assert countries["AU"]["references"] == 2
