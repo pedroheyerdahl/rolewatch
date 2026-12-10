@@ -114,9 +114,10 @@ def hand_over_postings(apply):
                 "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                 # A job a run already linked keeps its link.
                 [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None and not job["linked"]])
-            # Nothing rereads a retired source, so its last check no longer says the page is there (or gone).
-            conn.execute(f"""UPDATE job_sources s SET on_board=false, last_check_present=NULL
-                             WHERE {RETIRED_SOURCE} AND (s.on_board OR s.last_check_present IS NOT NULL)""")
+            # Nothing rereads a retired source, so its last check no longer says the page is there. A check that found
+            # the page gone stays true, and keeps the label the previous release shows after a rollback.
+            conn.execute(f"""UPDATE job_sources s SET on_board=false, last_check_present=NULLIF(s.last_check_present,true)
+                             WHERE {RETIRED_SOURCE} AND (s.on_board OR s.last_check_present)""")
             shown = {job["id"] for job in jobs if job["shown"]}
             counts = Counter()
             for job in conn.execute(f"""

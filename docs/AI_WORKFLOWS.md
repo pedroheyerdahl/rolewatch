@@ -229,7 +229,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.4 Watched boards
 
-**Contract.** A board the user watches is read in full on every run, and its new openings go through title triage and screening. The user chose the board, so the `MATCH_CANDIDATES` cut on index matches does not apply to it. An application saved from a watched board is linked to that board, so a listing that disappears after a complete read shows as closed; the same requisition on another watched board does not link it. Other applications follow their index opening. A failed read keeps the last known state.
+**Contract.** A board the user watches is read in full on every run, and its new openings go through title triage and screening. The user chose the board, so the `MATCH_CANDIDATES` cut on index matches does not apply to it. An application saved from a watched board is linked to that board, so a listing that disappears after a complete read shows as closed unless its index opening is still open; the same requisition on another watched board does not link it. Other applications follow their index opening. A failed read keeps the last known state.
 
 **Structure.** Code only, with the same adapters as the crawl. Title triage (5.1) decides new titles before Workday detail reads.
 

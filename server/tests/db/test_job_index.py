@@ -2820,6 +2820,8 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
         copied = store.ingest_posting(conn, web, profile, found)[0]
         gone = store.ingest_posting(conn, POSTING, profile, found)[0]
         store.record_presence(conn, "web", [copied, gone])
+        store.record_presence(conn, "old-page", [gone])
+        store.record_absences(conn, "old-page")
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
 
     pilot.hand_over_postings(apply=False)
@@ -2830,9 +2832,11 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     assert [posting_status(job)["open"] for job in (applied, copied, gone)] == [True, True, False]
     assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
         [applied, copied])
-    # A retired source's last check no longer counts for or against the page.
-    assert index_rows("SELECT DISTINCT on_board,last_check_present FROM job_sources") == [
-        {"on_board": False, "last_check_present": None}]
+    # A retired source's last check no longer says the page is there; one that found it gone stands.
+    assert index_rows("SELECT source_id,on_board,last_check_present FROM job_sources ORDER BY source_id,job_id") == [
+        {"source_id": "old-page", "on_board": False, "last_check_present": False},
+        {"source_id": "web", "on_board": False, "last_check_present": None},
+        {"source_id": "web", "on_board": False, "last_check_present": None}]
     replacements = [ats_identity_key(posting_key(board["kind"], board["url"], req)) for req in ("99", "98")]
     replacements.append(url_identity_key(WORKDAY_REPOST))
     assert index_rows("SELECT %s::text[] <@ identity_keys AS kept FROM jobs WHERE id=%s", replacements, applied) == [

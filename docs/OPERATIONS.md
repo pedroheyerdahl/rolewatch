@@ -441,10 +441,14 @@ application, and each job only those sightings kept open, that the index holds
 (by posting key, or as the one opening sharing its identity keys) is linked to
 that opening, and the untracked sightings stop counting as open. Applications
 are linked even when nothing sights them any more, because matching skips jobs
-the user already decided on. Rolling the release back does not
-undo the hand-over; the previous release then shows those jobs as closed, and an
-application whose cleared sighting was on a web page stays closed even when a
-later search finds the job again.
+the user already decided on. Checks that found a page gone are kept. Rolling
+the release back does not undo the hand-over, and rerunning `--apply` does not
+either. The previous release keeps an inbox job open only while its linked
+opening is open. It labels an application Closed only when a kept check found the
+page gone and no other source still shows it, and it ignores the index for that
+label, so an application the index closed shows no label there. An application
+whose cleared sighting was on a web page stays closed even when a later search
+finds the job again.
 
 ### Versioned index board facts
 
