@@ -186,6 +186,33 @@ def workday_paths(rows):
                for name, count in counts.items()}}
 
 
+def _pair(first, second, field, paired):
+    """Extend `paired` (second's index to first's) to a largest one-to-one pairing of rows sharing a `field` key, so the
+    count does not depend on row order. Rows already paired stay paired."""
+    by_key = defaultdict(list)
+    for index, row in enumerate(second):
+        for key in row[field]:
+            by_key[key].append(index)
+    taken = set(paired.values())
+    candidates = {index: sorted({other for key in row[field] for other in by_key[key]})
+                  for index, row in enumerate(first) if index not in taken}
+    fixed = set(paired)
+
+    def augment(index, seen):
+        for other in candidates.get(index, ()):
+            if other in seen or other in fixed:
+                continue
+            seen.add(other)
+            if other not in paired or augment(paired[other], seen):
+                paired[other] = index
+                return True
+        return False
+
+    for index in candidates:
+        augment(index, set())
+    return paired
+
+
 def capture_recapture(rows):
     """Lincoln-Petersen per cell for each pair of samples that overlap there."""
     cells = defaultdict(lambda: defaultdict(list))
@@ -196,17 +223,13 @@ def capture_recapture(rows):
     estimates = []
     for cell, samples in sorted(cells.items()):
         for first, second in combinations(sorted(samples), 2):
-            # Pair each opening at most once, so two references cannot both recapture one.
-            unmatched = list(samples[second])
-            overlap = 0
-            for row in samples[first]:
-                match = next((other for other in unmatched if set(other["match_keys"]) & set(row["match_keys"])), None)
-                if match is not None:
-                    unmatched.remove(match)
-                    overlap += 1
-            if not overlap:
+            # Pair each opening at most once, so two references cannot both recapture one. Exact requisitions pair
+            # first, then the rest by employer, title, and place, each as large a pairing as the keys allow.
+            paired = _pair(samples[first], samples[second], "match_keys", {})
+            paired = _pair(samples[first], samples[second], "match_aliases", paired)
+            if not (overlap := len(paired)):
                 continue
-            union = samples[first] + unmatched
+            union = samples[first] + [row for index, row in enumerate(samples[second]) if index not in paired]
             # Each sample is a draw from the cell, so recall on their union estimates the index's share of the total.
             estimates.append({"country": cell[0], "family": cell[1] if len(cell) > 1 else None,
                               "samples": [first, second], "first": len(samples[first]),
@@ -283,7 +306,7 @@ def scored(ref, result):
     """One reference's scorecard row: its lookup result, the cells it counts in, and the keys capture-recapture pairs on."""
     keys, aliases = reference_keys(ref)
     return {**result, **{key: ref[key] for key in ("sample", "country", "family", "source_kind")},
-            "match_keys": [*keys, *aliases]}
+            "match_keys": keys, "match_aliases": aliases}
 
 
 def score_references(conn, references):

@@ -70,6 +70,16 @@ def test_capture_recapture_pairs_each_opening_once():
     assert (cell["overlap"], cell["estimated_total"], cell["index_share"]) == (1, 2.0, 0.5)
 
 
+def test_capture_recapture_pairs_requisitions_first_whatever_the_order():
+    audit = [coverage_row("audit", "https://acme.example/x", "Nurse", "Leeds"),
+             coverage_row("audit", "https://acme.example/y", "Nurse", "York")]
+    licensed = [coverage_row("licensed", "https://acme.example/y", "Nurse", "York | Leeds"),
+                coverage_row("licensed", "https://board.example/w", "Nurse", "Leeds")]
+    for rows in (audit + licensed, audit[::-1] + licensed[::-1]):
+        cell, = index_coverage.capture_recapture(rows)
+        assert (cell["overlap"], cell["estimated_total"]) == (2, 2.0)
+
+
 def test_fallback_location_matches_whole_places():
     assert index_coverage._location_agrees("York, England", "Leeds, England | York, England")
     assert not index_coverage._location_agrees("York, England", "New York, NY, USA")
