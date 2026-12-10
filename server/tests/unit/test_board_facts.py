@@ -306,8 +306,11 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("US Remote", [("remote", ["US"], [])]),
     ("Remote - Worldwide", [("remote", "anywhere", [])]),
     ("Remote - LATAM", [("remote", REGIONS["latam"], [])]),
-    # A comma separates entries when each names its own mode.
+    # A comma, or an `or`, separates entries when each names its own mode.
     ("LATAM (Remote), US (Remote)", [("remote", [*REGIONS["latam"], "US"], [])]),
+    ("Remote, US or Remote, Ontario, Canada", [("remote", ["US", "CA"], ["Ontario, Canada"])]),
+    # A three-letter country code names its country.
+    ("CZE - Remote", [("remote", ["CZ"], [])]),
     ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.
@@ -623,6 +626,9 @@ def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_state
 @pytest.mark.parametrize("kind, raw, options", [
     # Workday postings saved before the adapter kept the payload hold only their labels and workplace.
     ("workday", {"place_labels": ["Singapore"], "workplaceType": "Hybrid"}, [("hybrid", ["SG"], [])]),
+    # So do schema.org postings. Teamtailor's saved applicant requirements, listed first, state no hiring area.
+    ("teamtailor", {"place_labels": ["United States", "Wasquehal, FR"], "screening_locations": ["United States"],
+                    "workplaceType": None}, [(None, ["FR"], ["Wasquehal, FR"])]),
     # A SmartRecruiters location that is neither hybrid nor remote is on-site.
     ("smartrecruiters", {"location": {"city": "Pune", "country": "in", "remote": False, "hybrid": False}},
      [("onsite", ["IN"], ["Pune, in"])]),
