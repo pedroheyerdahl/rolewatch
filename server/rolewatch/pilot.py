@@ -59,8 +59,9 @@ def rescreen_old_policy(apply):
 
 # Open-state sightings on boards nobody watches and on web pages. Per-user discovery reread them, and nothing does
 # after the cutover to the index.
-UNTRACKED_SIGHTING = """s.on_board AND NOT EXISTS (
+RETIRED_SOURCE = """NOT EXISTS (
     SELECT FROM sources w WHERE (w.workspace_id,w.id)=(s.workspace_id,s.source_id) AND w.watched)"""
+UNTRACKED_SIGHTING = f"s.on_board AND {RETIRED_SOURCE}"
 HANDOVER_EXAMPLES = 3
 
 
@@ -106,7 +107,9 @@ def hand_over_postings(apply):
                 "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                 # A job a run already linked keeps its link.
                 [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None and not job["linked"]])
-            conn.execute(f"UPDATE job_sources s SET on_board=false WHERE {UNTRACKED_SIGHTING}")
+            # Nothing rereads a retired source, so its last check no longer says the page is there (or gone).
+            conn.execute(f"""UPDATE job_sources s SET on_board=false, last_check_present=NULL
+                             WHERE {RETIRED_SOURCE} AND (s.on_board OR s.last_check_present IS NOT NULL)""")
             shown = {job["id"] for job in jobs if job["shown"]}
             counts = Counter()
             for job in conn.execute(f"""

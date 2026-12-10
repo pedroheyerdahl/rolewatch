@@ -2800,7 +2800,9 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     assert [posting_status(job)["open"] for job in (applied, copied, gone)] == [True, True, False]
     assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
         [applied, copied])
-    assert index_rows("SELECT DISTINCT on_board FROM job_sources") == [{"on_board": False}]
+    # A retired source's last check no longer counts for or against the page.
+    assert index_rows("SELECT DISTINCT on_board,last_check_present FROM job_sources") == [
+        {"on_board": False, "last_check_present": None}]
     replacements = [ats_identity_key(posting_key(board["kind"], board["url"], req)) for req in ("99", "98")]
     assert index_rows("SELECT %s::text[] <@ identity_keys AS kept FROM jobs WHERE id=%s", replacements, applied) == [
         {"kept": True}]

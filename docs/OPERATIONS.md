@@ -431,9 +431,10 @@ hold them under one opening, and applications that will show as closed, with exa
 changes nothing. It first copies each application's requisitions that discovery
 verified into the job's identity keys, since discovery history is no longer read.
 With the owner's approval, run it again with `--apply` outside
-crawl windows, then once more after the next boards crawl. Workday and slow-site
-reads publish between slots, and the second run links any application whose
-opening they published during the first; linking is idempotent. Each
+crawl windows, then again once the next boards crawl and the Workday and
+slow-site runs that follow it have finished. Those runs publish between slots,
+and each rerun links any application whose opening they published since the
+last; linking is idempotent, so a further rerun is safe. Each
 application, and each job only those sightings kept open, that the index holds
 (by posting key, or as the one opening sharing its identity keys) is linked to
 that opening, and the untracked sightings stop counting as open. Applications
