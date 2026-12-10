@@ -660,9 +660,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert issue["category"] == "model_refusal"
         from langchain_core.messages import AIMessage
 
-        monkeypatch.setattr(graph, "invoke_screening", Mock(return_value={
-            "parsed": None, "parsing_error": graph.ModelRefusalError(raw_message=AIMessage(content="")), "raw": None,
-        }))
+        monkeypatch.setattr(graph, "invoke_screening",
+                            Mock(side_effect=graph.ModelRefusalError(raw_message=AIMessage(content=""))))
         matcher = graph.build_graph()
         for _ in range(screening_runs.MAX_ATTEMPTS - 1):
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
@@ -702,7 +701,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
         limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
     checks = []
 
-    def invoke(schema, _prompt, _payload, *, step):
+    def invoke(schema, _prompt, _payload, *, step, model):
         checks.append(step)
         if schema is graph.FitAssessment:
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
@@ -774,7 +773,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
-    def screen(_schema, _prompt, data, *, step):
+    def screen(_schema, _prompt, data, *, step, model):
         if step == "qualification_confirmation":
             assert data["quote"] == requirement
             assert data["profile_facts"] == [missing_experience]
