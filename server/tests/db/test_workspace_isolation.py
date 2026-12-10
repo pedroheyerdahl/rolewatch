@@ -15,6 +15,7 @@ from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
+from rolewatch.schedule import CATCH_UP
 from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
 from datetime import UTC
 
@@ -548,7 +549,8 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
     scheduler = new_workspace("user_scheduler")
-    slot = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    # Long enough ago that the real clock, when maintenance runs again, no longer catches this slot up.
+    slot = datetime.now(UTC).replace(second=0, microsecond=0) - CATCH_UP - timedelta(minutes=2)
     rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({

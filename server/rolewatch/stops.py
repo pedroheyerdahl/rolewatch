@@ -4,7 +4,7 @@ A stop is a listed operational event, a provider billing failure, or an expectat
 Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo counts the other stops since the last one."""
 import logging
 from contextlib import contextmanager
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from threading import Lock
 from time import monotonic
 from zoneinfo import ZoneInfo
@@ -15,7 +15,8 @@ from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
-from .store import PENDING_INVITE_REQUEST, database_url, db
+from .schedule import CATCH_UP, latest_slot
+from .store import PENDING_INVITE_REQUEST, database_url, db, scheduled_searches
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -173,8 +174,23 @@ def watch():
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
         unmet += [f"workday_reads_idle proxy {lane}" if lane is not None else "workday_reads_idle"
                   for lane in _idle_workday_lanes(conn)]
+        dropped = _dropped_search_slots(conn, now)
     for name in unmet:
         record("watchdog", name)
+    for workspace_id, slot in dropped:
+        record("watchdog", f"search_slot_dropped {slot:%d %b %H:%M} UTC", workspace_id)
+
+
+def _dropped_search_slots(conn, now):
+    """The scheduled searches (workspace, slot) that slipped past the catch-up window without a run.
+
+    Checks the day after the window, and a later queued slot also covers an earlier one, since it searched since."""
+    dropped = []
+    for schedule in scheduled_searches(conn):
+        slot = latest_slot(now - CATCH_UP, schedule["rule"], within=timedelta(days=1))
+        if slot is not None and not (schedule["queued_slot"] and schedule["queued_slot"] >= slot):
+            dropped.append((schedule["workspace_id"], slot))
+    return dropped
 
 
 def _idle_workday_lanes(conn):

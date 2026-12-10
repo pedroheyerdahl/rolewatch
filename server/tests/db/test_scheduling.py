@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from tests.search_fixtures import process_next
 
-from rolewatch import api, screening_runs, store, worker
+from rolewatch.schedule import CATCH_UP
+from rolewatch import api, screening_runs, stops, store, worker
 
 
 @pytest.fixture
@@ -48,10 +49,17 @@ def test_later_slot_queues_once_while_previous_collection_is_busy(conn, schedule
 
 def test_scheduled_slot_expires_while_waiting_to_queue(conn, monkeypatch, scheduled, slot):
     monkeypatch.setattr(worker, "datetime", Mock(now=Mock(
-        return_value=slot + timedelta(minutes=1),
+        return_value=slot + CATCH_UP + timedelta(minutes=1),
     )))
     assert not worker.queue_scheduled_run(slot)
     assert not conn.execute("SELECT 1 FROM runs").fetchone()
+
+
+def test_a_missed_slot_is_queued_once_after_the_worker_was_busy(conn, scheduled, slot):
+    late = slot + timedelta(hours=3, minutes=7)
+    assert worker.queue_scheduled_run(slot, now=late)
+    assert not worker.queue_scheduled_run(slot, now=late + timedelta(seconds=5))
+    assert conn.execute("SELECT scheduled_for FROM runs").fetchall() == [{"scheduled_for": slot}]
 
 
 def test_a_due_search_takes_priority_between_preference_update_batches(conn, monkeypatch, scheduled, slot):
@@ -158,3 +166,16 @@ def test_off_slot_poll_does_not_wait_for_profile_edits(workspace_database, slot,
         store.search_rule(editor, lock=True)
         worker.maintenance_tick()
     enqueue.assert_not_called()
+
+
+def test_a_slot_past_the_catch_up_window_without_a_run_is_reported_as_dropped(workspace_database, slot):
+    with TestClient(api.app) as client:
+        assert client.put("/api/criteria", json={"residence": "BR", "skills": ["Build pipelines"]}).status_code == 200
+        assert client.put("/api/schedule", json={"mode": "daily", "times": ["08:00"], "timezone": "UTC"}).status_code == 200
+    with store.db(control=True) as conn:
+        late = slot + CATCH_UP + timedelta(minutes=1)
+        assert [dropped for _, dropped in stops._dropped_search_slots(conn, late)] == [slot]
+        assert not stops._dropped_search_slots(conn, slot + timedelta(hours=1))
+        conn.execute("""INSERT INTO runs(workspace_id,id,kind,scheduled_for)
+                        SELECT workspace_id,gen_random_uuid(),'search',%s FROM profile""", (slot,))
+        assert not stops._dropped_search_slots(conn, late)
