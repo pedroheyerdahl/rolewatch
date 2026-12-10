@@ -380,7 +380,7 @@ def _decode_openai_error(data, raw):
     raise ValueError(f"Unknown recorded OpenAI parsing error: {kind}")
 
 
-def _completion_usage(completion) -> UsageMetadata | None:
+def completion_usage(completion) -> UsageMetadata | None:
     if completion is None or (tokens := completion.usage) is None:
         return None
     usage: UsageMetadata = {"input_tokens": tokens.prompt_tokens, "output_tokens": tokens.completion_tokens,
@@ -421,12 +421,12 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
             return model.invoke(messages, config=config)
         except ContentFilterFinishReasonError as error:
             # The SDK can raise before LangChain has a response or runs its usage callback.
-            filtered_usage = _completion_usage(error.completion)
+            filtered_usage = completion_usage(error.completion)
             if filtered_usage is not None and usage is not None and not usage.usage_metadata:
                 usage.usage_metadata[error.completion.model or ""] = filtered_usage
             raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
         except LengthFinishReasonError as error:
-            if observer is not None and not usage.usage_metadata and (tokens := _completion_usage(error.completion)):
+            if observer is not None and not usage.usage_metadata and (tokens := completion_usage(error.completion)):
                 usage.usage_metadata[error.completion.model or ""] = tokens
             raise
         finally:

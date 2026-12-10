@@ -6,6 +6,7 @@ from datetime import timedelta, UTC
 
 from ..queues import SCREENING_INPUT
 from ..store import identity_keys
+from ..text import text_key
 from .recordings import private_path, write_json
 
 SAMPLE_VERSION = "screening-sample-v1"
@@ -110,7 +111,7 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
     for row in rows:
         if row["created_at"] <= start:
             continue
-        row["employer"] = " ".join(row["employer"].casefold().split())
+        row["employer"] = text_key(row["employer"])
         groups["before_exclusions"].append(row)
         if row["recheck"]:
             groups["rechecks"].append(row)

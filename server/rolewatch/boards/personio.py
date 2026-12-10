@@ -54,7 +54,7 @@ def _salary(raw):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(r"/(xml)/?"), ""),
+    (_HOST, re.compile(r"/(xml)/?")),
     opening=(r"/job/(?P<req>\d+)", "https://{host}/xml", None),
     read_board=_read_board, places=places, salary=_salary,
     description=lambda raw: format_description([(name or "Details", value) for name, value in raw.get("descriptions", [])]),

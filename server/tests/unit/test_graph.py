@@ -130,14 +130,21 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
     assert (result["model_calls"], reads["description"], model.calls) == (3, 2, [])
 
 
-def test_a_board_pay_conflict_stays_unknown_when_the_last_description_read_fails(model, reads):
+@pytest.mark.parametrize(("board", "criteria", "criterion"), [
+    ({"workplaceType": "remote",
+      "salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}},
+     {}, "salary_minimum"),
+    ({"workplaceType": "remote", "categories": {"commitment": "Internship"}},
+     {"employment_types": ["full-time"]}, "employment_types"),
+])
+def test_a_board_conflict_stays_unknown_when_the_last_description_read_fails(model, reads, board, criteria, criterion):
     """A failed read is never evidence against a job, so the board's conflict waits as an unknown."""
     reads["facts"] = OSError("Luna connection lost")
-    pay = {"salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}}
-    result = screen(opening(pay, workplaceType="remote"), final=True)["result"]
+    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], **criteria}}
+    result = screen(opening(board), profile, final=True)["result"]
     assert result["outcome"] != "excluded"
-    assert ("salary_minimum", "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
-                                                 for unknown in result["unknowns"]}
+    assert (criterion, "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
+                                          for unknown in result["unknowns"]}
 
 
 def test_a_board_location_conflict_stands_when_a_spending_limit_defers_the_description(model, reads):
@@ -154,16 +161,6 @@ def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, rea
         "pay": {"unread_cause": "read_failed"}})
     result = screen(opening({}), final=True)["result"]
     assert (result["outcome"], result["screening_criterion"]) == ("excluded", "work_arrangements")
-
-
-def test_an_employment_type_conflict_stays_unknown_when_the_last_description_read_fails(model, reads):
-    reads["facts"] = OSError("Luna connection lost")
-    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "employment_types": ["full-time"]}}
-    result = screen(opening({"workplaceType": "remote", "categories": {"commitment": "Internship"}}), profile,
-                    final=True)["result"]
-    assert result["outcome"] != "excluded"
-    assert ("employment_types", "read_failed") in {(unknown["criterion"], unknown["unread_cause"])
-                                                  for unknown in result["unknowns"]}
 
 
 def test_a_remote_label_stays_unconfirmed_for_a_remote_only_search_when_its_form_fails(model, reads):
@@ -298,7 +295,7 @@ def test_profile_question_requires_a_grounded_unanswered_requirement(grounded, a
         outcome="needs_review", reason="The API maintenance requirement is unresolved.", requirements_fit="unknown",
         evidence=[{"quote": duty, "fact_ids": ["context"]}], central_duty=duty,
         profile_question={"experience": experience, "quote": requirement if grounded else "Invented requirement"}))
-    card = graph.grounded_fit(reply, f"{duty}\n{requirement}", facts)
+    card = graph.grounded_fit(reply, opening(description=f"{duty}\n{requirement}"), facts)
     if grounded and not already_answered:
         assert card["outcome"] == "needs_review"
         assert card["profile_question"] == {
@@ -314,13 +311,13 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     adjacent = "带领团队采用智能体工具。"
     base = fit_reply(outcome="plausible", reason="There is overlap with agent tooling.", requirements_fit="gaps",
                      evidence=[{"quote": adjacent, "fact_ids": ["context"]}], central_duty=primary)
-    assess = lambda **updates: graph.grounded_fit(graph.FitAssessment(**base | updates), primary + "\n" + adjacent,
-                                                  DEMO_PROFILE["facts"])
+    assess = lambda **updates: graph.grounded_fit(graph.FitAssessment(**base | updates),
+                                                  opening(description=primary + "\n" + adjacent), DEMO_PROFILE["facts"])
 
     assert (assess()["outcome"], assess()["requirements_fit"]) == ("plausible", "gaps")
     other = assess(primary_work="other")
     assert (other["outcome"], other["screening_criterion"]) == ("excluded", "skills")
-    assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
+    assert other["evidence"] == [{"quote": primary, "fact_ids": [], "source_url": "https://example.test/jobs/1"}]
     assert assess(primary_work="other", outcome="excluded", requirements_fit="conflict") == other
     # An opening the step cannot place outside the brief is shown, never flagged for review.
     assert assess(primary_work="other", central_duty="Invented duty")["outcome"] == "plausible"
@@ -339,7 +336,7 @@ def test_fit_evidence_matches_across_case_and_whitespace_and_drops_bad_citations
     reply = graph.FitAssessment(**fit_reply(central_duty=quote, evidence=[
         {"quote": quote, "fact_ids": ["context"]}, {"quote": "Own the production search service.", "fact_ids": ["context"]},
         {"quote": quote, "fact_ids": ["unknown"]}]))
-    card = graph.grounded_fit(reply, duty, DEMO_PROFILE["facts"])
+    card = graph.grounded_fit(reply, opening(description=duty), DEMO_PROFILE["facts"])
     assert (card["outcome"], card["central_duty"]) == ("strong", duty)
     assert card["evidence"] == [{"quote": duty, "fact_ids": ["context"]}]
 
@@ -412,6 +409,33 @@ def test_a_qualification_conflict_cites_the_profile_fact_it_contradicts(monkeypa
     assert (step, payload["quote"], payload["profile_facts"]) == ("qualification_confirmation", requirement, [fact])
 
 
+def test_a_language_conflict_is_confirmed_against_the_saved_languages(monkeypatch, reads):
+    requirement = "Fluent German is required."
+    replies = Model(fit_reply(language_conflict={"quote": requirement}))
+    monkeypatch.setattr(graph, "invoke_screening", replies)
+    posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
+                      description=f"{DUTY}\n{requirement}")
+    result = screen(posting)["result"]
+    step, payload = replies.calls[1]
+    assert (step, payload["quote"], payload["candidate_languages"]) == (
+        "requirement_confirmation", requirement, REMOTE["languages"])
+    assert (result["outcome"], result["screening_criterion"], result["requirements_fit"]) == (
+        "excluded", "languages", "conflict")
+    assert result["evidence"] == [{"quote": requirement, "fact_ids": [], "source_url": posting["url"]}]
+
+
+def test_code_detects_an_excluded_posting_language_with_no_model_call(model, reads):
+    german = ("Wir suchen eine erfahrene Person, die unsere Datenplattform aufbaut, betreibt und gemeinsam mit "
+              "den Fachbereichen weiterentwickelt, mit Fokus auf Qualität und Zuverlässigkeit.")
+    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "excluded_posting_languages": ["de"]}}
+    result = screen(opening({"workplaceType": "remote"}, description=german), profile)["result"]
+    # The board states no language, so the code's detection cites the description.
+    assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
+        "excluded", "excluded_posting_languages", "description_facts")
+    assert (result["model_calls"], reads["description"], model.calls) == (0, 0, [])
+    assert result["evidence"][0]["quote"] == german
+
+
 @pytest.mark.parametrize("still_applies", [True, False])
 def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, reads, still_applies):
     quote = "Join the on-call rotation."
@@ -420,8 +444,11 @@ def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, rea
                                    description=f"Own data pipelines. {quote}"),
                 "profile": {**REMOTE, "criteria": criteria},
                 "preference_conflict": {"kind": "required_duty", "preference": "on-call", "quote": quote}}
+    # The model returns its refusal as the reply's parsing error, and the step raises it.
     refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
-    monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: {"parsing_error": refusal})
+    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(graph, "invoke_openai", lambda *args, **kwargs: {"raw": None, "parsed": None,
+                                                                          "parsing_error": refusal})
     attempt = graph.ScreeningAttempt(read_form=lambda _url: Form(state="no_reader"), research=lambda *a, **k: (None, None))
     workflow = graph.build_graph()
     if not still_applies:

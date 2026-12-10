@@ -5,11 +5,10 @@ from contextlib import suppress
 from decimal import Decimal
 from time import monotonic
 from urllib.error import HTTPError
-from urllib.request import Request
 
 from .config import exa_api_key
 from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
-from .source_http import ResponseTooLarge, read_response
+from .source_http import ResponseTooLarge, build_request, read_response
 from .telemetry import stage, event
 
 
@@ -35,8 +34,8 @@ def post(endpoint, payload, error_type=ExaError, *, step):
         key = exa_api_key()
         if not key:
             raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
-        request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
-                          headers={"Content-Type": "application/json", "x-api-key": key}, method="POST")
+        request = build_request(f"https://api.exa.ai/{endpoint}", "application/json", payload,
+                                headers={"x-api-key": key})
         try:
             call = reserve_call("exa", maximum_cost)
         except PaidUsageLimit as error:

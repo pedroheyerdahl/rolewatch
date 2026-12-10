@@ -18,6 +18,7 @@ from .criteria import Term, WorkStatement
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import digest
 from .telemetry import event
+from .text import text_key
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
@@ -316,10 +317,6 @@ def resume_record_id(section, row):
     return section + "-" + digest("\0".join(row.get(field, "").casefold() for field in fields))[:24]
 
 
-def _fact_key(text: str) -> str:
-    return " ".join(text.split()).casefold()
-
-
 SKILL_PREFIX = "Skill: "
 
 
@@ -338,7 +335,7 @@ NO_EXPERIENCE_PREFIX = "No experience with "
 
 
 def experience_fact_id(experience: str) -> str:
-    return EXPERIENCE_FACT_PREFIX + digest(_fact_key(experience))[:24]
+    return EXPERIENCE_FACT_PREFIX + digest(text_key(experience))[:24]
 
 
 def profile_facts(profile):
@@ -364,10 +361,10 @@ def profile_facts(profile):
             seen.add(key)
     if all(fact["id"].startswith("skill-") for fact in facts):
         return facts + structured
-    covered = {_fact_key(text) for text in seen}
-    covered.update(_fact_key(skill_name(fact)) for fact in facts if fact["id"].startswith("skill-"))
+    covered = {text_key(text) for text in seen}
+    covered.update(text_key(skill_name(fact)) for fact in facts if fact["id"].startswith("skill-"))
     return [
-        fact for fact in facts if fact["id"].startswith("skill-") or _fact_key(fact["text"]) not in covered
+        fact for fact in facts if fact["id"].startswith("skill-") or text_key(fact["text"]) not in covered
     ] + structured
 
 

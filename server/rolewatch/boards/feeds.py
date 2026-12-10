@@ -3,6 +3,7 @@ import json
 import re
 from urllib.parse import parse_qs
 
+from .. import source_http
 from .common import Adapter, extended_description, format_description, plain
 from .facts import ashby_address
 
@@ -183,22 +184,33 @@ def _workable_openings(rows):
     yield from unkeyed
 
 
+def _feed_reader(query, *, rows=lambda payload: payload.get("jobs") if isinstance(payload, dict) else None, merge=None):
+    """The board reader of a feed ATS: one request for every listed opening, merged where the feed repeats one."""
+    def read_board(source):
+        jobs = rows(source_http.fetch_json(f"{source['url']}?{query}"))
+        if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
+            raise ValueError("Invalid ATS response")
+        jobs = [raw for raw in jobs if raw.get("isListed") is not False]
+        return list(merge(jobs)) if merge else jobs
+    return read_board
+
+
 ADAPTERS = {
     "ashby": Adapter(
-        (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
-        lead=_public_lead("ashby"), places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
+        (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$")),
+        read_board=_feed_reader("includeCompensation=true"), lead=_public_lead("ashby"), places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
     ),
     "greenhouse": Adapter(
-        (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"),
-        lead=_public_lead("greenhouse"), places=_greenhouse_places, salary=_greenhouse_salary,
+        (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$")),
+        read_board=_feed_reader("content=true"), lead=_public_lead("greenhouse"), places=_greenhouse_places, salary=_greenhouse_salary,
     ),
     "lever": Adapter(
-        (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json"),
-        lead=_public_lead("lever"), list_rows=lambda payload: payload, places=_lever_places,
+        (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$")),
+        read_board=_feed_reader("mode=json", rows=lambda payload: payload), lead=_public_lead("lever"), places=_lever_places,
         description=extended_description, salary=_lever_salary,
     ),
     "workable": Adapter(
-        (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$"), "details=true"),
-        lead=_public_lead("workable"), merge_openings=_workable_openings, places=_workable_places,
+        (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$")),
+        read_board=_feed_reader("details=true", merge=_workable_openings), lead=_public_lead("workable"), places=_workable_places,
     ),
 }

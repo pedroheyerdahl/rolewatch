@@ -12,7 +12,8 @@ from ... import description_facts
 from ...posting_facts import AUTHORIZATION_KINDS, merge
 from ..posting_facts_sample import confirmed_rows, load_sample
 from ..scorecard import completed
-from ._panel import case_input, read_panel, text_key
+from ._panel import case_input, read_panel
+from ...text import text_key
 
 STEP = description_facts.STEP
 STEPS = (description_facts.LOCATION_STEP, STEP)

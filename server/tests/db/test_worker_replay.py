@@ -591,7 +591,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         evaluate = graph.assess_fit
 
         def screen(envelope, facts):
-            graph.invoke_screening(graph.FitAssessment, "", {}, step="screening_fit")
+            graph.invoke_screening(graph.FitAssessment, "", {}, step="screening_fit", model=graph.FIT_MODEL)
             return evaluate(envelope, facts)
 
         monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)

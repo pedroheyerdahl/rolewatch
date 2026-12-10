@@ -5,7 +5,6 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment
-from protego import Protego
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from . import source_http
@@ -340,12 +339,16 @@ class PublicSite:
     def _rules(self, url):
         host = urlsplit(url).hostname
         if host not in self.robots:
-            _, status, _, body = self._follow(f"https://{host}/robots.txt", self._fetch)
-            if status in (401, 403):
-                raise Unsupported("The site refuses access to robots.txt.")
-            if status not in (200, 404, 410):
-                raise Unavailable("robots.txt could not be read.")
-            self.robots[host] = Protego.parse(body.decode("utf-8", "replace") if status == 200 else "")
+            def status(robots_url):
+                _, code, _, body = self._follow(robots_url, self._fetch)
+                return code, body
+
+            try:
+                self.robots[host] = source_http.read_robots(host, status)
+            except source_http.RobotsRefused as error:
+                raise Unsupported("The site refuses access to robots.txt.") from error
+            except source_http.RobotsUnavailable as error:
+                raise Unavailable("robots.txt could not be read.") from error
         return self.robots[host]
 
     @staticmethod
@@ -373,11 +376,8 @@ class PublicSite:
             url = site_url(self.root, url, headers.get("location"))
         raise Unavailable("Public page exceeded the redirect limit.")
 
-    def fetch_page(self, url):
-        return self._follow(url, self._fetch_allowed)
-
     def read(self, url):
-        url, status, _, body = self.fetch_page(url)
+        url, status, _, body = self._follow(url, self._fetch_allowed)
         if status != 200:
             raise HTTPError(url, status, "Extractor page unavailable", None, None)
         return PageSample(url=url, body=body.decode("utf-8", "replace"))

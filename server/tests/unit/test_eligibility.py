@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch.countries import REGIONS
-from rolewatch.eligibility import Settings, check
+from rolewatch.eligibility import Settings, check, pay_fit
 from rolewatch.posting_facts import Fact, PostingFacts, merge
 
 
@@ -131,6 +131,20 @@ def test_pay_that_does_not_apply_to_the_candidate_stays_unverified(pay_claim):
 def test_one_pay_range_above_the_minimum_keeps_the_posting():
     settings = {"salary_minimum": 120000, "pay_currency": "USD", "residence": "BR"}
     assert decide(settings, pay=fact(pay(100000), pay(150000))).outcome == "continue"
+
+
+@pytest.mark.parametrize(("settings", "pay_claims", "excluded_on", "label"), [
+    ({}, [pay(150000)], None, "unknown"),
+    ({"pay_currency": "USD"}, [pay(150000)], None, "preferred_currency"),
+    ({"pay_currency": "USD", "salary_minimum": 120000}, [pay(100000, market=["US"])], None, "unknown"),
+    # The minimum is saved yearly: a monthly display does not scale it, and a monthly range counts twelve times.
+    ({"pay_currency": "USD", "salary_minimum": 120000, "pay_period": "monthly"}, [pay(10000, period="monthly")],
+     None, "at_or_above_minimum"),
+    ({"pay_currency": "USD", "salary_minimum": 120000}, [pay(100000)], "salary_minimum", "below_minimum"),
+])
+def test_the_card_pay_label_uses_the_yearly_floor(settings, pay_claims, excluded_on, label):
+    facts = PostingFacts.model_validate({"pay": fact(*pay_claims)})
+    assert pay_fit(facts, Settings(residence="BR", **settings), excluded_on) == label
 
 
 @pytest.mark.parametrize("unread_cause, needed", [

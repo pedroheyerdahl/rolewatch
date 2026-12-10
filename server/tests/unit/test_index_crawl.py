@@ -20,7 +20,7 @@ def proxies(monkeypatch):
 
 
 def read_all(sources, check_cancelled=lambda: None):
-    return list(index_crawl.read_lanes(sources, None, {s["id"]: {} for s in sources}, check_cancelled))
+    return list(index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, check_cancelled))
 
 
 @pytest.mark.parametrize("kind", ["workday", "extracted"])
@@ -78,7 +78,7 @@ def test_a_failing_consumer_stops_every_lane(proxies, monkeypatch):
 
     monkeypatch.setattr(index_crawl, "read_source", read)
     sources = tenants(200) + tenants(200, "greenhouse")
-    results = index_crawl.read_lanes(sources, None, {s["id"]: {} for s in sources}, lambda: None)
+    results = index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, lambda: None)
     next(results)
     results.close()  # The consumer failed while writing a result.
     assert len(reads) < len(sources) // 2

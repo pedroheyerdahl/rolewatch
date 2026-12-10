@@ -79,7 +79,7 @@ def _is_job_posting(item):
 def page_job_postings(url):
     """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
     try:
-        html = source_http.fetch(url, "text/html").decode("utf-8", errors="replace")
+        html = source_http.fetch_text(url)
     except HTTPError as exc:
         if exc.code in (404, 410):
             exc.close()
@@ -209,7 +209,7 @@ def _index_targets(source, exact, *, exact_only, suffix=""):
     if not exact_only:
         index = source["url"] + suffix
         parser = JobBoardHTML()
-        parser.feed(source_http.fetch(index, "text/html").decode("utf-8"))
+        parser.feed(source_http.fetch_text(index))
         listed = dict(exact_routes(source, ADAPTERS[source["kind"]],
                                    [urljoin(index, link) for link in parser.links], strict=False))
         if not listed:
@@ -243,7 +243,7 @@ def _career_board(kind, host, index, name, id_pattern, *, suffix="", allow_slug=
         return value.casefold()
 
     return Adapter(
-        ((host,), re.compile(rf"/({index})/?"), ""), lead=lead, salary=schema_salary,
+        ((host,), re.compile(rf"/({index})/?")), lead=lead, salary=schema_salary,
         detail_targets=partial(_index_targets, suffix=suffix),
         fetch_detail=partial(_structured_job_detail, suffix=suffix, identify=posting_identifier),
     )
@@ -289,12 +289,12 @@ def schema_salary(raw):
 
 ADAPTERS = {
     "strider": Adapter(
-        (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
+        (("www.onstrider.com",), re.compile(r"/(jobs)/?")),
         opening=(r"/jobs/[a-z0-9-]+-(?P<req>[0-9a-f]{8})", "https://{host}/jobs", "Strider"),
         detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=schema_salary,
     ),
     "teamtailor": Adapter(
-        (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
+        (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?")),
         lead=_teamtailor_opening,
         read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=schema_salary,
         search_domains=(_TEAMTAILOR_DOMAIN,),

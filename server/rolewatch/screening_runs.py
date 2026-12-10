@@ -21,7 +21,7 @@ from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_E
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
-CONCURRENT_ASSESSMENTS = 8
+CONCURRENT_ASSESSMENTS = 12
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
@@ -411,6 +411,16 @@ def finish_rescreen(conn, run_id, seen):
     settle_run(conn, run_id, collected=True)
 
 
+def rescreen_postings(conn, profile, postings, *, reuse=True):
+    """Queue a rescreen run that assesses these postings now, and return how many assessments it queued. Without
+    reuse, a result saved under an earlier policy is screened again instead of carried over."""
+    run_id = enqueue_run(conn, "rescreen")
+    conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
+    queued = sum(version_posting(conn, posting, profile, run_id, reuse=reuse) for posting in postings)
+    finish_rescreen(conn, run_id, len(postings))
+    return queued
+
+
 def requeue_claimed_run(conn, run):
     conn.execute("""UPDATE runs SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
         WHERE id=%s AND state='running' AND claim_id=%s AND lease_expires_at>clock_timestamp()
@@ -430,11 +440,7 @@ def _rescreen_question_jobs(conn, profile, fact_id):
         WHERE {CANONICAL_JOB} AND {CURRENT_PROFILE_QUESTION} AND {QUESTION_FACT_ID}=%s
         ORDER BY j.id""", (fact_id,)).fetchall()
     if jobs:
-        run_id = enqueue_run(conn, "rescreen")
-        conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
-        for job in jobs:
-            version_posting(conn, job["posting"], profile, run_id)
-        finish_rescreen(conn, run_id, len(jobs))
+        rescreen_postings(conn, profile, [job["posting"] for job in jobs])
 
 
 def _rescreen_answered_question(conn, profile, question):

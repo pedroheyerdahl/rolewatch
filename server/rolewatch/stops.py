@@ -132,9 +132,8 @@ def watch():
               AND blocked_at IS NULL AND email IS NOT NULL)""", ()),
         "invite_request_alert_overdue": (f"""EXISTS (SELECT FROM rolewatch_control.invite_requests r
             WHERE r.notification_due_at<now()-interval '1 hour' AND {PENDING_INVITE_REQUEST})""", ()),
-        "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
-            WHERE source_ids IS NULL AND scope='boards' AND state='complete'
-              AND finished_at>now()-interval '26 hours')""", ()),
+        "index_crawl_overdue": (f"""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
+            WHERE {index_store.FULL_BOARDS_CRAWL} AND finished_at>now()-interval '26 hours')""", ()),
         # The slow sites roll in their own run, whose end says nothing of how far it read, so a stall shows as a slow
         # site with no complete read for three days, more than enough slots to reach every one.
         "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
@@ -143,8 +142,8 @@ def watch():
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
         # old, has no report or left openings unread, and nothing was spent on reads for a day and no batch is out.
-        checks["index_reads_idle"] = ("""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
-                    WHERE source_ids IS NULL AND scope='boards' AND state='complete'
+        checks["index_reads_idle"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
+                    WHERE {index_store.FULL_BOARDS_CRAWL}
                     ORDER BY finished_at DESC LIMIT 1) latest
                 WHERE latest.finished_at<now()-interval '2 hours'
                   AND coalesce((latest.summary->'description_facts'->>'unread')::int,1)>0)

@@ -144,16 +144,6 @@ def places(raw):
                       if isinstance(part, str) and part)]
 
 
-def _label(raw, field):
-    value = raw.get(field)
-    return value.get("label") if isinstance(value, dict) else None
-
-
-def employment(raw):
-    return [(field, label) for field in ("employment_type", "working_hours_type", "duration")
-            if (label := _label(raw, field))]
-
-
 def description(raw):
     text = raw.get("description") if isinstance(raw.get("description"), dict) else {}
     return format_description([("Role", text.get("text")), ("Company", text.get("company_information")),
@@ -162,7 +152,7 @@ def description(raw):
 
 
 ADAPTER = Adapter(
-    (("jobstream.api.jobtechdev.se",), re.compile(r"/v2/(stream)"), ""),
+    (("jobstream.api.jobtechdev.se",), re.compile(r"/v2/(stream)")),
     feed=(FEED, "Arbetsförmedlingen"), read_changes=read_changes, places=places, description=description,
     salary=lambda raw: (plain(raw.get("salary_description")) or "Not disclosed", None),
 )
