@@ -220,17 +220,17 @@ def attempt_of(runtime) -> ScreeningAttempt:
 
 def read_stage(state, runtime, name, read, *, parts=None):
     """Read the stage's fact groups independently so a final failure preserves the groups already read."""
-    context = attempt_of(runtime)
+    attempt = attempt_of(runtime)
     records, calls, issues = [], 0, []
     for step, fields in parts or ((name, STAGES[name].fields),):
         try:
             facts, count, problems = read(step)
         except PaidUsageLimit as error:
-            if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not context.final):
+            if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not attempt.final):
                 raise
             facts, count, problems = unread_facts(fields, "deferred"), 0, [error.reason]
         except READ_ERRORS as error:
-            if failure_reason(error) == OPENAI_QUOTA_ERROR or not context.final and name != "research_facts":
+            if failure_reason(error) == OPENAI_QUOTA_ERROR or not attempt.final and name != "research_facts":
                 raise
             event("fact_stage_unavailable", level="warn", step=step, reason=failure_reason(error))
             facts = unread_facts(fields, "read_failed")
@@ -241,7 +241,7 @@ def read_stage(state, runtime, name, read, *, parts=None):
     facts = merge(*records) if len(records) > 1 else records[0]
     update = {"stages": {**state.get("stages", {}), name: facts}, "model_calls": state.get("model_calls", 0) + calls}
     if issues:
-        context.issues.extend(issues)
+        attempt.issues.extend(issues)
         update["screening_issues"] = list(dict.fromkeys([*state.get("screening_issues", ()), *issues]))
     return Command(update=update, goto="check")
 

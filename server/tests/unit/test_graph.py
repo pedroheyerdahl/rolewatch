@@ -440,6 +440,15 @@ def test_code_detects_an_excluded_posting_language_with_no_model_call(model, rea
     assert result["evidence"][0]["quote"] == german
 
 
+def test_a_refusal_the_model_returns_raises_like_any_failed_call(monkeypatch):
+    refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
+    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(graph, "invoke_openai", lambda *args, **kwargs: {
+        "raw": refusal.raw_message, "parsed": None, "parsing_error": refusal})
+    with pytest.raises(graph.ModelRefusalError):
+        graph.invoke_screening(graph.FitAssessment, graph.FIT_PROMPT, {}, step="screening_fit", model=graph.FIT_MODEL)
+
+
 @pytest.mark.parametrize("still_applies", [True, False])
 def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, reads, still_applies):
     quote = "Join the on-call rotation."

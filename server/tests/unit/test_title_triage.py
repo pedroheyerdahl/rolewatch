@@ -66,15 +66,6 @@ def test_a_refused_or_cut_reply_passes_titles_through_and_reports_tokens(monkeyp
         None, {"model_calls": 1, "input_tokens": 20, "output_tokens": 2})
 
 
-def test_a_refusal_the_model_returns_raises_like_any_failed_call(monkeypatch):
-    refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
-    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: None)
-    monkeypatch.setattr(graph, "invoke_openai", lambda *args, **kwargs: {
-        "raw": refusal.raw_message, "parsed": None, "parsing_error": refusal})
-    with pytest.raises(graph.ModelRefusalError):
-        graph.invoke_screening(graph.TitleTriage, "prompt", {}, step="screening_fit", model=graph.FIT_MODEL)
-
-
 def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
     monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
     calls = []
