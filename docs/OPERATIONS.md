@@ -589,7 +589,7 @@ that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and 
 any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
 card shows "may be closed". Sites the file read within two days go to the back of the Workday run's queue.
 
-Stops: `workday_feed_failed` (urgent) when an import fails; `workday_feed_stale` when no file finished in 48 hours;
+Stops: `workday_feed_failed` (urgent) when an import fails (it releases the file, so the next hourly check resumes it); `workday_feed_stale` when no file finished in 48 hours;
 `workday_checks_overdue` when a due check waits over two days; `workday_sites_unread` when a site outside the file
 goes unread for seven days. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
 open until our reads check them.

@@ -265,14 +265,15 @@ def feed_tick(*, now=None):
     try:
         with tempfile.TemporaryDirectory() as directory:
             summary = _import_apart(claimed["id"], Path(directory) / "summary.json")
-    except CancelledError:
-        # A stopping worker (a deploy, say) releases its claim so the next worker resumes the file at once, after its
-        # last saved row group.
+    except Exception as exc:
+        # The import releases its claim whenever it ends unfinished, so it resumes after its last saved row group: at
+        # once on the next worker when this one is stopping (a deploy, say), and at the next hourly check after a
+        # failure (the database refusing connections, say), never six hours on.
         with db(control=True) as conn:
             conn.execute("UPDATE rolewatch_index.feed_files SET started_at='epoch' WHERE id=%s", (claimed["id"],))
-        event("workday_feed_released", reason="worker_stopping")
-        raise
-    except Exception as exc:
+        if isinstance(exc, CancelledError):
+            event("workday_feed_released", reason="worker_stopping")
+            raise
         event("workday_feed_failed", level="error", reason=failure_reason(exc))
         return None
     with db(control=True) as conn:

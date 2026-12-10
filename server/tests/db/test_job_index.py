@@ -1612,6 +1612,9 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
     store._worker_stopping.reset(token)
     assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A child that fails otherwise (the database refusing connections, say) releases the file too, for the next check.
+    assert workday_feed.feed_tick(now=now + timedelta(hours=2, minutes=3)) is None
+    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
     # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
     with pytest.raises(SystemExit):
         workday_feed.main([str(path), "--file-id", "1"])
@@ -1622,7 +1625,7 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         return json.loads(summary_path.read_text())
 
     monkeypatch.setattr(workday_feed, "_import_apart", import_here)
-    assert workday_feed.feed_tick(now=now + timedelta(hours=3))["new_openings"] == 1
+    assert workday_feed.feed_tick(now=now + timedelta(hours=3, minutes=3))["new_openings"] == 1
     # A reclaim takes the manifest's current link for the file, so a moved file still downloads.
     assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups,url FROM rolewatch_index.feed_files") == [
         {"done": True, "saved_groups": 2, "url": file["url"]}]
