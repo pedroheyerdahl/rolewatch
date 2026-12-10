@@ -363,6 +363,7 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
 
 ICIMS_BOARD = "https://americas-cookmedical.icims.com/jobs"
 
+
 def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads_them(boards, monkeypatch):
     boards.rows[OTHER_BOARD] = [listing(2, absolute_url="https://job-boards.greenhouse.io/globex/jobs/2")]
     boards.rows[BOARD] = [listing(1)]
@@ -384,7 +385,7 @@ def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads
     assert [step["url"] for step in index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
                                                  JOIN rolewatch_index.sources s ON s.id=c.source_id""")] == [OTHER_BOARD]
     # The next worker takes the run over and reads Acme again, then ends the run.
-    monkeypatch.setattr(store, "_worker_draining", Event())
+    store._worker_draining.clear()
     monkeypatch.setattr(index_crawl, "read_source", read_source)
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()")
