@@ -2316,12 +2316,14 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
     with store.db(control=True) as conn:
         store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
+    with store.db(control=True) as conn:
         index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
 
     run_id = run("shadow")
     index_cascade.shadow_tick()
     report, = index_rows("SELECT report FROM index_matches WHERE run_id=%s", run_id)
     assert report["report"]["positive"] == [row["id"] for row in postings[:2]]
+    assert postings[1]["id"] not in report["report"]["ranked_labels"]
     assert report["report"]["eligible_openings"] == [postings[0]["id"], postings[2]["id"]]
     score = shadow_report(1, {})
     assert score["strong_positives"] == score["positives_with_ranking"] == 2

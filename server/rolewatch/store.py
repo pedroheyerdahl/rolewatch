@@ -215,7 +215,7 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, 
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
                         ON CONFLICT (step_digest, read_digest)
-                        DO UPDATE SET facts=EXCLUDED.facts, saved_at=now(), saved_xid=pg_current_xact_id()""",
+                        DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
 
 

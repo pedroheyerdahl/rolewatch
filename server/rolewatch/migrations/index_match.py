@@ -19,6 +19,14 @@ def location_keys(conn, _version):
         -- The transaction that last saved each read, so matching can find the reads a facts scan may not have seen.
         ALTER TABLE rolewatch_index.saved_facts ADD COLUMN saved_xid xid8 NOT NULL DEFAULT pg_current_xact_id();
         CREATE INDEX saved_facts_saved_xid ON rolewatch_index.saved_facts (saved_xid);
+        -- Every write stamps its transaction, also from a worker that started before this migration.
+        CREATE FUNCTION rolewatch_index.stamp_saved_xid() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            NEW.saved_xid := pg_current_xact_id();
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER saved_facts_saved_xid BEFORE UPDATE ON rolewatch_index.saved_facts
+            FOR EACH ROW EXECUTE FUNCTION rolewatch_index.stamp_saved_xid();
 
         -- The searches a posting version's location facts leave it in, computed once by the index's facts scan.
         CREATE TABLE rolewatch_index.location_keys (
