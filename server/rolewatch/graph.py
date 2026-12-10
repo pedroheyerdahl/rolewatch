@@ -53,8 +53,8 @@ def invoke_screening(schema, prompt, data, *, step, model):
     reserve_screening_call()
     with stage("model_call", provider="model", step=step):
         reply = invoke_openai(structured, prompt, data, step=step)
-    if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
-        raise error
+        if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
+            raise error
     return reply
 
 
