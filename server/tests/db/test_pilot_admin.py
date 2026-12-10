@@ -395,6 +395,9 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,last_complete_read)
                         VALUES ('workday','https://t.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs','T','harvest',NULL),
                                ('workday','https://v.wd5.myworkdayjobs.com/wday/cxs/v/Careers/jobs','V','harvest',now())""")
+        # A slow site has gone three days without a complete read.
+        conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,created_at)
+                        VALUES ('icims','https://careers-x.icims.com/jobs','X','harvest',now()-interval '4 days')""")
     monkeypatch.setattr(source_http, "PROXY_OPENERS", (None, None))
     # With every opening read, quiet reads are healthy.
     stops.watch()
@@ -419,6 +422,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
     assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
+    assert "(slow_sites_unread)" in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
@@ -429,7 +433,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert summary["subject"] == "Rolewatch stops summary: 2 since the last one"
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
-    # What an urgent email already reported is not listed again.
+    # Urgent stops are emailed right away and never listed in the summary.
     assert "workday_reads_idle" not in summary["text"] and "exa_billing" not in summary["text"]
 
 

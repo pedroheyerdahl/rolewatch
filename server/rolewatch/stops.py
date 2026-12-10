@@ -1,7 +1,7 @@
 """Automatic stops: record every one in the stops table and email the admin about it.
 
 A stop is a listed operational event, a provider billing failure, or an expectation the watchdog finds unmet. Stops of
-Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo lists every stop since the last one."""
+Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo counts the other stops since the last one."""
 import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, time
@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from . import index_facts_batch, source_discovery
+from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
@@ -137,6 +137,10 @@ def watch():
         "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
             WHERE source_ids IS NULL AND scope='boards' AND state='complete'
               AND finished_at>now()-interval '26 hours')""", ()),
+        # The slow sites roll in their own run, whose end says nothing of how far it read, so a stall shows as a slow
+        # site with no complete read for three days, more than enough slots to reach every one.
+        "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
+            AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
@@ -209,8 +213,8 @@ def deliver_alerts(admin_subject, *, now=None):
                 WHERE {condition} ORDER BY s.first_at,s.id""", params).fetchall()
 
         urgent = due("s.alerted_at IS NULL AND s.urgent")
-        # A stop already emailed as urgent is not listed again.
-        daily = due("s.digested_at IS NULL AND s.alerted_at IS NULL AND s.first_at<%s",
+        # Urgent stops go only by the urgent email, which retries them, so the summary never repeats one.
+        daily = due("s.digested_at IS NULL AND NOT s.urgent AND s.first_at<%s",
                     digest_after) if now >= digest_after else []
     for column, stops in (("alerted_at", urgent), ("digested_at", daily)):
         if column in _unsent:

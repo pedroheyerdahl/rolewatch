@@ -34,7 +34,6 @@ _PACE_REPORT_SECONDS = 300
 _max_wait = ContextVar("workday_max_wait", default=INLINE_WAIT)  # None waits as long as the lane rests.
 _deadline = ContextVar("workday_deadline", default=None)  # No request in the context waits for a rest past it.
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
-_stop_when = ContextVar("workday_stop_when", default=None)
 
 
 @dataclass
@@ -64,19 +63,6 @@ class WorkdayRateLimited(HTTPError):
         super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
 
 
-class WorkdayStopped(WorkdayRateLimited):
-    """The crawl run that made the request ended, so the read keeps what it fetched as a partial read."""
-
-    def __init__(self, url):
-        self.attempted = False
-        HTTPError.__init__(self, url, 429, "Workday reads stopped as the crawl run ended.", None, None)
-
-
-def stop_when(stopped):
-    """Make this context's Workday requests raise WorkdayStopped once stopped() is true."""
-    _stop_when.set(stopped)
-
-
 def _report(lane, lane_id, now):
     """Log a lane's pace every few minutes while it sends requests, so its settled rate can be read from the logs."""
     if now - lane.reported_at >= _PACE_REPORT_SECONDS:
@@ -89,15 +75,14 @@ def _report(lane, lane_id, now):
 def _fetch_workday(request, timeout):
     lane_id = source_http.egress_lane(request.full_url)
     lane, host = _lane(lane_id), urlsplit(request.full_url).hostname
-    check_cancelled, max_wait, deadline, stopped = (_check_cancelled.get(), _max_wait.get(), _deadline.get(),
-                                                    _stop_when.get())
+    check_cancelled, max_wait, deadline = _check_cancelled.get(), _max_wait.get(), _deadline.get()
     attempted = False
     while True:
         with lane.lock:
             if check_cancelled:
                 check_cancelled()
-            if stopped and stopped():
-                raise WorkdayStopped(request.full_url)
+            # A crawl's stop ends a wait for the lane too.
+            source_http.check_stopped(request.full_url)
             now = monotonic()
             # Only a rest gives up the board. Every caller waits its turn at the lane's pace.
             if ((max_wait is not None and lane.rest_until - now > max_wait)

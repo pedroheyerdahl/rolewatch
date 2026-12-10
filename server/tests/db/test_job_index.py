@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import chain
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from uuid import uuid4
 
@@ -23,7 +24,6 @@ from rolewatch import (api, description_facts, index_cascade, index_crawl, index
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.boards import workday
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
@@ -65,8 +65,12 @@ def boards(disposable_database, monkeypatch):
     return state
 
 
-def crawl(hours=0):
-    index_crawl.crawl_tick(uuid4(), "boards", now=SLOT + timedelta(hours=hours))
+def crawl(hours=0, scope="boards"):
+    """Run the scope's crawl for the slot that many hours after SLOT, as if it were that slot now, so a rolling run
+    reads until the next slot's."""
+    now, due_slot = SLOT + timedelta(hours=hours), index_store.due_slot
+    with patch.object(index_store, "due_slot", lambda _: due_slot(now)):
+        index_crawl.crawl_tick(uuid4(), scope, now=now)
 
 
 def index_rows(sql, *args):
@@ -357,11 +361,47 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     assert len(index_rows("SELECT * FROM rolewatch_index.crawl_steps")) == 2
 
 
-def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_slot(boards, monkeypatch):
+ICIMS_BOARD = "https://americas-cookmedical.icims.com/jobs"
+
+
+def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads_them(boards, monkeypatch):
+    boards.rows[OTHER_BOARD] = [listing(2, absolute_url="https://job-boards.greenhouse.io/globex/jobs/2")]
+    boards.rows[BOARD] = [listing(1)]
+    fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
+    monkeypatch.setattr(store, "_worker_draining", Event())
+    read_source = index_crawl.read_source
+
+    def drain_during_read(source, **options):
+        if source["url"] != BOARD:
+            return read_source(source, **options)
+        options["outcomes"].setdefault("started", datetime.now(UTC))
+        store.drain_worker()  # A deploy stops the worker while it reads Acme, which keeps what it fetched.
+        raise PartialBoardRead(fetched, source_http.ReadStopped(BOARD))
+
+    monkeypatch.setattr(index_crawl, "read_source", drain_during_read)
+    crawl()
+    run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
+    assert run["state"] == "running" and openings() == {"Engineer 1": "open", "Engineer 2": "open"}
+    assert [step["url"] for step in index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
+                                                 JOIN rolewatch_index.sources s ON s.id=c.source_id""")] == [OTHER_BOARD]
+    # The next worker takes the run over and reads Acme again, then ends the run.
+    store._worker_draining.clear()
+    monkeypatch.setattr(index_crawl, "read_source", read_source)
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()")
+    boards.reads.clear()
+    crawl()
+    assert boards.reads == [BOARD]
+    run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
+    assert run["state"] == "complete"
+
+
+def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over_at_the_next_slot(boards, monkeypatch):
     sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(3)]
     with store.db(control=True) as conn:
         for number, url in enumerate(sites):
             index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
+        index_store.register_source(conn, "icims", ICIMS_BOARD, "Cook Medical", "harvest")
         # Site 1 was never read in full, site 2 was read before site 0.
         conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
                             WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
@@ -375,7 +415,7 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
         reads.append(source["url"])
         if sum(url in sites for url in reads) == hand_over_after[0]:
             due[0] += timedelta(hours=12)  # The next slot comes during this read, which keeps what it fetched.
-            raise PartialBoardRead(fetched, workday.WorkdayStopped(source["url"]))
+            raise PartialBoardRead(fetched, source_http.ReadStopped(source["url"]))
         return []
 
     monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
@@ -387,15 +427,18 @@ def test_workday_reads_in_a_rolling_run_of_its_own_that_hands_over_at_the_next_s
     assert reads == [sites[1]]
     run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
     assert run["state"] == "complete" and (run["summary"]["left_unread"], run["summary"]["failed_sources"]) == (2, 0)
-    assert index_rows("SELECT source_id,state FROM rolewatch_index.crawl_steps") == [
-        {"source_id": ids[sites[1]], "state": "partial"}]
+    # The cut-short read saved what it fetched, and records no step, so it counts as no read of its site.
+    assert index_rows("SELECT * FROM rolewatch_index.crawl_steps") == []
     assert openings() == {"Engineer 1": "open"}
     assert index_rows("SELECT consecutive_failures FROM rolewatch_index.sources WHERE id=%s", ids[sites[1]]) == [
         {"consecutive_failures": 0}]
-    # The boards run reads every other board.
+    # The boards run reads the boards, and the slow sites run the sites that read every posting's page.
     reads.clear()
     index_crawl.crawl_tick(uuid4(), "boards")
     assert sorted(reads) == sorted([BOARD, OTHER_BOARD])
+    reads.clear()
+    index_crawl.crawl_tick(uuid4(), "slow")
+    assert reads == [ICIMS_BOARD]
     # The next slot's Workday run reads the least recently read in full first: the site the handover cut short, then
     # the ones the last run left.
     reads.clear()
@@ -627,14 +670,15 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
+
     with store.db(control=True) as conn:
         index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
-    crawl()
+    crawl(scope="slow")
     assert sorted(detail_reads) == ["1", "2"]
 
     listed.append("3")
     detail_reads.clear()
-    crawl(hours=12)
+    crawl(12, "slow")
     assert detail_reads == ["3"]
     assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "open"}
 
@@ -644,7 +688,7 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
                         WHERE posting_key LIKE '%%:1'""", (index_crawl.KNOWN_DETAIL_REFRESH_AGE,))
     for hours in (36, 48):
         detail_reads.clear()
-        crawl(hours=hours)
+        crawl(hours, "slow")
         assert detail_reads == (["1"] if hours == 36 else [])
 
 
@@ -1563,7 +1607,7 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
                                     "harvest")
         index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
                                     "harvest", aggregator=True)
-    crawl()
+    crawl(scope="slow")
     assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
     assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
         "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
@@ -1576,7 +1620,7 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
 
     monkeypatch.setattr(jsonld, "datetime", Later)
     sites.reads.clear()
-    crawl(12)
+    crawl(12, "slow")
     assert openings() == {"Chauffeur CE": "closed", "Planner": "closed", "Heftruckchauffeur": "open"}
     assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s",
                       f"{CAREERS}/vacature-sitemap.xml") == [{"state": "active"}]
@@ -1589,13 +1633,13 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
     sites.pages[gone_ad] = 410
     monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
-    crawl(24)
+    crawl(24, "slow")
     assert openings()["Heftruckchauffeur"] == "open"
     assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
 
     # A failed sitemap read closes nothing.
     sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
-    crawl(36)
+    crawl(36, "slow")
     assert openings()["Heftruckchauffeur"] == "open"
 
 

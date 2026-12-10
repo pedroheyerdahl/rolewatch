@@ -228,26 +228,33 @@ def test_the_gate_reads_the_latest_scorecard_and_names_what_failed(disposable_da
     assert index_coverage.failures(gate_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
 
 
-def test_user_finds_count_only_since_the_first_crawl_and_at_their_latest_find(disposable_database):
+def test_user_finds_count_only_since_the_first_crawl_and_at_their_latest_find(disposable_database, monkeypatch):
+    monkeypatch.setattr(index_coverage, "BOARDS_REGISTERED_AT_FIND", datetime.now(UTC))
+    late_board = "https://boards-api.greenhouse.io/v1/boards/latecomer/jobs"
     workspace = uuid4()
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (workspace,))
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,started_at,scope)
                         VALUES (now() - interval '3 days','complete',now() - interval '3 days','boards')""")
     with store.bind_workspace(workspace), store.db() as conn:
-        for number, ages in ((1, (5, 1)), (2, (5,))):
+        for number, ages in ((1, (5, 1)), (2, (5,)), (3, (1,))):
             url = f"{JOBS}/{number}"
             conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
                             VALUES (%s,%s,'Acme',%s,'v',%s)""",
                          (str(number), f"Engineer {number}", url, index_store.Jsonb({"location": "Remote"})))
             for age in ages:
                 run_id = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(days=age))
-                conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,state,job_id)
-                                VALUES (%s,%s,'Engineer','','query','verified',%s)""", (run_id, url, str(number)))
+                conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,state,job_id,board)
+                                VALUES (%s,%s,'Engineer','','query','verified',%s,%s)""",
+                             (run_id, url, str(number),
+                              index_store.Jsonb({"kind": "greenhouse", "url": late_board}) if number == 3 else None))
     with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", late_board, "Latecomer", "workspace")
         found, = index_coverage.user_finds_references(conn)
-        latest = conn.execute("SELECT max(created_at) AS at FROM runs").fetchone()["at"]
-    # Engineer 2 was found only before the index existed, and Engineer 1 counts at its latest find.
+        latest = conn.execute("""SELECT max(r.created_at) AS at FROM runs r JOIN discovery_leads l ON l.run_id=r.id
+                                 WHERE l.url=%s""", (f"{JOBS}/1",)).fetchone()["at"]
+    # Engineer 2 was found only before the index existed, Engineer 3 on a board the index registered only after the
+    # find, and Engineer 1 counts at its latest find.
     assert (found["url"], found["found_at"]) == (f"{JOBS}/1", latest.isoformat())
 
 
