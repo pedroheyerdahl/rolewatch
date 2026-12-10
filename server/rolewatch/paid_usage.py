@@ -569,7 +569,8 @@ def invoke_embedding(model, texts, *, dimensions, step):
         started = monotonic()
         tokens = None
         try:
-            response = OpenAI(max_retries=0, timeout=EMBEDDING_TIMEOUT).embeddings.create(
+            # The client retries rate limits and server errors itself, so one reserved call covers the attempts.
+            response = OpenAI(max_retries=3, timeout=EMBEDDING_TIMEOUT).embeddings.create(
                 model=model, input=texts, dimensions=dimensions, encoding_format="base64")
             tokens = response.usage.prompt_tokens
         finally:

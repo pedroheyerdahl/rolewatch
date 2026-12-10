@@ -1,4 +1,5 @@
 import json
+import threading
 from array import array
 from base64 import b64encode
 from concurrent.futures import CancelledError
@@ -13,6 +14,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openai import APIStatusError, OpenAIError
@@ -197,6 +199,24 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
+
+
+def test_embedding_pages_run_at_once_and_a_failure_stops_the_pass_with_one_event(boards, monkeypatch, caplog):
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    together = threading.Barrier(2, timeout=10)
+
+    def embed(*_args, **_kwargs):
+        # Each opening is its own page. Neither request fails until both are in flight.
+        together.wait()
+        raise OpenAIError("Embedding provider unavailable")
+
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    caplog.clear()
+    assert index_crawl.embed_tick() == 0
+    assert [record.message for record in caplog.records].count("index_embedding_failed") == 1
 
 
 def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards, monkeypatch):
@@ -1612,17 +1632,50 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
     store._worker_stopping.reset(token)
     assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A child that fails as the database refuses connections, so the release is refused too, still alerts, and its
+    # lease lapses for a later check instead of holding the file for hours.
+    events, opened, refused = [], workday_feed.db, Event()
+
+    def fails_as_connections_run_out(child, timeout=None):
+        refused.set()
+        child.returncode = 1
+
+    def refusing(**kwargs):
+        if refused.is_set():
+            raise psycopg.OperationalError("too many clients")
+        return opened(**kwargs)
+
+    monkeypatch.setattr(FailsAsWorkerStops, "wait", fails_as_connections_run_out)
+    monkeypatch.setattr(workday_feed, "db", refusing)
+    monkeypatch.setattr(workday_feed, "event", lambda name, **_: events.append(name))
+    assert workday_feed.feed_tick(now=now + timedelta(hours=2, minutes=3)) is None
+    assert events == ["workday_feed_failed"]
+    assert index_rows("SELECT started_at>'epoch' AS leased FROM rolewatch_index.feed_files") == [{"leased": True}]
+    monkeypatch.setattr(workday_feed, "db", opened)
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
+    # A worker whose lapsed lease another worker takes over stops its import and leaves the new holder's claim alone.
+    def taken_over(child, timeout=None):
+        index_rows("UPDATE rolewatch_index.feed_files SET started_at=clock_timestamp() RETURNING id")
+
+    monkeypatch.setattr(FailsAsWorkerStops, "wait", taken_over)
+    monkeypatch.setattr(FailsAsWorkerStops, "terminate", lambda child: setattr(child, "returncode", -15), raising=False)
+    monkeypatch.setattr(workday_feed, "RENEW_SECONDS", 0)
+    events.clear()
+    assert workday_feed.feed_tick(now=now + timedelta(hours=3, minutes=3)) is None
+    assert events == ["workday_feed_lost"]
+    assert index_rows("SELECT started_at>'epoch' AS held FROM rolewatch_index.feed_files") == [{"held": True}]
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
     # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
     with pytest.raises(SystemExit):
         workday_feed.main([str(path), "--file-id", "1"])
     # The next worker resumes after the saved row group: only the cook is new. Its import runs here in the test's own
     # process, where the download can be faked.
-    def import_here(file_id, summary_path):
-        workday_feed.main(["--file-id", str(file_id), "--summary", str(summary_path)])
+    def import_here(claim, summary_path):
+        workday_feed.main(["--file-id", str(claim["id"]), "--summary", str(summary_path)])
         return json.loads(summary_path.read_text())
 
     monkeypatch.setattr(workday_feed, "_import_apart", import_here)
-    assert workday_feed.feed_tick(now=now + timedelta(hours=3))["new_openings"] == 1
+    assert workday_feed.feed_tick(now=now + timedelta(hours=4, minutes=3))["new_openings"] == 1
     # A reclaim takes the manifest's current link for the file, so a moved file still downloads.
     assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups,url FROM rolewatch_index.feed_files") == [
         {"done": True, "saved_groups": 2, "url": file["url"]}]
@@ -1688,8 +1741,14 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
                                     "harvest")
         index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
                                     "harvest", aggregator=True)
+    teamleider = f"{CAREERS}/vacatures/teamleider/"
+    sites.pages[teamleider], answer = 503, sites.pages[teamleider]
     crawl(scope="slow")
     assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
+    # A page that failed in passing is retried by the next crawl, unlike a page without a posting.
+    assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key LIKE '%%/teamleider/'") == [
+        {"retry": True}]
+    sites.pages[teamleider] = answer
     assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
         "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
 
@@ -1707,7 +1766,10 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
                       f"{CAREERS}/vacature-sitemap.xml") == [{"state": "active"}]
     # Known leads and pages found without a posting are not read again.
     assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
-                or url.endswith(("/magazijnmedewerker/", "/teamleider/", "/vervuld/"))]
+                or url.endswith(("/magazijnmedewerker/", "/vervuld/"))]
+    assert sites.reads.count(teamleider) == 1
+    assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key LIKE '%%/teamleider/'") == [
+        {"retry": False}]
 
     # A known page that answers without its markup keeps its opening, and a gone aggregator ad drops its lead.
     sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
@@ -1949,6 +2011,65 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
             assert check(merge(boards[titles[row["id"]]], saved[step]), settings).outcome == "continue"
 
 
+def test_collecting_a_big_batch_keeps_the_facts_lease_alive(disposable_database, monkeypatch):
+    claim = uuid4()
+    with store.db(control=True) as conn:
+        assert index_store.claim_description_facts(conn, claim)
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()+interval '1 second'")
+    monkeypatch.setattr(index_facts_batch, "RENEW_SECONDS", 0)
+    assert list(index_facts_batch.holding_lease(["a", "b"], claim)) == ["a", "b"]
+    row, = index_rows("SELECT expires_at > clock_timestamp() + interval '4 minutes' AS renewed FROM rolewatch_index.description_facts_lease")
+    assert row["renewed"]
+    # A lapsed lease that nobody took over is still ours, so a slow save does not cancel its own poll.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()-interval '1 second'")
+    assert list(index_facts_batch.holding_lease(["a"], claim)) == ["a"]
+    # Once another poll claims it, the stale poll stops and its save rolls back.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()-interval '1 second'")
+        assert index_store.claim_description_facts(conn, uuid4())
+    with pytest.raises(CancelledError):
+        list(index_facts_batch.holding_lease(["a"], claim))
+
+
+def test_settling_a_batch_commits_only_under_the_lease_it_still_holds(facts_boards, location_batch, monkeypatch):
+    facts_boards.rows[BOARD] = [listing(1)]
+    crawl_with_facts()
+    job = index_rows("SELECT * FROM rolewatch_index.description_batches")[0]
+    facts = {key: PostingFacts() for key in job["items"]}
+    mine, taken = uuid4(), uuid4()
+
+    def lapse(conn):
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()-interval '1 second'")
+
+    # Another poll took over a lapsed lease: the stale settle saves nothing and keeps the batch for its owner.
+    with store.db(control=True) as conn:
+        assert index_store.claim_description_facts(conn, mine)
+        lapse(conn)
+        assert index_store.claim_description_facts(conn, taken)
+    with pytest.raises(CancelledError):
+        index_facts_batch.finish(job, mine, facts, Decimal(0), 0, 0)
+    assert index_rows("SELECT id FROM rolewatch_index.description_batches")
+    assert not index_rows("SELECT 1 FROM rolewatch_index.saved_facts")
+
+    # A settle that outlasts its lease with nobody replacing it commits and leaves a live lease for the next step.
+    with store.db(control=True) as conn:
+        index_store.release_description_facts(conn, taken)
+        assert index_store.claim_description_facts(conn, mine)
+    save = store.save_posting_facts
+
+    def save_slowly(*args, conn, **kwargs):
+        save(*args, conn=conn, **kwargs)
+        lapse(conn)
+
+    monkeypatch.setattr(store, "save_posting_facts", save_slowly)
+    index_facts_batch.finish(job, mine, facts, Decimal(0), 0, 0)
+    assert not index_rows("SELECT id FROM rolewatch_index.description_batches")
+    assert index_rows("SELECT 1 FROM rolewatch_index.saved_facts")
+    row, = index_rows("SELECT expires_at > clock_timestamp() + interval '4 minutes' AS live FROM rolewatch_index.description_facts_lease")
+    assert row["live"]
+
+
 def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards, location_batch, monkeypatch):
     facts_boards.rows[BOARD] = [listing(1)]
     crawl()
@@ -1994,6 +2115,7 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
 
     def lose_lease(conn, claim_id):
         conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()")
+        index_store.claim_description_facts(conn, uuid4())
         renew(conn, claim_id)
 
     monkeypatch.setattr(index_store, "renew_description_facts", lose_lease)

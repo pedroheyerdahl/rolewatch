@@ -576,7 +576,9 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
 `rolewatch_index.feed_files`, and downloads and imports it in a process of its own (inside the worker it would share one CPU core with
-the crawl and screening). A deploy stops that process and releases the claim. The next worker resumes after the last
+the crawl and screening). The claim is a lease the worker renews each minute; a worker killed outright, or unable to
+reach the database to release it, lets it lapse after 10 minutes. A worker renews, releases and finishes the file only while
+its lease is still the current one, and stops its import when another worker has taken the lease over. A deploy stops that process and releases the claim. The next worker resumes after the last
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
 `workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
 reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
@@ -589,9 +591,9 @@ that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and 
 any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
 card shows "may be closed". Sites the file read within two days go to the back of the Workday run's queue.
 
-Stops: `workday_feed_failed` (urgent) when an import fails; `workday_feed_stale` when no file finished in 48 hours;
-`workday_checks_overdue` when a due check waits over two days; `workday_sites_unread` when a site outside the file
-goes unread for seven days. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
+Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
+it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
+days; `workday_sites_unread` when a site outside the file goes unread for seven days. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
 open until our reads check them.
 
 To count what a file would add, or import one by hand:

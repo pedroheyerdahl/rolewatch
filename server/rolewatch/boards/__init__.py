@@ -92,8 +92,8 @@ def board_name(kind: str, board_url: str, link: str | None = None) -> str:
     if link and (lead := ats_lead(link)) and lead[0]["url"] == board_url:
         return lead[0]["name"]
     adapter, parts = ADAPTERS[kind], https_parts(board_url)
-    if adapter.opening and adapter.opening[2]:
-        return adapter.opening[2]
+    if employer := career.SITE_EMPLOYERS.get(parts.hostname) or (adapter.opening and adapter.opening[2]):
+        return employer
     if isinstance(adapter.route[0], re.Pattern) and not adapter.query_route:
         return parts.hostname.split(".")[0]
     return _route_slug(kind, parts)

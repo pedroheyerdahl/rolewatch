@@ -684,7 +684,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
     from tests.search_fixtures import POSTING
 
     busy, waiting = (new_workspace(f"user_{name}") for name in ("busy", "waiting"))
-    for workspace_id, count in ((busy, 8), (waiting, 1)):
+    for workspace_id, count in ((busy, screening_runs.CONCURRENT_ASSESSMENTS), (waiting, 1)):
         with store.bind_workspace(workspace_id), store.db() as conn:
             run_id = store.enqueue_run(conn, "live")
             for index in range(count):

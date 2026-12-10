@@ -105,6 +105,14 @@ class TruncatedResponse(ConnectionError):
     """A response was cut short or broke the HTTP protocol. Readers catch it with every other failed request."""
 
 
+def transient(error):
+    """Whether a later request can get past a failure: a network or server error, a throttle, or a cut response,
+    unlike an invalid page or a 4xx answer."""
+    if isinstance(error, HTTPError):
+        return error.code >= 500 or error.code == 429
+    return isinstance(error, OSError)
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         return None
