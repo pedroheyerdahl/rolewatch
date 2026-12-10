@@ -210,12 +210,12 @@ def import_file(path, *, dry_run=False, file_id=None):
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 
-def _import_apart(path, summary_path, file_id):
-    """Import the file in a process of its own. The import is CPU-bound Python: inside the worker it shared one
-    interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a minute against ~8,000
-    alone. A stopping worker stops it too."""
-    child = subprocess.Popen([sys.executable, "-m", __name__, str(path), "--summary", str(summary_path),
-                              "--file-id", str(file_id)],
+def _import_apart(file_id, summary_path):
+    """Download and import the claimed file in a process of its own. The import is CPU-bound Python: inside the
+    worker it shared one interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a
+    minute against ~8,000 alone. A stopping worker stops it in either phase, so a stalled download never outlives the
+    worker's drain with the file still claimed."""
+    child = subprocess.Popen([sys.executable, "-m", __name__, "--file-id", str(file_id), "--summary", str(summary_path)],
                              cwd=Path(__file__).parent.parent)
     try:
         while child.poll() is None:
@@ -265,7 +265,7 @@ def feed_tick(*, now=None):
         return None
     try:
         with tempfile.TemporaryDirectory() as directory:
-            summary = _import_apart(download(file, directory), Path(directory) / "summary.json", claimed["id"])
+            summary = _import_apart(claimed["id"], Path(directory) / "summary.json")
     except CancelledError:
         # A stopping worker (a deploy, say) releases its claim so the next worker resumes the file at once, after its
         # last saved row group.
@@ -286,17 +286,27 @@ def feed_tick(*, now=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Import a Workday dataset file into the index, or count what an "
                                                  "import would add.")
-    parser.add_argument("path", type=Path, help="A downloaded file, pinned by its hash in the report.")
+    parser.add_argument("path", type=Path, nargs="?",
+                        help="A downloaded file, pinned by its hash in the report. Without one, --file-id's file is "
+                             "downloaded.")
     parser.add_argument("--dry-run", action="store_true", help="Count sites and rows without writing.")
     parser.add_argument("--summary", type=Path, help="Write the summary here instead of printing it.")
     parser.add_argument("--file-id", type=int, help="The file's feed_files ID, to record and resume saved row groups.")
     args = parser.parse_args(argv)
-    with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool):
+    if args.path is None and args.file_id is None:
+        parser.error("give a file or --file-id")
+    with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool), \
+            tempfile.TemporaryDirectory() as directory:
+        if args.path is None:
+            with db(control=True) as conn:
+                file = conn.execute("SELECT url,sha256 FROM rolewatch_index.feed_files WHERE id=%s",
+                                    (args.file_id,)).fetchone()
+            args.path = download(file, directory)
         summary = import_file(args.path, dry_run=args.dry_run, file_id=args.file_id)
-    if args.summary:
-        args.summary.write_text(json.dumps(summary))
-    else:
-        print(json.dumps({"sha256": file_sha256(args.path), **summary}, indent=2))
+        if args.summary:
+            args.summary.write_text(json.dumps(summary))
+        else:
+            print(json.dumps({"sha256": file_sha256(args.path), **summary}, indent=2))
 
 
 if __name__ == "__main__":

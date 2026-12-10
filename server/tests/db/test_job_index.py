@@ -1556,8 +1556,7 @@ def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_
     assert len(checks) == 2
 
 
-def test_the_workday_file_imports_in_its_own_process_and_resumes_where_a_stopped_worker_left_it(boards, monkeypatch,
-                                                                                                   tmp_path):
+def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_it(boards, monkeypatch, tmp_path):
     from threading import Event
 
     from rolewatch import workday_feed
@@ -1581,8 +1580,8 @@ def test_the_workday_file_imports_in_its_own_process_and_resumes_where_a_stopped
     for minutes in (0, 0.5, 1):
         assert workday_feed.feed_tick(now=now + timedelta(minutes=minutes)) is None
     assert len(checks) == 2
-    # It releases the file within its drain. The next worker that stops mid-import releases it too, and its import's
-    # process stops with it.
+    # It releases the file within its drain. The next worker that stops while its import's process still downloads
+    # releases it too, and that process stops with it.
     index_rows("UPDATE rolewatch_index.feed_files SET started_at='epoch' RETURNING id")
     stopping = Event()
     stopping.set()
@@ -1591,7 +1590,13 @@ def test_the_workday_file_imports_in_its_own_process_and_resumes_where_a_stopped
         workday_feed.feed_tick(now=now + timedelta(minutes=2))
     store._worker_stopping.reset(token)
     assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
-    # The next worker resumes after the saved row group: only the cook is new.
+    # The next worker resumes after the saved row group: only the cook is new. Its import runs here in the test's own
+    # process, where the download can be faked.
+    def import_here(file_id, summary_path):
+        workday_feed.main(["--file-id", str(file_id), "--summary", str(summary_path)])
+        return json.loads(summary_path.read_text())
+
+    monkeypatch.setattr(workday_feed, "_import_apart", import_here)
     assert workday_feed.feed_tick(now=now + timedelta(hours=2))["new_openings"] == 1
     assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups FROM rolewatch_index.feed_files") == [
         {"done": True, "saved_groups": 2}]
