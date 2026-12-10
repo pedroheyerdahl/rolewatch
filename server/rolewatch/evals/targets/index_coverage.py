@@ -391,7 +391,10 @@ def user_finds_references(conn):
 
 
 def licensed_references(root=LICENSED_ROOT):
-    """TheirStack job records first seen within LICENSED_DAYS of the newest record in the purchase."""
+    """Open TheirStack job records with an employer link, first seen within LICENSED_DAYS of the newest record.
+
+    A record whose only link is LinkedIn or Indeed names no posting the index could hold, so it is no reference.
+    The purchase query in idx-2b filters both out before paying for them."""
     jobs = []
     for path in sorted(root.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -402,8 +405,9 @@ def licensed_references(root=LICENSED_ROOT):
     cutoff = max(seen) - timedelta(days=LICENSED_DAYS)
     references = {}
     for job, discovered in zip(jobs, seen):
-        url = job.get("final_url") or job.get("url")
-        if discovered < cutoff or not url or not job.get("company") or not job.get("job_title"):
+        url = job.get("final_url")
+        if (discovered < cutoff or job.get("is_closed") or not url or not job.get("company")
+                or not job.get("job_title")):
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
                                              job.get("location") or "", country=job.get("country_code"),

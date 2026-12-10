@@ -97,3 +97,12 @@ def test_cases_reject_an_unknown_sample(tmp_path):
     (tmp_path / "cases.json").write_text(json.dumps({"references": [{"sample": "../escape", "url": "x"}]}))
     with pytest.raises(ValueError, match="Unknown sample"):
         list(index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))
+
+
+def test_licensed_references_keep_open_records_with_an_employer_link(tmp_path):
+    record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00"}
+    (tmp_path / "page.json").write_text(json.dumps({"data": [
+        {**record, "final_url": "https://acme.example/jobs/1"},
+        {**record, "url": "https://www.linkedin.com/jobs/view/2"},
+        {**record, "final_url": "https://acme.example/jobs/3", "is_closed": True}]}))
+    assert [ref["url"] for ref in index_coverage.licensed_references(tmp_path)] == ["https://acme.example/jobs/1"]
