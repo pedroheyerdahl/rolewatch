@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openai import APIStatusError, OpenAIError
@@ -1612,9 +1613,27 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
     store._worker_stopping.reset(token)
     assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
-    # A child that fails otherwise (the database refusing connections, say) releases the file too, for the next check.
+    # A child that fails as the database refuses connections, so the release is refused too, still alerts, and its
+    # lease lapses for a later check instead of holding the file for hours.
+    events, opened, refused = [], workday_feed.db, Event()
+
+    def fails_as_connections_run_out(child, timeout=None):
+        refused.set()
+        child.returncode = 1
+
+    def refusing(**kwargs):
+        if refused.is_set():
+            raise psycopg.OperationalError("too many clients")
+        return opened(**kwargs)
+
+    monkeypatch.setattr(FailsAsWorkerStops, "wait", fails_as_connections_run_out)
+    monkeypatch.setattr(workday_feed, "db", refusing)
+    monkeypatch.setattr(workday_feed, "event", lambda name, **_: events.append(name))
     assert workday_feed.feed_tick(now=now + timedelta(hours=2, minutes=3)) is None
-    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    assert events == ["workday_feed_failed"]
+    assert index_rows("SELECT started_at>'epoch' AS leased FROM rolewatch_index.feed_files") == [{"leased": True}]
+    monkeypatch.setattr(workday_feed, "db", opened)
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
     # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
     with pytest.raises(SystemExit):
         workday_feed.main([str(path), "--file-id", "1"])
