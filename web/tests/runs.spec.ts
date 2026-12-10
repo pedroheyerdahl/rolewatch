@@ -288,7 +288,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   ).toBeVisible();
   await expect(progress.getByText('Screening', { exact: true })).toBeVisible();
   await expect(notice.locator('time')).toHaveAttribute('datetime', resumesAt);
-  await expect(progress.getByRole('progressbar')).toHaveAccessibleName('268 of 10421 processed');
+  await expect(progress.getByRole('progressbar')).toHaveAccessibleName('268 of 10,421 processed');
   run.screening_budget_deferred = run.pending_assessments;
   await page.clock.fastForward(4_000);
   await expect(progress.getByText('Daily screening limit reached', { exact: true })).toBeVisible();
