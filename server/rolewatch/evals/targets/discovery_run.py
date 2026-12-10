@@ -65,7 +65,8 @@ def disposable_database():
         admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
         try:
             url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
-            with (store.connection_pool(conninfo=url) as pool,
+            # Every assessment holds a connection for its fact-read claim and borrows another, and one renews the lease.
+            with (store.connection_pool(max_size=2 * screening_runs.CONCURRENT_ASSESSMENTS + 1, conninfo=url) as pool,
                   store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
                 # Migrations can create the workspace role shared by every database on this server.
                 with _MIGRATION_LOCK:

@@ -47,10 +47,11 @@ CONCURRENT_RUNS = 6
 # Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, and the two facts
 # jobs.
 BACKGROUND_TASKS = 7 + len(index_store.CRAWL_SCOPES)
-# Workspace runs and assessments, plus the boards and slow sites crawls' writers and known-posting reads (index_crawl),
-# plus the Workday file's writers, the board facts refresh and one connection per assessment that holds its fact-read
-# claim.
-WORKER_POOL_SIZE = 25 + 2 * index_crawl.INDEX_WRITERS + screening_runs.CONCURRENT_ASSESSMENTS
+# Each run and background task holds a connection, plus one spare. Each assessment holds its fact-read claim's
+# connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
+# known-posting reads (index_crawl), the Workday file's writers and the board facts refresh.
+WORKER_POOL_SIZE = (CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
+                    + 2 * screening_runs.CONCURRENT_ASSESSMENTS)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
 # platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
 DRAIN_SECONDS = 90
