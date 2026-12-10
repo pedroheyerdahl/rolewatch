@@ -46,7 +46,7 @@ SETTING_FACTS = {
     "employment_types": ("employment_types", ("employment_types",)),
     "salary_minimum": ("salary_minimum", ("pay",)),
     "pay_currency": ("salary_minimum", ("pay",)),
-    "pay_period": ("salary_minimum", ("pay",)),
+    "pay_period": ("salary_minimum", ("pay",)),  # Display unit only: salary_minimum is always yearly.
     "work_arrangements": ("work_arrangements", ("work_options", "application_requirements")),
     "residence": ("residence", ("work_options", "application_requirements")),
     "authorized": ("authorized", ("work_options", "application_requirements")),

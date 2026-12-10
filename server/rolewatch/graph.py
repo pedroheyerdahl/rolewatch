@@ -26,7 +26,7 @@ from .config import OPENAI_MODEL
 from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from,
                        stage_brief)
-from .eligibility import PERIODS_PER_YEAR, RULE_FACTS, Check, Settings, allowed_modes, applying_pay, check
+from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, applying_pay, check
 from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
 from .resume import experience_fact_id, profile_facts
@@ -694,7 +694,7 @@ def pay_fit(facts: PostingFacts, rules: Settings, excluded):
         return "unknown"
     if not rules.salary_minimum:
         return "preferred_currency"
-    return "at_or_above_minimum" if max(caps) >= rules.salary_minimum * PERIODS_PER_YEAR[rules.pay_period] else "unknown"
+    return "at_or_above_minimum" if max(caps) >= rules.salary_minimum else "unknown"
 
 
 def card(state, work) -> dict:

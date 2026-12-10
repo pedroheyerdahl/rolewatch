@@ -49,7 +49,8 @@ RULE_CASES = {
         {"employment_types": fact(claim("contract"), claim("full-time", "description"))},
     ),
     "salary_minimum": (
-        {"salary_minimum": 10000, "pay_currency": "USD", "pay_period": "monthly", "residence": "BR"},
+        # The minimum is saved yearly whatever unit the app shows it in.
+        {"salary_minimum": 120000, "pay_currency": "USD", "pay_period": "monthly", "residence": "BR"},
         {"pay": fact(pay(100000))},
         {"pay": fact(pay(130000))},
     ),
