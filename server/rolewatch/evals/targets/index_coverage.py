@@ -35,6 +35,11 @@ UNSCORED_SHOWN = 15
 # Employers' own careers hosts, checked by hand, for employers whose licensed records name a division or clinic and
 # carry another company domain. Add one only after opening the site and confirming the employer runs it.
 EMPLOYER_CAREERS_HOSTS = ("recrutement.lapostegroupe.com", "jobs.hirslanden.ch")
+# Path segments that careers sites put before one posting's slug or id, and words that mark a signup page.
+POSTING_ROUTES = frozenset({"job", "jobs", "job-offer", "job-offers", "o", "position", "positions", "opening",
+                            "openings", "vacancy", "vacancies", "posting", "postings", "offre", "offres", "oferta",
+                            "ofertas", "vaga", "vagas", "stelle", "stellen", "stellenangebot", "vacature"})
+SIGNUP_WORDS = ("signup", "sign-up", "register", "registration")
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
@@ -439,13 +444,18 @@ def _host(url):
 
 
 def _names_opening(url):
-    """Whether a link names one opening: an ATS requisition, or an id (a digit) in its path or query.
+    """Whether a link names one opening: an ATS requisition, a posting route followed by the posting's slug or id
+    (/careers/job-offer/head-of-tax-canada, /o/integrations-ai-engineer), or an id (a digit) in the URL.
 
     A careers home page or a signup page (wecasa.co.uk/pro/cleaner-signup) names none, so it is no reference."""
     if (lead := ats_lead(url)) and lead[1]:
         return True
     parts = urlsplit(url)
-    return any(char.isdigit() for char in parts.path + parts.query)
+    segments = [segment.casefold() for segment in parts.path.split("/") if segment]
+    if any(word in segment for segment in segments for word in SIGNUP_WORDS):
+        return False
+    return (any(segment in POSTING_ROUTES for segment in segments[:-1])
+            or any(char.isdigit() for char in parts.path + parts.query))
 
 
 def _employer_posting(url, employer_domain):

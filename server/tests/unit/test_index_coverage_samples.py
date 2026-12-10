@@ -107,6 +107,7 @@ def test_licensed_references_score_employer_openings_and_name_unmeasured_countri
         {**record, "final_url": "https://jobs.acme.example/jobs/2"},
         {**record, "company": "Colissimo", "company_domain": "colissimo.fr",
          "final_url": "https://recrutement.lapostegroupe.com/offre/7"},
+        {**record, "final_url": "https://jobs.acme.example/en/careers/job-offer/head-of-tax-canada"},
         {**record, "final_url": "https://jobs.acme.example/pro/cleaner-signup"},
         {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
         {**record, "final_url": "http://[malformed/job/6"},
@@ -115,10 +116,11 @@ def test_licensed_references_score_employer_openings_and_name_unmeasured_countri
     references, notes = index_coverage.licensed_references(tmp_path)
     assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
                                                    "https://jobs.acme.example/jobs/2",
-                                                   "https://recrutement.lapostegroupe.com/offre/7"]
+                                                   "https://recrutement.lapostegroupe.com/offre/7",
+                                                   "https://jobs.acme.example/en/careers/job-offer/head-of-tax-canada"]
     assert notes == {"unscored_links": {"jobs.acme.example": 1, "mycareersfuture.gov.sg": 1, "no link": 1,
                                         "linkedin.com": 1},
-                     "references_by_country": {"AU": 3}, "unmeasured_countries": {"BR": 1}}
+                     "references_by_country": {"AU": 4}, "unmeasured_countries": {"BR": 1}}
 
     brazil_find = index_coverage.reference("user_finds", "https://jobs.lever.co/acme/1", "Acme", "Nurse",
                                            country="BR")
@@ -130,5 +132,5 @@ def test_licensed_references_score_employer_openings_and_name_unmeasured_countri
     card = index_coverage.scorecard(None, rows)
     assert card["recall_by"]["country"]["BR"] == {"found": 1, "references": 1, "recall": 1.0,
                                                   "unmeasured": {"licensed": 1}}
-    assert card["recall_by"]["country"]["AU"]["references"] == 3
+    assert card["recall_by"]["country"]["AU"]["references"] == 4
     assert card["unscored_links"] == {"licensed": notes["unscored_links"]}
