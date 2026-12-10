@@ -14,22 +14,7 @@ export const publicMessages = {
   'Marketing Manager': ['Gerente de marketing', 'Gerente de marketing'],
   Recruiter: ['Recrutador', 'Reclutador'],
   Contact: ['Contato', 'Contacto'],
-  'Account help and privacy': [
-    'Ajuda com a conta e privacidade',
-    'Ayuda con la cuenta y privacidad',
-  ],
-  'Bugs and feedback': ['Erros e sugestões', 'Errores y sugerencias'],
   Privacy: ['Privacidade', 'Privacidad'],
-  'Landing page analytics': ['Análise da página inicial', 'Análisis de la página principal'],
-  'Your account and workspace': [
-    'Sua conta e espaço de trabalho',
-    'Tu cuenta y espacio de trabajo',
-  ],
-  'Résumé import and AI search': [
-    'Importação de currículo e busca com IA',
-    'Importación de currículum y búsqueda con IA',
-  ],
-  'Your choices': ['Suas opções', 'Tus opciones'],
   Guides: ['Guias', 'Guías'],
   Footer: ['Rodapé', 'Pie de página'],
   'Rolewatch on GitHub': ['Rolewatch no GitHub', 'Rolewatch en GitHub'],

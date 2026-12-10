@@ -25,10 +25,8 @@ import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail, type Unknown } from '
 import { EvidenceQuote } from './evidence-quote';
 import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
+import { MOBILE_WORKSPACE } from './workspace-sidebar';
 import { WorkspaceSelect } from './workspace-select';
-// Keep in sync with the mobile workspace styles.
-export const MOBILE_WORKSPACE = '(max-width: 760px)';
-
 export type CompanyAction = 'watch' | 'avoid';
 export type ReviewDecision = 'accept' | 'yes' | 'no';
 export type JobAction = CompanyAction | ReviewDecision | 'application' | 'skip' | 'restore';

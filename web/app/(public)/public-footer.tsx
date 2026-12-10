@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { translator } from '../../lib/locale';
+import { translator, type Locale } from '../../lib/locale';
 import { publicMessages } from './public-messages';
-import { campaignPath, guidesPath, landingPaths, type LandingLocale } from '../../lib/public-site';
+import { campaignPath, guidesPath, landingPaths } from '../../lib/public-site';
 
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
@@ -10,7 +10,7 @@ export function PublicFooter({
   locale,
 }: {
   campaign: URLSearchParams;
-  locale: LandingLocale;
+  locale: Locale;
 }) {
   const t = translator(locale, publicMessages);
   return (

@@ -21,7 +21,6 @@ import {
   inviteSource,
   parseGuideSignupEntry,
   signupEntryParam,
-  withInviteSource,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
 import { findGuideEdition } from '../../../lib/guides';
@@ -113,7 +112,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const inviteNotice = !open && (
     <div className="sign-in-beta">
       <p>{t('Rolewatch is invite-only during beta.')}</p>
-      <a href={withInviteSource(inviteRequestPath, source)}>{t('Request an invite')}</a>
+      <a href={campaignPath(inviteRequestPath, campaign)}>{t('Request an invite')}</a>
     </div>
   );
   const error =

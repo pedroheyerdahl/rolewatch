@@ -49,10 +49,11 @@ export function enabledSocialProviders() {
 
 export const authState = /^rolewatch\.(hosted|social)\.(?:sign-in|invite|register)\.[a-f0-9-]{36}$/;
 
-export function authVerifierCookie(state: string, callback: URL) {
+/** Cookie settings that prefix the name with `__Host-` whenever the callback is served over HTTPS. */
+export function hostCookie(name: string, callback: URL) {
   const secure = callback.protocol === 'https:';
   return {
-    name: secure ? `__Host-${state}` : state,
+    name: secure ? `__Host-${name}` : name,
     path: '/',
     sameSite: 'lax' as const,
     httpOnly: true,

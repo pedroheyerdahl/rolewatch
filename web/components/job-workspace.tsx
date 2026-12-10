@@ -29,7 +29,6 @@ import type {
 import {
   jobStatusLabel,
   NOT_APPLIED,
-  STATUSES,
   SUBMITTED,
   type ApplicationStage,
   type ApplicationStatus,
@@ -44,7 +43,6 @@ import {
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import {
-  MOBILE_WORKSPACE,
   SelectedJob,
   type CompanyAction,
   type JobAction,
@@ -52,7 +50,7 @@ import {
 } from './selected-job';
 import Link, { type LinkProps } from 'next/link';
 import { ApiErrorText, FeedbackCheck, RetryAlert } from './workflow-feedback';
-import { JOB_VIEWS } from './workspace-sidebar';
+import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
 
 const JOBS_PER_PAGE = 10;
@@ -117,13 +115,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const filters = {
     title: searchParams.getAll('title'),
     place: searchParams.getAll('place'),
-    status: searchParams
-      .getAll('status')
-      .filter(
-        (value) =>
-          STATUSES.some((status) => status === value) ||
-          ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Closed'].includes(value),
-      ),
+    status: searchParams.getAll('status'),
   };
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';

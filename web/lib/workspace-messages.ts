@@ -44,8 +44,4 @@ export const workspaceMessages = {
   Menu: ['Menu', 'Menú'],
   'Close menu': ['Fechar menu', 'Cerrar menú'],
   'Screening feedback': ['Feedback sobre a triagem', 'Comentarios sobre el filtrado'],
-  'This page is only available to the Rolewatch admin.': [
-    'Esta página está disponível apenas para a administração do Rolewatch.',
-    'Esta página solo está disponible para la administración de Rolewatch.',
-  ],
 } as const satisfies Messages;

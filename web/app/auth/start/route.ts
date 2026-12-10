@@ -2,7 +2,7 @@ import { getWorkOS } from '@workos-inc/authkit-nextjs';
 import { redirect, notFound } from 'next/navigation';
 import { type NextRequest, NextResponse } from 'next/server';
 import {
-  authVerifierCookie,
+  hostCookie,
   enabledSocialProviders,
   pilotCallback,
   pilotEnabled,
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
   });
   const response = NextResponse.redirect(url);
   response.cookies.set({
-    ...authVerifierCookie(state, callback),
+    ...hostCookie(state, callback),
     value: codeVerifier,
     maxAge: 600,
   });

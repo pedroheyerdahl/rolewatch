@@ -494,13 +494,7 @@ export const settingsMessages = {
   Remote: ['Remoto', 'Remoto'],
   Hybrid: ['Híbrido', 'Híbrido'],
   'On-site': ['Presencial', 'Presencial'],
-  'Entry level': ['Inicial', 'Inicial'],
-  'Mid level': ['Intermediário', 'Intermedio'],
   Senior: ['Sênior', 'Sénior'],
-  Lead: ['Liderança', 'Liderazgo'],
-  Manager: ['Gerência', 'Gerencia'],
-  Director: ['Diretoria', 'Dirección'],
-  Executive: ['Executivo', 'Ejecutivo'],
   'Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service to draft your profile. You can also fill in your profile below.':
     [
       'O preenchimento automático envia o texto do currículo, incluindo dados de contato, ao serviço de IA do Rolewatch para criar um rascunho do perfil. Você também pode preencher seu perfil abaixo.',

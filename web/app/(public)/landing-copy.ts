@@ -1,4 +1,4 @@
-import type { LandingLocale } from '../../lib/public-site';
+import type { Locale } from '../../lib/locale';
 
 type DemoCopy = {
   title: string;
@@ -44,7 +44,7 @@ type LandingCopy = {
   closing: string;
 };
 
-export const landingCopy: Record<LandingLocale, LandingCopy> = {
+export const landingCopy: Record<Locale, LandingCopy> = {
   en: {
     socialLocale: 'en_US',
     title: 'Rolewatch | AI job search and matching',
