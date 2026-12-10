@@ -8,7 +8,7 @@ import os
 from contextlib import contextmanager
 from decimal import Decimal
 from ipaddress import ip_address
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from uuid import uuid4
 
 import psycopg
@@ -23,6 +23,10 @@ HAS_IMPACT_GATE = False
 # The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
 STEPS = ("source_discovery_planner", "source_discovery_search", "index_dedup", "index_embedding")
 _MIGRATION_LOCK = Lock()
+# Each case holds its admin session and a pool of up to _POOL_CONNECTIONS, and the CLI runs up to 24 cases at once. Cap
+# the databases open together so they fit PostgreSQL's default 100 connections.
+_POOL_CONNECTIONS = 8
+_OPEN_DATABASES = BoundedSemaphore(100 // (_POOL_CONNECTIONS + 1))
 
 
 def cases(args):
@@ -42,6 +46,11 @@ def cases(args):
 
 @contextmanager
 def disposable_database():
+    with _OPEN_DATABASES:
+        yield from _disposable_database()
+
+
+def _disposable_database():
     admin_url = os.environ["ROLEWATCH_EVAL_DB_URL"]
     database_name = f"rolewatch_eval_{uuid4().hex}"
     name = sql.Identifier(database_name)
@@ -57,7 +66,7 @@ def disposable_database():
         admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
         try:
             url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
-            with (store.connection_pool(conninfo=url) as pool,
+            with (store.connection_pool(max_size=_POOL_CONNECTIONS, conninfo=url) as pool,
                   store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
                 # Migrations can create the workspace role shared by every database on this server.
                 with _MIGRATION_LOCK:

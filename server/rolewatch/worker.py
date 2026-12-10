@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 
 from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs,
                source_discovery, stops, workday_feed)
-from .boards import ats_identity_key, ats_lead, is_jobgether_repost_board, posting_key
+from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
@@ -323,9 +323,11 @@ def tracked_application_keys(run_id):
             known = job["identity_keys"] or ()
             tracked = {alias.removeprefix("ats:") for alias in known if alias.startswith("ats:")}
             if lead := ats_lead(job["url"]):
-                tracked.add(key := posting_key(lead[0]["kind"], lead[0]["url"], lead[1]))
-                if ats_identity_key(key) not in known:
-                    remember_identities(conn, job["id"], [ats_identity_key(key)])
+                tracked.add(posting_key(lead[0]["kind"], lead[0]["url"], lead[1]))
+                # The saved identity keeps the requisition as the URL writes it; the lead's may be cut for routing.
+                if (identity := url_identity_key(job["url"])) and identity not in known:
+                    remember_identities(conn, job["id"], [identity])
+                    tracked.add(identity.removeprefix("ats:"))
                 # Only the saved page's board links the job: the refresh can read that page even when the board
                 # lists it by ID alone, so its absence there is a real closure.
                 if (source_id := watched.get(lead[0]["url"])) is not None:

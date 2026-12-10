@@ -313,10 +313,10 @@ assessment keep it and openings the workspace decided never return. New
 candidates go through title triage when `INDEX_TITLE_TRIAGE` allows it, then
 the screening funnel. A failed match marks the run partial.
 
-Filtering before ranking and checking ranked pages return the same openings,
-because the rules never depend on the rank. Checking pages keeps one copy of the
-rules in `check`, so matching uses every fact screening uses. A SQL prefilter on
-stored keys comes back only if p95 match latency exceeds `MATCH_P95_SECONDS`.
+Matching first leaves out postings whose saved location keys rule out the
+search's work modes and residence, then checks ranked pages with `check`, so
+matching uses every fact screening uses. The keys come from the same location
+rules, and a posting with missing facts continues.
 
 **Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same
@@ -341,7 +341,7 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
-`python -m rolewatch.evals.targets.index_match --backtest DIR` audits the
+`python -m rolewatch.evals.targets.index_match --backtest data/evals/FILE.json` audits the
 current index against strong labels: applications, restores and explicit saves,
 plus hand labels and the decision set. It ranks only with recorded query
 replies and reports recall at each cut and the positives `check` drops. A
