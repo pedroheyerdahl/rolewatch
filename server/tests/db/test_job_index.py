@@ -1722,8 +1722,14 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
                                     "harvest")
         index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
                                     "harvest", aggregator=True)
+    teamleider = f"{CAREERS}/vacatures/teamleider/"
+    sites.pages[teamleider], answer = 503, sites.pages[teamleider]
     crawl(scope="slow")
     assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
+    # A page that failed in passing is retried by the next crawl, unlike a page without a posting.
+    assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key LIKE '%%/teamleider/'") == [
+        {"retry": True}]
+    sites.pages[teamleider] = answer
     assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
         "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
 
@@ -1741,7 +1747,10 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
                       f"{CAREERS}/vacature-sitemap.xml") == [{"state": "active"}]
     # Known leads and pages found without a posting are not read again.
     assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
-                or url.endswith(("/magazijnmedewerker/", "/teamleider/", "/vervuld/"))]
+                or url.endswith(("/magazijnmedewerker/", "/vervuld/"))]
+    assert sites.reads.count(teamleider) == 1
+    assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key LIKE '%%/teamleider/'") == [
+        {"retry": False}]
 
     # A known page that answers without its markup keeps its opening, and a gone aggregator ad drops its lead.
     sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"

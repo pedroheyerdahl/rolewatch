@@ -15,6 +15,8 @@ _FLYLANCE_HOST = "careers.flylance.com"
 _TEAMTAILOR_HOST = re.compile(rf"(?:{TENANT}\.{re.escape(_TEAMTAILOR_DOMAIN)}|{re.escape(_FLYLANCE_HOST)})")
 _KEYRUS_BOARD_HOST = "keyrusbrazil.teamtailor.com"
 _KEYRUS_CAREERS_HOST = "jobs.keyrus.com.br"
+# The one employer each single-company careers host serves, named the same for its board and its job links.
+SITE_EMPLOYERS = {_FLYLANCE_HOST: "Flylance"}
 
 
 class MissingPostingSchema(ValueError):
@@ -36,7 +38,7 @@ def teamtailor_public_host(host):
 def _teamtailor_opening(parts, path):
     host = teamtailor_board_host(parts.hostname)
     if _TEAMTAILOR_HOST.fullmatch(host) and (match := re.fullmatch(r"/jobs/(\d+)(?:-[A-Za-z0-9-]+)?", path)):
-        return host.split(".")[0], f"https://{host}/jobs", match[1]
+        return SITE_EMPLOYERS.get(host, host.split(".")[0]), f"https://{host}/jobs", match[1]
     return None
 
 
@@ -223,6 +225,8 @@ def _strider_id(url, job, req, value):
 
 
 def _career_board(kind, host, index, name, id_pattern, *, suffix="", allow_slug=False):
+    SITE_EMPLOYERS[host] = name
+
     def lead(parts, path):
         if parts.hostname != host or not (match := re.fullmatch(rf"/{index}/([a-z0-9][a-z0-9-]{{0,159}})", path)):
             return None

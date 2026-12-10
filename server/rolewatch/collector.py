@@ -11,6 +11,9 @@ from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead,
                      posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
 
+# Pages whose last read failed in passing get at most this fraction (1/n) of a read's new-page budget.
+RETRY_SHARE = 5
+
 
 class PartialBoardRead(Exception):
     def __init__(self, postings, error, *, closed_requisitions=()):
@@ -103,13 +106,17 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),  # noqa: C901
-            known_postings=None, refresh=None, without_posting=(), outcomes=None, saved_urls=()) -> list[dict]:
+            known_postings=None, refresh=None, without_posting=(), retry_pages=(), outcomes=None,
+            saved_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 
     With known_postings (posting key to posting), a detail board reuses those postings instead of reading
     their details again, and skips the pages listed in without_posting, except the ones refresh(key) selects.
-    outcomes, when given, collects the keys of known postings whose page now holds none ("gone") and of other pages
-    that hold none ("without_posting"). saved_urls, or else the known_postings URLs, are pages of openings a Workday
+    retry_pages, among those, are new pages whose last read failed in passing, the longest waiting first. A board with
+    a new-page budget retries the longest waiting of them from a share of it, so pages that keep failing cannot keep
+    its untried pages, or the other pages to retry, unread.
+    outcomes, when given, collects the keys of known postings whose page now holds none ("gone"), of other pages
+    that hold none ("without_posting") and of new pages to retry ("retry"). saved_urls, or else the known_postings URLs, are pages of openings a Workday
     listing may name without a link."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
@@ -133,22 +140,34 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         reused, keys = {}, {}
         if known_postings or adapter.new_detail_limit is not None:
             known_postings = known_postings or {}
-            unread, new = [], 0
+            unread, untried = [], 0
+            limit = adapter.new_detail_limit
+            # A page several listings name, such as two child sitemaps, is read at most once. Only the same target is
+            # merged: two Workday pages can share a requisition and still be two postings.
+            targets = list(dict.fromkeys(targets))
+            keys = {target: posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
+                    for target in targets}
+            listed = set(keys.values())
+            # The pages to retry that waited longest get their share of the budget, so every one of them gets its
+            # turn, and untried pages get the rest.
+            retrying = [key for key in retry_pages if key in listed]
+            retrying = set(retrying if limit is None else retrying[:max(1, limit // RETRY_SHARE)])
             for target in targets:
-                key = keys[target] = posting_key(kind, source["url"],
-                                                 str(adapter.target_requisition(source, target)).lower())
-                if key in known_postings or key in without_posting:
+                key = keys[target]
+                retry = key in retry_pages
+                if (key in known_postings or key in without_posting) and not retry:
                     if not refresh(key):
                         if key in known_postings:
                             reused[key] = known_postings[key]
                         continue
-                elif adapter.new_detail_limit is not None:
+                elif limit is not None:
                     # The rest are new to the index, so leaving them for the next crawl closes nothing.
-                    if new == adapter.new_detail_limit:
+                    no_room = key not in retrying if retry else untried == limit - len(retrying)
+                    if no_room:
                         if outcomes is not None:
                             outcomes["unread_details"] = True
                         continue
-                    new += 1
+                    untried += not retry
                 unread.append(target)
             targets = unread
         rows, error = [], None
@@ -184,9 +203,11 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             continue
                         if key is not None and key not in known_postings:
                             # A new page left unread closes nothing, so one broken page cannot fail the site's read.
-                            # It waits like a page without a posting, so it does not hold back newer pages.
+                            # One that failed for good waits like a page without a posting, so it does not hold back
+                            # newer pages. One that may answer next time is retried by the next crawl.
                             if outcomes is not None:
-                                outcomes.setdefault("without_posting", set()).add(key)
+                                outcomes.setdefault("retry" if source_http.transient(exc) else "without_posting",
+                                                    set()).add(key)
                             continue
                         # Keep a throttle as the cause, so the board still gets its second pass, unless the read
                         # was stopped, which keeps what it fetched instead.
