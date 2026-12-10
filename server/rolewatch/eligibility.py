@@ -10,7 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .boards.facts import located
+from .boards.facts import PLACE_PIECE, located
+from .countries import folded
 from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
@@ -296,6 +297,7 @@ def locations(facts, settings) -> list[Location]:
     board_places = board if all(claim.value.worksite_countries if claim.value.worksites else claim.value.hiring_area
                                 for claim in listed) else []
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
+    board_sites = placed_sites(options)
     result = []
     for group in groups.values() or [unmoded]:
         placed = any(claim.value.hiring_area for claim in group)
@@ -305,8 +307,8 @@ def locations(facts, settings) -> list[Location]:
         # board places either.
         sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
-        areas = [(claim, area) for claim in group if (area := claim.value.hiring_area or office_countries(claim.value))] \
-            + residency
+        areas = [(claim, area) for claim in group
+                 if (area := claim.value.hiring_area or office_countries(claim.value, board_sites))] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
         implied = [] if areas else questions
@@ -320,15 +322,36 @@ def locations(facts, settings) -> list[Location]:
     return result
 
 
-def office_countries(option):
+def office_countries(option, board_sites):
     """Where a hybrid or on-site option that states no hiring area is worked: the countries of its worksites, when
-    every worksite reads in a known country, as a description's "Hybrid, 6 days a month in Wrocław, Poland" does."""
+    every worksite reads in a known country. A site that names its country, state or province, as "Wrocław, Poland"
+    or "Santa Clara, CA" do, reads by the board's place rules. A bare city reads only as the board places the same
+    city, since the most populous city of a name, as Cuba's Santa Clara, is often the wrong one."""
     if option.mode not in ("hybrid", "onsite") or not option.worksites:
         return None
-    countries = [located(site, None) for site in option.worksites]
-    if not all(areas or reached for areas, _, reached, _ in countries):
-        return None
-    return list(dict.fromkeys(country for areas, _, reached, _ in countries for country in areas or reached))
+    countries = []
+    for site in option.worksites:
+        if len(PLACE_PIECE.split(site)) > 1:
+            areas, _, reached, _ = located(site, None)
+            found = areas or reached
+        else:
+            found = board_sites.get(folded(site.strip()))
+        if not found:
+            return None
+        countries += found
+    return list(dict.fromkeys(countries))
+
+
+def placed_sites(claims):
+    """The board's worksites in known countries, by city, for a description that names only the city."""
+    sites = {}
+    for claim in claims:
+        if claim.source == "board_field" and claim.value.worksite_countries:
+            for site in claim.value.worksites:
+                areas, _, reached, _ = located(site, None)
+                if found := areas or reached:
+                    sites[folded(PLACE_PIECE.split(site)[0].strip())] = found
+    return sites
 
 
 def contradicted(home, areas, ranges):

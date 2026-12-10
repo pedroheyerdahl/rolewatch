@@ -254,13 +254,17 @@ POSTINGS = {
     "two-countries": ("greenhouse", label("Remote - Canada, United States"), BUILD, [], "CA", ["remote"], "continue"),
     "city-and-country-named-alike": ("greenhouse", label("Luxembourg, Luxembourg"), BUILD, [], "LU", ["remote"],
                                      "excluded"),
-    # An office option is worked in its worksites' countries; one whose site no country places stays open.
+    # An office option is worked in its worksites' countries. A bare city reads only as the board places it, since the
+    # most populous Santa Clara is in Cuba.
     "office-in-a-known-country": ("greenhouse", {}, "Hybrid working, 6 days per month in Wrocław, Poland.",
                                   [hybrid("Hybrid working, 6 days per month in Wrocław, Poland.")
                                    | {"worksites": ["Wrocław, Poland"]}], "BR", ["remote", "hybrid"], "excluded"),
-    "office-unplaced": ("greenhouse", {}, "Hybrid working from our Greater Springfield hub.",
-                        [hybrid("Hybrid working from our Greater Springfield hub.")
-                         | {"worksites": ["Greater Springfield"]}], "BR", ["remote", "hybrid"], "continue"),
+    "office-city-the-board-places": ("greenhouse", label("Berlin, Germany"), "Hybrid in our Berlin office.",
+                                     [hybrid("Hybrid in our Berlin office.") | {"worksites": ["Berlin"]}], "FR", [],
+                                     "excluded"),
+    "office-bare-city": ("greenhouse", {}, "Hybrid in our Santa Clara office.",
+                         [hybrid("Hybrid in our Santa Clara office.") | {"worksites": ["Santa Clara"]}], "US",
+                         ["hybrid"], "continue"),
     # A board's one country field holds only for places that name no other country.
     "lever-several-places": ("lever", lever("San Francisco, CA; Toronto, ON, Canada", "US"), BUILD, [], "CA",
                              ["onsite", "hybrid"], "continue"),
