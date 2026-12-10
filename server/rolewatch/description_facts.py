@@ -16,7 +16,7 @@ from pydantic import AfterValidator, BaseModel, Field, create_model
 from . import countries as country_data
 from . import criteria
 from .config import OPENAI_MODEL
-from .countries import COUNTRIES, country_code
+from .countries import COUNTRIES, country_code, state_countries, subdivision_country
 from .criteria import EmploymentType, WorkArrangement
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
 from .posting_facts import (PASSAGE_MARK, ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement,
@@ -434,11 +434,17 @@ def plain_place(place, parts=False):
 
 
 def place_countries(places, parts=False):
-    """Map named places to countries. One place code cannot map leaves the whole area unknown."""
+    """Map named places to countries, a US state or Canadian province to its country. One place code cannot map
+    leaves the whole area unknown, as does a code that may be a state or a country, such as `GA` alone."""
     found = []
-    for place in map(bare, places):
-        place = place if country(place) or criteria.REGIONS.get(place.casefold()) else plain_place(place, parts)
-        if code := country(place):
+    places = [place if country(place) or criteria.REGIONS.get(place.casefold()) or subdivision_country(place)
+              else plain_place(place, parts) for place in map(bare, places)]
+    for place, state in zip(places, state_countries(places)):
+        if state:
+            found.append(state)
+        elif subdivision_country(place):
+            return None
+        elif code := country(place):
             found.append(code)
         elif region := criteria.REGIONS.get(place.strip().casefold()):
             found.extend(region)
