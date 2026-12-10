@@ -25,9 +25,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
     en: {
       intro:
         'Rolewatch uses your information to find jobs that fit your goals and help you track applications.',
-      analytics: 'Landing page analytics',
+      analytics: 'Landing and guide page analytics',
       analyticsText:
-        'Rolewatch uses Umami to measure landing page visits, referring sites, campaign links, signup and invite button clicks, completed signups, and successful invite requests.',
+        'Rolewatch uses Umami to measure landing and guide page visits, referring sites, campaign links, signup and invite button clicks, completed signups and, when a guide led to one, which guide, and successful invite requests.',
       account: 'Your account and workspace',
       accountText:
         'Rolewatch records your email address when you request access or join. If you use a tagged link to request an invite, Rolewatch may also record where the link was shared. If you’re invited, Rolewatch shares your address with Resend to send the invitation. WorkOS handles sign-in. Rolewatch uses session cookies to keep you signed in and your browser remembers your appearance setting and whether you dismissed the beta notice.',
@@ -51,9 +51,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
     'pt-BR': {
       intro:
         'O Rolewatch usa suas informações para encontrar vagas alinhadas aos seus objetivos e ajudar você a acompanhar candidaturas.',
-      analytics: 'Análise da página inicial',
+      analytics: 'Análise da página inicial e dos guias',
       analyticsText:
-        'O Rolewatch usa o Umami para medir visitas à página inicial, sites de origem, links de campanha, cliques nos botões de cadastro e convite, cadastros concluídos e solicitações de convite enviadas com sucesso.',
+        'O Rolewatch usa o Umami para medir visitas à página inicial e aos guias, sites de origem, links de campanha, cliques nos botões de cadastro e convite, cadastros concluídos e, quando um guia levou ao cadastro, qual foi, e solicitações de convite enviadas com sucesso.',
       account: 'Sua conta e espaço de trabalho',
       accountText:
         'O Rolewatch registra seu email quando você solicita acesso ou participa. Se usar um link identificado para solicitar convite, o Rolewatch também pode registrar onde o link foi compartilhado. Se você receber um convite, o Rolewatch compartilha seu email com a Resend para enviá-lo. O WorkOS gerencia a entrada. O Rolewatch usa cookies de sessão para manter você conectado, e seu navegador lembra sua configuração de aparência e se você fechou o aviso do beta.',
@@ -77,9 +77,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
     es: {
       intro:
         'Rolewatch usa tu información para encontrar empleos acordes con tus objetivos y ayudarte a seguir tus postulaciones.',
-      analytics: 'Análisis de la página principal',
+      analytics: 'Análisis de la página principal y las guías',
       analyticsText:
-        'Rolewatch usa Umami para medir visitas a la página principal, sitios de origen, enlaces de campaña, clics en los botones de registro e invitación, registros completados y solicitudes de invitación enviadas correctamente.',
+        'Rolewatch usa Umami para medir visitas a la página principal y a las guías, sitios de origen, enlaces de campaña, clics en los botones de registro e invitación, registros completados y, cuando una guía llevó al registro, cuál fue, y solicitudes de invitación enviadas correctamente.',
       account: 'Tu cuenta y espacio de trabajo',
       accountText:
         'Rolewatch registra tu correo cuando solicitas acceso o te unes. Si usas un enlace etiquetado para solicitar una invitación, Rolewatch también puede registrar dónde se compartió. Si recibes una invitación, Rolewatch comparte tu dirección con Resend para enviarla. WorkOS gestiona el inicio de sesión. Rolewatch usa cookies de sesión para mantener tu sesión activa y tu navegador recuerda tu configuración de apariencia y si cerraste el aviso de la beta.',

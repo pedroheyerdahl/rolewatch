@@ -1288,6 +1288,12 @@ def test_jsonld_validation_tries_again_when_the_job_sitemap_did_not_answer(jsonl
         jsonld.discover("werkenbij.vanderzee.nl")
 
 
+def test_a_corrupt_gzip_sitemap_is_an_invalid_sitemap(monkeypatch):
+    monkeypatch.setattr(source_http, "fetch", lambda *_args, **_kwargs: b"\x1f\x8b\x09\x00corrupt")
+    with pytest.raises(ValueError, match="Invalid gzip sitemap"):
+        jsonld._sitemap(CAREERS_SITEMAP)
+
+
 @pytest.mark.parametrize(("broken", "failure"), [
     (f"{CAREERS}/page-sitemap.xml", 503), (f"{CAREERS}/page-sitemap.xml", TimeoutError()), (f"{CAREERS}/", 403),
     (f"{CAREERS}/over-ons/", (302, f"{CAREERS}/")),

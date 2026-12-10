@@ -311,7 +311,7 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
             )
             screening_runs.record_run_progress(conn, run_id, new_versions=count, inbox_changed=True)
             # A board with a live find joins the index with it, so the next crawl reads it.
-            index_store.register_workspace_board(conn, board["kind"], board["url"], board["name"])
+            index_store.register_workspace_board(conn, board["kind"], board["url"])
 
     if not (confirmed or unavailable):
         return

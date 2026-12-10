@@ -196,7 +196,9 @@ def import_file(path, *, dry_run=False, file_id=None):
                     totals[field] += count
             if file_id:
                 with db(control=True) as conn:
-                    conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=%s WHERE id=%s", (group + 1, file_id))
+                    # Progress never goes back, should an import still running past its claim's takeover save late.
+                    conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=GREATEST(saved_groups,%s) WHERE id=%s",
+                                 (group + 1, file_id))
     candidates = unread = 0
     for url, source in sources.items():
         with db(control=True) as conn:
@@ -249,7 +251,7 @@ def feed_tick(*, now=None):
             return None
         claimed = conn.execute("""
             INSERT INTO rolewatch_index.feed_files (dataset,published,url,sha256) VALUES (%s,%s,%s,%s)
-            ON CONFLICT (dataset,sha256) DO UPDATE SET started_at=now()
+            ON CONFLICT (dataset,sha256) DO UPDATE SET started_at=now(),url=EXCLUDED.url
                 WHERE feed_files.finished_at IS NULL AND feed_files.started_at<now()-interval '6 hours'
             RETURNING id""", (DATASET, file["published"], file["url"], file["sha256"])).fetchone()
         held = claimed is None and conn.execute("""

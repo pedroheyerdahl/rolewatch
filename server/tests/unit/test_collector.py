@@ -304,6 +304,25 @@ def test_a_throttled_crawl_request_is_sent_again_after_its_hosts_backoff(host_wa
         source_http.request_slot.reset(slots)
 
 
+@pytest.mark.parametrize("reply", [
+    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}",  # A chunked body cut mid-chunk.
+    b"HTTP/1.1 2OO OK\r\n\r\n",  # A garbled status line.
+])
+def test_a_cut_or_garbled_response_fails_as_a_request_error(monkeypatch, reply):
+    from http.client import HTTPResponse
+    from io import BytesIO
+
+    def answer(*_args, **_kwargs):
+        response = HTTPResponse(SimpleNamespace(makefile=lambda _mode: BytesIO(reply)))
+        response.begin()
+        return response
+
+    monkeypatch.setattr(source_http, "opener", lambda _url: SimpleNamespace(open=answer))
+    # Every reader catches OSError, so one broken page cannot fail a whole board read.
+    with pytest.raises(source_http.TruncatedResponse):
+        source_http.fetch("https://apply.workable.com/api/v1/widget/accounts/acme", "application/json")
+
+
 def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(monkeypatch):
     import re
 

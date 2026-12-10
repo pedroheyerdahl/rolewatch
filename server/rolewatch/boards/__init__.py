@@ -73,16 +73,34 @@ def validate_source(kind: str, url: str) -> str:
     parts = https_parts(url)
     hostname = career.teamtailor_board_host(parts.hostname) if kind == "teamtailor" else parts.hostname
     adapter = ADAPTERS[kind]
-    hosts, route, _ = adapter.route
-    match = route.fullmatch(adapter.route_target(parts))
-    slug = unquote(match.group(1)) if match else ""
-    host = matches_host(hosts, hostname)
-    if (not host or parts.fragment or not match
+    slug = _route_slug(kind, parts)
+    host = matches_host(adapter.route[0], hostname)
+    if (not host or parts.fragment
             or (kind == "workday" and host.group(1) != slug)
             or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
         raise ValueError("Unsupported public ATS endpoint")
     # Query parameters are not part of board identity and can carry provider options.
     return urlunsplit(("https", hostname, parts.path.rstrip("/"), parts.query if adapter.query_route else "", ""))
+
+
+def board_name(kind: str, board_url: str, link: str | None = None) -> str:
+    """The employer name a validated board's URL carries: the account in its host or path, or the one employer a
+    single-company site serves. A job link on the board names its employer the way the board's adapter does. It labels
+    the board until its postings name their employer."""
+    if link and (lead := ats_lead(link)) and lead[0]["url"] == board_url:
+        return lead[0]["name"]
+    adapter, parts = ADAPTERS[kind], https_parts(board_url)
+    if adapter.opening and adapter.opening[2]:
+        return adapter.opening[2]
+    if isinstance(adapter.route[0], re.Pattern) and not adapter.query_route:
+        return parts.hostname.split(".")[0]
+    return _route_slug(kind, parts)
+
+
+def _route_slug(kind, parts):
+    adapter = ADAPTERS[kind]
+    match = adapter.route[1].fullmatch(adapter.route_target(parts))
+    return unquote(match.group(1)) if match else ""
 
 
 def posting_key(kind: str, board_url: str, requisition: str) -> str:

@@ -988,3 +988,19 @@ test('status choices stay visible while counts refresh and can be cleared by key
   await expect(sort).toHaveText('Recent');
   await expect(page.getByRole('searchbox', { name: 'Search titles or companies' })).toBeFocused();
 });
+
+for (const [status, destination] of [
+  [401, '/sign-in'],
+  [423, '/sign-in?problem=blocked'],
+] as const) {
+  test(`a ${status} answer sends the inbox to sign-in instead of offering a retry`, async ({
+    page,
+  }) => {
+    await mockLatestRun(page, () => runSummary(false));
+    await page.route('**/api/jobs/browse?*', (route) =>
+      route.fulfill({ status, json: { detail: 'Retry cannot fix this.' } }),
+    );
+    await page.goto('/inbox');
+    await expect(page).toHaveURL(destination);
+  });
+}
