@@ -19,7 +19,8 @@ from .config import OPENAI_MODEL
 from .countries import COUNTRIES, country_code
 from .criteria import EmploymentType, WorkArrangement
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
-from .posting_facts import ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement, WorkOption
+from .posting_facts import (PASSAGE_MARK, ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement,
+                           WorkOption)
 from .screening_facts import currency_code, matching_posting_quote, quoted_amount, quoted_pay_terms
 from .store import digest
 from .telemetry import event
@@ -837,7 +838,7 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "work_options" and value and value.hiring_area and (passage := area_passage(item, description)) \
                 and written(item.hiring_area, passage[1]):
             # The claim cites the separate passage that states its hiring area too.
-            quote = f"{quote}\n…\n{passage[0]}"
+            quote = f"{quote}{PASSAGE_MARK}{passage[0]}"
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
