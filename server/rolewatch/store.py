@@ -618,10 +618,11 @@ def search_rule(conn, *, lock=False):
 
 
 def scheduled_searches(conn):
-    """Each searchable workspace's schedule with the newest slot already queued for it. Needs control access."""
+    """Each searchable workspace's schedule with the slots it queued in the last four days. Needs control access."""
     rows = conn.execute("""
         SELECT p.workspace_id,p.data->'search_schedule' AS rule,p.data->'criteria' AS criteria,
-               (SELECT max(r.scheduled_for) FROM runs r WHERE r.workspace_id=p.workspace_id) AS queued_slot
+               ARRAY(SELECT r.scheduled_for FROM runs r WHERE r.workspace_id=p.workspace_id
+                      AND r.scheduled_for>now()-interval '4 days') AS queued_slots
         FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
         WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
     """).fetchall()

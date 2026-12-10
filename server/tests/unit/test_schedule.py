@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rolewatch.schedule import CATCH_UP, SearchSchedule, latest_slot, public_schedule, weekly_from
+from rolewatch.schedule import CATCH_UP, SearchSchedule, latest_slot, slots, public_schedule, weekly_from
 
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -46,7 +46,7 @@ def test_a_slot_stays_due_until_the_catch_up_window_ends_and_the_newest_one_wins
     assert latest_slot(slot + timedelta(minutes=1), daily) == slot
     assert latest_slot(slot + CATCH_UP, daily) == slot
     assert latest_slot(slot + CATCH_UP + timedelta(minutes=1), daily) is None
-    assert latest_slot(slot + CATCH_UP + timedelta(minutes=1), daily, within=timedelta(days=1)) == slot
+    assert list(slots(slot + CATCH_UP + timedelta(minutes=1), daily, within=timedelta(days=1)))[-1] == slot
     assert latest_slot(MONDAY.replace(hour=21), daily) == slot
 
 

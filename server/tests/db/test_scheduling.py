@@ -163,7 +163,7 @@ def test_off_slot_poll_does_not_wait_for_profile_edits(workspace_database, slot,
     enqueue.assert_not_called()
 
 
-def test_a_slot_past_the_catch_up_window_without_a_run_is_reported_as_dropped(workspace_database, slot):
+def test_each_slot_past_the_catch_up_window_without_a_run_of_its_own_is_reported_dropped_once(workspace_database, slot):
     with TestClient(api.app) as client:
         assert client.put("/api/criteria", json={"residence": "BR", "skills": ["Build pipelines"]}).status_code == 200
         assert client.put("/api/schedule", json={"mode": "daily", "times": ["08:00"], "timezone": "UTC"}).status_code == 200
@@ -171,6 +171,17 @@ def test_a_slot_past_the_catch_up_window_without_a_run_is_reported_as_dropped(wo
         late = slot + CATCH_UP + timedelta(minutes=1)
         assert [dropped for _, dropped in stops._dropped_search_slots(conn, late)] == [slot]
         assert not stops._dropped_search_slots(conn, slot + timedelta(hours=1))
+        # A search queued for a later slot after a restart does not cover the expired one.
         conn.execute("""INSERT INTO runs(workspace_id,id,kind,scheduled_for)
-                        SELECT workspace_id,gen_random_uuid(),'search',%s FROM profile""", (slot,))
+                        SELECT workspace_id,gen_random_uuid(),'search',%s FROM profile""", (slot + timedelta(days=1),))
+        assert [dropped for _, dropped in stops._dropped_search_slots(conn, late + timedelta(days=1))] == [slot]
+        conn.execute("UPDATE runs SET scheduled_for=%s", (slot,))
         assert not stops._dropped_search_slots(conn, late)
+        # Checks before and after midnight UTC write one stop for the slot.
+        workspace_id = conn.execute("SELECT workspace_id FROM profile").fetchone()["workspace_id"]
+    for _ in range(2):
+        stops.record("watchdog", "search_slot_dropped", workspace_id, day=slot.date())
+        stops._seen.clear()
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_control.stops WHERE reason='search_slot_dropped'"
+                            ).fetchone()["n"] == 1

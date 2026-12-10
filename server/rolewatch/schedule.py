@@ -72,11 +72,8 @@ def public_schedule(rule):
     return {key: value for key, value in rule.items() if key not in ("anchor", "source")}
 
 
-def latest_slot(now, rule, *, within=CATCH_UP):
-    """Return the newest configured slot that began at or before now, no more than `within` ago.
-
-    A slot stays due for the whole window, not just its first minute, so a worker that was busy or down when it began
-    still queues it. The slot's unique run keeps that to one run."""
+def slots(now, rule, *, within=CATCH_UP):
+    """Yield the configured slots that began at or before now, no more than `within` ago, newest first."""
     zone, earliest = schedule_zone(rule), now - within
     anchor = datetime.fromisoformat(rule["anchor"]) if rule.get("anchor") else None
     local_now = now.astimezone(zone)
@@ -91,12 +88,12 @@ def latest_slot(now, rule, *, within=CATCH_UP):
             if slot.astimezone(zone).replace(tzinfo=None) != local.replace(tzinfo=None):
                 continue
             if earliest <= slot <= now and (anchor is None or slot >= anchor):
-                return slot
-    return None
+                yield slot
 
 
-def unqueued_slot(now, schedule, *, within=CATCH_UP):
-    """Return latest_slot unless the workspace already queued it or a later one (`schedule` is a scheduled_searches row)."""
-    slot = latest_slot(now, schedule["rule"], within=within)
-    queued = schedule["queued_slot"]
-    return slot if slot is not None and not (queued and queued >= slot) else None
+def latest_slot(now, rule):
+    """Return the newest slot still in the catch-up window.
+
+    A slot stays due for the whole window, not just its first minute, so a worker that was busy or down when it began
+    still queues it. The slot's unique run keeps that to one run."""
+    return next(slots(now, rule), None)

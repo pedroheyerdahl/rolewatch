@@ -15,7 +15,7 @@ from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
-from .schedule import CATCH_UP, unqueued_slot
+from .schedule import CATCH_UP, slots
 from .store import PENDING_INVITE_REQUEST, database_url, db, scheduled_searches
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
@@ -85,15 +85,15 @@ def _urgent(kind, reason, workspace):
     return kind in URGENT or (kind == "paid_limit_reached" and reason.startswith("shared_"))
 
 
-def record(kind, reason="", workspace_id=None):
-    """Save a stop once per UTC day. Repeats in this process skip the database."""
-    day = datetime.now(UTC).date()
-    key = (day, kind, reason, workspace_id and str(workspace_id))
+def record(kind, reason="", workspace_id=None, *, day=None):
+    """Save a stop once per UTC day, or once per `day` when the stop belongs to an earlier one. Repeats in this
+    process skip the database."""
+    today = datetime.now(UTC).date()
+    key = (day or today, kind, reason, workspace_id and str(workspace_id))
     with _seen_lock:
         if key in _seen:
             return
-        if any(seen[0] != day for seen in _seen):
-            _seen.clear()
+        _seen.difference_update({seen for seen in _seen if seen[0] < today - timedelta(days=3)})
         _seen.add(key)
     try:
         # A connection of its own: the caller's transaction may roll back, and a full pool must not block the event.
@@ -178,18 +178,16 @@ def watch():
     for name in unmet:
         record("watchdog", name)
     for workspace_id, slot in dropped:
-        record("watchdog", f"search_slot_dropped {slot:%d %b %H:%M} UTC", workspace_id)
+        record("watchdog", f"search_slot_dropped {slot:%d %b %H:%M} UTC", workspace_id, day=slot.date())
 
 
 def _dropped_search_slots(conn, now):
-    """The scheduled searches (workspace, slot) that slipped past the catch-up window without a run.
+    """The scheduled searches (workspace, slot) that slipped past the catch-up window without a run of their own.
 
-    Checks the day after the window, and a later queued slot also covers an earlier one, since it searched since."""
-    dropped = []
-    for schedule in scheduled_searches(conn):
-        if (slot := unqueued_slot(now - CATCH_UP, schedule, within=timedelta(days=1))) is not None:
-            dropped.append((schedule["workspace_id"], slot))
-    return dropped
+    Looks two days back, so a worker that restarts after a long outage still reports what it missed."""
+    return [(schedule["workspace_id"], slot) for schedule in scheduled_searches(conn)
+            for slot in slots(now - CATCH_UP, schedule["rule"], within=timedelta(days=2))
+            if slot not in schedule["queued_slots"]]
 
 
 def _idle_workday_lanes(conn):
