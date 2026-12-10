@@ -542,7 +542,7 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
 starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
 step, and the run stays running. Within 90 seconds the worker logs `worker_drained` (`outcome` saved or timed_out)
-and exits. The next worker takes the run over once its lease expires and reads those sites again, reusing the details
+and exits; background work that can't stop at once, such as a harvest's download, ends when Railway kills it. The next worker takes the run over once its lease expires and reads those sites again, reusing the details
 they saved. The worker service needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
 
