@@ -42,56 +42,60 @@ export function Chip({
   );
 }
 
-export function TagInput({
+/** Chips plus an input for a list of short terms; the server's `Term` limit is 100 characters. */
+export function TagList({
   values,
   onChange,
   inputLabel,
-  buttonLabel,
+  removeLabel,
   disabled,
-  maxLength,
-  normalize = (value) => value,
-  buttonClassName,
-  clearOnDuplicate = true,
 }: {
   values: string[];
   onChange: (values: string[]) => void;
   inputLabel: string;
-  buttonLabel?: string;
+  removeLabel: (value: string) => string;
   disabled?: boolean;
-  maxLength?: number;
-  normalize?: (value: string) => string;
-  buttonClassName?: string;
-  clearOnDuplicate?: boolean;
 }) {
   const t = useT(settingsMessages);
   const [draft, setDraft] = useState('');
   const add = () => {
-    const value = normalize(draft.trim());
-    if (!value || values.some((item) => item.toLowerCase() === value.toLowerCase())) {
-      if (clearOnDuplicate) setDraft('');
-      return;
+    const value = draft.trim();
+    if (value && !values.some((item) => item.toLowerCase() === value.toLowerCase())) {
+      onChange([...values, value]);
     }
-    onChange([...values, value]);
     setDraft('');
   };
   return (
-    <div className="add-input">
-      <input
-        aria-label={inputLabel}
-        disabled={disabled}
-        value={draft}
-        maxLength={maxLength}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            add();
-          }
-        }}
-      />
-      <button type="button" className={buttonClassName} disabled={disabled} onClick={add}>
-        {buttonLabel ?? t('Add')}
-      </button>
-    </div>
+    <>
+      <div className="input-chips">
+        {values.map((value) => (
+          <Chip
+            key={value}
+            label={value}
+            disabled={disabled}
+            removeLabel={removeLabel(value)}
+            onRemove={() => onChange(values.filter((item) => item !== value))}
+          />
+        ))}
+      </div>
+      <div className="add-input">
+        <input
+          aria-label={inputLabel}
+          disabled={disabled}
+          value={draft}
+          maxLength={100}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" disabled={disabled} onClick={add}>
+          {t('Add')}
+        </button>
+      </div>
+    </>
   );
 }

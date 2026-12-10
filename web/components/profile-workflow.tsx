@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import Link from 'next/link';
-import { Chip, TagInput } from './input-controls';
+import { Chip, TagList } from './input-controls';
 import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { Fact, Profile } from '../lib/types';
@@ -399,27 +399,11 @@ export function ProfileEditor({
               onChange={(certifications) => editProfile({ certifications })}
             />
             <h3>{t('Languages')}</h3>
-            <div className="input-chips">
-              {profile.languages.map((value) => (
-                <Chip
-                  key={value}
-                  label={value}
-                  removeLabel={t('Remove language {name}', { name: value })}
-                  onRemove={() =>
-                    editProfile({ languages: profile.languages.filter((item) => item !== value) })
-                  }
-                />
-              ))}
-            </div>
-            <TagInput
+            <TagList
               values={profile.languages}
               onChange={(languages) => editProfile({ languages })}
               inputLabel={t('Add a language')}
-              buttonLabel={t('Add language')}
-              buttonClassName="quiet"
-              maxLength={100}
-              clearOnDuplicate={false}
-              normalize={(value) => value.toLowerCase()}
+              removeLabel={(name) => t('Remove language {name}', { name })}
             />
             {screeningNotes.length > 0 && (
               <details
