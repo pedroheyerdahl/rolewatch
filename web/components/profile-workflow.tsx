@@ -113,6 +113,7 @@ export function ProfileEditor({
     error: actionError,
     variables: action,
     isSuccess,
+    isPending: saving,
   } = useMutation({
     mutationKey: profileWriteKey,
     mutationFn: ({
@@ -133,10 +134,10 @@ export function ProfileEditor({
   const busy = useIsMutating({ mutationKey: profileWriteKey }) > 0;
   const profileError = profileQuery.error?.message;
   const savedSection = isSuccess && action?.section;
-  const addingSection = busy && action?.clearSkillInput && action.section;
+  const addingSection = saving && action?.clearSkillInput && action.section;
   const lockSkills = busy && !dirty;
   function skillRemovalPending(section: 'skills' | 'missing', key: string) {
-    return lockSkills && action?.section === section && action.removedSkill === key;
+    return saving && !dirty && action?.section === section && action.removedSkill === key;
   }
   const savedMessage = t('Profile saved.');
 
@@ -451,8 +452,11 @@ export function ProfileEditor({
                 ))}
               </details>
             )}
-            <button type="submit" aria-busy={(busy && action?.section === 'profile') || undefined}>
-              {busy && action?.section === 'profile' ? t('Saving…') : t('Save profile')}
+            <button
+              type="submit"
+              aria-busy={(saving && action?.section === 'profile') || undefined}
+            >
+              {saving && action?.section === 'profile' ? t('Saving…') : t('Save profile')}
             </button>
             {sectionError('profile') && (
               <div className="error" role="alert">
