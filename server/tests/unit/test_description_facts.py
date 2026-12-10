@@ -700,14 +700,17 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
 ])
 def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_apply(mode, area_quote, place):
     description = f"Type: {mode.title()}\n{area_quote}"
+    # Quoting only the first words of a pay statement leaves it a pay statement.
+    area_quote = area_quote.split(",")[0] if "compensation" in area_quote else area_quote
     reading = description_facts.LocationReading.model_validate({"work_options": [
         option(mode, f"Type: {mode.title()}", hiring_area=[place],
                area_quote=area_quote)]})
     assert description_facts.ground(reading, description)[0].work_options.claims[0].value.hiring_area is None
 
 
-def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area():
-    passage = "This role is open to candidates based in Brazil. The salary is USD 100,000 per year."
+@pytest.mark.parametrize("pay", ["The salary is USD 100,000 per year.", "Compensation depends on experience."])
+def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area(pay):
+    passage = f"This role is open to candidates based in Brazil. {pay}"
     reading = description_facts.LocationReading.model_validate({"work_options": [
         option("remote", "Type: Remote", hiring_area=["Brazil"], area_quote=passage)]})
     claim = description_facts.ground(reading, f"Type: Remote\n{passage}")[0].work_options.claims[0]

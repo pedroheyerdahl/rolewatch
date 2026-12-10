@@ -524,8 +524,10 @@ def initial(word):
     return re.fullmatch(r"(?:[A-Za-z]\.)+", word.strip("([{\"'“‘)]}")) is not None
 
 
-def without_pay(quote, description, base):
-    """The quote's text outside pay labels, and its text in statements that mix pay with something else.
+def without_pay(quote, description, base, pay_words=False):
+    """The quote's text outside pay labels, and its text in statements that mix pay with something else. With
+    `pay_words`, a statement that names pay without an amount, as "For candidates in the United States, compensation
+    depends on experience." does, counts as mixed too.
 
     Each statement the quote touches is judged whole, as the posting writes it, so the result does not depend on where
     the quote ends. A pay label says where a pay tier applies, not how the role is worked, so it is left out. A
@@ -551,7 +553,7 @@ def without_pay(quote, description, base):
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
         if pay_label(statement, "" if rest else below):
             continue
-        (mixed if amount(statement) else kept).append(part)
+        (mixed if amount(statement) or pay_words and states(PAY_HEADINGS, statement) else kept).append(part)
     return "\n".join(kept), "\n".join(mixed)
 
 
@@ -610,16 +612,15 @@ def zone_range(words, quote):
 
 def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
     """The separate passage a remote option's hiring area may come from, as the description writes it, and its text
-    outside pay statements, when that text says who can apply from where and names no pay. A pay tier such as "For
+    outside statements that name pay, when that text says who can apply from where. A pay tier such as "For
     candidates based in the United States, the salary is USD 100,000" or "For candidates in the United States,
     compensation depends on experience" states a pay market, not a hiring area."""
     if reading.mode != "remote" or not (passage := matching_posting_quote(getattr(reading, "area_quote", None),
                                                                            description)):
         return None
     base = description.find(passage)
-    kept, _ = without_pay(passage, description, base)
-    return (passage, kept) if states(AREA_WORDS, kept) and not states(PAY_HEADINGS, kept) and \
-        not under_pay_heading(passage, description, base) else None
+    kept, _ = without_pay(passage, description, base, pay_words=True)
+    return (passage, kept) if states(AREA_WORDS, kept) and not under_pay_heading(passage, description, base) else None
 
 
 def hiring_area(reading, kept, description):
