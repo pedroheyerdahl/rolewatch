@@ -6,6 +6,7 @@ import type { MessageValues } from '../lib/locale';
 import type { jobMessages } from '../lib/job-messages';
 import {
   NOT_APPLIED,
+  STATUSES,
   SUBMITTED,
   type ApplicationStage,
   type ApplicationStatus,
@@ -17,7 +18,7 @@ import type { JOB_VIEWS } from './workspace-sidebar';
 
 export type JobSelection = { viewKey: string; id: string; cardId?: string } | null;
 
-/** The filters in the URL and the API queries built from them. The server validates their values. */
+/** The filters in the URL and the API queries built from them. Saved links may carry retired status values. */
 export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
@@ -25,7 +26,13 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   const filters = {
     title: searchParams.getAll('title'),
     place: searchParams.getAll('place'),
-    status: searchParams.getAll('status').filter(Boolean),
+    status: searchParams
+      .getAll('status')
+      .filter(
+        (value) =>
+          STATUSES.some((status) => status === value) ||
+          ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Closed'].includes(value),
+      ),
   };
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
