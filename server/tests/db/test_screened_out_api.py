@@ -30,6 +30,7 @@ def screened_jobs(conn):
     add("declined", result={"outcome": "excluded", "reviewed_by_user": True}, review={"decision": "decline"})
     add("offboard", result={"outcome": "excluded"}, on_board=False)
     add("uncertain", result={"outcome": "needs_review", "reason": "Check the requirements.", "evidence": []})
+    return add
 
 
 def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
@@ -72,3 +73,17 @@ def test_restore_undo_and_later_screening_preserve_the_original_evidence(conn, a
     assert api_client.post("/api/jobs/geo/restore", json=body).status_code == 409
     conn.execute("UPDATE job_sources SET on_board=false WHERE job_id='geo'")
     assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"uncertain"}
+
+
+def test_restore_and_skip_save_the_location_quote_the_job_shows(conn, api_client, screened_jobs):
+    # A location exclusion with no evidence list shows the screening's own quote, not the board's location text.
+    screened_jobs("office", result={"outcome": "excluded", "location_scope": "excluded", "work_location": {
+        "arrangement": "onsite", "places": ["Berlin"], "evidence": {"quote": "Work from our Berlin office"}}})
+    body = {"version": version_for("office")}
+    assert api_client.get("/api/jobs/office").json()["evidence"] == [{"quote": "Work from our Berlin office", "fact_ids": []}]
+    restored = api_client.post("/api/jobs/office/restore", json=body).json()
+    assert api_client.get("/api/jobs/office").json()["restored_screening"]["evidence"][0]["quote"] == "Work from our Berlin office"
+    api_client.post("/api/jobs/office/undo", json={**body, "decision_id": restored["decision_id"]})
+    assert api_client.post("/api/jobs/office/skip", json=body).json()["skipped"] is True
+    saved = conn.execute("SELECT evidence FROM decision_feedback WHERE job_id='office' AND action='skip'").fetchone()
+    assert saved["evidence"]["evidence"][0]["quote"] == "Work from our Berlin office"

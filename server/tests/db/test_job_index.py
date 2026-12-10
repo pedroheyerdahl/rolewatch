@@ -1623,8 +1623,9 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
 
     monkeypatch.setattr(workday_feed, "_import_apart", import_here)
     assert workday_feed.feed_tick(now=now + timedelta(hours=3))["new_openings"] == 1
-    assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups FROM rolewatch_index.feed_files") == [
-        {"done": True, "saved_groups": 2}]
+    # A reclaim takes the manifest's current link for the file, so a moved file still downloads.
+    assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups,url FROM rolewatch_index.feed_files") == [
+        {"done": True, "saved_groups": 2, "url": file["url"]}]
 
 
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(boards, monkeypatch):

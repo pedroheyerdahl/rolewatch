@@ -10,7 +10,7 @@ const resumeText = {
 
 const previewURL = '**/api/profile/resume/preview';
 
-test('the web entry enforces the résumé size limit before forwarding uploads', async ({
+test('the web entry enforces request size limits before forwarding them', async ({
   baseURL,
   request,
 }) => {
@@ -33,6 +33,13 @@ test('the web entry enforces the résumé size limit before forwarding uploads',
   const accepted = await request.post(path, { headers, data: Buffer.alloc(maxBytes, 'A') });
   expect(accepted.status()).toBe(422);
   expect(await accepted.json()).toEqual({ detail: 'Use up to 40,000 characters of résumé text.' });
+
+  // No other request needs more than 1 MB, so the entry refuses it before Next or the API buffers it.
+  const large = await request.put('/api/profile', {
+    headers: { 'content-type': 'application/json' },
+    data: Buffer.alloc(2 * 1024 * 1024, ' '),
+  });
+  expect(large.status()).toBe(413);
 });
 
 for (const conflict of [false, true]) {
@@ -427,6 +434,25 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
   expect(payload).not.toHaveProperty('work_source_quotes');
   await expect(page.getByText('Résumé imported.')).toBeVisible();
+});
+
+test('a résumé with no profile details says so in the chosen language', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.addCookies([{ name: 'rolewatch-locale', value: 'es', url: baseURL }]);
+  await page.route(previewURL, (route) =>
+    route.fulfill({
+      json: { filename: 'resume.txt', skills: [], languages: [], work_history: [], education: [] },
+    }),
+  );
+  await page.goto('/settings');
+  await page.locator('input[type=file]').setInputFiles(resumeText);
+  await page.getByRole('button', { name: 'Completar perfil automáticamente' }).click();
+  await expect(page.locator('#resume-preview-error')).toHaveText(
+    'No se encontraron datos del perfil. Prueba otro archivo o añade tu experiencia manualmente.',
+  );
 });
 
 test('translates an existing résumé validation error on language change', async ({ page }) => {

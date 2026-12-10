@@ -88,7 +88,10 @@ def _sitemap(url):
         raise
     if body[:2] == b"\x1f\x8b":
         inflate = zlib.decompressobj(wbits=31)
-        body = inflate.decompress(body, MAX_SITEMAP_BYTES)
+        try:
+            body = inflate.decompress(body, MAX_SITEMAP_BYTES)
+        except zlib.error as error:
+            raise ValueError(f"Invalid gzip sitemap {url}") from error
         if inflate.unconsumed_tail:
             raise ValueError("Sitemap exceeds the size limit")
     root, entries = None, {}

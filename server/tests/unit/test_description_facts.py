@@ -171,6 +171,19 @@ def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
     assert facts.work_options.claims[0].value.hiring_area is None
 
 
+@pytest.mark.parametrize("places, area", [
+    (["FL", "GA", "IL", "NY", "NC", "PA", "TN", "TX"], ["US"]),
+    (["Florida residents", "Georgia"], ["US"]),
+    (["United States of America"], ["US"]),
+    (["Ontario", "BC"], ["CA"]),
+    # A code or name that is also a country's says which only beside a sure state.
+    (["GA"], None),
+    (["US", "CA"], None),
+])
+def test_a_hiring_area_of_states_or_provinces_is_their_country(places, area):
+    assert description_facts.countries(places, parts=True) == area
+
+
 @pytest.mark.parametrize("zone_words, expected", [
     ("US Time Zones (EST–PST)", (-8, -5)),
     ("Central or Eastern time zones", (-6, -5)),
