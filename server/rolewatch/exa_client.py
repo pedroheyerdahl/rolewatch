@@ -3,7 +3,6 @@ import json
 import math
 from contextlib import suppress
 from decimal import Decimal
-from http.client import HTTPException
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.request import Request
@@ -83,7 +82,7 @@ def _read_body(request, endpoint, error_type, *, step):
         event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
         raise error_type(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
                          stop=error.code in (401, 402, 403, 429)) from error
-    except (HTTPException, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise error_type(f"Exa did not return a readable {endpoint} response.") from error
     if body is None:
         raise error_type("Exa response exceeded the size limit.")

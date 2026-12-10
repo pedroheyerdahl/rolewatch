@@ -2,7 +2,7 @@
 import json
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, UTC
 from typing import Literal
 from unicodedata import normalize
 
@@ -14,7 +14,7 @@ from .config import OPENAI_MODEL, model_configured
 from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS, CANONICAL_JOB
 from .resume import contains_text, profile_facts
-from .screening_facts import matching_posting_quote
+from .posting_facts import matching_posting_quote
 from .store import APPLICATION_STAGES, UNKNOWN_APPLICATION_STAGE, current_workspace_id, database_url, digest, profile_data
 
 Days = Literal["30", "90", "all"]
@@ -82,7 +82,7 @@ def cutoff_date(days: Days, today: date):
 
 
 def application_report(conn, days: Days):
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     cutoff = cutoff_date(days, today)
     rows = conn.execute(f"""SELECT c.status, h.applied_at, h.stages, h.closing_stages, h.closed_at_stage
         FROM ({APPLICATION_JOBS}) c
@@ -105,7 +105,7 @@ def application_report(conn, days: Days):
     counts = [[0] * len(OUTCOMES) for _ in STAGE_GROUPS]
     outcomes = [0] * len(OUTCOMES)
     interviews = offers = 0
-    dates = Counter(row["applied_at"].astimezone(timezone.utc).date() for row in rows if row["applied_at"] is not None)
+    dates = Counter(row["applied_at"].astimezone(UTC).date() for row in rows if row["applied_at"] is not None)
     for row in rows:
         status = row["status"]
         history = (status, *(row["stages"] or ()), *(row["closing_stages"] or ()))
@@ -188,7 +188,7 @@ def compare_skills(rows, facts):
 
 def skill_report(conn, days: Days):
     facts, _, fingerprint = skill_profile(conn)
-    cutoff = cutoff_date(days, datetime.now(timezone.utc).date())
+    cutoff = cutoff_date(days, datetime.now(UTC).date())
     rows = conn.execute(f"""SELECT id, title, company, revision, skills FROM ({SKILL_POSTINGS}) postings
         ORDER BY applied_at DESC NULLS LAST, id""", {"cutoff": cutoff, "fingerprint": fingerprint}).fetchall()
 
@@ -211,7 +211,7 @@ def skill_report(conn, days: Days):
 
 
 def pending_postings(conn, days: Days, fingerprint):
-    cutoff = cutoff_date(days, datetime.now(timezone.utc).date())
+    cutoff = cutoff_date(days, datetime.now(UTC).date())
     return conn.execute(f"""SELECT id, title, description, revision FROM ({SKILL_POSTINGS}) postings
         WHERE revision IS NOT NULL AND skills IS NULL
         ORDER BY applied_at DESC NULLS LAST, id LIMIT %(limit)s""",

@@ -236,7 +236,7 @@ test.describe('on a narrow touch screen', () => {
     await expect(date).toBeVisible();
     for (const [locale, recruiterScreen] of [
       ['pt-BR', 'Triagem com recrutador'],
-      ['es', 'Evaluación inicial'],
+      ['es', 'Entrevista con reclutador'],
     ]) {
       await context.addCookies([{ name: 'rolewatch-locale', value: locale, url: baseURL! }]);
       await page.reload();

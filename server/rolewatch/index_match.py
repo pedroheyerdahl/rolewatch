@@ -1,19 +1,21 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
 import os
 from collections import defaultdict
+from functools import cache
+from hashlib import sha256
 from itertools import batched
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from openai import OpenAIError
 from psycopg import sql
 
-from . import description_facts, index_store
+from . import description_facts, index_store, index_version
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
-from .eligibility import check
-from .index_version import (EMBEDDING_INPUT_BYTES as EMBEDDING_INPUT_BYTES, EMBEDDING_TEXT_CHARS,
-                            POSTING_TEXT as POSTING_TEXT, embedding_input, posting_text as opening_text)
+from .eligibility import check, location_keys, search_keys
+from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
@@ -38,23 +40,49 @@ RANK_DEPTHS = (300, 600, 1000, 2000, 5000)
 MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
-    SELECT o.id, v.posting, v.embedding_key
+    SELECT o.id, v.version, v.posting, v.embedding_key, v.board_facts_revision
     FROM rolewatch_index.openings o
     JOIN rolewatch_index.posting_versions v
         ON (v.opening_id, v.version) = (o.id, o.current_version)
     WHERE o.state = 'open'
 """
 
+# Keys follow the rules and the facts they read: the board reader, the location read and the detail read. A change
+# to any of them recomputes every key.
+KEYS_CODE_REVISION = sha256("\n".join([
+    BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
+                            for name in ("eligibility.py", "posting_facts.py", "countries.json", "utc_offsets.json")),
+]).encode()).hexdigest()
+
+
+@cache
+def location_keys_revision():
+    return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
+
+
+# A posting is kept unless its saved keys, computed from the facts the check reads, leave out the search's keys.
+# Keys count only while they match what the check sees in the same snapshot: the rules, the board read, and every
+# saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
+# than its snapshot horizon, so the openings with a read saved since then (`stale`), even one that scan could not
+# see yet, keep no keys until the next scan. A posting with no current keys is always kept.
+KEPT_BY_LOCATION = """NOT EXISTS (
+    SELECT FROM rolewatch_index.location_keys k
+    WHERE (k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
+      AND k.board_read = (p.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
+      AND NOT (k.keys && %(search_keys)s::text[]) AND k.opening_id <> ALL(%(stale)s::bigint[])
+)"""
+
 RANK_POOL = sql.SQL("""
     SELECT p.id, p.posting->>'title' AS title, p.posting->>'description' AS description, e.embedding
     FROM ({postings}) p
     LEFT JOIN rolewatch_index.embeddings e ON e.text_digest = p.embedding_key AND e.model = %(model)s
     WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
-""").format(postings=sql.SQL(OPEN_POSTINGS))
+      AND {kept}
+""").format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
 
 
 def embedding_model():
-    return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{EMBEDDING_TEXT_CHARS}"
+    return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
 
 
 def query_vectors(brief, engine):
@@ -93,17 +121,23 @@ def vector_text(vector):
 
 
 def _versions_to_embed(conn, after, model):
+    """The next window of open openings after `after`, with the current versions among them that lack an embedding.
+
+    The window comes from the primary key first, so each page reads a few rows and never joins the whole index."""
+    ids = [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings WHERE state='open' AND id > %s ORDER BY id LIMIT %s
+    """, (after, EMBEDDING_BATCH))]
+    if not ids:
+        return [], None
     return conn.execute("""
         SELECT o.id,v.embedding_key,v.posting
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-        WHERE o.state='open' AND o.id > %(after)s AND NOT EXISTS (
+        WHERE o.id = ANY(%(ids)s) AND NOT EXISTS (
             SELECT FROM rolewatch_index.embeddings e WHERE e.text_digest=v.embedding_key AND e.model=%(model)s
         )
-        ORDER BY o.id LIMIT %(limit)s
-    """, {
-        "after": after, "model": model, "limit": EMBEDDING_BATCH,
-    }).fetchall()
+        ORDER BY o.id
+    """, {"ids": ids, "model": model}).fetchall(), ids[-1]
 
 
 def embed_openings(check_cancelled):
@@ -124,12 +158,12 @@ def embed_openings(check_cancelled):
         while True:
             check_cancelled()
             with db(control=True) as conn:
-                page = _versions_to_embed(conn, after, model)
-            if not page:
+                page, last = _versions_to_embed(conn, after, model)
+            if last is None:
                 return total
             rows = {row["embedding_key"]: row["posting"] for row in page}
             keys = list(rows)
-            texts = [opening_text(posting, EMBEDDING_TEXT_CHARS) for posting in rows.values()]
+            texts = [opening_text(posting, index_version.EMBEDDING_TEXT_CHARS) for posting in rows.values()]
             offset = 0
             for batch in _embedding_batches(texts):
                 check_cancelled()
@@ -153,7 +187,7 @@ def embed_openings(check_cancelled):
                           for key, vector in zip(keys[offset:end], vectors, strict=True)])
                 total += len(batch)
                 offset = end
-            after = page[-1]["id"]
+            after = last
 
 
 def rank_legs(engine, limit, dense, lexical):
@@ -202,42 +236,73 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
     return rank_legs(engine, limit, dense, lexical)
 
 
-def rank(conn, brief, vectors, limit=None, *, opening_ids=None, excluded=()):
-    """Return (opening ID, score) pairs from the open index in the caller's snapshot."""
-    params = {"model": embedding_model(), "ids": opening_ids,
-              "chars": EMBEDDING_TEXT_CHARS, "excluded": list(excluded)}
+def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
+    return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
+            "excluded": list(excluded), "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
+            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
+
+
+def rank(conn, brief, vectors, settings, limit=None, *, opening_ids=None, excluded=()):
+    """Return (opening ID, score) pairs from the open index in the caller's snapshot, leaving out the openings
+    whose location keys rule out the search."""
+    params = _pool_params(conn, settings, opening_ids=opening_ids, excluded=excluded)
     return rank_pool(conn, RANK_POOL, params, brief, RANKING_ENGINE, limit, vectors)
 
 
-def _check_posting(board, saved, location, detail, settings):
-    # Board claims stay provisional until the description group that can contradict them has run.
+def unranked(conn, settings, ranked_or_excluded):
+    """Open openings without an embedding yet, which the location keys keep, so an embedding backlog hides none."""
+    rows = conn.execute(sql.SQL("SELECT id FROM ({pool}) p WHERE embedding IS NULL ORDER BY id").format(pool=RANK_POOL),
+                        _pool_params(conn, settings, excluded=ranked_or_excluded))
+    return [row["id"] for row in rows]
+
+
+def index_facts(board, saved, location, detail):
+    """The facts the check reads: board claims stay provisional until the description group that can contradict
+    them has run."""
     unread = {field: Fact(unread_cause="deferred")
-              for step, groups in ((location, description_facts.LOCATION_GROUPS), (detail, description_facts.DETAIL_GROUPS))
-              if step not in saved for group in groups for field in description_facts.GROUPS[group].fields}
+              for step, digest in ((description_facts.LOCATION_STEP, location), (description_facts.STEP, detail))
+              if digest not in saved for field in description_facts.STEP_FIELDS[step]}
     if unread:
         board = board.model_copy(update=unread)
-    return check(merge(board, *(saved[step] for step in (location, detail) if step in saved)), settings)
+    return merge(board, *(saved[step] for step in (location, detail) if step in saved))
 
 
-def _fact_steps():
+def location_key_rows(conn, opening_ids):
+    """(opening ID, version, board read, read digests, reads saved, keys) for the openings' current versions, from
+    the same facts the check on ranked pages reads."""
+    location, detail = fact_steps()
+    return [(row["id"], row["version"], row["board_facts"] is not None, row["read_digests"], row["saved"],
+             location_keys(index_facts(board, saved, location, detail)))
+            for page in batched(opening_ids, MATCH_PAGE)
+            for row, board, saved in index_store.match_facts(conn, page, (location, detail))]
+
+
+def _check_posting(board, saved, location, detail, settings):
+    return check(index_facts(board, saved, location, detail), settings)
+
+
+def fact_steps():
     steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
     return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
 
-def _label_drops(conn, openings, settings, location, detail):
-    drops = {}
+def _label_checks(conn, openings, settings, location, detail):
+    """The check's drops among the open labeled openings, and the open ones it keeps."""
+    drops, kept = {}, set()
     for page in batched(sorted(openings), MATCH_PAGE):
         for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
             result = _check_posting(board, saved, location, detail, settings)
             if result.outcome == "excluded":
                 drops[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
-    return drops
+            else:
+                kept.add(row["id"])
+    return drops, kept
 
 
 def check_labels(openings, settings):
     """Audit known postings even when replay data cannot support ranking."""
     with db(control=True, read_snapshot=True) as conn:
-        return _label_drops(conn, openings, settings, *_fact_steps())
+        return _label_checks(conn, openings, settings, *fact_steps())[0]
 
 
 def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
@@ -251,14 +316,14 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief, RANKING_ENGINE)
-    location, detail = _fact_steps()
+    location, detail = fact_steps()
     candidates, versions, rejected = [], {}, {}
     with db(control=True, read_snapshot=True) as conn:
-        ranked = [opening for opening, _ in rank(conn, brief, vectors, excluded=excluded)]
+        ranked = [opening for opening, _ in rank(conn, brief, vectors, settings, excluded=excluded)]
         # An embedding backlog must not hide verified openings.
         embedded = len(ranked)
-        ranked.extend(index_store.unranked_openings(conn, [*excluded, *ranked]))
-        pending = watched.intersection(ranked) if audit else set()
+        ranked.extend(unranked(conn, settings, [*excluded, *ranked]))
+        pending = set(watched) if audit else set()
         checked = 0
         for page in batched(ranked, MATCH_PAGE):
             for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
@@ -277,11 +342,14 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
             if len(candidates) == limit:
                 break
         if audit:
-            # Audit every labeled opening, including those ranked below the last cut.
-            rejected.update(_label_drops(conn, pending, settings, location, detail))
+            # Audit every labeled opening, including those ranked below the last cut and those the location keys
+            # left out of the pool, so each open label counts toward recall.
+            drops, kept = _label_checks(conn, pending, settings, location, detail)
+            rejected.update(drops)
             evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
                             ranked_labels=sorted(watched.intersection(ranked)),
-                            pool_size=len(ranked), embedded_pool=embedded, check_drops=rejected)
+                            unpooled_labels=sorted(kept.difference(ranked)),
+                            pool_size=len(ranked), embedded_pool=embedded, ranked=True, check_drops=rejected)
         elif evidence is not None:
             evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
     return candidates

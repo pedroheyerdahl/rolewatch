@@ -1,6 +1,6 @@
 import { useT } from './locale-provider';
 import { settingsMessages } from '../lib/settings-messages';
-import { ACTIVE_RUN_PHASES } from '../lib/run-state';
+import { isRunInProgress } from '../lib/run-state';
 import type { OnboardingStatus, Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import Link from 'next/link';
@@ -24,7 +24,7 @@ export function FirstSearch({
 }) {
   const t = useT(settingsMessages);
   const paused = phase === 'paused';
-  const searchInProgress = phase !== undefined && (paused || ACTIVE_RUN_PHASES.includes(phase));
+  const searchInProgress = phase !== undefined && isRunInProgress(phase);
   const step = searchInProgress ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
   const retryMessage =
     phase === 'error'

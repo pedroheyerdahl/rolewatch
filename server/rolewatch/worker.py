@@ -1,11 +1,13 @@
 """Dispatch scheduled searches, collection, and assessment across workspaces."""
 import logging
 import os
+import signal
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from functools import partial
 from heapq import nsmallest
 from itertools import batched
@@ -18,39 +20,44 @@ from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs,
-               source_discovery, stops)
+               source_discovery, stops, workday_feed)
 from .boards import ats_identity_key, ats_lead, is_jobgether_repost_board, posting_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import (INDEX_WORKSPACE_ID, SEARCH_MODEL, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
-                     model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits)
+from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
+                     model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
+                     workday_feed_enabled)
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
-from .schedule import due_slot, schedule_zone
+from .schedule import latest_slot, schedule_zone
 from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest,
+                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
                     save_employer_pages, save_posting_facts, saved_criteria, saved_employer_pages, saved_posting_facts,
-                    search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    search_rule, scheduled_searches, stop_worker_work_on_exit, version_posting, worker_draining, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, both crawls, the harvest, source discovery, and the two facts jobs.
-BACKGROUND_TASKS = 8
-# Workspace runs and assessments, plus the boards and Workday crawls' writers and known-posting reads (index_crawl),
-# plus the board facts refresh and one connection per assessment that holds its fact-read claim.
-WORKER_POOL_SIZE = 25 + screening_runs.CONCURRENT_ASSESSMENTS
+# Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, and the two facts
+# jobs.
+BACKGROUND_TASKS = 7 + len(index_store.CRAWL_SCOPES)
+# Workspace runs and assessments, plus the boards and slow sites crawls' writers and known-posting reads (index_crawl),
+# plus the Workday file's writers, the board facts refresh and one connection per assessment that holds its fact-read
+# claim.
+WORKER_POOL_SIZE = 25 + 2 * index_crawl.INDEX_WRITERS + screening_runs.CONCURRENT_ASSESSMENTS
+# How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
+# platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
+DRAIN_SECONDS = 90
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
 READS_SELECTION_SECONDS = 3600
 # On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
 SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
-JEV_SAMPLE_SIZE = 32
 TITLE_TRIAGE_BATCH = 0
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
@@ -60,7 +67,7 @@ SCREENING_GRAPH = build_graph()
 def board_title_filter(source, brief):
     if type(TITLE_TRIAGE_BATCH) is not int or TITLE_TRIAGE_BATCH < 0:
         raise ValueError("TITLE_TRIAGE_BATCH must be a nonnegative integer")
-    context_key = digest([SEARCH_MODEL, graph.TITLE_TRIAGE_PROMPT, brief])
+    context_key = digest([RESULT_SALT, graph.TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
@@ -98,14 +105,6 @@ def board_title_filter(source, brief):
                 if reason == OPENAI_QUOTA_ERROR:
                     source["triage_billing_blocked"] = True
                     break
-            if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
-                # Hash order samples across completed decisions.
-                sample = nsmallest(JEV_SAMPLE_SIZE, (title for title in pending if title in decisions), key=digest)
-                if sample:
-                    source["title_triage_sample"] = {
-                        "brief": brief, "total": len(pending),
-                        "decisions": {title: decisions[title] for title in sample},
-                    }
         if complete:
             active = {title: decisions[title] for title in titles & decisions.keys()}
             source["title_triage"] = {"context": context_key, "titles": active} if active else None
@@ -118,9 +117,8 @@ def board_title_filter(source, brief):
 
 
 def save_board_step(conn, run_id, source, step):
-    payload = {key: source[key] for key in ("title_triage_usage", "title_triage_sample") if key in source}
-    if payload:
-        step["payload"] = payload
+    if "title_triage_usage" in source:
+        step["payload"] = {"title_triage_usage": source["title_triage_usage"]}
     screening_runs.save_run_step(conn, run_id, **step)
 
 
@@ -158,7 +156,7 @@ def enrich_board_pay(run_id, source, postings, skipped):
     return [enriched.get(posting["key"], posting) for posting in postings]
 
 
-def source_run(run, *, tracked_board_keys=None):
+def source_run(run, *, tracked_board_keys=None):  # noqa: C901
     def check_cancelled():
         with db() as conn:
             check_run_cancelled(conn, run["id"])
@@ -432,6 +430,7 @@ def assess(task, graph):
             if not screening_runs.prepare_assessment(conn, task):
                 return
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
+              system_work() if task["run_kind"] == "rescreen" else nullcontext(),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
             process_assessment(task, graph, attempt=attempt)
@@ -478,7 +477,7 @@ def maintain_workspace():
 
 def schedule_check_period() -> int:
     # Align polling with wall-clock boundaries so a new slot gets the first look.
-    return int(datetime.now(timezone.utc).timestamp()) // SCHEDULE_CHECK_SECONDS
+    return int(datetime.now(UTC).timestamp()) // SCHEDULE_CHECK_SECONDS
 
 
 def queue_scheduled_run(slot, *, now=None) -> bool:
@@ -489,8 +488,8 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
         rule = search_rule(conn, lock=True)
         if rule is None or workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
             return False
-        queued_at = now if now is not None else datetime.now(timezone.utc)
-        if due_slot(queued_at, rule) != slot:
+        queued_at = now if now is not None else datetime.now(UTC)
+        if latest_slot(queued_at, rule) != slot:
             return False
         midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
         searched_today = conn.execute("""
@@ -519,21 +518,17 @@ def maintenance_tick():
             SELECT DISTINCT workspace_id FROM assessments
             WHERE state='running' AND lease_expires_at<=statement_timestamp()
         """).fetchall()
-        schedules = conn.execute("""
-            SELECT p.workspace_id,p.data->'search_schedule' AS rule FROM profile p
-            JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
-            WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
-        """).fetchall()
+        schedules = scheduled_searches(conn)
 
     for run in recovered:
         event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for schedule in schedules:
         workspace_id = schedule["workspace_id"]
         try:
-            rule = schedule["rule"]
-            if rule and (slot := due_slot(now, rule)) is not None:
+            slot = latest_slot(now, schedule["rule"])
+            if slot is not None and slot not in schedule["queued_slots"]:
                 with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
                     queue_scheduled_run(slot, now=now)
         except LockNotAvailable:
@@ -570,7 +565,7 @@ def run_claimed(run):
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
         event("run_claimed", kind=run["kind"],
-              queue_age_ms=max(0, round((datetime.now(timezone.utc) - run["created_at"]).total_seconds() * 1000)))
+              queue_age_ms=max(0, round((datetime.now(UTC) - run["created_at"]).total_seconds() * 1000)))
         if run["first_claim"] and run["scheduled_for"] is not None:
             waited = run["collection_started_at"] - run["scheduled_for"]
             if waited >= timedelta(minutes=1):
@@ -668,14 +663,30 @@ def deliver_emails(admin):
     deliver_first_matches_email()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
+def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = crawl = workday_crawl = harvest = discovery = final_attempt = None
-    facts = board_facts_refresh = None
-    retry_reads = False
-    last_tick = last_facts_poll = last_reads_selection = None
+    maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None
+    crawls = dict.fromkeys(index_store.CRAWL_SCOPES)
+    facts = board_facts_refresh = embedding = None
+    retry_reads, embedded = False, 0
+    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = None
     while True:
+        if worker_draining():
+            # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
+            draining_since = draining_since or time.monotonic()
+            saved = all(crawl is None or crawl.done() for crawl in crawls.values())
+            if saved or time.monotonic() - draining_since >= DRAIN_SECONDS:
+                event("worker_drained", outcome="saved" if saved else "timed_out")
+                return
+            # Leases outlast a drain only if renewed, or the next worker takes over a run still saving its reads.
+            if (period := schedule_check_period()) != last_tick:
+                with db(control=True) as conn:
+                    screening_runs.renew_leases(conn, worker_id)
+                    index_store.renew_crawl_lease(conn, worker_id)
+                last_tick = period
+            time.sleep(1)
+            continue
         for active in (active_runs, active_assessments):
             for future in tuple(active):
                 if future.done():
@@ -696,15 +707,12 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if board_facts_refresh is not None and (refreshed := board_facts_refresh.result()):
                     event("index_board_facts_refreshed", seen=refreshed)
                 board_facts_refresh = runs.submit(copy_context().run, index_store.refresh_board_facts)
-            if crawl is None or crawl.done():
-                if crawl is not None:
-                    crawl.result()
-                crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, "boards")
-            # Workday reads at its own pace in a run of its own, so it never holds up the other boards.
-            if workday_crawl is None or workday_crawl.done():
-                if workday_crawl is not None:
-                    workday_crawl.result()
-                workday_crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, "workday")
+            # Each scope reads in a run of its own, so slow sites and Workday never hold up the other boards.
+            for scope, crawl in crawls.items():
+                if crawl is None or crawl.done():
+                    if crawl is not None:
+                        crawl.result()
+                    crawls[scope] = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, scope)
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
             # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
             # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
@@ -715,6 +723,18 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget,
                                     select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
+            # Embeddings fill in on their own schedule too: every hour, and at once again while a pass embedded some.
+            embedding_hour = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
+            if embedding is None or embedding.done():
+                if embedding is not None:
+                    embedded = embedding.result()
+                if embedded or embedding_hour != last_embedding_hour:
+                    embedding = runs.submit(copy_context().run, index_crawl.embed_tick)
+                    last_embedding_hour = embedding_hour
+            if workday_file is None or workday_file.done():
+                if workday_file is not None:
+                    workday_file.result()
+                workday_file = runs.submit(copy_context().run, workday_feed.feed_tick)
             if harvest is None or harvest.done():
                 if harvest is not None:
                     harvest.result()
@@ -755,6 +775,7 @@ def main():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     source_discovery_daily_usd()
     extractor_writer_daily_usd()
+    workday_feed_enabled()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
     local = not pilot_enabled()
@@ -783,4 +804,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # A deploy sends SIGTERM, then SIGKILL once the draining time passes, so the worker saves what it can first.
+    signal.signal(signal.SIGTERM, drain_worker)
     main()

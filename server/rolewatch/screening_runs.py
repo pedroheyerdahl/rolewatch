@@ -1,7 +1,7 @@
 """Persist search-run and screening transitions for the request and worker paths."""
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
@@ -20,8 +20,8 @@ from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_E
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
-# Assessments wait on the model, so a few run at once.
-CONCURRENT_ASSESSMENTS = 4
+# Assessments wait on the model, so several run at once.
+CONCURRENT_ASSESSMENTS = 8
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
@@ -140,7 +140,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     """Take one assessment per workspace before taking a second from any."""
     tasks = conn.execute(f"""
         WITH eligible AS (
-            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at
+            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,r.kind AS run_kind
             FROM assessments a
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
@@ -174,7 +174,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             FROM batch b
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
-            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.position
+            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.run_kind,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
@@ -577,7 +577,7 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
+def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):  # noqa: C901
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     if blocked:
@@ -650,7 +650,7 @@ def _assessment_retry_delay(exc, attempt):
     if isinstance(exc, APIStatusError) and (exc.status_code in (408, 429) or 500 <= exc.status_code < 600):
         headers = exc.response.headers
         # Retry timestamps are written by PostgreSQL and read back as Python datetimes.
-        max_delay = (datetime.max.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+        max_delay = (datetime.max.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds()
         try:
             retry_after = float(headers.get("Retry-After-Ms", "")) / 1000
         except ValueError:

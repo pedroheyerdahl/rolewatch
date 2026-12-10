@@ -4,9 +4,9 @@ from decimal import Decimal
 import pytest
 
 from rolewatch.boards import ADAPTERS
-from rolewatch.boards.fact_inputs import BOARD_INPUTS, board_inputs
-from rolewatch.boards.facts import MAPPINGS, board_facts
-from rolewatch.criteria import REGIONS
+from rolewatch.boards.facts import MAPPINGS, board_facts, board_inputs
+from rolewatch.eligibility import Settings, check
+from rolewatch.countries import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
@@ -100,7 +100,9 @@ FULL = {
     }, {
         "work_options": [("onsite", ["ES"], ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
     }),
-    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims", "jsonld")},
+    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "agileengine", "howdy", "icims", "jsonld")},
+    # Teamtailor fills the applicant requirement with the employer's own country, so the worksites state the area.
+    "teamtailor": (SCHEMA_JOB, {**SCHEMA_FACTS, "work_options": [("remote", ["BR", "GB"], ["São Paulo, BR", "London, UK"])]}),
     # The employment services' labels are Swedish and French, so only their places are board facts.
     "jobtech": ({"workplace_address": {"municipality": "Järfälla", "region": "Stockholms län", "country": "Sverige"},
                  "working_hours_type": {"label": "Heltid"}},
@@ -166,7 +168,8 @@ FULL = {
 def test_every_board_kind_has_a_fact_mapping():
     assert MAPPINGS.keys() == ADAPTERS.keys() | {"web", "extracted"}
     assert FULL.keys() == MAPPINGS.keys()
-    assert BOARD_INPUTS.keys() | {"workday"} == MAPPINGS.keys()
+    # A kind without a mapping, such as a page saved under a `web:` key, reads as a labelled page.
+    assert board_facts("unlisted", FULL["web"][0], POSTING) == board_facts("web", FULL["web"][0], POSTING)
 
 
 @pytest.mark.parametrize("kind", FULL)
@@ -200,11 +203,85 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
     ("ashby", {"workplaceType": "Remote", "location": "US, Canada, & Latin America"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "United States, Canada, & Brazil"}, "US"),
+    # Lever's one country field, inside the region its label names, agrees with it.
+    ("lever", {"workplaceType": "remote", "country": "AR", "categories": {"location": "Latam"}}, "AR"),
 ])
 def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw, named):
     """A board listing `LATAM` and `US` hires in both, not only in the country it names outright."""
     [option] = board_facts(kind, raw, POSTING).work_options.claims
     assert {"BR", named} <= set(option.value.hiring_area)
+
+
+@pytest.mark.parametrize("title, area", [
+    # A board that lists a posting once per city states one of its places; the title states the rest.
+    ("Data Engineer (Azure) - Remote, Latin America", "BR"),
+    # A place inside the others narrows them; places that do not nest are all stated.
+    ("Data Engineer - Remote - Latin America", "BR"),
+    ("Engineer (Remote) - EMEA", "DE"),
+    ("Data Engineer - Remote - LATAM - Argentina", "AR"),
+    ("Partner Manager - Japan - Remote (US)", "JP"),
+    ("Data Engineer - Remote - Trinidad and Tobago", "TT"),
+    # A joining word is a whole word: Ecuador and Andorra keep theirs.
+    ("Data Engineer - Remote - Ecuador", "EC"),
+    ("Data Engineer - Remote, Andorra", "AD"),
+    # A place the reader cannot resolve beside the suffix, or a bare `Global`, may change it, so it states nothing.
+    ("Data Engineer - Remote - US - London", None),
+    ("Data Engineer - Remote - LATAM (excluding Brazil)", None),
+    ("Head of Sales - Global - Remote", None),
+    # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
+    ("Senior Software Engineer (Backend) - AI/ML", None),
+    ("Remote Sensing Engineer - Brazil", None),
+])
+def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(title, area):
+    raw = {"workplaceType": "remote", "country": "CL", "categories": {"location": "Valparaíso, Chile"}}
+    [board, *titled] = board_facts("lever", raw, {"title": title}).work_options.claims
+    assert board.value.hiring_area == ["CL"]
+    assert [(item.ref, item.value.mode, area in item.value.hiring_area) for item in titled] == (
+        [("title", "remote", True)] if area else [])
+    assert area != "AR" or titled[0].value.hiring_area == ["AR"]
+
+
+@pytest.mark.parametrize("title, options", [
+    # Each option keeps its own mode and place.
+    ("Data Engineer - Hybrid, US | Remote, Brazil", {("hybrid", "US"), ("remote", "BR")}),
+    ("Brazil - Remote | US - Hybrid - Data Engineer", {("remote", "BR"), ("hybrid", "US")}),
+    ("Data Engineer - Mexico (Hybrid) or Brazil (Hybrid)", {("hybrid", "MX"), ("hybrid", "BR")}),
+    ("Data Engineer - Remote Mexico, Hybrid (Latin America)", {("remote", "MX"), ("hybrid", "BR")}),
+    ("Data Engineer - Remote Anywhere - Hybrid, US", {("remote", "anywhere"), ("hybrid", "US")}),
+    # An option the reader cannot read may hold another place, so the title states nothing.
+    ("Data Engineer - Remote (Mexico) | 100% Remote India", set()),
+    # A common abbreviation, such as UAE, reads as its country.
+    ("Software Engineer - Remote (UAE) | Remote (Saudi Arabia)", {("remote", "AE"), ("remote", "SA")}),
+    # Places a pipe parts are alternatives, so none narrows the other; a worldwide place is never narrowed.
+    ("Data Engineer - Brazil | Remote - LATAM", {("remote", "AR")}),
+    ("Data Engineer - US | Remote Anywhere", {("remote", "anywhere")}),
+])
+def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, options):
+    claims = board_facts("lever", {"workplaceType": "remote", "country": "CL", "categories": {"location": "Chile"}},
+                         {"title": title}).work_options.claims[1:]
+    assert options <= {(item.value.mode, country) for item in claims for country in (
+        [item.value.hiring_area] if item.value.hiring_area == "anywhere" else item.value.hiring_area)}
+    assert bool(claims) == bool(options)
+
+
+@pytest.mark.parametrize("raw, title, outcome", [
+    # A title option that fits the search keeps a job the board would hide, with a flag.
+    ({"workplaceType": "hybrid", "country": "US", "categories": {"location": "Austin, TX"}},
+     "Data Engineer - Hybrid, US | Remote, Brazil", "continue"),
+    ({"workplaceType": "remote", "country": "US", "categories": {"location": "Austin, TX"}},
+     "Data Engineer - Remote, US", "excluded"),
+    # A title option never hides a job on its own.
+    ({"workplaceType": "remote", "categories": {"location": "Remote"}}, "Data Engineer - Remote, US", "continue"),
+])
+def test_a_title_option_can_keep_a_job_but_never_hides_one(raw, title, outcome):
+    result = check(board_facts("lever", raw, {"title": title}), Settings(residence="BR", work_arrangements=["remote"]))
+    assert result.outcome == outcome
+    assert outcome == "excluded" or "Brazil" not in title or result.unknowns
+
+
+def test_a_title_never_stands_in_for_a_board_read_that_failed():
+    facts = board_facts("lever", {"categories": "Remote"}, {"title": "Engineer - Remote, US"})
+    assert (facts.work_options.unread_cause, facts.work_options.claims) == ("read_failed", [])
 
 
 def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
@@ -230,8 +307,18 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("US Remote", [("remote", ["US"], [])]),
     ("Remote - Worldwide", [("remote", "anywhere", [])]),
     ("Remote - LATAM", [("remote", REGIONS["latam"], [])]),
-    # A comma separates entries when each names its own mode.
+    # A comma, or an `or`, separates entries when each names its own mode.
     ("LATAM (Remote), US (Remote)", [("remote", [*REGIONS["latam"], "US"], [])]),
+    ("Remote, US or Remote, Ontario, Canada", [("remote", ["US", "CA"], ["Ontario, Canada"])]),
+    # A three-letter country code names its country.
+    ("CZE - Remote", [("remote", ["CZ"], [])]),
+    # So does a two-letter one, unless it is a US state or Canadian province.
+    ("Remote - MX", [("remote", ["MX"], [])]),
+    # A country's official name reads as its short one, and a department listed as a location names no place.
+    ("Remote - United States of America", [("remote", ["US"], [])]),
+    ("Warsaw - Poland | G&A", [(None, ["PL"], ["Warsaw - Poland"])]),
+    ("Remote - DE&FR", [("remote", ["DE", "FR"], [])]),
+    ("Remote - CA", [("remote", None, ["CA"])]),
     ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.
@@ -265,6 +352,11 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("LATAM, São Paulo", [(None, None, ["LATAM, São Paulo"])]),
     # An option listed only at places in known countries hires there, whatever its mode.
     ("Pune, India", [(None, ["IN"], ["Pune, India"])]),
+    # A spaced dash separates a place's pieces as a comma does, in either order.
+    ("India - Bengaluru; India - Pune", [(None, ["IN"], ["India - Bengaluru", "India - Pune"])]),
+    ("Office - Israel - Tel Aviv", [(None, ["IL"], ["Office - Israel - Tel Aviv"])]),
+    # It narrows a place and never lists one: a region before a country is that country.
+    ("LATAM - Argentina", [(None, ["AR"], ["LATAM - Argentina"])]),
     ("United States | São Paulo, Brazil", [(None, ["US", "BR"], ["São Paulo, Brazil"])]),
     # Three or more countries are a list of them, and a trailing Only restates the place.
     ("Germany, France, Spain", [(None, ["DE", "FR", "ES"], [])]),
@@ -281,7 +373,7 @@ def test_a_location_label_with_a_mode_states_the_option_it_describes(label, opti
     assert {(item.ref, item.quote) for item in facts.work_options.claims} == {("location.name", label)}
 
 
-@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed"])
+@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "G&A", "Clinical Development", "Quality"])
 def test_a_placeholder_label_names_no_place(label):
     assert board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.state == "unstated"
     assert board_facts("web", {"place_labels": [label]}, {}).work_options.state == "unstated"
@@ -365,7 +457,7 @@ TUCSON = {"jobLocationType": "TELECOMMUTE",
      [("remote", None, ["Tucson, AZ, US", "Moon Base"])]),
 ])
 def test_remote_job_posting_markup_falls_back_to_the_worksite_country_as_its_hiring_area(job, options):
-    assert summary(board_facts("teamtailor", schema_job(**job), {}))["work_options"] == options
+    assert summary(board_facts("jsonld", schema_job(**job), {}))["work_options"] == options
 
 
 def test_the_claim_builder_refuses_a_claim_with_no_citation():
@@ -408,7 +500,7 @@ def test_junk_in_any_published_field_never_aborts_the_read_or_yields_an_uncited_
 
 def test_an_applicant_requirement_known_only_by_id_is_cited_by_it():
     job = schema_job(**{**TUCSON, "applicantLocationRequirements": {"@id": "https://www.wikidata.org/wiki/Q16"}})
-    claim = board_facts("teamtailor", job, {}).work_options.claims[0]
+    claim = board_facts("jsonld", job, {}).work_options.claims[0]
     assert "jobPosting.applicantLocationRequirements.@id" in claim.ref
     assert "https://www.wikidata.org/wiki/Q16" in claim.quote
 
@@ -481,7 +573,7 @@ def test_every_board_claim_on_a_saved_feed_quotes_the_fields_it_cites(monkeypatc
             for item in fact.claims:
                 if item.ref == "company":
                     continue
-                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)
+                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)  # noqa: B023
 
 
 def test_a_salary_claim_cites_the_amount_currency_period_and_market_fields(monkeypatch):
@@ -542,6 +634,9 @@ def test_a_location_names_the_countries_it_is_hirable_in_only_as_the_board_state
 @pytest.mark.parametrize("kind, raw, options", [
     # Workday postings saved before the adapter kept the payload hold only their labels and workplace.
     ("workday", {"place_labels": ["Singapore"], "workplaceType": "Hybrid"}, [("hybrid", ["SG"], [])]),
+    # So do schema.org postings. Teamtailor's saved applicant requirements, listed first, state no hiring area.
+    ("teamtailor", {"place_labels": ["United States", "Wasquehal, FR"], "screening_locations": ["United States"],
+                    "workplaceType": None}, [(None, ["FR"], ["Wasquehal, FR"])]),
     # A SmartRecruiters location that is neither hybrid nor remote is on-site.
     ("smartrecruiters", {"location": {"city": "Pune", "country": "in", "remote": False, "hybrid": False}},
      [("onsite", ["IN"], ["Pune, in"])]),
@@ -560,3 +655,4 @@ def test_a_board_that_states_where_and_how_through_saved_fields_keeps_both(kind,
 def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, countries):
     [option] = board_facts(kind, raw, {}).work_options.claims
     assert option.value.worksite_countries == countries
+

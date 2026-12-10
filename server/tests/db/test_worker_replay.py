@@ -3,7 +3,7 @@ import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
 from time import monotonic, sleep
@@ -259,6 +259,25 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             running.result(timeout=5)
 
 
+def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeypatch, token, hosted_worker_email, profile):
+    from tests.db.test_workspace_isolation import new_workspace
+    from tests.search_fixtures import POSTING
+
+    workspace = new_workspace("user_drained")
+    with store.bind_workspace(workspace), store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, POSTING, profile, run_id)
+        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+    monkeypatch.setattr(store, "_worker_draining", Event())
+    monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
+    store.drain_worker()
+    with ThreadPoolExecutor(max_workers=1) as process:
+        assert process.submit(worker.main).result(timeout=10) is None
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
+
+
 def test_the_worker_searches_a_companys_headquarters_once_for_every_workspace(workspace_database, monkeypatch, exa_transport):
     from rolewatch import employer
 
@@ -361,7 +380,7 @@ EMPTY_READING = {"work_options": [], "application_requirements": [],
 
 
 def remote_option(quote, hiring_area):
-    return {"mode": "remote", "hiring_area": hiring_area, "worksites": [], "attendance": None,
+    return {"mode": "remote", "area_quote": None, "hiring_area": hiring_area, "worksites": [], "attendance": None,
             "zone_words": None, "quote": quote}
 
 
@@ -379,7 +398,7 @@ def remote_option(quote, hiring_area):
     ("description_error", ["description_location", "description_facts"], None, "queued"),
     ("fit_interrupted", ["description_location", "description_facts", "screening_fit"], None, "queued"),
 ])
-def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
+def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):  # noqa: C901
     """Each stage of the funnel through the worker: what it calls, what it saves, and how a failure is retried."""
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     if path == "research":
@@ -405,7 +424,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         step = description_facts.LOCATION_STEP
         store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
 
-    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(timezone.utc).date(), reason="shared_openai")
+    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason="shared_openai")
     seen = []
 
     def observe(provider, step, request, _maximum, _live_call):
@@ -617,7 +636,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
 def test_search_limits_rechecks_without_delaying_new_postings(workspace_database, monkeypatch):
     sample = next(job for job in screening_postings() if job["key"] == "agent")
     postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}", "description": f"{sample['description']} Team {i}."}
-                for i in range(6)]
+                for i in range(screening_runs.CONCURRENT_ASSESSMENTS + 2)]
     with screening_replay(monkeypatch, postings) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         while process_next(pool):
@@ -650,7 +669,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert not process_next(pool)  # Even the rechecks outside the claimed batch were deferred.
         assert len(screened) == 2
         run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
-        assert run["screening_budget_deferred"] == 4 and run["screening_budget_reasons"] == ["run_rechecks"]
+        assert run["screening_budget_deferred"] == screening_runs.CONCURRENT_ASSESSMENTS and run["screening_budget_reasons"] == ["run_rechecks"]
         summary = client.get("/api/runs/latest?include_onboarding=true").json()
         assert not summary["search_running"]
         assert summary["search_in_progress"]
@@ -761,7 +780,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()
             assert saved["state"] == "queued" and saved["budget_deferred"]
-            assert saved["retry_at"] > datetime.now(timezone.utc)
+            assert saved["retry_at"] > datetime.now(UTC)
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
 
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
@@ -787,7 +806,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
                 assessment = conn.execute("SELECT state,attempts,retry_at,budget_deferred FROM assessments").fetchone()
                 assert assessment["state"] == "queued"
                 assert assessment["attempts"] == 1 and not assessment["budget_deferred"]
-                assert assessment["retry_at"] > datetime.now(timezone.utc)
+                assert assessment["retry_at"] > datetime.now(UTC)
                 conn.execute("UPDATE assessments SET retry_at=now()")
             if not settles:
                 for _ in range(1, screening_runs.MAX_ATTEMPTS):

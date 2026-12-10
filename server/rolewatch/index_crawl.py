@@ -1,11 +1,14 @@
 """Read every active index source at the crawl slots with the existing board adapters, or a chosen subset on demand."""
 import argparse
 import json
+import math
+import sys
+import traceback
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from decimal import Decimal
 from itertools import takewhile
 from queue import Full, Queue
@@ -16,13 +19,15 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from openai import OpenAI
+from pydantic import ValidationError
 
-from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
-               paid_usage, source_http, store)
+from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
+               index_store, paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
-from .collector import PartialBoardRead, collect, collect_boards, collect_changes
+from .boards.common import opening_path, url_parts
+from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
-from .evals.targets import index_coverage
+from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -41,10 +46,15 @@ EXTRACTOR_LANE_CONCURRENCY = 4
 CRAWL_HOST_BACKOFF_SECONDS = 60
 # A longer Retry-After would hold the crawl's whole batch, so the crawl retries the host sooner.
 CRAWL_HOST_BACKOFF_MAX_SECONDS = 300
+# Closure candidates a rolling Workday run checks at most before its sites (those due), and after them if it reads them
+# all before the next slot (the others), so neither delays its site reads by more than a share of a day's capacity.
+CLOSURE_CHECKS_PER_RUN = 2000
 # Each crawl reads the details of new requisitions, and rereads a known one once its details are this old.
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
 INDEX_WRITERS = 4
+# Location keys one facts scan computes. A rules change recomputes them over several scans, keeping the rest meanwhile.
+KEYS_PER_SCAN = 50_000
 # How often a subset crawl renews its run's lease. A worker renews it on every tick.
 LEASE_RENEW_SECONDS = 10
 BUSY = "Another process is processing index description facts."
@@ -75,11 +85,15 @@ class HostSlots:
         with self._changed:
             # Another request can extend the backoff or narrow the cap while this one waits.
             while True:
+                source_http.check_stopped(url)
                 state = self._hosts.setdefault(host, {"limit": cap, "in_flight": 0, "ready_at": 0.0, "successes": 0})
                 full, wait = state["in_flight"] >= state["limit"], state["ready_at"] - monotonic()
                 if not full and wait <= 0:
                     break
-                self._changed.wait(None if full else wait)
+                timeout = None if full else wait
+                if source_http.stop_reads.get():
+                    timeout = 1 if timeout is None else min(timeout, 1)  # So a stop ends the wait within a second.
+                self._changed.wait(timeout)
             state["in_flight"] += 1
         try:
             yield
@@ -162,7 +176,7 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
     outcomes collects when the read began, the pages it found without a posting and the detail reads it made."""
     if outcomes is not None:
         # A throttled board is read again later, and keeps the start of its first read.
-        outcomes.setdefault("started", datetime.now(timezone.utc))
+        outcomes.setdefault("started", datetime.now(UTC))
     if source["kind"] == "extracted":
         return read_extractor(source, outcomes if outcomes is not None else {}, crawl_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
@@ -210,10 +224,11 @@ def lanes(sources):
     return groups
 
 
-def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None):
+def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None, rolling=False):  # noqa: C901
     """Read every board source in its lane, yielding results as they finish.
 
-    Once stop_when() is true, lanes start no new reads, and Workday reads in flight end as partial reads."""
+    Once stop_when() is true, lanes start no new reads, and reads in flight end as partial reads. A rolling run's
+    Workday reads wait out a resting lane, since its end stops the wait."""
     groups = lanes(sources)
     # Bounded, so lanes never read far ahead of the writers, and a deploy rereads only a few finished reads.
     results, stopped = Queue(maxsize=2 * len(groups)), Event()
@@ -229,18 +244,17 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None
                 return results.put(result, timeout=0.1)
             except Full:
                 if stopped.is_set():
-                    raise CancelledError
+                    raise CancelledError from None
 
     def produce(sources, concurrency):
         checks = ((source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources)
         if stop_when:
-            workday.stop_when(stop_when)
+            source_http.stop_reads.set(stop_when)
             checks = takewhile(lambda _: not stop_when(), checks)
         try:
-            # A rolling Workday run waits out a resting lane, since its end stops the wait. Other runs keep the
-            # bounded wait and second pass, so a subset never holds off the scheduled crawl.
+            # Other runs keep the bounded wait and second pass, so a subset never holds off the scheduled crawl.
             for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency,
-                                         workday_wait=None if stop_when else workday.INLINE_WAIT):
+                                         workday_wait=None if rolling else workday.INLINE_WAIT):
                 put(result)
             put(None)
         except BaseException as error:  # The consumer raises it and stops every lane.
@@ -270,8 +284,8 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     generation = pages.get("generation_attempt", False)
     drift = isinstance(failure, extracted.Drift) and not generation
     terminal = isinstance(failure, extracted.Unsupported)
-    # A Workday read the run's end cut short keeps what it fetched, and is no failure of its source.
-    stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, workday.WorkdayStopped)
+    # A read the run's stop cut short keeps what it fetched, and is no failure of its source.
+    stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, source_http.ReadStopped)
     revision = pages.get("extractor_revision")
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
@@ -322,24 +336,59 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
-def scan_index_facts(conn, step_digest):
-    """Count the open index's description coverage by source kind and list the unread versions to read, the ones
-    whose board leaves the mode or hiring area undetermined first."""
-    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
+SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
+
+
+def unread_backlogs(conn, step_digest, limit):
+    """The newest `limit` unread versions by read key, the ones whose board leaves the mode or hiring area undetermined
+    first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields.
+
+    Reads drop a version out of the unread set as they save, so the next selection continues where this one stopped,
+    and a restart costs one window's scan, not the whole index's."""
     undetermined, board_tagged = {}, {}
-    for number, (row, board, description) in enumerate(index_store.index_facts_rows(conn, step_digest)):
+    for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
+        if number >= limit:
+            break
+        if number % 500 == 0:
+            store.check_worker_stopping()
+        target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
+        target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+    return undetermined, {key: candidate for key, candidate in board_tagged.items() if key not in undetermined}
+
+
+def coverage_counts(conn, step_digest):
+    """Count the open index's description coverage by source kind. A saved read that no longer parses is silent."""
+    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
+    for number, row in enumerate(index_store.coverage_rows(conn, step_digest)):
         if number % 500 == 0:
             store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
-        count["unread"] += description is None
-        count["silent"] += description is not None and index_store.needs_description_facts(description)
-        if description is None:
-            # Even complete board tags can wrongly exclude an opening. They go behind missing fields.
-            target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
-            target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-    return counts, (undetermined, {key: candidate for key, candidate in board_tagged.items()
-                                   if key not in undetermined})
+        if row["facts"] is None:
+            count["unread"] += 1
+            continue
+        try:
+            count["silent"] += index_store.needs_description_facts(PostingFacts.model_validate(row["facts"]))
+        except ValidationError:
+            count["silent"] += 1
+    return counts
+
+
+def location_keys_scan(conn):
+    """Compute the location keys of read versions whose keys are missing or stale, at most KEYS_PER_SCAN, so matching
+    can leave out the searches their facts rule out before ranking."""
+    location, detail = index_match.fact_steps()
+    with db(control=True) as registry:
+        scan_id = index_store.start_location_keys_scan(registry)
+    # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
+    horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
+    due, left = [], []
+    for number, row in enumerate(index_store.keys_due_versions(conn, location, detail,
+                                                                index_match.location_keys_revision())):
+        if number % 500 == 0:
+            store.check_worker_stopping()
+        (due if len(due) < KEYS_PER_SCAN else left).append(row["opening_id"])
+    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), left)
 
 
 def description_coverage(counts):
@@ -368,18 +417,19 @@ def description_facts_claim():
 
 
 def run_index_facts(budget, *, announce=None, select=False):
-    """Collect the batch in flight. Then, when selecting or when that batch completed, scan the open index without a
-    lease, save its coverage on the latest crawl, and submit the next batch of unread versions the day's budget fits.
+    """Collect the batches in flight. Then, when selecting or when one completed, submit more batches of unread versions
+    while the day's budget has room, up to MAX_BATCHES in flight, and save the coverage on the latest crawl.
 
-    The scan is read-only and can take minutes, so only the provider steps hold the facts lease."""
+    Selection and coverage read stored keys, not posting text, so they take seconds and hold no lease. Only the
+    provider steps hold the facts lease."""
     step = description_facts.LOCATION_STEP
     step_digest = ai_steps.digests((step,))[step]
     if announce and budget > 0 and not model_configured():
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
             paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
-        job = settled = None
-        # A zero-budget backlog report makes no paid call, so it leaves a pending batch to the worker.
+        jobs, settled = [], []
+        # A zero-budget backlog report makes no paid call, so it leaves pending batches to the worker.
         if client and not (announce and budget <= 0):
             with description_facts_claim() as claim_id:
                 if claim_id is None:
@@ -388,26 +438,46 @@ def run_index_facts(budget, *, announce=None, select=False):
                     else:
                         return  # Another process is collecting or submitting.
                 else:
-                    # Read the batch under the lease, so a collector never settles a batch another process replaced.
+                    # Read the batches under the lease, so a collector never settles a batch another process replaced.
                     with db(control=True) as conn:
-                        job = index_facts_batch.pending(conn)
-                    settled = job and index_facts_batch.collect(client, job, claim_id)
-        in_flight = bool(job) and not settled
-        if not (select or settled or announce):
+                        jobs = index_facts_batch.pending(conn)
+                    settled = [index_facts_batch.collect(client, job, claim_id) for job in jobs]
+        in_flight = len(jobs) - sum(map(bool, settled))
+        if not (select or any(settled) or announce):
             return
         with db(control=True) as conn:
-            room = not in_flight and budget > 0 and client is not None and \
+            capacity = in_flight < index_facts_batch.MAX_BATCHES
+            funded = budget > 0 and client is not None and \
                 paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
-            # Even with no budget to read, or a batch in flight, each new crawl gets the coverage report.
-            # The scan's counts go on the crawl chosen before it, so a crawl ending mid-scan stays due.
+            # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
+            # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
+        room = capacity and funded
         report_due = crawl is not None and not crawl["reported"]
-        if not (room or settled or announce or report_due):
-            if not in_flight and budget > 0 and client is not None:
+        if not (room or any(settled) or announce or report_due):
+            if capacity and budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
             return
+        # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
+        failed = any(status not in (False, "completed") for status in settled)
+        submit = room and (select or not jobs or ("completed" in settled and not failed))
+        backlogs = ({}, {})
+        if submit or announce:
+            with db(control=True) as conn:
+                # Batches in flight still count as unread, so the window reaches past them to the next reads.
+                # The backlog report counts them all.
+                backlogs = unread_backlogs(conn, step_digest, math.inf if announce else
+                                           SCAN_WINDOW + sum(len(job["items"]) for job, done in zip(jobs, settled, strict=True) if not done))
+        if submit and any(backlogs):
+            submit_reads(client, step_digest, backlogs, announce)
         with db(control=True) as conn:
-            counts, backlogs = scan_index_facts(conn, step_digest)
+            counts = coverage_counts(conn, step_digest)
+        with db(control=True) as conn:
+            keys = location_keys_scan(conn)
+        with db(control=True) as conn:
+            if not index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
+                event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
+            index_store.prune_location_keys(conn)
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
@@ -423,24 +493,33 @@ def run_index_facts(budget, *, announce=None, select=False):
             count = sum(map(len, backlogs))
             announce(f"{count:,} location reads due. Estimated full cost "
                      f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
-        if not (room and any(backlogs)) or (job and settled != "completed" and not select):
-            # A failed or expired batch waits for the next selection rather than resubmitting at once.
-            return report
-        with description_facts_claim() as claim_id:
+        return report
+
+
+def submit_reads(client, step_digest, backlogs, announce):
+    """Submit batches under the facts lease until the budget or MAX_BATCHES is reached, or nothing unread is left
+    that no batch holds. Another process holding the lease leaves the reads to it."""
+    with description_facts_claim() as claim_id:
+        if claim_id is None:
+            if announce:
+                announce(BUSY)
+            return
+        submitted_any = False
+        while True:
             with db(control=True) as conn:
-                if claim_id is None or index_facts_batch.pending(conn):
-                    if announce:
-                        announce(BUSY)
-                    return report
+                if len(index_facts_batch.pending(conn)) >= index_facts_batch.MAX_BATCHES:
+                    return
             try:
                 submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
             except paid_usage.PaidUsageLimit:
                 # The reservation rechecks the dollar budget after sizing.
-                submitted = None
                 event("index_facts_idle", reason="budget_spent")
+                return
             if submitted == 0:
-                event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
-        return report
+                if not submitted_any:
+                    event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
+                return
+            submitted_any = True
 
 
 def poll_index_facts(budget, *, select):
@@ -449,25 +528,33 @@ def poll_index_facts(budget, *, select):
     try:
         run_index_facts(budget, select=select)
     except CancelledError:
-        event("index_facts_idle", level="warn", reason="cancelled")  # A lost lease, or the worker stopping.
+        # A lost lease, or the worker stopping. The traceback's last frame names which one.
+        frame = traceback.extract_tb(sys.exc_info()[2])[-1]
+        event("index_facts_idle", level="warn", reason="cancelled",
+              stopping=store.worker_stopping(), at=f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}:{frame.lineno}")
         return True
     except Exception as exc:
         event("index_facts_failed", level="warn", reason=failure_reason(exc))
     return False
 
 
-def run_crawl(run):
+def run_crawl(run):  # noqa: C901
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
     Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save.
-    A scheduled Workday run reads the sites least recently read in full first, until the next slot comes. It then
-    ends with what it saved, and the next run starts with the sites it left."""
+    A scheduled run of slow sites or of Workday reads the sites least recently read in full first, until the next
+    slot comes. It then ends with what it saved, and the next run starts with the sites it left.
+    When the worker drains for a deploy, reads in flight end and save what they fetched, and the run stops without
+    ending, so the next worker resumes it and rereads those sites, reusing the details they saved."""
     full = run["source_ids"] is None
-    rolling = full and run["scope"] == "workday"
+    rolling = full and run["scope"] != "boards"
     checked = [0.0]
 
     def handed_over():
-        return index_store.due_slot(datetime.now(timezone.utc)) > run["slot"]
+        return index_store.due_slot(datetime.now(UTC)) > run["slot"]
+
+    def stopped():
+        return store.worker_draining() or (rolling and handed_over())
 
     def check_cancelled():
         store.check_worker_stopping()
@@ -484,6 +571,9 @@ def run_crawl(run):
             index_store.check_crawl_claim(conn, run, lock=True)
             index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("audit",)))
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
+    closure_checks = rolling and run["scope"] == "workday"
+    if closure_checks:
+        totals_checks = check_closure_candidates(check_cancelled, stopped, due=True)
     feeds, boards = [], []
     for source in sources:
         adapter = ADAPTERS.get(source["kind"])
@@ -498,8 +588,8 @@ def run_crawl(run):
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
             writing = set()
             for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled,
-                                                                     stop_when=handed_over if rolling else None):
-                if isinstance(failure, workday.WorkdayStopped):
+                                                                     stop_when=stopped, rolling=rolling):
+                if isinstance(failure, source_http.ReadStopped):
                     continue  # Stopped before it fetched anything, so the next run reads it first.
                 if len(writing) >= INDEX_WRITERS:
                     # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
@@ -510,25 +600,85 @@ def run_crawl(run):
                                            outcomes.pop(source["id"])))
             if rolling:
                 totals["left_unread"] = len(outcomes)
+            if closure_checks:
+                totals.update(totals_checks)
+                if not outcomes and not stopped():
+                    for field, count in check_closure_candidates(check_cancelled, stopped, due=False).items():
+                        totals[field] += count
             for future in writing:
                 _add_step(totals, future.result())
+        if store.worker_draining():
+            raise CancelledError  # Its reads are saved, and the next worker resumes the run.
         for source in feeds:
             check_cancelled()
             _add_step(totals, read_changes(run, source))
     finally:
         source_http.request_slot.reset(slots)
     if not full or rolling:
-        return dict(totals)  # Deduplication and embedding run as the next full boards crawl ends.
+        return dict(totals)  # Deduplication runs as the next full boards crawl ends.
     totals.update(settle_openings(check_cancelled))
     return dict(totals)
 
 
+def check_closure_candidates(check_cancelled, stop_when, *, due):
+    """Read the own page of each closure candidate a daily dataset file left out: the ones due an on-demand check, or
+    the others. A page that still holds the posting keeps it open, and a gone page closes it.
+
+    Checks share the Workday lanes' pacing with the run's site reads and wait out a resting lane. One that the run's
+    end or a throttle stops leaves its candidate for the next check."""
+    with db(control=True) as conn:
+        if due:
+            index_store.request_closure_checks(conn)
+        candidates = index_store.closure_candidates(conn, due=due, limit=CLOSURE_CHECKS_PER_RUN)
+    by_source = defaultdict(list)
+    for row in candidates:
+        by_source[row["source_id"]].append(row)
+    totals = Counter(checked_live=0, checked_closed=0)
+
+    def check(rows):
+        source = {"id": rows[0]["source_id"], "kind": rows[0]["kind"], "url": rows[0]["source_url"],
+                  "name": rows[0]["name"]}
+        live, gone = {}, []
+        for row in rows:
+            if stop_when():
+                break
+            parts = url_parts(row["url"])
+            try:
+                page = ADAPTERS["workday"].fetch_detail(source, workday._detail_path(opening_path(parts)))
+            except (OSError, ValueError, TypeError):
+                continue  # Throttled, stopped or unreadable: still a candidate.
+            if page is None:
+                gone.append(row["posting_key"])
+            else:
+                live[row["posting_key"]] = _normalize_board_rows(source, [page])[0]
+        return index_store.record_closure_checks(source, live, gone) if live or gone else {}
+
+    source_http.stop_reads.set(stop_when)
+    with ThreadPoolExecutor(max_workers=WORKDAY_LANE_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
+        context = workday.request_context(check_cancelled, max_wait=None)
+        for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
+            totals.update(result)
+    return dict(totals)
+
+
 def settle_openings(check_cancelled):
-    """Merge repeats among new openings and embed the ones missing an embedding, as every full crawl ends."""
-    totals = index_dedup.dedup_new_openings(check_cancelled)
-    if model_configured():
-        totals["embedded"] = index_match.embed_openings(check_cancelled)
-    return totals
+    """Merge repeats among new openings, as every full crawl ends."""
+    return index_dedup.dedup_new_openings(check_cancelled)
+
+
+def embed_tick():
+    """Embed the open postings that have no embedding, on the worker's own schedule instead of when a crawl ends.
+    Returns how many it embedded, so the worker chains the next pass while embeddings are still catching up."""
+    if not model_configured():
+        return 0
+    try:
+        return index_match.embed_openings(store.check_worker_stopping)
+    except CancelledError:
+        return 0  # The worker is stopping.
+    except Exception as exc:
+        # A bad reply must not stop the worker. The next hourly pass retries the postings left.
+        event("index_embedding_failed", level="warn", reason=failure_reason(exc))
+        return 0
 
 
 def _error_detail(exc):
@@ -545,8 +695,8 @@ def _add_step(totals, step):
 
 
 def crawl_tick(worker_id, scope, *, now=None):
-    """Queue the latest slot's crawl of the scope ('boards' or 'workday') and run any one this worker can claim."""
-    now = now or datetime.now(timezone.utc)
+    """Queue the latest slot's crawl of the scope (one of CRAWL_SCOPES) and run any one this worker can claim."""
+    now = now or datetime.now(UTC)
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now), scope)
         run = index_store.claim_crawl(conn, worker_id, scope)

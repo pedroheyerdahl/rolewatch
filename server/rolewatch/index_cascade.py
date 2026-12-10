@@ -69,6 +69,9 @@ def live_run(run, title_filter):
     evidence = {}
     index_match.match(run["workspace_id"], brief, settings, evidence=evidence, limit=candidate_limit())
     candidates = evidence["postings"]
+    # A candidate a daily dataset file left out is checked first by the next Workday run. Screening never waits for it.
+    with store.db(control=True) as index:
+        index_store.request_closure_checks(index, [row["id"] for row in candidates])
     snapshot = store.screening_profile(profile)
     triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}

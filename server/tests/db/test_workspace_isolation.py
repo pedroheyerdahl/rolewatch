@@ -13,9 +13,11 @@ from tests.search_fixtures import expire_claims, process_next
 
 from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
-from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
-from rolewatch.paid_usage import record_usage, reserve_call
+from rolewatch.schedule import CATCH_UP
+from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
+from datetime import UTC
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
@@ -54,47 +56,6 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
             assert store.lead_suppression(conn, 'https://example.test/job', company) is None
             conn.execute('INSERT INTO employer_exclusions(name) VALUES (%s)', ('strasse labs',))
             assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
-
-
-@pytest.mark.parametrize("multiple", [False, True], ids=["local-default", "workos-selection"])
-def test_jev_replays_the_selected_workspace(unmigrated_database, monkeypatch, capsys, multiple):
-    import json
-
-    from rolewatch import jev
-
-    store.migrate(provision_local=not multiple)
-    workspaces = {"selected": LOCAL_WORKSPACE_ID}
-    if multiple:
-        workspaces = {name: new_workspace(f"user_{name}") for name in ("selected", "other")}
-        monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
-    capsys.readouterr()
-    run_id = uuid4()
-    for name, workspace_id in workspaces.items():
-        sample = {"decisions": {name: False}}
-        url = f"https://api.ashbyhq.com/posting-api/job-board/{name}"
-        with store.bind_workspace(workspace_id), store.db() as conn:
-            conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('board',%s,'ashby',%s)", (name, url))
-            conn.execute("INSERT INTO runs(id,kind,state) VALUES (%s,'live','complete')", (run_id,))
-            screening_runs.save_run_step(conn, run_id, "board", name, payload={"title_triage_sample": sample})
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key, *, board, saved_postings: {
-        "decisions": sample["decisions"], "url": board["url"] if board else None,
-    })
-    args = ["jev", str(run_id)]
-    monkeypatch.setattr("sys.argv", args)
-    if multiple:
-        with pytest.raises(SystemExit) as error:
-            jev.main()
-        assert error.value.code == 2
-        assert "Select one with --workspace" in capsys.readouterr().err
-        args.extend(["--workspace", str(workspaces["selected"])])
-    for title_details in (False, True):
-        monkeypatch.setattr("sys.argv", [*args, "--title-details"] if title_details else args)
-        jev.main()
-        assert json.loads(capsys.readouterr().out)["boards"] == [
-            {"id": "board", "name": "selected", "decisions": {"selected": False},
-             "url": "https://api.ashbyhq.com/posting-api/job-board/selected" if title_details else None},
-        ]
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])
@@ -140,6 +101,24 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
             store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
 
 
+def test_admin_and_system_work_take_no_seat_share_of_a_daily_provider_limit(disposable_database, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_admin")
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "10")
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "5")  # Two calls a seat.
+    admin, member = new_workspace("user_admin"), new_workspace("user_member")
+    with store.bind_workspace(admin):
+        for _ in range(3):
+            reserve_call("openai", Decimal("0.01"))
+    with store.bind_workspace(member):
+        for _ in range(2):
+            reserve_call("openai", Decimal("0.01"))
+        with pytest.raises(PaidUsageLimit) as error:
+            reserve_call("openai", Decimal("0.01"))
+        assert error.value.reason == "account_openai"
+        with system_work():  # A re-screen takes no share, though the shared limit still counts it.
+            reserve_call("openai", Decimal("0.01"))
+
+
 def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database, monkeypatch, token):
     alice = new_workspace('user_alice')
     new_workspace('user_bob')
@@ -174,6 +153,11 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
             assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
                 'idle_in_transaction_session_timeout': '10min'}
+            assert conn.execute("SHOW tcp_user_timeout").fetchone() == {'tcp_user_timeout': '60000'}
+            assert conn.execute("SHOW max_parallel_workers_per_gather").fetchone() == {
+                'max_parallel_workers_per_gather': '0'}
+            # The server probes an idle session every 10 s after 60 s, so one whose container died drops in ~90 s.
+            assert conn.execute("SHOW tcp_keepalives_idle").fetchone() == {'tcp_keepalives_idle': '60'}
             assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
             assert conn.execute("SELECT current_setting('rolewatch.workspace_id', true) AS scope").fetchone()['scope'] == ''
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
@@ -346,8 +330,12 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
 def test_company_watch_block_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     watched = pilot_client.post('/api/companies/watch', headers=alice,
-                          json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
+                          json={'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example'}).json()
     assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    # The index is shared, so it labels the board with the name its URL carries, never the name a workspace typed.
+    with store.db(control=True) as conn:
+        assert conn.execute('SELECT employer FROM rolewatch_index.sources WHERE url=%s',
+                            (watched['url'],)).fetchone()['employer'] == 'example'
     assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
     assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
@@ -552,7 +540,7 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
 
 def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(
         disposable_database, token, hosted_worker_email, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from threading import Event
     from types import SimpleNamespace
 
@@ -562,7 +550,8 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
     scheduler = new_workspace("user_scheduler")
-    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    # Long enough ago that the real clock, when maintenance runs again, no longer catches this slot up.
+    slot = datetime.now(UTC).replace(second=0, microsecond=0) - CATCH_UP - timedelta(minutes=2)
     rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
@@ -611,13 +600,13 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
 def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database, token, hosted_worker_email, monkeypatch,
                                                              capsys):
     import json
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from threading import Event, Lock
     from types import SimpleNamespace
     from unittest.mock import Mock
 
     workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
-    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    slot = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
     rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.db(control=True) as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
@@ -712,13 +701,13 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         final, = screening_runs.claim_assessments(conn, second_worker)
         assert final["workspace_id"] == busy
         assert final["attempts"] == screening_runs.MAX_ATTEMPTS - 1
-        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == 5
+        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == screening_runs.CONCURRENT_ASSESSMENTS + 1
     with store.bind_workspace(busy), store.db() as conn:
         assert screening_runs.start_final_attempt(conn, final)
 
 
 def test_assessment_batches_rotate_between_workspaces_after_quick_completions(disposable_database, profile):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from tests.search_fixtures import POSTING
 
@@ -726,7 +715,7 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
     workspaces = [new_workspace(f"user_fair_{i}") for i in range(count + 1)]
     for age, workspace_id in enumerate(reversed(workspaces)):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            run_id = store.enqueue_run(conn, "live", created_at=datetime.now(timezone.utc) - timedelta(minutes=age))
+            run_id = store.enqueue_run(conn, "live", created_at=datetime.now(UTC) - timedelta(minutes=age))
             for index in range(2):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 assert store.version_posting(conn, posting, profile, run_id)

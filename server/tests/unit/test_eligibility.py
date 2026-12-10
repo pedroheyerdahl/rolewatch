@@ -1,5 +1,6 @@
 import pytest
 
+from rolewatch.countries import REGIONS
 from rolewatch.eligibility import Settings, check
 from rolewatch.posting_facts import Fact, PostingFacts, merge
 
@@ -264,6 +265,18 @@ def test_a_location_with_no_stated_mode_states_where_the_role_hires_when_no_allo
     assert result.criterion == ("residence" if outcome == "excluded" else None)
 
 
+@pytest.mark.parametrize("area, utc_range, outcome", [(["BR"], [1, 2], "continue"), (["IN"], [-4, -2], "continue"),
+                                                      (REGIONS["latam"], [1, 2], "continue"),
+                                                      (["US", "BR"], [-8, -7], "excluded")])
+def test_a_time_zone_range_narrows_an_area_it_overlaps_and_disputes_one_it_misses(area, utc_range, outcome):
+    """`Brazil` beside "within the CET zone", or `India` beside UTC-4 to UTC-2, disagree, so the posting stays with a
+    flag. Pacific hours narrow the Americas, so they still rule Brazil out."""
+    claims = fact(option("remote", hiring_area=area), option("remote", "description", located_utc_range=utc_range))
+    result = decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims)
+    assert (result.outcome, [unknown.disagreement for unknown in result.unknowns]) == (
+        outcome, [True] if outcome == "continue" else [])
+
+
 def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever_its_mode():
     claims = fact(option(None, hiring_area=["SG"]), option("hybrid", worksites=["Moon Base"]), option("remote"))
     assert decide({"residence": "BR", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
@@ -275,13 +288,21 @@ def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever
     assert decide({"residence": "GB", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
 
 
-def test_a_residency_rule_quoted_with_one_option_does_not_restrict_the_others():
-    quote = "Remote applicants must live in the United States."
+@pytest.mark.parametrize("option_quote, rule, outcome", [
+    ("Remote applicants must live in the United States.", "Remote applicants must live in the United States.",
+     "continue"),
+    # An option that also cites a separate residency line keeps the scope of its own statement.
+    ("Remote within the United States.\n…\nRemote applicants must live in the United States.",
+     "Remote within the United States. Remote applicants must live in the United States.", "continue"),
+    ("Type: Remote\n…\nAll applicants must reside in the United States.",
+     "All applicants must reside in the United States.", "excluded"),
+])
+def test_a_residency_rule_quoted_with_one_option_does_not_restrict_the_others(option_quote, rule, outcome):
     result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid"]},
-                    work_options=fact(option("remote", "description", quote, hiring_area=["US"]),
-                                      option("hybrid", "description", hiring_area=["BR"])),
-                    application_requirements=fact(claim({"kind": "residency", "country": "US"}, "description", quote)))
-    assert (result.outcome, [unknown.criterion for unknown in result.unknowns]) == ("continue", [])
+                    work_options=fact(option("remote", "description", option_quote, hiring_area=["US"]),
+                                      option("hybrid", "description")),
+                    application_requirements=fact(claim({"kind": "residency", "country": "US"}, "description", rule)))
+    assert result.outcome == outcome
 
 
 @pytest.mark.parametrize(("authorized", "outcome", "unknown"), [(["BR"], "excluded", []), ([], "continue", ["authorized"]),

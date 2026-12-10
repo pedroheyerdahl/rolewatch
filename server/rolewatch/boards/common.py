@@ -146,6 +146,9 @@ class Adapter:
     public_host: tuple[str, ...] | None = None
     search_domains: tuple[str, ...] = ()
     lead: Callable | None = None
+    # The requisition exactly as a public URL writes it, for adapters whose lead shortens it to match more crawl
+    # targets. An identity key holds the uncut ID, since a shortened one can name several openings.
+    url_requisition: Callable | None = None
     places: Callable = lambda raw: raw.get("place_labels", [])
     description: Callable = _board_description
     salary: Callable = lambda _raw: ("Not disclosed", None)

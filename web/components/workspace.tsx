@@ -5,12 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { jobCountsQuery } from '../lib/api-client';
-import {
-  ACTIVE_RUN_POLL_MS,
-  IDLE_RUN_POLL_MS,
-  inboxRunSummaryQuery,
-  runSummaryQuery,
-} from '../lib/run-state';
+import { ACTIVE_RUN_POLL_MS, IDLE_RUN_POLL_MS, runSummaryQueryFor } from '../lib/run-state';
 import { BetaFeedback } from './product-feedback';
 import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
@@ -106,7 +101,7 @@ export default function Workspace({
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
   const { data: runs, refetch: refetchRuns } = useQuery({
-    ...(inInbox ? inboxRunSummaryQuery : runSummaryQuery),
+    ...runSummaryQueryFor(inInbox),
     enabled: inInbox || inScreenedOut || waitingForBanner,
     refetchInterval: ({ state: { data } }) => {
       const trackingInboxUpdates = inInbox || (inScreenedOut && data?.watching);

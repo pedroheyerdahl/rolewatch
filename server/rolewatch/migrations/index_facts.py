@@ -30,3 +30,29 @@ def read_on_schedule(conn, _version):
 def batch_endpoint(conn, _version):
     conn.execute("""ALTER TABLE rolewatch_index.description_batches
                     ADD COLUMN endpoint text NOT NULL DEFAULT '/v1/chat/completions'""")
+
+
+def read_digests(conn, _version):
+    # A version's text never changes, so its read key is stored once instead of rehashing every open posting each
+    # time reads are selected. The SQL matches description_facts.read_key, the key's owner from here on. Counted
+    # input tokens are kept per read, so a restarted submit reuses the provider counts it already paid time for.
+    conn.execute("""
+        SET LOCAL statement_timeout = '30min';
+        ALTER TABLE rolewatch_index.posting_versions ADD COLUMN read_digest text;
+        UPDATE rolewatch_index.posting_versions SET read_digest=encode(sha256(convert_to(
+            json_build_array(posting->>'title',posting->>'description')::text,'UTF8')),'hex');
+        ALTER TABLE rolewatch_index.posting_versions ALTER COLUMN read_digest SET NOT NULL;
+        CREATE TABLE rolewatch_index.read_input_tokens (
+            step_digest text NOT NULL,
+            read_digest text NOT NULL,
+            input_tokens integer,  -- NULL when the provider rejected the request
+            PRIMARY KEY (step_digest,read_digest)
+        );
+        SET LOCAL statement_timeout = '60s';
+    """)
+
+
+def parallel_batches(conn, _version):
+    # Several location batches run at once, so a batch is a row of its own instead of the table's one row.
+    conn.execute("""ALTER TABLE rolewatch_index.description_batches DROP COLUMN singleton,
+                    ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY""")

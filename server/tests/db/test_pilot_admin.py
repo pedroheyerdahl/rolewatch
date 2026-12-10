@@ -4,7 +4,7 @@ import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, time, timezone
+from datetime import datetime, time, UTC
 from decimal import Decimal
 from io import BytesIO
 from threading import Event
@@ -390,11 +390,14 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
                         VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
-                     (f"discovery-{datetime.now(timezone.utc).date().isoformat()}",))
+                     (f"discovery-{datetime.now(UTC).date().isoformat()}",))
         # One proxy IP reads its Workday sites, but the other's sites had no completed read in 14 hours.
         conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,last_complete_read)
                         VALUES ('workday','https://t.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs','T','harvest',NULL),
                                ('workday','https://v.wd5.myworkdayjobs.com/wday/cxs/v/Careers/jobs','V','harvest',now())""")
+        # A slow site has gone three days without a complete read.
+        conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,created_at)
+                        VALUES ('icims','https://careers-x.icims.com/jobs','X','harvest',now()-interval '4 days')""")
     monkeypatch.setattr(source_http, "PROXY_OPENERS", (None, None))
     # With every opening read, quiet reads are healthy.
     stops.watch()
@@ -419,6 +422,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
     assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
+    assert "(slow_sites_unread)" in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
@@ -426,10 +430,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 7 since the last one"
-    assert "(account_exa, account alice@example.test)" in summary["text"]
-    assert "(workday rate_limited)" in summary["text"]
-    assert "(workday_reads_idle proxy 1)" in summary["text"]
+    assert summary["subject"] == "Rolewatch stops summary: 2 since the last one"
+    assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
+    assert "(workday rate_limited): 1x" in summary["text"]
+    # Urgent stops are emailed right away and never listed in the summary.
+    assert "workday_reads_idle" not in summary["text"] and "exa_billing" not in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
@@ -701,10 +706,10 @@ def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monk
         assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
 
 
-@pytest.mark.parametrize(("model_name", "expected_cost"), [("gpt-6.1-terra", 0.0249), ("gpt-6-luna", 0.00253)])
 def test_provider_limits_are_shared_and_admin_shows_reported_usage(
-    pilot_client, token, monkeypatch, exa_transport, capsys, model_name, expected_cost,
+    pilot_client, token, monkeypatch, exa_transport, capsys,
 ):
+    model_name, expected_cost = "gpt-6-luna", 0.00253
     alice, bob = token(), token("user_bob", "bob@example.test")
     for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
         store.allow_workspace_email(email)
@@ -754,7 +759,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     assert sum(allowed.values()) == len(exa_transport.requests) == 1
     with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
         invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    assert error.value.retry_at > datetime.now(timezone.utc)
+    assert error.value.retry_at > datetime.now(UTC)
 
     admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
     assert admin["providers"] == {"openai": {"calls": 1, "limit": 1}, "exa": {"calls": 1, "limit": 1}}
@@ -901,9 +906,9 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     ]
 
 
-def test_old_exclusion_backfill_queues_only_automatic_location_research_and_missing_skill_exclusions(
+def test_old_policy_backfill_queues_shown_jobs_and_automatic_location_research_and_missing_skill_exclusions(
         workspace_database, capsys, monkeypatch, profile):
-    """Exclusions saved under an earlier policy are screened again, and stay in effect until the new result."""
+    """Results saved under an earlier policy are screened again, and stay in effect until the new result."""
     from rolewatch import pilot
     from rolewatch.queues import JOBS, SCREENED_OUT
 
@@ -949,20 +954,20 @@ def test_old_exclusion_backfill_queues_only_automatic_location_research_and_miss
         store.record_presence(conn, "fixture", [store.posting_id(posting) for posting in postings.values()])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
 
-    pilot.rescreen_old_exclusions(apply=False)
+    pilot.rescreen_old_policy(apply=False)
     assert capsys.readouterr().out.splitlines() == [
-        f"{LOCAL_WORKSPACE_ID}: 6 jobs", "6 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
+        f"{LOCAL_WORKSPACE_ID}: 7 jobs", "7 jobs in 2 workspaces, no recent OpenAI usage to price it. Pass --apply to queue them."]
     with store.db() as conn:
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 1
 
-    pilot.rescreen_old_exclusions(apply=True)
-    assert capsys.readouterr().out.splitlines()[0] == f"{LOCAL_WORKSPACE_ID}: 6 jobs queued"
-    expected = ("assessment", "eligibility", "funnel-location", "funnel-research", "funnel-skill", "skill")
+    pilot.rescreen_old_policy(apply=True)
+    assert capsys.readouterr().out.splitlines()[0] == f"{LOCAL_WORKSPACE_ID}: 7 jobs queued"
+    expected = ("assessment", "eligibility", "funnel-location", "funnel-research", "funnel-skill", "kept", "skill")
     with store.db() as conn:
         queued = conn.execute("""SELECT j.url FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
                                  WHERE r.kind='rescreen' AND a.state='queued' ORDER BY j.url""").fetchall()
         hidden = conn.execute(f"SELECT j.url {JOBS} WHERE {SCREENED_OUT} ORDER BY j.url").fetchall()
     assert [row["url"] for row in queued] == [postings[key]["url"] for key in expected]
     # The saved exclusions stay in effect while the new assessments wait.
-    assert {postings[key]["url"] for key in (*expected, "funnel-pay", "duty", "current")} == {
+    assert {postings[key]["url"] for key in (*expected, "funnel-pay", "duty", "current") if key != "kept"} == {
         row["url"] for row in hidden}

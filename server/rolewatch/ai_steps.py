@@ -11,12 +11,12 @@ from pydantic import BaseModel
 
 STEPS = {
     "index_embedding": (
-        "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.EMBEDDING_TEXT_CHARS",
-        "index_match.POSTING_TEXT", "index_match.EMBEDDING_INPUT_BYTES",
+        "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_version.EMBEDDING_TEXT_CHARS",
+        "index_version.POSTING_TEXT", "index_version.EMBEDDING_INPUT_BYTES",
     ),
     "index_match": (
         "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
-        "index_match.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
+        "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
     ),
     "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
                      "worker.TITLE_TRIAGE_BATCH"),
@@ -39,16 +39,16 @@ STEPS = {
         "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
         "description_facts.LOCATION_EFFORT", "description_facts.LOCATION_OUTPUT_LIMIT",
         "description_facts.LOCATION_ENDPOINT", "description_facts.LOCATION_CACHE_OPTIONS",
-        "criteria.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
+        "posting_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
         "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
-        "description_facts.PLACE_QUALIFIERS", "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
+        "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "description_facts": (
         "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
         "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
         "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
         "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
-        "criteria.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
+        "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": (
         "employer.HEADQUARTERS_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
@@ -65,8 +65,8 @@ STEPS = {
         "evals.targets.search_suggestions.JUDGE_THRESHOLD",
     ),
     "audit_search": (
-        "evals.targets.index_coverage.AUDIT_COUNTRIES", "evals.targets.index_coverage.AUDIT_FAMILIES",
-        "evals.targets.index_coverage.AUDIT_RESULTS_PER_QUERY", "evals.targets.index_coverage.AUDIT_DAYS",
+        "index_coverage.AUDIT_COUNTRIES", "index_coverage.AUDIT_FAMILIES",
+        "index_coverage.AUDIT_RESULTS_PER_QUERY", "index_coverage.AUDIT_DAYS",
     ),
     "resume_extraction": (
         "resume._RESUME_PROMPT", "resume.ResumeSuggestions", "resume.OPENAI_MODEL", "resume.REASONING_EFFORT",
@@ -75,11 +75,6 @@ STEPS = {
     "skill_analysis": (
         "application_stats.PROMPT", "application_stats.BatchSkills", "application_stats.OPENAI_MODEL",
         "application_stats.REASONING_EFFORT", "application_stats.BATCH_SIZE",
-    ),
-    "jev_title_choice": (
-        "jev.TITLE_INSTRUCTIONS", "jev.TITLE_CHOICES", "jev.POSTING_WORK_INSTRUCTIONS", "jev.POSTING_WORK_CHOICES",
-        "jev.POSTING_TARGET_INSTRUCTIONS", "jev.MODEL", "jev.TITLE_CONFIDENCE_CUTOFF",
-        "jev.DESCRIPTION_TARGET_FLOOR", "jev.TIMEOUT",
     ),
     "application_requirements": (
         "application_facts.PROMPT", "application_facts.FormRequirements", "application_facts.MODEL",
@@ -105,6 +100,14 @@ STEPS = {
     ),
 }
 
+# A constant that moved keeps the name its steps were digested under, so the move alone re-buys no saved reads. Drop
+# an entry when its steps' digests change for another reason.
+DIGESTED_AS = {
+    "posting_facts.MODE_WORDS": "criteria.MODE_WORDS", "countries.REGIONS": "criteria.REGIONS",
+    "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",
+    "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",
+    "index_version.EMBEDDING_INPUT_BYTES": "index_match.EMBEDDING_INPUT_BYTES",
+}
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
 # The skill panel freezes batches, and the matching panel always compares every engine.
 FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
@@ -125,7 +128,7 @@ def _value(ref):
 
 def digests(steps=None):
     return {
-        step: sha256(json.dumps({ref: _value(ref) for ref in STEPS[step]}, ensure_ascii=False).encode()).hexdigest()
+        step: sha256(json.dumps({DIGESTED_AS.get(ref, ref): _value(ref) for ref in STEPS[step]}, ensure_ascii=False).encode()).hexdigest()
         for step in (STEPS if steps is None else steps)
     }
 

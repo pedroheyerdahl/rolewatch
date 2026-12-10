@@ -16,13 +16,13 @@ from ... import eligibility, index_cascade, index_match, index_store, index_vers
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...posting_facts import PostingFacts
-from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
+from ...queues import APPLICATIONS, CANONICAL_JOB, DECIDED, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...paid_usage import replay_provider_calls
 from ...source_http import retry_after_seconds
 from ..decision_set import BAD, DECISIONS_VERSION, GOOD
 from ..recordings import CaseCalls, Recorder, RecordingMissing, private_path, write_json
 from ..scorecard import completed, percentiles
-from ._profile_panel import read_panel
+from ._panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
 DEPTHS = (5, 10, 50, *index_match.RANK_DEPTHS)
@@ -40,7 +40,7 @@ BOARD_ELIGIBILITY_RULES = (eligibility.work_arrangements, eligibility.residence,
 
 
 def cases(args):
-    data, panel = read_panel(args)
+    data, panel = read_panel(args.dataset)
     if data.get("private"):
         private_path(Path(args.dataset))
     for row in data["cases"]:
@@ -88,7 +88,7 @@ def _fill_snapshot(conn, postings, chars, retry, eligible_ids):
 def run(case):
     brief, arm = case["input"]["brief"], case["input"]["arm"]
     numerator, denominator = LENGTH_ARMS[arm]
-    chars = index_match.EMBEDDING_TEXT_CHARS * numerator // denominator
+    chars = index_version.EMBEDDING_TEXT_CHARS * numerator // denominator
     dense = index_match.query_vectors(brief, "dense")
     per_title = index_match.query_vectors(brief, "dense_per_title")
     rankings, latency = {}, {}
@@ -146,7 +146,7 @@ def score(case, output):
                        "excluded_by_rule": filtered["excluded_by_rule"],
                        "excluded_positives": filtered["excluded_positives"]}
     return {"engines": engines, "query_latency_ms": latency, "pool_in": len(case["postings"]),
-            "after_check": after_check, "after_cut": None, "after_screening": None, "failed_checks": []}
+            "after_check": after_check, "failed_checks": []}
 
 
 def summary(rows):
@@ -253,11 +253,11 @@ def build(workspace, *, filtered=False):
         postings = conn.execute(sql.SQL("""
             SELECT id, posting->>'title' AS title, left(coalesce(posting->>'description', ''), %s) AS description
             FROM ({postings}) p ORDER BY id
-        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_match.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
+        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_version.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
         labels = conn.execute(f"""
             WITH workspace_jobs AS (
                 SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
-                    CASE WHEN j.status = ANY(%s) THEN 'applied'
+                    CASE WHEN {APPLICATIONS} THEN 'applied'
                          WHEN {SKIPPED} THEN 'negative'
                          WHEN {TO_REVIEW} AND {INBOX_ASSESSMENT} THEN 'visible' END AS label
                 {JOBS}
@@ -272,7 +272,7 @@ def build(workspace, *, filtered=False):
             JOIN rolewatch_index.openings o ON o.id=m.opening_id
             WHERE l.label IS NOT NULL AND o.state = 'open'
             GROUP BY o.id ORDER BY o.id
-        """, (list(store.APPLIED_STATUSES) + [store.UNKNOWN_APPLICATION_STAGE],)).fetchall()
+        """).fetchall()
         row = {
             "id": "owner", "group": str(workspace), "split": "private", "brief": brief,
             "positives": [row["id"] for row in labels if row["applied"] or (row["visible"] and not row["dismissed"])],
@@ -302,12 +302,14 @@ def score_audits(records, hand_labels):
         for opening, drop in report["check_drops"].items():
             key = workspace, int(opening)
             drops.setdefault(key, {"workspace": workspace, "opening_id": int(opening), **drop})
-        if not report.get("embedded_pool"):
+        # A match that ranked counts its labels even when the location keys emptied the ranked pool. Older reports
+        # mark a ranking by a nonempty embedded pool.
+        if not (report.get("ranked") or report.get("embedded_pool")):
             continue
         latencies.append(report["latency_ms"])
         eligible = {opening: position for position, opening in enumerate(report["eligible_openings"], 1)}
         present = (set(report["ranked_openings"]) | set(report["ranked_labels"]) | eligible.keys()
-                   | {int(opening) for opening in report["check_drops"]})
+                   | set(report.get("unpooled_labels", ())) | {int(opening) for opening in report["check_drops"]})
         for opening in (positive | dismissed) & present:
             positions.setdefault((workspace, opening), eligible.get(opening))
 
@@ -381,12 +383,12 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
     with store.db(control=True, read_snapshot=True) as conn:
         workspaces = {str(row["workspace_id"]) for row in conn.execute(f"""
             SELECT DISTINCT j.workspace_id FROM jobs j WHERE {CANONICAL_JOB}
-              AND (j.status<>'Not applied yet' OR j.restore_override IS NOT NULL)
+              AND ({DECIDED} OR j.restore_override IS NOT NULL)
         """)}
-        has_embeddings = conn.execute("""SELECT EXISTS (
-            SELECT FROM ({}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
+        has_embeddings = conn.execute(f"""SELECT EXISTS (
+            SELECT FROM ({index_match.OPEN_POSTINGS}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
             WHERE e.model=%s
-        ) AS found""".format(index_match.OPEN_POSTINGS), (index_match.embedding_model(),)).fetchone()["found"]
+        ) AS found""", (index_match.embedding_model(),)).fetchone()["found"]
     recorder = Recorder("replay", query_replies, shared_replies=True, private=True) if query_replies else None
 
     def run(workspace, labels):

@@ -12,8 +12,9 @@ INDEX_SUBJECT = "rolewatch:index"
 INDEX_WORKSPACE_ID = UUID("00000000-0000-0000-0000-000000000002")
 
 OPENAI_MODEL = "openai:gpt-6-luna"
-# Historical namespace for saved assessment and title decisions, including migration v5.
-SEARCH_MODEL = "openai:gpt-6.1-terra"
+# Salts saved assessment versions and title decisions. It once named the search model, and its value is kept
+# so that nothing re-versions. Change it only to invalidate every saved result.
+RESULT_SALT = "openai:gpt-6.1-terra"
 JEV_MODEL = "typesafe-ai/jev-1.14.0"
 DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
 DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
@@ -61,6 +62,14 @@ def extractor_writer_daily_usd() -> Decimal:
     if not budget.is_finite() or budget < 0:
         raise RuntimeError("Set EXTRACTOR_WRITER_DAILY_USD to a nonnegative dollar amount")
     return budget
+
+
+def workday_feed_enabled() -> bool:
+    """Whether the worker imports the daily Workday dataset (idx-4g). Off until the owner turns it on."""
+    value = os.getenv("ROLEWATCH_WORKDAY_FEED", "off")
+    if value not in ("on", "off"):
+        raise RuntimeError("ROLEWATCH_WORKDAY_FEED must be on or off")
+    return value == "on"
 
 
 def jev_api_key():

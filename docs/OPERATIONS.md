@@ -13,7 +13,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
-| Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
+| Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -84,7 +84,7 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects a batch on its one-minute poll and submits the next one as soon as a batch completes successfully; a failed or expired batch waits for the next hourly check. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
 
 ### Pilot access and usage
 
@@ -124,6 +124,8 @@ workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
 worker. The cap includes existing workspaces and also requires the limits for
 each enabled provider.
+A daily call limit is split evenly across the workspaces (or the signup cap, if higher). The admin
+account is never refused for its share, and neither is a re-screen. Their calls still count toward the whole limit, and a re-screen's calls also add to its workspace's own count.
 
 OpenAI calls in the job index workspace use the index's own budgets and crawl
 bounds. The shared OpenAI daily limit covers customer workspaces.
@@ -165,8 +167,9 @@ Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
 since metering began. Worker usage events include input tokens, output tokens,
 and estimated OpenAI cost by run when rate and usage metadata are available.
-Jev calls made in a workspace use the provider ledger. Evaluation panels use
-separate evaluation keys and their own spending caps.
+Only the evaluation judge for search suggestions calls Jev. Evaluation panels use
+separate evaluation keys and their own spending caps, and the evaluation report lists
+their spend. A call made outside a workspace is not in the provider ledger.
 
 ### How screening spends calls
 
@@ -185,36 +188,6 @@ stage that cannot be read after the worker's last attempt, publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
 confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
 after restoring credit.
-
-### Review Jev shadow comparisons
-
-Set `ROLEWATCH_JEV_SHADOW=1` on the worker or in the local Compose `.env` to
-capture samples from live title screening. Once the run finishes collecting,
-export `AI_GATEWAY_API_KEY` in the shell that runs the replay. Title replay
-sends the saved Search Brief and sampled titles to Vercel AI Gateway and can
-include job descriptions with `--title-details`. Full screening replay with
-`--postings` requires `OPENAI_API_KEY` as well. It sends up to eight saved
-postings to Vercel AI Gateway with screening criteria, declared languages and
-missing skills, and negative answers to Rolewatch experience questions that
-match the posting passages sent to Jev. Both `--postings` replay and opt-in
-Jev screening send posting evidence and relevant screening context to OpenAI
-when confirming conflicts. Luna can also research unresolved eligibility in
-live screening.
-
-Run the first command locally with Compose or the second in the hosted worker
-environment. When the database has exactly one workspace, Jev selects it automatically.
-
-```sh
-docker compose run --rm --no-deps -e AI_GATEWAY_API_KEY worker python -m rolewatch.jev RUN_ID
-python -m rolewatch.jev RUN_ID --workspace WORKSPACE_ID
-```
-
-For each board in the title replay report, check `reason` first. A non-null
-value means the comparison failed and `jev_only` will be empty. When `reason`
-is null, `jev_only` lists titles Jev would have dropped and the live filter kept.
-The full screening report shows decision fields and verified public posting
-quotes. Replay leaves application queues untouched.
-[Replay implementation](../server/rolewatch/jev.py)
 
 ### Long-tail index sources
 
@@ -249,10 +222,13 @@ Migration 33 replaces the crawl runs' unique slot with a unique slot and scope. 
 between crawls when it commits fails its next crawl queueing and exits, which logs `worker_pass_failed`. The new
 worker carries on, so that alert during the deploy needs no action.
 
-Every app connection sets `idle_in_transaction_session_timeout=10min`. A container that is killed mid-transaction
-can leave its database session open, still holding row locks. That blocks the crawl and the next deploy's migration
-(`LockNotAvailable`) until Postgres ends the session. The migration waits only 5 seconds for a lock, so to deploy
-sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`). Check
+Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
+is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
+left idle in its transaction. The second ends one left streaming rows to the dead container (`state='active'`,
+`wait_event='ClientWrite'`) within about a minute. Until Postgres ends such a session, it blocks the crawl and the
+next deploy's migration (`LockNotAvailable`). The migration waits only 5 seconds for a lock, so to deploy
+sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`, or
+`state='active'` with `wait_event='ClientWrite'` from a client address no container uses). Check
 that the container that opened them is gone, end them with `pg_terminate_backend(pid)` as the database owner, and
 redeploy the API.
 
@@ -283,15 +259,15 @@ outside the crawl windows, run `VACUUM FULL assessments` once as the database ow
 (it locks the table for a few minutes) to give the space back.
 
 A release that changes screening rules bumps the screening policy. After it is live,
-re-screen the open jobs that automatic screening excluded under an earlier policy on
-location, by the old route or the funnel, on what employer research read (such as its
+re-screen the open jobs that automatic screening showed in the inbox under an earlier
+policy, or excluded on location, by the old route or the funnel, on what employer research read (such as its
 headquarters), or on a skill the user lacks, which the funnel only flags. Each gets a new assessment even when its posting and profile are unchanged,
-and its saved exclusion stays in effect until that assessment finishes. Count them first,
+and its saved result stays in effect until that assessment finishes. Count them first,
 then queue them:
 
 ```sh
-python -m rolewatch.pilot rescreen-old-exclusions
-python -m rolewatch.pilot rescreen-old-exclusions --apply
+python -m rolewatch.pilot rescreen-old-policy
+python -m rolewatch.pilot rescreen-old-policy --apply
 ```
 
 Each usually costs an application form read and a description read, both shared
@@ -404,18 +380,16 @@ must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
 before the first embedding migration. Deploy between the 02:00 and 14:00 São
 Paulo crawl slots once the current crawl has cleared.
 
-Each crawl saves embeddings as `halfvec` for open postings still missing an
-embedding for their current version. The worker's `INDEX_EMBEDDING_DAILY_USD`
-defaults to `1.00` and resets at midnight UTC. Set it to `0` to pause embedding.
-The cap covers reported spend and reserves an upper bound for requests without
-reported usage. Each successful batch is committed. When the cap is reached or
-OpenAI returns an error, the crawl still completes and records its coverage
-scorecard. The next crawl retries any open postings still missing embeddings.
+The worker saves embeddings as `halfvec` for open postings still missing an
+embedding for their current version. It checks every hour, independent of
+crawls, and runs again at once while a pass embedded some. The worker's
+`INDEX_EMBEDDING_DAILY_USD` defaults to `1.00` and resets at midnight UTC. Set it
+to `0` to pause embedding. The cap covers reported spend and reserves an upper
+bound for requests without reported usage. Each successful batch is committed.
+When the cap is reached or OpenAI returns an error, such as a rate limit, the pass
+ends, and the next check retries any open postings still missing embeddings.
 
-After the first crawl with embedding enabled, check the worker log for
-`index_embedding_failed` and the `embedded` count in `index_crawl_completed`.
-If rate limits repeatedly stop embedding early, add a bounded retry through
-the spend ledger so it can reserve each attempt.
+Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
 ### Index matching
 
@@ -481,8 +455,11 @@ Board facts on existing versions stay unread until the crawler reads each postin
 in full. Reused details and failed reads keep the last verified state. The location
 backlog runs under the existing daily index facts budget.
 
-The index version uses the publisher fields declared in `boards/fact_inputs.py`.
-The API and worker activate the reader revision at startup. The worker refreshes
+The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
+and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
+revision hashes the files in `index_version._FACT_READER_FILES`, so any edit to them,
+comments included, starts a full refresh. The API and worker activate the reader
+revision at startup. The worker refreshes
 older verified facts in background batches from saved posting payloads, starting
 with the current versions of open postings. Stale facts stay unread until the
 batch refreshes them. This uses no source requests or paid reads.
@@ -570,27 +547,39 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
-The worker crawls every active index source at 05:00 and 17:00 UTC, in two runs per slot (`crawl_runs.scope`, migration 33).
-The boards run reads every source but Workday's in lanes: each platform host (a host with at least 20 active
+The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
+migrations 33 and 40): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
+often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
+Breezy). The boards run reads every other source, ends in a few hours, then deduplicates, embeds and stores the
+coverage scorecard. It reads in lanes: each platform host (a host with at least 20 active
 sources, such as Greenhouse's API, read eight requests at a time), employer sites with extractors, and one shared
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
 five days old (`posting_presence.detail_read_at`), however often its site is read. Change feeds read after the boards.
 
-The Workday run reads Workday sites alone, the least recently read in full first, in one lane per egress proxy IP.
+The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
+slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends
+(`summary->'left_unread'` counts the sites it did not reach). The next run starts with those.
+
+A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
+starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
+step, and the run stays running. Within 90 seconds the worker logs `worker_drained` (`outcome` saved or timed_out)
+and exits; background work that can't stop at once, such as a harvest's download, ends when Railway kills it. The next worker takes the run over once its lease expires and reads those sites again, reusing the details
+they saved. The worker service needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
+killed at once and long site reads start over on every deploy.
+
+The Workday run reads in one lane per egress proxy IP.
 Workday throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue,
 up to 30 minutes, or the capped Retry-After) and halves its request rate, and each success raises the rate a little.
 A resting IP sends nothing, and the run waits it out rather than failing the read. A 503 fails only its own request.
-When the next slot comes, the run starts no new sites, reads in flight save what they fetched as partial reads, and
-the run ends (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. On slow
-IPs a site can wait more than one slot. Workspace runs share the IPs: they wait out a rest of up to 15 seconds, and a
+On slow IPs a site can wait more than one slot. Workspace runs share the IPs: they wait out a rest of up to 15 seconds, and a
 board that meets a longer one gets a second pass, which waits out rests for up to 60 seconds in all. The worker logs `workday_pace` per IP every five minutes
 with its successes, 429s, request interval and rest; this shows the rate each IP settled at:
 
 ```sh
 ops/prod-sql.sh --csv "SELECT id, slot, state, summary->'sources' AS read, summary->'left_unread' AS left_unread
-  FROM rolewatch_index.crawl_runs WHERE scope='workday' ORDER BY slot DESC LIMIT 4"
+  FROM rolewatch_index.crawl_runs WHERE scope<>'boards' ORDER BY slot DESC LIMIT 6"
 ```
 
 Each `crawl_steps` row records the read time (`duration_ms`, including waits
@@ -602,6 +591,46 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   FROM rolewatch_index.crawl_steps c JOIN rolewatch_index.sources s ON s.id=c.source_id
   WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
   GROUP BY 1 ORDER BY 3 DESC"
+```
+
+### Workday daily file
+
+With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
+daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
+`rolewatch_index.feed_files`, and downloads and imports it in a process of its own (inside the worker it would share one CPU core with
+the crawl and screening). A deploy stops that process and releases the claim. The next worker resumes after the last
+saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
+`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
+reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
+last read changes nothing, and a file never reopens a closed posting.
+
+A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
+(`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would
+leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
+that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
+any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
+card shows "may be closed". Sites the file read within two days go to the back of the Workday run's queue.
+
+Stops: `workday_feed_failed` (urgent) when an import fails; `workday_feed_stale` when no file finished in 48 hours;
+`workday_checks_overdue` when a due check waits over two days; `workday_sites_unread` when a site outside the file
+goes unread for seven days. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
+open until our reads check them.
+
+To count what a file would add, or import one by hand:
+
+```sh
+uv run --directory server python -m rolewatch.workday_feed path/to/workday.parquet --dry-run
+```
+
+To judge a file before it feeds the index, pin dated files and the Workday user finds into a panel, then run the
+`workday_feed` eval. It reports which finds a file held within their found-time window, the share with a
+description, boards covered, churn between files and the checked drop sample. `index_coverage` reports Workday
+recall split by read path (the file, our reads, both, either).
+
+```sh
+uv run --directory server python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/dec9 \
+  2026-12-09=path/to/workday.parquet --checked checked-drops.json
+uv run --directory server python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/dec9
 ```
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own

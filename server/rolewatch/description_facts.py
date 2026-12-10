@@ -1,26 +1,30 @@
 """Read the facts a posting's description states, with every claim quoted from the description.
 
-The step receives the posting alone and never returns a verdict. Code checks every quote, normalizes countries
-and currencies, and verifies pay terms. `check` in `eligibility.py` applies the settings to the result.
+Two steps read it, each given the posting alone and never returning a verdict: `description_location` reads the work
+options through a Responses request, once for every index posting, and `description_facts` reads the other groups
+when screening first needs them. Code checks every quote, normalizes countries and currencies, and verifies pay terms.
+`check` in `eligibility.py` applies the settings to the result.
 """
 import json
 import re
 from collections import Counter
+from decimal import Decimal
 from functools import lru_cache
 from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from langdetect import DetectorFactory, LangDetectException
+from langdetect.detector_factory import PROFILES_DIRECTORY
 from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from . import countries as country_data
-from . import criteria
+from . import posting_facts
 from .config import OPENAI_MODEL
-from .countries import COUNTRIES, country_code
-from .criteria import EmploymentType, WorkArrangement
+from .countries import state_countries, subdivision_country
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
-from .posting_facts import ApplicationRequirement, Claim, Fact, PayRange, PostingFacts, Statement, WorkOption
-from .screening_facts import currency_code, matching_posting_quote, quoted_amount, quoted_pay_terms
+from .posting_facts import (PASSAGE_MARK, ApplicationRequirement, Claim, EmploymentType, Fact, PayRange, PostingFacts,
+                           Statement, WorkArrangement, WorkOption, matching_posting_quote)
 from .store import digest
 from .telemetry import event
 
@@ -36,7 +40,6 @@ LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
 Quote = Annotated[str, Field(min_length=1, max_length=800), AfterValidator(lambda text: text.replace("\x00", ""))]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
 Places = list[str] | None
-PERIODS = {"year": "annual", "month": "monthly"}
 RequirementKind = ApplicationRequirement.model_fields["kind"].annotation
 
 # What code accepts as support, the one closed table every extracted value is checked against. A value is kept only
@@ -56,8 +59,12 @@ REQUIREMENT_WORDS = {
     "residency": ("reside", "resident", "residents", "residing", "residence", "live in", "living in", "based in",
                   "located in"),
     "relocation": ("relocate", "relocation", "move to"),
-    "onsite_attendance": criteria.MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
+    "onsite_attendance": posting_facts.MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
 }
+# A separate passage gives a remote option's hiring area only when it says who can apply from where. "Based in" alone
+# also describes an employer ("Our company is based in the United States"), so the words address the hire.
+AREA_WORDS = ("reside", "resident", "residents", "residing", "live in", "living in", "candidate", "candidates",
+              "applicant", "applicants", "eligible", "open to", "hiring", "hire", "work from")
 EMPLOYMENT_WORDS = {
     "full-time": ("full-time", "full time", "fulltime", "tempo integral"),
     "part-time": ("part-time", "part time", "meio período"),
@@ -76,7 +83,7 @@ PAY_HEADING_WORDS = PAY_HEADINGS + ("equity", "base", "annual", "total", "range"
                                     "transparency", "information", "details", "and", "&", "the", "our", "expected",
                                     "estimated")
 LABEL_WORDS = 6
-CURRENCY_CODES = (
+CURRENCY_CODES = (  # noqa: SIM905
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
     "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
     "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
@@ -138,11 +145,16 @@ class EvidenceFirst(BaseModel):
         "Work arrangement of this hire, or actual operating practice adopted for all hires (e.g. We operate on a "
         "hybrid work model), regardless of heading. Company options, policies, branding, other teams, pay and scope "
         "of responsibilities do not state how this job is worked. Hybrid days in the office and remotely are one mode."))
+    area_quote: Quote | None = Field(description=(
+        "Usually null. Only when the quote states the remote mode but names no place this hire can live or work "
+        "remotely from, and a separate passage elsewhere does, such as \"This role is open to candidates based in "
+        "Brazil, Mexico, or Canada.\", copy that passage verbatim."))
     hiring_area: Places = Field(description=(
         "Use null unless the passage states where this hire can live or work remotely. "
         "A country describing a hybrid or onsite office belongs only to worksites. Only a separate residence or "
         "hiring condition can restrict that option's hiring area. A country in a remote job location label gives the "
-        "remote hiring area. Copy the place or exact worldwide phrase. Respect which option each place applies to."))
+        "remote hiring area. Copy the place or exact worldwide phrase from the quote, or from area_quote when it is set. "
+        "Respect which option each place applies to."))
     worksites: list[str] = Field(max_length=20, description=(
         "Names of actual offices/cities this mode is tied to. Copy only from the evidence."))
     zone_words: str | None = Field(max_length=60, description=(
@@ -300,6 +312,9 @@ is one whole sentence or list line, quoted once. Never split a sentence into two
 }
 LOCATION_GROUPS = ("work_options",)
 DETAIL_GROUPS = tuple(name for name in GROUPS if name not in LOCATION_GROUPS)
+# The facts each step reads.
+STEP_FIELDS = {step: tuple(field for name in groups for field in GROUPS[name].fields)
+               for step, groups in ((LOCATION_STEP, LOCATION_GROUPS), (STEP, DETAIL_GROUPS))}
 LocationReading = create_model("DescriptionLocation", work_options=(list[EvidenceFirst], ...))
 DetailReading = create_model("DescriptionDetails", **{name: (GROUPS[name].output, ...) for name in DETAIL_GROUPS})
 
@@ -324,6 +339,7 @@ def location_format():
 
 
 def location_request(posting):
+    """The Responses request of the location step, whose prompt the provider caches across postings."""
     return {
         "model": LOCATION_MODEL.split(":", 1)[1],
         "input": [
@@ -402,7 +418,7 @@ def countries(places, parts=False):
 
 # A place the quote names that could be the market of a range, such as "US-based hires" or "within Brazil".
 MARKET_NAME = re.compile(
-    rf"(?<!\w)(?:{'|'.join(map(re.escape, [*country_data.COUNTRY_CODES_BY_NAME, *criteria.REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
+    rf"(?<!\w)(?:{'|'.join(map(re.escape, [*country_data.COUNTRY_CODES_BY_NAME, *country_data.REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
 
 
 # Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
@@ -424,13 +440,19 @@ def plain_place(place, parts=False):
 
 
 def place_countries(places, parts=False):
-    """Map named places to countries. One place code cannot map leaves the whole area unknown."""
+    """Map named places to countries, a US state or Canadian province to its country. One place code cannot map
+    leaves the whole area unknown, as does a code that may be a state or a country, such as `GA` alone."""
     found = []
-    for place in map(bare, places):
-        place = place if country(place) or criteria.REGIONS.get(place.casefold()) else plain_place(place, parts)
-        if code := country(place):
+    places = [place if country(place) or country_data.REGIONS.get(place.casefold()) or subdivision_country(place)
+              else plain_place(place, parts) for place in map(bare, places)]
+    for place, state in zip(places, state_countries(places)):
+        if state:
+            found.append(state)
+        elif subdivision_country(place):
+            return None
+        elif code := country(place):
             found.append(code)
-        elif region := criteria.REGIONS.get(place.strip().casefold()):
+        elif region := country_data.REGIONS.get(place.strip().casefold()):
             found.extend(region)
         else:
             return None
@@ -439,9 +461,9 @@ def place_countries(places, parts=False):
 
 def country(name):
     """The country a place names, or the country of a demonym such as "Canadian" in "Canadian residents"."""
-    if not name or bare(name).casefold() in country_data.STATE_NAMES:
+    if not name or not (place := bare(name)) or place.casefold() in country_data.STATE_NAMES:
         return None
-    return country_code(bare(name)) or COUNTRIES["demonyms"].get(bare(name).title())
+    return country_data.country_named(place, allow_iso_code=True) or country_data.COUNTRIES["demonyms"].get(place.title())
 
 
 def amount(text):
@@ -497,7 +519,7 @@ def pay_label(statement, below=""):
     if found is None:
         return statement.endswith(":") and one_label(statement[:-1]) and pay_line(below)
     label, after = statement[:found[0]].strip(), statement[found[1]:]
-    return len(after.split()) <= LABEL_WORDS and not any(states(words, after) for words in criteria.MODE_WORDS.values()) \
+    return len(after.split()) <= LABEL_WORDS and not any(states(words, after) for words in posting_facts.MODE_WORDS.values()) \
         and (not label or label.endswith(":") and one_label(label[:-1]))
 
 
@@ -515,8 +537,10 @@ def initial(word):
     return re.fullmatch(r"(?:[A-Za-z]\.)+", word.strip("([{\"'“‘)]}")) is not None
 
 
-def without_pay(quote, description, base):
-    """The quote's text outside pay labels, and its text in statements that mix pay with something else.
+def without_pay(quote, description, base, pay_words=False):
+    """The quote's text outside pay labels, and its text in statements that mix pay with something else. With
+    `pay_words`, a statement that names pay without an amount, as "For candidates in the United States, compensation
+    depends on experience." does, counts as mixed too.
 
     Each statement the quote touches is judged whole, as the posting writes it, so the result does not depend on where
     the quote ends. A pay label says where a pay tier applies, not how the role is worked, so it is left out. A
@@ -542,7 +566,7 @@ def without_pay(quote, description, base):
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
         if pay_label(statement, "" if rest else below):
             continue
-        (mixed if amount(statement) else kept).append(part)
+        (mixed if amount(statement) or pay_words and states(PAY_HEADINGS, statement) else kept).append(part)
     return "\n".join(kept), "\n".join(mixed)
 
 
@@ -599,14 +623,34 @@ def zone_range(words, quote):
         return west, east
 
 
+def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
+    """The separate passage a remote option's hiring area may come from, as the description writes it, and its text
+    outside statements that name pay, when that text says who can apply from where. A pay tier such as "For
+    candidates based in the United States, the salary is USD 100,000" or "For candidates in the United States,
+    compensation depends on experience" states a pay market, not a hiring area."""
+    if reading.mode != "remote" or not (passage := matching_posting_quote(getattr(reading, "area_quote", None),
+                                                                           description)):
+        return None
+    base = description.find(passage)
+    kept, _ = without_pay(passage, description, base, pay_words=True)
+    return (passage, kept) if states(AREA_WORDS, kept) and not under_pay_heading(passage, description, base) else None
+
+
+def hiring_area(reading, kept, description):
+    """The places the quote holds, else those its separate area passage holds outside pay statements."""
+    return written(reading.hiring_area, kept) or (
+        written(reading.hiring_area, found[1]) if (found := area_passage(reading, description)) else None)
+
+
 def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
     """The option when its quote, outside pay labels, states the mode in the mode table's words. Its hiring area,
-    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise. A mode stated
+    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise, except that a
+    remote option's hiring area may come from a separate passage that says who can apply from where. A mode stated
     only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
     it fits, never exclude one."""
     # The quote can appear more than once, as a pay tier and as a statement, so each line it is on is read, and the
     # first certain reading wins.
-    words, uncertain, lines = criteria.MODE_WORDS[reading.mode], None, set()
+    words, uncertain, lines = posting_facts.MODE_WORDS[reading.mode], None, set()
     for match in re.finditer(re.escape(quote), description) if quote in description else [None]:
         base = match.start() if match else -1
         line = description.rfind("\n", 0, base)
@@ -618,7 +662,7 @@ def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
         if under_pay_heading(quote, description, base):
             kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
         if states(words, kept):
-            return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, kept), parts=True),
+            return WorkOption(mode=reading.mode, hiring_area=countries(hiring_area(reading, kept, description), parts=True),
                               worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
                               attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
                               located_utc_range=zone_range(reading.zone_words, kept))
@@ -626,7 +670,7 @@ def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
             uncertain = mixed
     if uncertain is None:
         return None
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, uncertain), parts=True),
+    return WorkOption(mode=reading.mode, hiring_area=countries(hiring_area(reading, uncertain, description), parts=True),
                       uncertain=True)
 
 
@@ -664,6 +708,105 @@ def payroll(reading: PayrollReading, quote):
     return reading.local_payroll_only if states(PAYROLL_WORDS, quote) else None
 
 
+_PAY_AMOUNT = re.compile(
+    r"(?<![\w.,])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?"
+    r"|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?"
+    r"|\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+    r"(?P<scale>[km]|[ \t]+(?:thousand|million))?(?!\w|[.,]\d)",
+    re.I,
+)
+_PAY_SCALE = {"k": 1000, "thousand": 1000, "m": 1000000, "million": 1000000}
+_CURRENCY_MARKERS = {
+    "USD": r"\bU\.?S\.? dollars\b|\bUS\$",
+    "EUR": r"€|\beuros?\b",
+    "GBP": r"\bpounds sterling\b|\bBritish pounds\b",
+    "BRL": r"\bR\$|\bBrazilian reais\b",
+    "CAD": r"\bCA\$|\bCanadian dollars\b",
+    "AUD": r"\bAU\$|\bAustralian dollars\b",
+}
+_CURRENCY_SUFFIX = re.compile(
+    r"(?:[A-Z]{0,3}[$€£]|(?!(?:per|par)\b)[A-Z]{3}\b|" + "|".join(_CURRENCY_MARKERS.values()) + ")", re.I,
+)
+
+
+def _amount_value(amount):
+    number = amount["number"]
+    decimal = re.search(r"[.,](\d{1,2})$", number)
+    whole = number[:decimal.start()] if decimal else number
+    normalized = re.sub(r"\D", "", whole) + ("." + decimal[1] if decimal else "")
+    return Decimal(normalized) * _PAY_SCALE.get((amount["scale"] or "").strip().casefold(), 1)
+
+
+def quoted_amount(text, quote):
+    """The value of the one amount the text writes, such as 120,000 or $95k, when the quote writes it whole.
+
+    A part of one, such as 90 for 90,000, is none.
+    """
+    written = [amount[0] for amount in _PAY_AMOUNT.finditer(text)]
+    if len(written) != 1:
+        return None
+    return next((_amount_value(amount) for amount in _PAY_AMOUNT.finditer(quote) if amount[0] == written[0]), None)
+
+
+def currency_code(marker):
+    """The ISO code a written currency marker names. A bare dollar sign reads as USD.
+
+    A range written with a bare dollar sign still keeps no period, because `quoted_pay_terms` verifies only an
+    explicit marker, so it never decides a salary setting.
+    """
+    marker = marker.strip()
+    if re.fullmatch(r"[A-Z]{3}", marker):
+        return marker
+    if marker == "$":
+        return "USD"
+    return next((code for code, pattern in _CURRENCY_MARKERS.items() if re.fullmatch(pattern, marker, re.I)), None)
+
+
+def _quoted_maximum(quote, currency):
+    marker = rf"\b{re.escape(currency)}\b"
+    if currency in _CURRENCY_MARKERS:
+        marker += "|" + _CURRENCY_MARKERS[currency]
+    if not re.search(marker, quote, re.I):
+        return None
+    label, separator, value = quote.partition(":")
+    numbered_label = bool(separator and _PAY_AMOUNT.search(label)
+                          and re.match(rf"\s*(?:{marker})\s*[$€£]?\s*\d", value, re.I))
+    if numbered_label:
+        # A tier label can contain a level number. A second currency amount is ambiguous.
+        if re.search(r"[$€£]|\b[A-Z]{3}\s+\d|\d\s+[A-Z]{3}\b", label):
+            return None
+        quote = value
+    amounts = list(_PAY_AMOUNT.finditer(quote))
+    if not 1 <= len(amounts) <= 2 or len(amounts[-1][0]) > 32:
+        return None
+    if numbered_label:
+        tail = quote[amounts[-1].end():].lstrip().removeprefix("(").lstrip()
+        suffix = _CURRENCY_SUFFIX.match(tail)
+        if suffix and suffix[0] != "$" and not re.fullmatch(marker, suffix[0], re.I):
+            return None
+        if len(amounts) == 2:
+            between = quote[amounts[0].end():amounts[1].start()]
+            if not re.fullmatch(rf"\s*(?:{marker})?\s*(?:[-–—]|to|and)\s*(?:{marker})?\s*\$?\s*", between, re.I):
+                return None
+    values = [_amount_value(amount) for amount in amounts]
+    if values[0] <= 0 or values[-1] < values[0]:
+        return None
+    return amounts[-1][0], values[-1]
+
+
+def quoted_pay_terms(quote, currency):
+    """Read the upper amount and unambiguous cadence from a complete posting line."""
+    if not (maximum := _quoted_maximum(quote, currency)):
+        return None
+    periods = {"annual": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
+               "monthly": r"\bmonth(?:ly)?\b|/\s*mo\b"}
+    cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
+    if len(cadences) == 1:
+        period, cadence = cadences[0]
+        return maximum[0], period, cadence
+    return None
+
+
 def pay_range(reading: PayReading, quote):
     """The range with the amounts written whole in the quote, or None when the quote names no currency code reads
     or the amounts are out of order.
@@ -690,7 +833,7 @@ def pay_range(reading: PayReading, quote):
     terms = quoted_pay_terms(quote, currency) if maximum and known_market else None
     verified = terms and quoted_amount(terms[0], quote) == maximum
     return PayRange(minimum=minimum or None, maximum=maximum or None, currency=currency,
-                    period=PERIODS[terms[1]] if verified else None, market=market if isinstance(market, list) else None)
+                    period=terms[1] if verified else None, market=market if isinstance(market, list) else None)
 
 
 def language(reading: LanguageReading, quote):
@@ -803,8 +946,34 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
             continue
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
+        if name == "work_options" and value and value.hiring_area and (passage := area_passage(item, description)) \
+                and written(item.hiring_area, passage[1]):
+            # The claim cites the separate passage that states its hiring area too.
+            quote = f"{quote}{PASSAGE_MARK}{passage[0]}"
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
     return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)
                            for name, items in found.items()}), dropped
+
+
+@lru_cache(maxsize=1)
+def language_detector():
+    factory = DetectorFactory()
+    factory.set_seed(0)
+    factory.load_profile(PROFILES_DIRECTORY)
+    return factory
+
+
+def posting_language(description):
+    """The language a description is written in, when code can tell it for certain."""
+    sample = description[:4000].strip()
+    if len(sample.split()) < 20:
+        return None
+    detector = language_detector().create()
+    detector.append(sample)
+    try:
+        best = next(iter(detector.get_probabilities()), None)
+    except LangDetectException:
+        return None
+    return best.lang.casefold() if best and best.prob >= 0.90 else None

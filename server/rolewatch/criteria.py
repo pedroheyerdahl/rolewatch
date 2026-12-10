@@ -3,29 +3,15 @@
 Discovery and screening read the same saved Search Brief.
 Location and compensation preferences are applied to each posting.
 """
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from .countries import COUNTRIES
+from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, Country
+from .posting_facts import EmploymentType, PostingLanguage, RoleLevel, WorkArrangement
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
-EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
-WorkArrangement = Literal["remote", "hybrid", "onsite"]
-WORK_ARRANGEMENTS = get_args(WorkArrangement)
-# The words that state each work mode, in a description or in a board's location label.
-MODE_WORDS = {
-    "remote": ("remote", "remotely", "fully remote", "remoto", "remota", "teletrabajo", "teletrabalho", "télétravail",
-               "teletravail", "à distance", "a distancia", "home office", "homeoffice", "home-office", "home-based",
-               "home based", "homeworking", "work from home", "work-from-home", "work from anywhere", "wfh",
-               "telecommute", "telework"),
-    "hybrid": ("hybrid", "híbrido", "híbrida", "hibrido", "hibrida"),
-    "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
-               "presencial", "at our office", "from the office"),
-}
-RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
-PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
 # Preserve the shape of saved assessment versions and recorded model requests.
@@ -80,32 +66,7 @@ building data pipelines as part of a specialist role whose main output is traine
 models does not make model training incidental. When the posting names the role's primary deliverable and it is
 avoided work, the work is other even if target systems are used for it. Use unclear when target work and avoided
 work are each central, or the posting leaves their importance unresolved."""
-EMPLOYER_REGIONS = {
-    "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
-    "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",
-}
-# Membership in countries.json follows Unicode CLDR's geographic subregions.
-EMPLOYER_SUBREGIONS = {
-    "AUSTRALIA_NZ": "Australia and New Zealand", "CARIBBEAN": "Caribbean",
-    "CENTRAL_AMERICA": "Central America", "CENTRAL_ASIA": "Central Asia",
-    "EASTERN_AFRICA": "Eastern Africa", "EASTERN_ASIA": "Eastern Asia", "EASTERN_EUROPE": "Eastern Europe",
-    "MELANESIA": "Melanesia", "MICRONESIA": "Micronesia", "MIDDLE_AFRICA": "Middle Africa",
-    "NORTHERN_AFRICA": "Northern Africa", "NORTHERN_AMERICA": "Northern America",
-    "NORTHERN_EUROPE": "Northern Europe", "POLYNESIA": "Polynesia", "SOUTH_AMERICA": "South America",
-    "SOUTHEASTERN_ASIA": "South-Eastern Asia", "SOUTHERN_AFRICA": "Southern Africa",
-    "SOUTHERN_ASIA": "Southern Asia", "SOUTHERN_EUROPE": "Southern Europe",
-    "WESTERN_AFRICA": "Western Africa", "WESTERN_ASIA": "Western Asia", "WESTERN_EUROPE": "Western Europe",
-}
 EMPLOYER_LOCATION_NAMES = COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS
-# The countries of each region, by the names postings use, including groups of the regions above.
-REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
-                 "latam": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
-                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
-                 "namer": ("NORTHERN_AMERICA",), "emea": ("EUROPE", "AFRICA", "WESTERN_ASIA"),
-                 "apac": ("ASIA", "OCEANIA")}
-REGIONS = {name.casefold(): COUNTRIES["regions"][key]
-           for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
-    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
 
 
 class SearchCriteria(BaseModel):
@@ -115,8 +76,8 @@ class SearchCriteria(BaseModel):
     avoid_required_duties: list[Term] = Field(default_factory=list, max_length=25)
     target_levels: list[RoleLevel] = Field(default_factory=list)
     preferred_employers: list[Term] = Field(default_factory=list, max_length=25)
-    residence: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    authorized: list[str] = Field(default_factory=list)
+    residence: Country | None = None
+    authorized: list[Country] = Field(default_factory=list)
     employer_locations: list[str] = Field(default_factory=list)
     employment_types: list[EmploymentType] = Field(default_factory=list)
     work_arrangements: list[WorkArrangement] = Field(default_factory=list, max_length=3)
@@ -131,28 +92,15 @@ class SearchCriteria(BaseModel):
     def zero_minimum_is_unset(cls, value):
         return None if type(value) is int and value == 0 else value
 
-    @field_validator("residence")
-    @classmethod
-    def valid_residence(cls, country):
-        if country is not None and country not in COUNTRIES["names"]:
-            raise ValueError("Unknown country")
-        return country
-
-    @field_validator("authorized")
-    @classmethod
-    def valid_authorizations(cls, countries):
-        if any(country not in COUNTRIES["names"] for country in countries):
-            raise ValueError("Use two-letter country codes")
-        return list(dict.fromkeys(countries))
-
     @field_validator("employer_locations")
     @classmethod
     def valid_employer_locations(cls, locations):
         if any(location not in EMPLOYER_LOCATION_NAMES for location in locations):
             raise ValueError("Unknown employer country or region")
-        return list(dict.fromkeys(locations))
+        return locations
 
-    @field_validator("employment_types", "excluded_posting_languages", "work_arrangements", "target_levels")
+    @field_validator("authorized", "employer_locations", "employment_types", "excluded_posting_languages",
+                     "work_arrangements", "target_levels")
     @classmethod
     def unique_filters(cls, values):
         return list(dict.fromkeys(values))
@@ -172,10 +120,6 @@ def employer_countries(locations):
 
 def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
-
-
-def allowed_work_arrangements(criteria: dict) -> list[WorkArrangement]:
-    return criteria.get("work_arrangements") or list(WORK_ARRANGEMENTS)
 
 
 def stage_brief(criteria: dict, stage: str) -> dict:

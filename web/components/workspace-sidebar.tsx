@@ -7,6 +7,9 @@ import { useT } from './locale-provider';
 import { workspaceMessages } from '../lib/workspace-messages';
 import { WorkspaceIcon } from './workspace-icon';
 
+// Keep in sync with the mobile workspace styles.
+export const MOBILE_WORKSPACE = '(max-width: 760px)';
+
 export const JOB_VIEWS = {
   review: { href: '/inbox', label: 'Job inbox', icon: 'inbox' },
   applications: { href: '/applications', label: 'Applications', icon: 'applications' },
@@ -62,7 +65,7 @@ export function WorkspaceSidebar({
 
   useEffect(() => {
     const closeDrawer = () => drawer.current?.close();
-    const viewport = window.matchMedia('(max-width: 760px)');
+    const viewport = window.matchMedia(MOBILE_WORKSPACE);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the viewport after hydration.
     setMobile(viewport.matches);
     function updateViewport(event: MediaQueryListEvent) {

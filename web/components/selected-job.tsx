@@ -23,13 +23,19 @@ import {
 } from '../lib/job-status';
 import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail, type Unknown } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
-import { ApiErrorText, RetryAlert } from './workflow-feedback';
+import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
+import { MOBILE_WORKSPACE } from './workspace-sidebar';
 import { WorkspaceSelect } from './workspace-select';
-// Keep in sync with the mobile workspace styles.
-export const MOBILE_WORKSPACE = '(max-width: 760px)';
-
 export type CompanyAction = 'watch' | 'avoid';
+export type DecideJob = (job: JobDetail, action: 'skip' | 'restore', reason: string) => void;
+
+/** Where a job stands in the review flow, from its status and screening outcome. */
+function reviewState(job: JobDetail, inInbox: boolean) {
+  const unacted = job.status === NOT_APPLIED;
+  const inReview = unacted && !job.screened_out;
+  return { unacted, inReview, canConfirmApplication: inInbox && inReview };
+}
 export type ReviewDecision = 'accept' | 'yes' | 'no';
 export type JobAction = CompanyAction | ReviewDecision | 'application' | 'skip' | 'restore';
 
@@ -188,13 +194,7 @@ export function SelectedJob({
   actionFeedback: ReactNode;
   onReview: (job: JobDetail, decision: ReviewDecision) => void;
   onApplication: UpdateApplication;
-  onDecide: (
-    action: 'skip' | 'restore',
-    reason: string,
-    id: string,
-    version: string,
-    status: ApplicationStatus,
-  ) => void;
+  onDecide: DecideJob;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const t = useT(jobMessages);
@@ -219,9 +219,7 @@ export function SelectedJob({
   }, []);
 
   const loadedId = job?.id;
-  const unacted = job?.status === NOT_APPLIED;
-  const inReview = unacted && !job.screened_out;
-  const canConfirmApplication = inInbox && inReview;
+  const canConfirmApplication = !!job && reviewState(job, inInbox).canConfirmApplication;
   useEffect(() => {
     if (window.matchMedia(MOBILE_WORKSPACE).matches) {
       if (actionError) window.scrollTo(0, 0);
@@ -238,11 +236,7 @@ export function SelectedJob({
       tabIndex={job ? 0 : -1}
       data-pending-action={busy || undefined}
     >
-      {actionError && (
-        <div className="error" role="alert">
-          <ApiErrorText message={actionError} />
-        </div>
-      )}
+      {actionError && <ErrorAlert message={actionError} />}
       {error && (
         <RetryAlert error={error.message} onRetry={() => void refetch({ cancelRefetch: false })} />
       )}
@@ -277,17 +271,13 @@ export function SelectedJob({
             job={job}
             inInbox={inInbox}
             applicationView={applicationView}
-            unacted={unacted}
-            inReview={inReview}
-            canConfirmApplication={canConfirmApplication}
             busy={busy}
             pendingAction={pendingAction}
             actionFeedback={actionFeedback}
             onReview={(decision) => onReview(job, decision)}
             onApplication={onApplication}
             onSelectPosting={onSelectPosting}
-            onSkip={(...decision) => onDecide('skip', ...decision)}
-            onRestore={(...decision) => onDecide('restore', ...decision)}
+            onDecide={onDecide}
             onCompanyAction={onCompanyAction}
           />
         </div>
@@ -302,15 +292,11 @@ function JobPanel({
   job,
   inInbox,
   applicationView,
-  unacted,
-  inReview,
-  canConfirmApplication,
   busy,
   pendingAction,
   actionFeedback,
   onReview,
-  onRestore,
-  onSkip,
+  onDecide,
   onApplication,
   onSelectPosting,
   onCompanyAction,
@@ -318,21 +304,18 @@ function JobPanel({
   job: JobDetail;
   inInbox: boolean;
   applicationView: boolean;
-  unacted: boolean;
-  inReview: boolean;
-  canConfirmApplication: boolean;
   busy: boolean;
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
   onReview: (decision: ReviewDecision) => void;
-  onRestore: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
-  onSkip: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
+  onDecide: DecideJob;
   onApplication: UpdateApplication;
   onSelectPosting: (id: string) => void;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const t = useT(jobMessages);
   const text = useTranslateText(jobMessages);
+  const { unacted, inReview, canConfirmApplication } = reviewState(job, inInbox);
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -373,7 +356,17 @@ function JobPanel({
   const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unknownSentences = useUnknownSentences(job.unknowns);
-  const thingsToConfirm = [...job.uncertainties, ...unknownSentences];
+  const thingsToConfirm = [
+    ...(job.may_be_closed
+      ? [
+          t(
+            "This posting may be closed: the employer's daily job listing no longer shows it. Rolewatch is checking.",
+          ),
+        ]
+      : []),
+    ...job.uncertainties,
+    ...unknownSentences,
+  ];
   const askIfApplied =
     canConfirmApplication && Boolean(job.posting_clicked_at) && !job.application_prompt_dismissed;
   useEffect(() => {
@@ -396,7 +389,8 @@ function JobPanel({
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
-  const original = job.restored_screening;
+  const restored = job.restored_screening;
+  const original = restored && 'outcome' in restored ? restored : null;
   const roleLevel = job.role_level;
   const locationSource =
     inInbox && job.location_source === job.posting_url ? null : job.location_source;
@@ -472,13 +466,7 @@ function JobPanel({
                   pending.outcome,
                   isApplicationStage(decisionValue) ? decisionValue : null,
                 );
-              else
-                (action === 'skip' ? onSkip : onRestore)(
-                  decisionValue,
-                  openedJob.id,
-                  openedJob.version,
-                  openedJob.status,
-                );
+              else onDecide(openedJob, action, decisionValue);
             }}
           >
             <h2 id="decision-title">
@@ -543,14 +531,14 @@ function JobPanel({
           evidence={job.evidence}
         />
       )}
-      {original?.restored_from === 'skipped' && !job.has_live_source && (
+      {restored?.restored_from === 'skipped' && !job.has_live_source && (
         <p className="uncertain">
           {t(
             'Restored from your history. The current availability of this posting is unconfirmed.',
           )}
         </p>
       )}
-      {original?.restored_from === 'skipped' && !job.has_current_assessment && (
+      {restored?.restored_from === 'skipped' && !job.has_current_assessment && (
         <p>{t('This posting has no saved assessment.')}</p>
       )}
       {original?.outcome && (
@@ -575,7 +563,7 @@ function JobPanel({
             <button
               disabled={busy}
               aria-busy={pendingAction === 'restore' || undefined}
-              onClick={() => void onRestore('', job.id, job.version, job.status)}
+              onClick={() => onDecide(job, 'restore', '')}
             >
               {t('Restore to inbox')}
             </button>
@@ -686,9 +674,7 @@ function JobPanel({
         </section>
       )}
       {postingClick.error && canConfirmApplication && (
-        <div className="error" role="alert">
-          <ApiErrorText message={postingClick.error.message} />
-        </div>
+        <ErrorAlert message={postingClick.error.message} />
       )}
       {!applicationView && !inInbox && !inReview && statusPicker}
       {!applicationView && companyActions && (

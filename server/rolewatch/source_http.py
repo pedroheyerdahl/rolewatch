@@ -9,7 +9,7 @@ from datetime import UTC
 from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlsplit
-from http.client import HTTPConnection, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.error import HTTPError
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 from zlib import crc32
@@ -20,10 +20,26 @@ ROBOTS_AGENT = "rolewatch"
 USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app)"
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
+# The index crawl sets when its reads stop: as its rolling run hands over, or as the worker drains for a deploy. Its
+# request slots and Workday's lanes check it before each request.
+stop_reads = ContextVar("stop_reads", default=None)
+
+
+class ReadStopped(OSError):
+    """The crawl stopped its reads, so a read keeps what it fetched as a partial read and its source fails nothing."""
+
+
+def check_stopped(url):
+    if (stopped := stop_reads.get()) and stopped():
+        raise ReadStopped(f"Reads stopped before {url}")
 
 
 class ResponseTooLarge(ValueError):
     """An HTTP response exceeded the caller's read limit."""
+
+
+class TruncatedResponse(ConnectionError):
+    """A response was cut short or broke the HTTP protocol. Readers catch it with every other failed request."""
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -143,7 +159,7 @@ def open_response(request, timeout):
     """Open a request through the caller's request slot, for a reader that streams the body.
 
     The slot backs off a host that answers 429 or 503, so a throttled request is sent once more after the backoff
-    rather than failing its whole source read."""
+    rather than failing its whole source read. A protocol error while opening or reading raises TruncatedResponse."""
     slot = request_slot.get()
     for retry in ((True, False) if slot else (False,)):
         opened = False
@@ -157,6 +173,8 @@ def open_response(request, timeout):
             if opened or not retry or error.code not in (429, 503):
                 raise
             error.close()
+        except HTTPException as error:  # urllib leaves a cut chunked body or a garbled status line unwrapped.
+            raise TruncatedResponse(f"{request.full_url}: {type(error).__name__}") from error
 
 
 def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
@@ -168,9 +186,14 @@ def read_body(response, max_bytes):
     body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ResponseTooLarge("ATS response exceeded the size limit")
-    if getattr(response, "length", None):
-        raise EOFError("HTTP response ended before its declared length")
+    check_complete(response)
     return body
+
+
+def check_complete(response):
+    """Raise when a response closed before its declared length, which ends a read without an error."""
+    if getattr(response, "length", None):
+        raise TruncatedResponse("HTTP response ended before its declared length")
 
 
 def retry_after_seconds(value, *, default=None):

@@ -20,24 +20,24 @@ from psycopg_pool import ConnectionPool
 from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
-                     validate_source, with_greenhouse_pay)
-from .boards.facts import MAPPINGS, board_facts
+                     url_identity_key, validate_source, with_greenhouse_pay)
+from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import index_version
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
                          extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel,
-                         source_discovery, stops, work_leases, workday_queue)
+                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, screening_funnel,
+                         slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-headquarters-not-registration"
+POLICY = "2026-12-state-areas-and-department-labels"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -48,7 +48,10 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
               (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
               (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
-              (34, index_facts.batch_endpoint), (35, index_board_facts.migrate))
+              (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
+              (36, job_index.register_found_boards), (37, index_facts.read_digests),
+              (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
+              (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -111,8 +114,13 @@ def database_url() -> str:
     url = os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
     options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
     # Compilation can dominate execution time for short queries with high estimated costs.
-    # A process killed mid-transaction can leave its session open; the timeout releases its locks.
-    return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min".strip())
+    # A process killed mid-transaction can leave its session open. The idle timeout releases an idle session's locks,
+    # and the TCP timeout ends a session left writing results to a client that is gone. Parallel workers share
+    # the host's small /dev/shm, and large index scans exhausted it ("could not resize shared memory segment").
+    # Keepalives let the server drop an idle session whose container is gone: orphans filled all 100 slots at 18:15 UTC.
+    return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min "
+                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0 "
+                                      "-c tcp_keepalives_idle=60 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3".strip())
 
 
 def connection_pool(*, max_size=8, conninfo=None):
@@ -149,8 +157,25 @@ def stop_worker_work_on_exit():
         _worker_stopping.reset(token)
 
 
+# Set when the platform asks the worker process to stop, as a deploy replaces it. Work the worker can save is saved
+# before the process exits, as crawls do with the reads in flight.
+_worker_draining = Event()
+
+
+def drain_worker(*_):
+    _worker_draining.set()
+
+
+def worker_draining():
+    return _worker_draining.is_set()
+
+
+def worker_stopping():
+    return (stopping := _worker_stopping.get()) is not None and stopping.is_set()
+
+
 def check_worker_stopping():
-    if (stopping := _worker_stopping.get()) is not None and stopping.is_set():
+    if worker_stopping():
         raise CancelledError
 
 
@@ -208,7 +233,8 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, 
     """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
-                        ON CONFLICT (step_digest, read_digest) DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
+                        ON CONFLICT (step_digest, read_digest)
+                        DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
 
 
@@ -427,8 +453,7 @@ def identity_keys(posting):
         except ValueError:
             continue
         if lead:
-            board, req = lead
-            keys.add(ats_identity_key(posting_key(board["kind"], board["url"], req)))
+            keys.add(url_identity_key(url))
             continue
         try:
             host = parts.hostname or ""
@@ -593,6 +618,18 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
 def search_rule(conn, *, lock=False):
     return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
                         (" FOR UPDATE" if lock else "")).fetchone()["rule"]
+
+
+def scheduled_searches(conn):
+    """Each searchable workspace's schedule with the slots it queued in the last four days. Needs control access."""
+    rows = conn.execute("""
+        SELECT p.workspace_id,p.data->'search_schedule' AS rule,p.data->'criteria' AS criteria,
+               ARRAY(SELECT r.scheduled_for FROM runs r WHERE r.workspace_id=p.workspace_id
+                      AND r.scheduled_for>now()-interval '4 days') AS queued_slots
+        FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
+        WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
+    """).fetchall()
+    return [row for row in rows if row["rule"] and not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
 
 
 def saved_criteria(conn):
@@ -808,7 +845,7 @@ def screening_profile(profile: dict) -> dict:
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
-    saved = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
+    saved = {key: value for key, value in profile.items() if key != "resume"}
     return {**saved, "criteria": criteria}
 
 
@@ -831,7 +868,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def assessment_version(posting, profile, policy):
     material = {key: value for key, value in posting.items() if key not in ASSESSMENT_POSTING_METADATA}
-    return digest([material, profile, policy, "model", SEARCH_MODEL])
+    return digest([material, profile, policy, "model", RESULT_SALT])
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
@@ -877,7 +914,7 @@ def board_kind(posting, lead):
 
 def posting_board_facts(kind, raw, posting):
     """The facts the board's own fields state, read once when the posting is versioned."""
-    return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
+    return board_facts(kind, raw, posting).model_dump(mode="json")
 
 
 def with_board_facts(posting, job=None, reread=False, *, conn=None):
@@ -916,7 +953,7 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:
+def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:  # noqa: C901
     """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
     an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
     posting = normalize_screening_posting(posting)

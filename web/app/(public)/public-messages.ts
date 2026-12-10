@@ -1,4 +1,10 @@
+import { domainMessages } from '../../lib/domain-messages';
+import type { Messages } from '../../lib/locale';
+
 export const publicMessages = {
+  ...domainMessages,
+  'Skip to content': ['Ir para o conteúdo', 'Ir al contenido'],
+  'Open workspace': ['Ver minhas vagas', 'Ver mis vacantes'],
   'Don’t let your next job fly': ['Encontre vagas que passam', 'Encuentra empleos que pasan'],
   'under the radar.': ['despercebidas.', 'desapercibidos.'],
   'Discover openings beyond your usual job boards.': [
@@ -14,22 +20,7 @@ export const publicMessages = {
   'Marketing Manager': ['Gerente de marketing', 'Gerente de marketing'],
   Recruiter: ['Recrutador', 'Reclutador'],
   Contact: ['Contato', 'Contacto'],
-  'Account help and privacy': [
-    'Ajuda com a conta e privacidade',
-    'Ayuda con la cuenta y privacidad',
-  ],
-  'Bugs and feedback': ['Erros e sugestões', 'Errores y sugerencias'],
   Privacy: ['Privacidade', 'Privacidad'],
-  'Landing page analytics': ['Análise da página inicial', 'Análisis de la página principal'],
-  'Your account and workspace': [
-    'Sua conta e espaço de trabalho',
-    'Tu cuenta y espacio de trabajo',
-  ],
-  'Résumé import and AI search': [
-    'Importação de currículo e busca com IA',
-    'Importación de currículum y búsqueda con IA',
-  ],
-  'Your choices': ['Suas opções', 'Tus opciones'],
   Guides: ['Guias', 'Guías'],
   Footer: ['Rodapé', 'Pie de página'],
   'Rolewatch on GitHub': ['Rolewatch no GitHub', 'Rolewatch en GitHub'],
@@ -85,7 +76,7 @@ export const publicMessages = {
   'Continue with {provider}': ['Continuar com {provider}', 'Continuar con {provider}'],
   'Continue with email': ['Continuar com email', 'Continuar con correo'],
   'Already have an account?': ['Já tem uma conta?', '¿Ya tienes una cuenta?'],
-  'Sign in': ['Entrar', 'Iniciar sesión'],
+  'Sign in': ['Entrar', 'Entrar'],
   'New to Rolewatch?': ['Ainda não conhece o Rolewatch?', '¿Eres nuevo en Rolewatch?'],
   'Sign up': ['Criar conta', 'Crear cuenta'],
   'Back to sign in': ['Voltar para entrar', 'Volver a iniciar sesión'],
@@ -154,6 +145,6 @@ export const publicMessages = {
     'Esse código está incorreto ou expirou.',
     'Ese código es incorrecto o ha caducado.',
   ],
-} as const;
+} as const satisfies Messages;
 
 export type PublicMessage = keyof typeof publicMessages;

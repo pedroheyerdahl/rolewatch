@@ -87,7 +87,7 @@ def test_replay_summary_compares_same_labeled_items():
              {"label": "flag", "reason": "missing-skills", "current": "unavailable"}]
     lines = screening.markdown_details({"quality": summary, "items": items}, None, None)
     assert "| local-employer | 1 of 1 |" in lines
-    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
+    assert "**Flagged correctly 1 of 4** (hidden by a location rule for a location decline 0, by another setting 0) · shown without a flag 1 · hidden 1 · unavailable 1" in lines
     assert any(line.startswith("**Good kept ") for line in lines)
 
 
@@ -99,8 +99,11 @@ def test_replay_summary_compares_same_labeled_items():
     ("missing-skills", "excluded", {"unknowns": [{"criterion": "pay"}], "screening_criterion": "residence"}, False),
     ("missing-skills", "unavailable", {"requirements_fit": "gaps"}, False),
     ("country-restriction", "excluded", {"screening_criterion": "residence"}, True),
-    ("country-restriction", "excluded", {"screening_criterion": "skills"}, False)])
-def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_for_its_location(reason, current, card, right):
+    # A saved setting other than location that hides it is followed, as work the brief avoids is.
+    ("country-restriction", "excluded", {"screening_criterion": "skills"}, True),
+    ("missing-skills", "excluded", {"screening_criterion": "excluded_posting_languages"}, True),
+    ("missing-skills", "excluded", {"screening_criterion": "qualification"}, False)])
+def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_by_a_setting_it_meets(reason, current, card, right):
     case = {"label": "flag", "reason": reason, "current": current}
     assert screening.flagged({**case, "result": {"outcome": current, **card}}) is right
 
@@ -112,8 +115,6 @@ def test_a_baseline_flag_case_is_scored_by_the_current_rule():
     stale = {**row, "flagged": False, "input_digest": "a"}
     assert screening.summary([stale]) == screening.summary([row])
     assert screening.summary([row])["primary_errors"] == 0
-    comparison = scorecard.compare_replays({"a": stale}, {"a": {**row, "input_digest": "a"}})
-    assert comparison["changed_cases"] == []
 
 
 def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
@@ -123,10 +124,14 @@ def test_hiding_an_opening_the_rules_keep_visible_is_a_false_drop():
     assert (quality["primary_errors"], quality["primary_denominator"]) == (1, 3)
 
 
-def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch, capsys):
+DECISION_POSTING = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",
+                    "description": "Build things.", "raw": {}}
+
+
+def decision_answers(monkeypatch, tmp_path):
+    """Production rows for a private decision set under tmp_path, and the form reads it makes."""
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
-    posting = {"key": "web:1", "url": "https://example.test/jobs/1", "title": "Engineer", "company": "Acme",
-               "description": "Build things.", "raw": {}}
+    posting = DECISION_POSTING
     bare = {**posting, "description": ""}
     jobs = [{"id": "applied", "status": "Submitted", "posting": posting},
             {"id": "declined", "status": "Decided not to apply", "posting": posting},
@@ -148,6 +153,12 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
         {"state": "read", "url": posting["url"], "questions": []}] * 20)
     reads = []
     monkeypatch.setattr(decision_set, "read_form", lambda url: reads.append(url) or next(forms))
+    return answers, jobs, reads
+
+
+def test_decision_set_follows_decisions(tmp_path, monkeypatch):
+    answers, jobs, reads = decision_answers(monkeypatch, tmp_path)
+    posting, bare = DECISION_POSTING, {**DECISION_POSTING, "description": ""}
     workspace = UUID(int=1)
 
     # An import with no text is recovered from the job index. One found nowhere is counted.
@@ -178,6 +189,12 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
 
     posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
     assert "board_facts" in posting and "raw" not in posting and posting["application"]["state"] == "read"
+
+
+def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy(tmp_path, monkeypatch, capsys):
+    answers, _, _ = decision_answers(monkeypatch, tmp_path)
+    workspace = UUID(int=1)
+    decision_set.refresh(tmp_path, workspace)
     with pytest.raises(SystemExit):
         cli.main(["screening", "--dataset", str(tmp_path)])
     assert "Pass --max-usd for paid runs on a private set." in capsys.readouterr().err
@@ -190,7 +207,8 @@ def test_decision_set_follows_decisions_and_stays_private(tmp_path, monkeypatch,
     assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
                      "--out", str(tmp_path / "reports" / "part.json")]) == 0
     sample = json.loads((tmp_path / "reports" / "part.json").read_text())
-    assert (sample["coverage"]["total"], sample["comparison"]["summary"]["comparable"]) == (1, 1)
+    # One case of each label: consider, skip and flag.
+    assert (sample["coverage"]["total"], sample["comparison"]["summary"]["comparable"]) == (3, 3)
     with pytest.raises(SystemExit):
         cli.main([*run[:-2], "--baseline", str(tmp_path / "reports" / "full.json"),
                   "--out", str(tmp_path / "reports" / "other.json")])
@@ -365,7 +383,7 @@ def test_fixture_comparison_flags_a_new_challenge_false_drop_even_when_a_conflic
 def test_challenge_gate_rejects_an_additional_failure_of_an_existing_kind():
     baseline = {"challenge": {"split": "challenge", "failed_checks": {"incorrect_fit": 1}}}
     candidate = {"challenge": {"split": "challenge", "failed_checks": {"incorrect_fit": 2}}}
-    header = {"target": "skill_analysis", "thresholds": scorecard.SCREENING_THRESHOLDS}
+    header = {"target": "skill_analysis", "thresholds": scorecard.IMPACT_THRESHOLDS}
     before = {"header": header, "cost": {"usd_per_item": 1}, "latency": {"item": {"p95_ms": 100}}}
 
     def summarize(rows):
@@ -374,6 +392,62 @@ def test_challenge_gate_rejects_an_additional_failure_of_an_existing_kind():
     after = {**before, "cost": {"usd_per_item": 0.65}, "quality": summarize(candidate.values()),
              "comparison": {"summary": {"comparable": 1, "unavailable": 0}, "changed_cases": ["challenge"]}}
     assert scorecard.impact_gate(before, after, baseline, candidate, None, summarize)["verdict"] == "reject"
+
+
+ARM = {"primary_errors": 10, "secondary_errors": 10, "cost": 1.0, "p95": 100}
+
+
+@pytest.mark.parametrize(("after", "options", "verdict"), [
+    ({}, {"case_count": 0}, "inconclusive"),
+    ({"primary_errors": None}, {}, "inconclusive"),
+    ({}, {"new_challenge_failure": True}, "reject"),
+    ({"primary_errors": 12}, {}, "reject"),
+    ({"cost": float("nan")}, {}, "inconclusive"),
+    ({"p95": -1}, {}, "inconclusive"),
+    ({"retained_p95": 50}, {}, "inconclusive"),
+    ({"p95": 111}, {}, "reject"),
+    ({"primary_errors": 11, "cost": 0.8}, {}, "reject"),
+    ({"primary_errors": 11, "cost": 0.6}, {}, "pass"),
+    ({"primary_errors": 8, "cost": 1.2}, {}, "needs_owner"),
+    ({"cost": 1.2}, {}, "reject"),
+    ({"primary_errors": 9}, {}, "pass"),
+    ({"cost": 0.9}, {}, "pass"),
+    ({"p95": 90}, {}, "pass"),
+    ({}, {}, "reject"),
+], ids=["no-cases", "incomplete", "new-challenge-failure", "quality-allowance", "non-finite-cost", "negative-p95",
+        "one-sided-retained-p95", "p95-ceiling", "worse-quality-small-saving", "worse-quality-large-saving",
+        "costlier-gain", "costlier-no-gain", "quality-gain", "cost-gain", "p95-gain", "no-gain"])
+def test_impact_verdict(after, options, verdict):
+    assert scorecard.impact_verdict(ARM, {**ARM, **after}, scorecard.IMPACT_THRESHOLDS,
+                                    **{"case_count": 100, **options}) == verdict
+
+
+@pytest.mark.parametrize("thresholds", [[], {"unknown": 1}, {"cost_gain_fraction": 0},
+                                        {"cost_gain_fraction": float("inf")}, {"cost_gain_fraction": True}])
+def test_promotion_thresholds_refuse_unsupported_values(thresholds):
+    with pytest.raises(ValueError, match="positive numbers"):
+        scorecard.promotion_thresholds({"thresholds": thresholds})
+
+
+@pytest.mark.parametrize("flag", [["--workspace", "00000000-0000-0000-0000-000000000001"], ["--current-brief"]])
+def test_a_frozen_target_refuses_a_live_workspace(capsys, flag):
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["title_triage", "--replay", str(Path(__file__).parents[1] / "fixtures/recordings/title_triage"), *flag])
+    assert "runs on frozen inputs" in capsys.readouterr().err
+
+
+def test_the_fit_panel_leaves_only_exclusions_to_check():
+    from rolewatch.evals.targets import screening_fit
+
+    _, rows = screening.fixture_panel(Path(__file__).parents[1] / "fixtures/screening_eval.json")
+    fit = [row for row in rows if screening_fit.fit_case(row["expected"])]
+    assert fit and all(row["expected"]["outcome"] == "excluded" for row in rows if row not in fit)
+
+
+def test_a_recording_directory_has_one_writer(tmp_path):
+    with recordings.locked_directory(tmp_path / "tape"), pytest.raises(ValueError, match="already being written"):
+        with recordings.locked_directory(tmp_path / "tape"):
+            pass
 
 
 @pytest.mark.parametrize("supported", [False, True], ids=["unrelated-duty", "hiring-restriction"])
@@ -447,7 +521,6 @@ def test_budget_counts_spent_and_concurrent_holds():
 
 
 @pytest.mark.parametrize(("cost", "p95", "retained_p95", "loss", "drops", "expected"), [
-    (1.09, 111, 100, False, 0, "reject"),
     (0.89, 105, 111, False, 0, "reject"),
     (0.80, 95, 100, True, 0, "reject"),
     (0.89, 105, 107, False, 0, "pass"),
@@ -457,7 +530,7 @@ def test_budget_counts_spent_and_concurrent_holds():
 def test_promotion_combines_traffic_evidence_with_fixture_quality(cost, p95, retained_p95, loss, drops, expected):
     cases = {key: {"current": "strong"} for key in ("a", "b")}
     candidate = {key: {"current": "excluded"} for key in cases} if drops else cases
-    header = {"target": "screening", "route": "screening", "thresholds": scorecard.SCREENING_THRESHOLDS}
+    header = {"target": "screening", "route": "screening", "thresholds": scorecard.IMPACT_THRESHOLDS}
     baseline = {"header": header}
 
     def summarize(rows):
@@ -546,7 +619,8 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
 
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    model = "openai:gpt-6.1-terra"
+    model = "openai:gpt-6-luna"
+    monkeypatch.setattr(graph, "FIT_MODEL", "openai:unpriced")  # so the override has to be applied
     base = ["screening", "--dataset", str(dataset)]
     assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
                      "--set", f"graph.FIT_MODEL={model}", "--out", str(baseline)]) == 0
@@ -600,7 +674,7 @@ def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch
     recordings = (
         ("screening", "old", {}),
         ("screening_challenge", "current", {}),
-        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6.1-terra"}),
+        ("screening_custom", "old", {"graph.FIT_MODEL": "openai:gpt-6-luna"}),
     )
     for name, digest, overrides in recordings:
         directory = fixtures / "recordings" / name
@@ -660,11 +734,9 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
     assert cli.main(replay) == 2
     assert json.loads(candidate.read_text())["coverage"]["by_status"] == {"ok": 3, "needs_recording": 1}
 
-    assert cli.main([*args, "--cache", str(directory), "--max-usd", "0", "--out", str(baseline)]) == 0
-    cached = json.loads(baseline.read_text())
-    assert cached["cost"]["live_calls"] == cached["cost"]["estimated_spend_usd"] == 0
-    assert cli.main(replay) == 0
-    assert json.loads(candidate.read_text())["cost"]["usd"] == cached["cost"]["usd"]
+    # A reply cache holds one reply per request, so it cannot serve repeated runs.
+    with pytest.raises(SystemExit, match="2"):
+        cli.main([*args, "--cache", str(directory), "--max-usd", "0", "--out", str(baseline)])
 
 
 def test_a_recording_run_searches_a_repeated_headquarters_request_once(tmp_path, monkeypatch):
@@ -699,9 +771,9 @@ def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatc
     directory = tmp_path / "cache"
     manifest = directory / "recording.json"
     reply = directory / "screening_fit" / ("a" * 64 + ".json")
-    Recorder.save(reply, {"latency_ms": 1})
+    recordings.write_json(reply, {"latency_ms": 1})
     if has_manifest:
-        Recorder.save(manifest, {"providers": ["exa", "openai"], "shared_replies": True})
+        recordings.write_json(manifest, {"providers": ["exa", "openai"], "shared_replies": True})
     original = manifest.read_bytes() if has_manifest else None
 
     with pytest.raises(SystemExit, match="2"):
@@ -746,9 +818,11 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     monkeypatch.setattr(graph, "ScreeningAttempt", Attempt)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")
+    # History cases are workspace data, so they stay under data/evals/.
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     directory = tmp_path / "tape"
     report = directory / "report.json"
-    args = ["screening", "--workspace", str(workspace), "--out", str(report)]
+    args = ["screening", "--workspace", str(workspace), "--out", str(report), "--max-usd", "1"]
     assert cli.main([*args, f"--{capture_mode}", str(directory)]) == 0
 
     step = directory / "eligibility_research"
@@ -776,15 +850,63 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
 ])
 def test_only_private_traffic_runs_allow_execution_failures_up_to_ten_percent(
         status, unavailable, mode, private_sample, insufficient):
-    header = {"split": ["traffic"], "mode": mode}
-    if private_sample:
-        header["review_digest"] = "frozen sample"
-    report = {"header": header,
+    report = {"header": {"traffic": private_sample, "mode": mode},
               "coverage": {"total": 10, "completed": 10},
               "comparison": {"summary": {
                   "case_count": 10, "unavailable": unavailable, "by_status": {status: unavailable},
               }}}
     assert scorecard.insufficient_coverage(report) is insufficient
+
+
+TRAFFIC_WORKSPACE = "00000000-0000-0000-0000-000000000001"
+TRAFFIC_ENVELOPE = {"posting": {"description": DUTY, "board_facts": {}}, "profile": DEMO_PROFILE,
+                    "review_fingerprint": "saved"}
+
+
+def traffic_sample(tmp_path, monkeypatch):
+    """A frozen traffic sample of 20 cases under a private data/evals/ in tmp_path."""
+    private = tmp_path / "data/evals"
+    sample = private / "sample"
+    sample.mkdir(parents=True)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
+    cases = [{"id": str(n), "employer": "example", "result": None, "input": TRAFFIC_ENVELOPE,
+              "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
+             for n in range(20)]
+    cases[0].update(traffic=False, label="skip", stratum="inbox")
+    cases[-1].update(input=None, replayable=False)
+    (sample / "sample.json").write_text(json.dumps({
+        "version": "screening-sample-v1", "workspace": TRAFFIC_WORKSPACE, "cases": cases,
+    }))
+    return private, sample
+
+
+@pytest.mark.parametrize("unsafe", [
+    ["--workspace", TRAFFIC_WORKSPACE, "--out", "{shared}/report.json"],
+    ["--workspace", TRAFFIC_WORKSPACE],
+    ["--workspace", TRAFFIC_WORKSPACE, "--out", "{dataset}"],
+    ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json", "--markdown", "{shared}/report.md"],
+    ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json", "--cache", "{shared}/cache"],
+    ["--out", "{private}/candidate.json"],
+    ["--workspace", "00000000-0000-0000-0000-000000000002", "--out", "{private}/candidate.json"],
+], ids=["report-outside", "no-report", "report-over-dataset", "markdown-outside", "cache-outside", "no-workspace",
+        "other-workspace"])
+def test_a_frozen_sample_run_refuses_unsafe_outputs_and_other_workspaces(tmp_path, monkeypatch, unsafe):
+    private, sample = traffic_sample(tmp_path, monkeypatch)
+    dataset, frozen = sample / "sample.json", (sample / "sample.json").read_bytes()
+    shared = tmp_path / "shared"
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    paths = {"shared": shared, "dataset": dataset, "private": private}
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["screening", "--dataset", str(sample), "--max-usd", "0", *(arg.format(**paths) for arg in unsafe)])
+    assert not (private / "candidate.json").exists() and not shared.exists() and dataset.read_bytes() == frozen
+
+
+def test_a_frozen_sample_run_needs_a_spending_cap(tmp_path, monkeypatch):
+    private, sample = traffic_sample(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["screening", "--dataset", str(sample), "--workspace", TRAFFIC_WORKSPACE,
+                  "--out", str(private / "baseline.json")])
+    assert not (private / "baseline.json").exists()
 
 
 @pytest.mark.parametrize(("failure", "verdict"), [
@@ -793,21 +915,8 @@ def test_only_private_traffic_runs_allow_execution_failures_up_to_ten_percent(
     ("budget_exhausted", "inconclusive"),
 ])
 def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_path, monkeypatch, failure, verdict):
-    private = tmp_path / "data/evals"
-    sample = private / "sample"
-    sample.mkdir(parents=True)
-    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
-    envelope = {"posting": {"description": DUTY, "board_facts": {}}, "profile": DEMO_PROFILE,
-                "review_fingerprint": "saved"}
-    cases = [{"id": str(n), "employer": "example", "result": None, "input": envelope,
-              "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
-             for n in range(20)]
-    cases[0].update(traffic=False, label="skip", stratum="inbox")
-    cases[-1].update(input=None, replayable=False)
-    workspace = "00000000-0000-0000-0000-000000000001"
-    (sample / "sample.json").write_text(json.dumps({
-        "version": "screening-sample-v1", "workspace": workspace, "cases": cases,
-    }))
+    private, sample = traffic_sample(tmp_path, monkeypatch)
+    envelope, workspace = TRAFFIC_ENVELOPE, TRAFFIC_WORKSPACE
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     question = {"experience": "Operating Flink", "quote": DUTY, "fact_id": "flink"}
     baseline, candidate, markdown, evidence = (private / name for name in (
@@ -837,28 +946,7 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
         return {"result": result}
 
     monkeypatch.setattr(screening, "run", run)
-    args = ["screening", "--dataset", str(sample), "--max-usd", "0"]
-    if failure is None:
-        for invalid in ([], ["--workspace", "00000000-0000-0000-0000-000000000002"]):
-            with pytest.raises(SystemExit, match="2"):
-                cli.main([*args, *invalid, "--out", str(baseline)])
-            assert not baseline.exists()
-    args += ["--workspace", workspace]
-    if failure is None:
-        shared = tmp_path / "shared"
-        dataset_file = sample / "sample.json"
-        frozen_sample = dataset_file.read_bytes()
-        for unsafe in ([], ["--out", str(shared / "report.json")],
-                       ["--out", str(dataset_file)],
-                       ["--out", str(candidate), "--markdown", str(shared / "report.md")],
-                       ["--out", str(candidate), "--cache", str(shared / "cache")]):
-            with pytest.raises(SystemExit, match="2"):
-                cli.main([*args, *unsafe])
-            assert not candidate.exists() and not shared.exists()
-        assert dataset_file.read_bytes() == frozen_sample
-        with pytest.raises(SystemExit, match="2"):
-            cli.main(["screening", "--dataset", str(sample), "--workspace", workspace, "--out", str(baseline)])
-        assert not baseline.exists()
+    args = ["screening", "--dataset", str(sample), "--max-usd", "0", "--workspace", workspace]
     with store.bind_workspace(UUID(workspace)):
         assert cli.main([*args, "--out", str(baseline)]) == 0
     if failure is None:

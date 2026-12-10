@@ -37,12 +37,23 @@ Each new version gets board facts from its fields, an embedding, and, on an
 hourly schedule within a daily budget, a Batch location read of its
 description. Every saved read serves all workspaces.
 
+### Shared job index
+
+The worker crawls registered job boards, employer sites and national change feeds twice a day into
+`rolewatch_index`, one opening per job however many sources list it (see
+[job index crawls](OPERATIONS.md#job-index-crawls)). Workday is read two ways: Stapply's CC0 daily Workday file adds
+and refreshes postings, and our own paced Workday reads cover the sites it misses and check the postings it drops
+before they count as closed. Only our own reads close a posting.
+
 ### Index matching
 
-The [match step](../server/rolewatch/index_cascade.py) ranks the open index
-against the Search Brief, checks ranked pages against the saved settings using
+The [match step](../server/rolewatch/index_cascade.py) first leaves out
+postings whose saved location keys rule out the search's work modes and
+residence, ranks the rest against the Search Brief, checks ranked pages against the saved settings using
 the index's saved facts, and keeps the `MATCH_CANDIDATES` best-ranked openings
-that continue. Unknown facts never exclude at this step. Each run evaluates the
+that continue. The index's facts scan saves those keys once per posting
+version by running the location rules over its facts. Unknown facts never
+exclude at this step. Each run evaluates the
 same free stages over the whole index. Only candidates without a current
 assessment go through title triage and screening, so a repeat run pays only for
 openings that newly entered the set. A matched opening becomes a workspace job
@@ -58,8 +69,7 @@ through the index closes when its index opening closes.
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
 considers these fields alongside the posting description. Every source produces
-the same posting fields. Screening is meant to apply them without regard to the
-source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
+the same posting fields. Screening applies them without regard to the source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
 posting facts record, and screening reads it first.
 [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
@@ -173,7 +183,7 @@ failed and settles the run. Writes verify the claim under a row lock so a
 replacement worker can resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
-per workspace, and screen up to four assessments concurrently. The collection
+per workspace, and screen up to eight assessments concurrently. The collection
 limit applies to active runs. The queue holds scheduled work when all slots
 are busy. Screening
 can start after its run leaves collection, including while a newer run is

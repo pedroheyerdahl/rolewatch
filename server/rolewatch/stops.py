@@ -1,21 +1,22 @@
 """Automatic stops: record every one in the stops table and email the admin about it.
 
 A stop is a listed operational event, a provider billing failure, or an expectation the watchdog finds unmet. Stops of
-Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo lists every stop since the last one."""
+Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo counts the other stops since the last one."""
 import logging
 from contextlib import contextmanager
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from threading import Lock
 from time import monotonic
 from zoneinfo import ZoneInfo
 
 import psycopg
 
-from . import index_facts_batch, source_discovery
-from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd
+from . import index_facts_batch, index_store, source_discovery
+from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
-from .store import PENDING_INVITE_REQUEST, database_url, db
+from .schedule import CATCH_UP, slots
+from .store import PENDING_INVITE_REQUEST, database_url, db, scheduled_searches
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -37,6 +38,7 @@ STOPS = {
     "index_dedup_failed": "Index deduplication failed",
     "index_coverage_failed": "The coverage scorecard failed",
     "index_source_paused": "An index source was paused",
+    "workday_feed_failed": "The daily Workday dataset import failed",
     "worker_pass_failed": "The worker stopped on an error",
     "worker_recovered": "Work was requeued after its worker lost it",
     "run_failed": "A search run failed",
@@ -48,7 +50,7 @@ STOPS = {
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
           "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
-          "index_coverage_failed", "worker_pass_failed", "watchdog"}
+          "index_coverage_failed", "workday_feed_failed", "worker_pass_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
@@ -80,15 +82,15 @@ def _urgent(kind, reason, workspace):
     return kind in URGENT or (kind == "paid_limit_reached" and reason.startswith("shared_"))
 
 
-def record(kind, reason="", workspace_id=None):
-    """Save a stop once per UTC day. Repeats in this process skip the database."""
-    day = datetime.now(UTC).date()
-    key = (day, kind, reason, workspace_id and str(workspace_id))
+def record(kind, reason="", workspace_id=None, *, day=None):
+    """Save a stop once per UTC day, or once per `day` when the stop belongs to an earlier one. Repeats in this
+    process skip the database."""
+    today = datetime.now(UTC).date()
+    key = (day or today, kind, reason, workspace_id and str(workspace_id))
     with _seen_lock:
         if key in _seen:
             return
-        if any(seen[0] != day for seen in _seen):
-            _seen.clear()
+        _seen.difference_update({seen for seen in _seen if seen[0] < today - timedelta(days=3)})
         _seen.add(key)
     try:
         # A connection of its own: the caller's transaction may roll back, and a full pool must not block the event.
@@ -133,6 +135,10 @@ def watch():
         "index_crawl_overdue": ("""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
             WHERE source_ids IS NULL AND scope='boards' AND state='complete'
               AND finished_at>now()-interval '26 hours')""", ()),
+        # The slow sites roll in their own run, whose end says nothing of how far it read, so a stall shows as a slow
+        # site with no complete read for three days, more than enough slots to reach every one.
+        "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
+            AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
@@ -146,6 +152,17 @@ def watch():
             AND NOT EXISTS (SELECT FROM rolewatch_control.daily_budgets
                 WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
                   AND spent_dollars+reserved_dollars>0)""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
+    if workday_feed_enabled():
+        # The dataset publishes a file a day. Its closure candidates that a workspace needs must be checked within two
+        # days, and a Workday site we used to read that it leaves out must be read within a week, so neither queue stalls silently.
+        checks["workday_feed_stale"] = ("""NOT EXISTS (SELECT FROM rolewatch_index.feed_files
+            WHERE finished_at>now()-interval '48 hours')""", ())
+        checks["workday_checks_overdue"] = ("""EXISTS (SELECT FROM rolewatch_index.posting_presence
+            WHERE present AND feed_missing_since IS NOT NULL AND check_due_at<now()-interval '2 days')""", ())
+        # Sites never read in full are the coverage backlog the scorecard reports, not a stalled queue.
+        checks["workday_sites_unread"] = ("""EXISTS (SELECT FROM rolewatch_index.sources
+            WHERE kind='workday' AND state='active' AND last_complete_read<now()-interval '7 days'
+              AND coalesce(feed_read_at<now()-interval '2 days',true))""", ())
     if source_discovery_daily_usd() and now.hour >= 6:
         checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
                                            (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))
@@ -154,8 +171,20 @@ def watch():
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
         unmet += [f"workday_reads_idle proxy {lane}" if lane is not None else "workday_reads_idle"
                   for lane in _idle_workday_lanes(conn)]
+        dropped = _dropped_search_slots(conn, now)
     for name in unmet:
         record("watchdog", name)
+    for workspace_id, slot in dropped:
+        record("watchdog", f"search_slot_dropped {slot:%d %b %H:%M} UTC", workspace_id, day=slot.date())
+
+
+def _dropped_search_slots(conn, now):
+    """The scheduled searches (workspace, slot) that slipped past the catch-up window without a run of their own.
+
+    Looks two days back, so a worker that restarts after a long outage still reports what it missed."""
+    return [(schedule["workspace_id"], slot) for schedule in scheduled_searches(conn)
+            for slot in slots(now - CATCH_UP, schedule["rule"], within=timedelta(days=2))
+            if slot not in schedule["queued_slots"]]
 
 
 def _idle_workday_lanes(conn):
@@ -194,7 +223,9 @@ def deliver_alerts(admin_subject, *, now=None):
                 WHERE {condition} ORDER BY s.first_at,s.id""", params).fetchall()
 
         urgent = due("s.alerted_at IS NULL AND s.urgent")
-        daily = due("s.digested_at IS NULL AND s.first_at<%s", digest_after) if now >= digest_after else []
+        # Urgent stops go only by the urgent email, which retries them, so the summary never repeats one.
+        daily = due("s.digested_at IS NULL AND NOT s.urgent AND s.first_at<%s",
+                    digest_after) if now >= digest_after else []
     for column, stops in (("alerted_at", urgent), ("digested_at", daily)):
         if column in _unsent:
             stops = [stop for stop in stops if stop["id"] in _unsent[column]]
@@ -204,7 +235,7 @@ def deliver_alerts(admin_subject, *, now=None):
         ids = [stop["id"] for stop in stops]
         subject = (f"Rolewatch stopped: {_title(stops[0])}" if column == "alerted_at"
                    else f"Rolewatch stops summary: {len(stops)} since the last one")
-        text = "\n".join(_line(stop) for stop in stops)
+        text = "\n".join(_line(stop) for stop in stops) if column == "alerted_at" else _summary(stops)
         if not send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
             _unsent[column] = set(ids)
             _next_send = monotonic() + RETRY_SECONDS
@@ -222,3 +253,22 @@ def _line(stop):
     when = stop["first_at"].astimezone(ZONE).strftime("%d %b %H:%M")
     detail = ", ".join(part for part in (stop["reason"], stop["email"] and f"account {stop['email']}") if part)
     return f"- {when} São Paulo time: {_title(stop)}" + (f" ({detail})" if detail else "")
+
+
+def _summary(stops):
+    """One line per kind and reason: how often it happened, since when, and for which accounts."""
+    groups = {}
+    for stop in stops:
+        groups.setdefault((stop["kind"], stop["reason"]), []).append(stop)
+    lines = []
+    for (_kind, reason), group in groups.items():
+        first, last = (group[0]["first_at"], group[-1]["first_at"])
+        accounts = sorted({stop["email"] for stop in group if stop["email"]})
+        detail = ", ".join(part for part in (reason, accounts and f"{len(accounts)} accounts: " + ", ".join(accounts[:3])
+                                             + (" ..." if len(accounts) > 3 else "")) if part)
+        span = first.astimezone(ZONE).strftime("%d %b %H:%M")
+        if last != first:
+            span += " to " + last.astimezone(ZONE).strftime("%d %b %H:%M")
+        lines.append(f"- {_title(group[0])}" + (f" ({detail})" if detail else "")
+                     + f": {len(group)}x, {span} São Paulo time")
+    return "\n".join(lines)

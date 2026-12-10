@@ -4,11 +4,12 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import description_facts, index_crawl, index_store, job_search_apis, paid_usage, source_http, store
+from rolewatch import (description_facts, index_coverage, index_crawl, index_store, index_version, job_search_apis,
+                       paid_usage, source_http, store)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals import location_bench
-from rolewatch.evals.targets import index_coverage
+from rolewatch.evals.targets import index_coverage as coverage_target
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 JOBS = "https://job-boards.greenhouse.io/acme/jobs"
@@ -36,7 +37,7 @@ def write_sample(directory, sample, references):
 
 def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposable_database, monkeypatch, tmp_path):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1), listing(2), listing(5)]})
-    monkeypatch.setattr(index_coverage, "MISSES_ROOT", tmp_path / "misses")
+    monkeypatch.setattr(coverage_target, "MISSES_ROOT", tmp_path / "misses")
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
@@ -162,6 +163,36 @@ def test_a_fully_failed_audit_is_not_saved_so_the_next_crawl_retries(disposable_
         assert conn.execute("SELECT 1 FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchone() is None
 
 
+def test_user_finds_count_only_since_the_first_crawl_and_at_their_latest_find(disposable_database, monkeypatch):
+    monkeypatch.setattr(index_coverage, "BOARDS_REGISTERED_AT_FIND", datetime.now(UTC))
+    late_board = "https://boards-api.greenhouse.io/v1/boards/latecomer/jobs"
+    workspace = uuid4()
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (workspace,))
+        conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,started_at,scope)
+                        VALUES (now() - interval '3 days','complete',now() - interval '3 days','boards')""")
+    with store.bind_workspace(workspace), store.db() as conn:
+        for number, ages in ((1, (5, 1)), (2, (5,)), (3, (1,))):
+            url = f"{JOBS}/{number}"
+            conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
+                            VALUES (%s,%s,'Acme',%s,'v',%s)""",
+                         (str(number), f"Engineer {number}", url, index_store.Jsonb({"location": "Remote"})))
+            for age in ages:
+                run_id = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(days=age))
+                conn.execute("""INSERT INTO discovery_leads (run_id,url,title,highlight,query,state,job_id,board)
+                                VALUES (%s,%s,'Engineer','','query','verified',%s,%s)""",
+                             (run_id, url, str(number),
+                              index_store.Jsonb({"kind": "greenhouse", "url": late_board}) if number == 3 else None))
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", late_board, "Latecomer", "workspace")
+        found, = index_coverage.user_finds_references(conn)
+        latest = conn.execute("""SELECT max(r.created_at) AS at FROM runs r JOIN discovery_leads l ON l.run_id=r.id
+                                 WHERE l.url=%s""", (f"{JOBS}/1",)).fetchone()["at"]
+    # Engineer 2 was found only before the index existed, Engineer 3 on a board the index registered only after the
+    # find, and Engineer 1 counts at its latest find.
+    assert (found["url"], found["found_at"]) == (f"{JOBS}/1", latest.isoformat())
+
+
 def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_and_postgres(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "title": "İş Analisti"}]})
     with store.db(control=True) as conn:
@@ -204,3 +235,40 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"text_digest": "an older text digest"}]}))
         with pytest.raises(ValueError, match="no saved posting with its labeled text"):
             location_bench.build(conn, tmp_path / "other.json")
+
+
+def test_workday_recall_splits_by_the_read_path_that_saw_each_find_in_time(disposable_database):
+    site = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    found_at = datetime.now(UTC) - timedelta(hours=1)
+
+    def posting(requisition):
+        return {"key": f"workday:acme.wd1.myworkdayjobs.com:acme:{requisition.lower()}", "title": requisition,
+                "url": f"https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/{requisition}_{requisition}",
+                "company": "Acme", "location": "Remote", "description": "Build things."}
+
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", site, "Acme", "workday_feed")
+        source_id = conn.execute("SELECT id FROM rolewatch_index.sources").fetchone()["id"]
+
+        def sighting(requisition, seen_at=None):
+            saved = posting(requisition)
+            index_store.upsert_posting(conn, source_id, saved, version=index_version.posting_version("workday", saved),
+                                       facts=index_version.read_board_facts("workday", saved), seen_at=seen_at)
+
+        sighting("R1", found_at)  # The file only.
+        sighting("R2")  # Our reads only.
+        sighting("R3", found_at)
+        sighting("R3")  # Both.
+        conn.execute("UPDATE rolewatch_index.openings SET first_seen=%s", (found_at,))
+        # Our reads saw R2 only after its find's window: the index held it open in time, by no path that counts.
+        conn.execute("UPDATE rolewatch_index.posting_presence SET read_first_seen=%s WHERE posting_key LIKE '%%r2'",
+                     (found_at + timedelta(days=2),))
+        refs = [index_coverage.reference("user_finds", posting(requisition)["url"], "Acme", requisition,
+                                         found_at=found_at) for requisition in ("R1", "R2", "R3", "R4")]
+        rows = [index_coverage.scored(ref, result)
+                for ref, result in zip(refs, index_coverage.lookup_all(conn, refs))]
+
+    assert [row.get("paths") for row in rows] == [["file"], [], ["file", "reads"], None]
+    assert index_coverage.workday_paths(rows) == {
+        "references": 4, "file_only": {"found": 1, "recall": 0.25}, "reads_only": {"found": 0, "recall": 0.0},
+        "both": {"found": 1, "recall": 0.25}, "union": {"found": 2, "recall": 0.5}}

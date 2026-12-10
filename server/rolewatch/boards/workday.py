@@ -12,6 +12,7 @@ from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
 from .common import Adapter, SITE_SLUG, TENANT, https_parts, pages, plain
+from .facts import workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
@@ -34,7 +35,6 @@ _PACE_REPORT_SECONDS = 300
 _max_wait = ContextVar("workday_max_wait", default=INLINE_WAIT)  # None waits as long as the lane rests.
 _deadline = ContextVar("workday_deadline", default=None)  # No request in the context waits for a rest past it.
 _check_cancelled = ContextVar("workday_check_cancelled", default=None)
-_stop_when = ContextVar("workday_stop_when", default=None)
 
 
 @dataclass
@@ -64,19 +64,6 @@ class WorkdayRateLimited(HTTPError):
         super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
 
 
-class WorkdayStopped(WorkdayRateLimited):
-    """The crawl run that made the request ended, so the read keeps what it fetched as a partial read."""
-
-    def __init__(self, url):
-        self.attempted = False
-        HTTPError.__init__(self, url, 429, "Workday reads stopped as the crawl run ended.", None, None)
-
-
-def stop_when(stopped):
-    """Make this context's Workday requests raise WorkdayStopped once stopped() is true."""
-    _stop_when.set(stopped)
-
-
 def _report(lane, lane_id, now):
     """Log a lane's pace every few minutes while it sends requests, so its settled rate can be read from the logs."""
     if now - lane.reported_at >= _PACE_REPORT_SECONDS:
@@ -89,15 +76,14 @@ def _report(lane, lane_id, now):
 def _fetch_workday(request, timeout):
     lane_id = source_http.egress_lane(request.full_url)
     lane, host = _lane(lane_id), urlsplit(request.full_url).hostname
-    check_cancelled, max_wait, deadline, stopped = (_check_cancelled.get(), _max_wait.get(), _deadline.get(),
-                                                    _stop_when.get())
+    check_cancelled, max_wait, deadline = _check_cancelled.get(), _max_wait.get(), _deadline.get()
     attempted = False
     while True:
         with lane.lock:
             if check_cancelled:
                 check_cancelled()
-            if stopped and stopped():
-                raise WorkdayStopped(request.full_url)
+            # A crawl's stop ends a wait for the lane too.
+            source_http.check_stopped(request.full_url)
             now = monotonic()
             # Only a rest gives up the board. Every caller waits its turn at the lane's pace.
             if ((max_wait is not None and lane.rest_until - now > max_wait)
@@ -161,7 +147,7 @@ def request_context(check_cancelled, *, max_wait=INLINE_WAIT, wait_in_all=None):
     return context
 
 
-def _workday_lead(parts, path):
+def _workday_lead(parts, path, *, exact=False):
     host = parts.hostname
     if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
         site, external = match.groups()
@@ -171,12 +157,13 @@ def _workday_lead(parts, path):
         if not re.fullmatch(r"[A-Za-z0-9-]+", req):
             return None
         board = f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
-        return tenant[1], board, _requisition(req)
+        return tenant[1], board, req.lower() if exact else _requisition(req)
     return None
 
 
 def _requisition(text):
-    # Some Workday public URLs append the posting revision to a requisition.
+    # Some Workday public URLs append the posting revision to a requisition. Others write requisitions such as
+    # JR26-51933 in the same shape, so the shortened ID only finds crawl targets and never identifies an opening.
     return re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", text).lower()
 
 
@@ -261,18 +248,9 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
     return sorted(targets)
 
 
-def requisition_country(info):
-    """The country Workday gives for the primary location, as its path in the info and its code and name."""
-    requisition_location = info.get("jobRequisitionLocation")
-    country = requisition_location.get("country") if isinstance(requisition_location, dict) else None
-    path = "jobRequisitionLocation.country" if country else "country"
-    country = country or info.get("country")
-    return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
-
-
 def location_fields(info):
     primary = info.get("location")
-    _, code, descriptor = requisition_country(info)
+    _, code, descriptor = workday_requisition_country(info)
     country_name = (COUNTRIES["names"].get(code) if isinstance(code, str) else None) or descriptor
     places = []
     if isinstance(primary, str) and primary and isinstance(country_name, str) and country_name:
@@ -290,9 +268,13 @@ def location_fields(info):
     return places, workplace if len(places) <= 1 else None
 
 
-def posting_fields(raw):
-    places, workplace = location_fields(raw["jobPostingInfo"])
-    return {**raw, "place_labels": places, "screening_locations": places, "workplaceType": workplace}
+def detail_row(info, url, company=None):
+    """The row an opening's details make, with the location labels and workplace they state."""
+    places, workplace = location_fields(info)
+    return {"jobPostingInfo": info, "id": str(info["jobReqId"]), "title": info["title"], "url": url, "company": company,
+            "applyUrl": url + "/apply", "description": info["jobDescription"], "first_published": info.get("startDate"),
+            "timeType": info.get("timeType"), "place_labels": places, "screening_locations": places,
+            "workplaceType": workplace}
 
 
 def _workday_detail(source, path):
@@ -320,18 +302,15 @@ def _workday_detail(source, path):
         raise ValueError("Invalid Workday posting response")
     if info.get("posted") is False or info.get("canApply") is False:
         return None
-    job_id, description = info.get("jobReqId"), info.get("jobDescription")
-    if not job_id or not info.get("title") or not description:
+    if not info.get("jobReqId") or not info.get("title") or not info.get("jobDescription"):
         raise ValueError("Workday posting lacks an ID, title or description")
-    return {"jobPostingInfo": info, "id": str(job_id), "title": info["title"], "url": public_url,
-            "company": data.get("hiringOrganization"),
-            "applyUrl": public_url + "/apply", "description": description,
-            "first_published": info.get("startDate"), "timeType": info.get("timeType")}
+    return detail_row(info, public_url, data.get("hiringOrganization"))
 
 
 ADAPTER = Adapter(
     (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({TENANT})/{SITE_SLUG}/jobs/?"), ""),
     detail_targets=_workday_targets, fetch_detail=_workday_detail, lead=_workday_lead,
+    url_requisition=lambda parts, path: (lead := _workday_lead(parts, path, exact=True)) and lead[2],
     target_requisition=_target_requisition,
     search_domains=(_WORKDAY_DOMAIN,),
 )

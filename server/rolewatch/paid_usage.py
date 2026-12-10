@@ -6,7 +6,7 @@ from array import array
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, UTC
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
@@ -47,7 +47,6 @@ OPENAI_BATCH_RATE = Decimal("0.5")
 # Standard USD per million tokens (input, cache read, 30-minute cache write, output).
 # https://developers.openai.com/api/docs/pricing
 OPENAI_TOKEN_RATES = {
-    "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), Decimal("5.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.01"), Decimal("0.125"), Decimal("0.50")),
 }
 # Standard USD per million input tokens.
@@ -109,10 +108,22 @@ class PaidUsageLimit(Exception):
             workspace = current_workspace_id()
             event("paid_limit_reached", level="warn", reason=reason, workspace_id=workspace and str(workspace))
         self.work_deferred = day is not None
-        self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc) if day is not None else None
+        self.retry_at = datetime.combine(day + timedelta(days=1), time(), UTC) if day is not None else None
 
 
 _provider_claim_check = ContextVar("provider_claim_check", default=None)
+_system_work = ContextVar("system_work", default=False)
+
+
+@contextmanager
+def system_work():
+    """Calls inside are work Rolewatch re-runs on existing jobs, such as a re-screen. They count toward the shared
+    daily limit but take no user's share of it."""
+    token = _system_work.set(True)
+    try:
+        yield
+    finally:
+        _system_work.reset(token)
 
 
 @contextmanager
@@ -154,7 +165,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
         return None
     if count < 1 or not maximum_cost.is_finite() or maximum_cost <= 0:
         raise ValueError("A positive provider reservation is required")
-    day = datetime.now(timezone.utc).date()
+    day = datetime.now(UTC).date()
     limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
     budget = _daily_budget.get()
     with (db() if conn is None else nullcontext(conn)) as conn:
@@ -198,8 +209,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
                 {"workspace": workspace, "index_workspace": INDEX_WORKSPACE_ID, "provider": provider, "day": day}).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] + count > limit
-            # Global work belongs to no seat, so only the shared limit bounds it.
-            seat_limit_reached = workspace != INDEX_WORKSPACE_ID and usage["workspace_calls"] + count > max(1, limit // seats)
+            # Global work, system work and the admin's own account hold no seat, so only the shared limit bounds them.
+            seat_limit_reached = (lifetime_limited and not _system_work.get()
+                                  and usage["workspace_calls"] + count > max(1, limit // seats))
             if shared_limit_reached or seat_limit_reached:
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(
@@ -227,7 +239,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
 
 def remaining_index_budget(conn):
     """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
-    day = datetime.now(timezone.utc).date()
+    day = datetime.now(UTC).date()
     name, dollars = _daily_budget.get()
     used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
                          WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
@@ -379,7 +391,7 @@ def _completion_usage(completion) -> UsageMetadata | None:
     return usage
 
 
-def invoke_openai(model, prompt: str, payload: str | dict, *, step):
+def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C901
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.

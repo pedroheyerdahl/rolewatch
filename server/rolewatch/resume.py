@@ -1,11 +1,10 @@
 """Résumé extraction and reviewable experience import."""
 from collections import Counter
+from dataclasses import dataclass, field
 from io import BytesIO
 from itertools import chain
-import logging
 from pathlib import PurePath
 import re
-from typing import Annotated
 from unicodedata import normalize
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree
@@ -18,8 +17,8 @@ from .config import OPENAI_MODEL
 from .criteria import Term, WorkStatement
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import digest
+from .telemetry import event
 
-LOG = logging.getLogger("rolewatch.events")
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
 MAX_LANGUAGE_LENGTH = 100
@@ -66,7 +65,6 @@ class ResumeImport(BaseModel):
     dismissed_skills: list[Term] = Field(default_factory=list, max_length=80)
     languages: list[Term] | None = Field(default=None, max_length=20)
     work_history: list[WorkRole] | None = Field(default=None, max_length=40)
-    work_source_quotes: dict[str, Annotated[list[WorkStatement], Field(max_length=40)]] = Field(default_factory=dict, max_length=40)
     education: list[Credential] | None = Field(default=None, max_length=40)
     certifications: list[Credential] | None = Field(default=None, max_length=40)
 
@@ -120,69 +118,113 @@ def _resume_language_name(label: str) -> str:
     return "".join(parts).rstrip()
 
 
-def model_suggestions(text):
+def read_suggestions(text):
+    """The model's draft of the résumé, before grounding."""
     try:
         model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
                                  timeout=40, reasoning_effort=REASONING_EFFORT)
-        output = invoke_openai(model, _RESUME_PROMPT, text, step="resume_extraction")
-        suggestions = ResumeSuggestions.model_validate(output)
+        return ResumeSuggestions.model_validate(invoke_openai(model, _RESUME_PROMPT, text, step="resume_extraction"))
     except PaidUsageLimit:
         raise
     except Exception as exc:
         raise RuntimeError("Could not prepare a résumé draft. Try again or add your experience manually in Profile.") from exc
+
+
+RECORD_ANCHORS = {"work_history": "title", "education": "name", "certifications": "name"}
+
+
+@dataclass
+class Grounding:
+    """The draft values the résumé text supports. `sources[role_id]` quotes each kept responsibility as the résumé
+    states it, in the order of that role's `responsibilities`. A proposed value is any value the draft offers within
+    the read limits; `rejected` counts the ones left out, by reason."""
+    sections: dict = field(default_factory=dict)
+    sources: dict = field(default_factory=dict)
+    skills: list = field(default_factory=list)
+    languages: list = field(default_factory=list)
+    proposed: int = 0
+    rejected: Counter = field(default_factory=Counter)
+    # A rewrite outside the length limits is replaced by its source, so the responsibility is kept.
+    rewrites_replaced: int = 0
+
+
+def ground_suggestions(text, suggestions):  # noqa: C901
     normalized = " ".join(text.split())
+    grounding = Grounding()
 
-    def grounded(value, limit):
+    def grounded(value, limit, reason):
         value = " ".join(value.split())
-        return value if value and len(value) <= limit and contains_text(normalized, value) else ""
+        if not value:
+            return ""
+        grounding.proposed += 1
+        if len(value) <= limit and contains_text(normalized, value):
+            return value
+        grounding.rejected[reason] += 1
+        return ""
 
-    rejected = Counter()
-    sections, work_source_quotes = {}, {}
-    for section in ("work_history", "education", "certifications"):
+    for section, anchor in RECORD_ANCHORS.items():
         rows = {}
         for item in getattr(suggestions, section)[:40]:
-            row = {key: grounded(value, 100 if key == "period" else 200)
+            row = {key: grounded(value, 100 if key == "period" else 200, "field_not_found_count")
                    for key, value in item.model_dump(exclude={"responsibilities"}).items()}
-            if not row.get("title" if section == "work_history" else "name"):
+            duties = item.responsibilities[:40] if section == "work_history" else []
+            if not row[anchor]:
+                # A record without its title or name is left out with everything it holds.
+                proposed_duties = sum(bool(entry.source.strip()) for entry in duties)
+                grounding.proposed += proposed_duties
+                grounding.rejected["untitled_record_field_count"] += sum(map(bool, row.values())) + proposed_duties
                 continue
             row["id"] = resume_record_id(section, row)
             if section == "work_history":
-                responsibilities, quotes = [], []
-                for entry in item.responsibilities[:40]:
+                responsibilities, sources = [], []
+                for entry in duties:
                     source = BULLET.sub("", " ".join(entry.source.split()))
+                    grounding.proposed += 1
                     if not 5 <= len(source) <= 2000:
-                        rejected["source_length_count"] += 1
+                        grounding.rejected["source_length_count"] += 1
                         continue
                     if not contains_text(normalized, source):
-                        rejected["source_not_found_count"] += 1
+                        grounding.rejected["source_not_found_count"] += 1
                         continue
                     rewrite = " ".join(entry.rewrite.split()) if entry.rewrite is not None else source
                     if not 5 <= len(rewrite) <= 2000:
-                        rejected["rewrite_length_count"] += 1
+                        grounding.rewrites_replaced += 1
                         rewrite = source
                     responsibilities.append(rewrite)
-                    if rewrite != source:
-                        quotes.append(source)
+                    sources.append(source)
                 row["responsibilities"] = responsibilities
-                work_source_quotes[row["id"]] = list(dict.fromkeys(quotes))
+                grounding.sources[row["id"]] = sources
             rows[row["id"]] = row
-        sections[section] = list(rows.values())
-    skills = []
+        grounding.sections[section] = list(rows.values())
     for name in suggestions.skills[:80]:
         skill = " ".join(name.split())
+        grounding.proposed += 1
         if not 1 <= len(skill) <= 100:
-            rejected["skill_length_count"] += 1
+            grounding.rejected["skill_length_count"] += 1
         elif not contains_text(normalized, skill):
-            rejected["skill_not_found_count"] += 1
+            grounding.rejected["skill_not_found_count"] += 1
         else:
-            skills.append(skill)
-    if rejected:
-        LOG.warning("resume_suggestions_rejected", extra=dict(rejected))
+            grounding.skills.append(skill)
     languages = {}
     for entry in suggestions.languages[:20]:
-        if name := grounded(_resume_language_name(entry), MAX_LANGUAGE_LENGTH):
+        if name := grounded(_resume_language_name(entry), MAX_LANGUAGE_LENGTH, "language_not_found_count"):
             languages.setdefault(name.casefold(), name)
-    return sections, {role_id: quotes for role_id, quotes in work_source_quotes.items() if quotes}, skills, list(languages.values())
+    grounding.languages = list(languages.values())
+    return grounding
+
+
+def model_suggestions(text):
+    grounding = ground_suggestions(text, read_suggestions(text))
+    if grounding.rejected or grounding.rewrites_replaced:
+        event("resume_suggestions_rejected", level="warn", **grounding.rejected,
+              rewrite_length_count=grounding.rewrites_replaced or None)
+    # The review shows the résumé's own words beside each rewritten responsibility.
+    source_quotes = {}
+    for role in grounding.sections["work_history"]:
+        if quotes := [source for source, shown in zip(grounding.sources[role["id"]], role["responsibilities"],
+                                                      strict=True) if shown != source]:
+            source_quotes[role["id"]] = list(dict.fromkeys(quotes))
+    return grounding.sections, source_quotes, grounding.skills, grounding.languages
 
 
 SUGGESTION_MODEL = OPENAI_MODEL
@@ -269,10 +311,6 @@ def docx_text(content: bytes) -> str:
     return text
 
 
-def fact_id(source: str) -> str:
-    return "resume-" + digest(" ".join(source.split()).casefold())[:24]
-
-
 def resume_record_id(section, row):
     fields = ("title", "company", "period") if section == "work_history" else ("name", "organization", "period")
     return section + "-" + digest("\0".join(row.get(field, "").casefold() for field in fields))[:24]
@@ -280,6 +318,19 @@ def resume_record_id(section, row):
 
 def _fact_key(text: str) -> str:
     return " ".join(text.split()).casefold()
+
+
+SKILL_PREFIX = "Skill: "
+
+
+def skill_fact(name: str) -> dict:
+    """The profile fact for a skill the résumé import added. Its ID depends on the name alone."""
+    skill = " ".join(name.split())
+    return {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": SKILL_PREFIX + skill}
+
+
+def skill_name(fact: dict) -> str:
+    return fact["text"].removeprefix(SKILL_PREFIX)
 
 
 EXPERIENCE_FACT_PREFIX = "experience-"
@@ -314,7 +365,7 @@ def profile_facts(profile):
     if all(fact["id"].startswith("skill-") for fact in facts):
         return facts + structured
     covered = {_fact_key(text) for text in seen}
-    covered.update(_fact_key(skill).removeprefix("skill: ") for skill in skills)
+    covered.update(_fact_key(skill_name(fact)) for fact in facts if fact["id"].startswith("skill-"))
     return [
         fact for fact in facts if fact["id"].startswith("skill-") or _fact_key(fact["text"]) not in covered
     ] + structured
@@ -328,8 +379,8 @@ def preview(profile: dict, text: str, filename: str) -> dict:
         raise ValueError("Use up to 40,000 characters of résumé text.")
     sections, work_source_quotes, skills, languages = model_suggestions(text)
     normalized = " ".join(text.split())
-    retained_skills = [fact["text"][7:] for fact in profile["facts"] if fact["id"].startswith("skill-resume-")
-                       and fact["text"].startswith("Skill: ") and contains_text(normalized, fact["text"][7:])]
+    retained_skills = [name for fact in profile["facts"] if fact["id"].startswith("skill-resume-")
+                       and contains_text(normalized, name := skill_name(fact))]
     skills = [*retained_skills, *skills]
     skill_names = {}
     for skill in skills:
@@ -341,7 +392,6 @@ def preview(profile: dict, text: str, filename: str) -> dict:
 def _merge_resume_sections(profile, requested):
     structured = {}
     fingerprints = dict(profile.get("resume", {}).get("imported_work", {}))
-    accepted_roles = set()
     for key in ("work_history", "education", "certifications"):
         rows = getattr(requested, key)
         if rows is None:
@@ -365,52 +415,33 @@ def _merge_resume_sections(profile, requested):
                 identities[identity] = record_id
                 if is_work:
                     fingerprints[record_id] = digest(data)
-            if is_work and existing.get(record_id) == data:
-                accepted_roles.add(row.id)
         if len(existing) > 40:
             raise ValueError("Keep at most 40 entries in each résumé section.")
         structured[key] = list(existing.values())
-    return structured, fingerprints, accepted_roles
+    return structured, fingerprints
 
 
 def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
-    old_entries = {row["id"]: row for row in profile.get("resume_evidence", []) if row["owned"]}
-    structured, fingerprints, accepted_roles = _merge_resume_sections(profile, requested)
-    grouped_sources = set()
-    for role in requested.work_history or ():
-        if role.id in accepted_roles:
-            grouped_sources.update(text.casefold() for text in role.responsibilities)
-    grouped_sources.update(source.casefold() for role_id in accepted_roles
-                           for source in requested.work_source_quotes.get(role_id, []))
-
-    facts = {}
-    for existing in profile_facts(profile):
-        key = existing["id"]
-        old = old_entries.get(key)
-        if old and existing["text"] == old.get("suggested_text", old["source"]):
-            previous_source = old["source"].casefold()
-            if any(previous_source in source for source in grouped_sources):
-                continue
-        facts[key] = existing
+    structured, fingerprints = _merge_resume_sections(profile, requested)
+    facts = {fact["id"]: fact for fact in profile_facts(profile)}
     if requested.skills is not None or requested.dismissed_skills:
-        dismissed = {f"Skill: {' '.join(skill.split())}".casefold() for skill in requested.dismissed_skills}
+        # Match the saved name, which a profile edit can change without changing the ID.
+        dismissed = {skill_name(skill_fact(skill)).casefold() for skill in requested.dismissed_skills}
         for key, fact in list(facts.items()):
-            if key.startswith("skill-resume-") and (requested.skills is not None or fact["text"].casefold() in dismissed):
+            if key.startswith("skill-resume-") and (requested.skills is not None
+                                                     or skill_name(fact).casefold() in dismissed):
                 del facts[key]
-        seen = {fact["text"].casefold() for fact in facts.values() if fact["id"].startswith("skill-")}
+        seen = {skill_name(fact).casefold() for fact in facts.values() if fact["id"].startswith("skill-")}
         for skill in requested.skills or ():
-            skill = " ".join(skill.split())
-            if not skill or len(skill) > 100:
+            fact = skill_fact(skill)
+            if not 1 <= len(name := skill_name(fact)) <= 100:
                 raise ValueError("Skills must be between 1 and 100 characters.")
-            text = "Skill: " + skill
-            if text.casefold() not in seen:
-                facts["skill-resume-" + digest(skill.casefold())[:24]] = {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": text}
-                seen.add(text.casefold())
+            if name.casefold() not in seen:
+                facts[fact["id"]] = fact
+                seen.add(name.casefold())
     saved = {**profile, **structured, "facts": list(facts.values())}
     saved["facts"] = profile_facts(saved)
-    fact_ids = {fact["id"] for fact in saved["facts"]}
-    evidence = [row for row in profile.get("resume_evidence", []) if row["id"] in fact_ids]
-    metadata = {"filename": safe_name(requested.filename), "imported_at": imported_at, "count": len(evidence)}
+    metadata = {"filename": safe_name(requested.filename), "imported_at": imported_at}
     if fingerprints:
         roles = structured.get("work_history", profile.get("work_history", []))
         metadata["imported_work"] = {row["id"]: fingerprints[row["id"]] for row in roles if row["id"] in fingerprints}
@@ -420,4 +451,4 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     languages = sorted(existing_languages | (imported_names - existing_names))
     if len(languages) > 20:
         raise ValueError("Keep at most 20 languages.")
-    return {**saved, "languages": languages, "resume_evidence": evidence, "resume": metadata}
+    return {**saved, "languages": languages, "resume": metadata}

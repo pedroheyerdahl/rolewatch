@@ -1,11 +1,15 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import type { JobCounts, JobMetadata } from './types';
 
+// A lapsed session or a blocked workspace can't be retried, so the request ends on the sign-in page.
+const signInProblems: Record<number, string> = { 401: '/sign-in', 423: '/sign-in?problem=blocked' };
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/${url}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
+  if (response.status in signInProblems) window.location.assign(signInProblems[response.status]);
   if (!response.ok) {
     const problem: { detail?: unknown } | null = await response.json().catch(() => null);
     const detail = problem?.detail;
@@ -49,7 +53,7 @@ export function jobMetadataQuery(filtersQuery: string) {
   };
 }
 
-export async function refreshQueries(queryClient: QueryClient, queryKey: string[]) {
+export async function refreshQueries(queryClient: QueryClient, queryKey: readonly string[]) {
   const filter = { queryKey };
   // Replace even a first request that captured the old results.
   await queryClient.cancelQueries(filter);

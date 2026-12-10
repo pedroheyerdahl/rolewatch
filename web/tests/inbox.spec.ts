@@ -365,6 +365,19 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   }
 });
 
+test('a saved inbox link drops retired status filters and keeps current ones', async ({ page }) => {
+  await mockLatestRun(page, () => runSummary(false));
+  const statuses: string[][] = [];
+  await page.route('**/api/jobs/browse?*', (route) => {
+    statuses.push(new URL(route.request().url()).searchParams.getAll('status'));
+    return route.fulfill({ json: browseResponse([pollingJob]) });
+  });
+  await page.goto('/inbox?status=Assessment+unavailable&status=Needs+review&status=');
+  await expect(page.getByRole('button', { name: /Data Engineer.*Example/ })).toBeVisible();
+  expect(statuses.length).toBeGreaterThan(0);
+  expect(statuses.every((status) => status.join() === 'Needs review')).toBe(true);
+});
+
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
   await mockLatestRun(page, () => ({ ...runSummary(false), full_search_completed: true }));
   const requested: URL[] = [];
@@ -988,3 +1001,19 @@ test('status choices stay visible while counts refresh and can be cleared by key
   await expect(sort).toHaveText('Recent');
   await expect(page.getByRole('searchbox', { name: 'Search titles or companies' })).toBeFocused();
 });
+
+for (const [status, destination] of [
+  [401, '/sign-in'],
+  [423, '/sign-in?problem=blocked'],
+] as const) {
+  test(`a ${status} answer sends the inbox to sign-in instead of offering a retry`, async ({
+    page,
+  }) => {
+    await mockLatestRun(page, () => runSummary(false));
+    await page.route('**/api/jobs/browse?*', (route) =>
+      route.fulfill({ status, json: { detail: 'Retry cannot fix this.' } }),
+    );
+    await page.goto('/inbox');
+    await expect(page).toHaveURL(destination);
+  });
+}

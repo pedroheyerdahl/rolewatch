@@ -173,6 +173,6 @@ def _send_email(kind: str, identity: str, message: Callable[[str, str], dict], *
             if b"invalid_idempotent_request" in detail:
                 return True
         event(failure_event, level="warn", reason="http_error", status=error.code)
-    except (OSError, HTTPResponseError, ValueError):
+    except (OSError, ValueError):
         event(failure_event, level="warn", reason="unreadable_response")
     return False

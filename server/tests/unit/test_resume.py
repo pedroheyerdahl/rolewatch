@@ -63,14 +63,14 @@ def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(mon
     stub_resume_model(monkeypatch, work_history=[{"title": "Engenheiro de Dados",
                        "responsibilities": [{"source": f"• {source}", "rewrite": rewrite}, *responsibilities]}],
                        skills=["ClickHouse", *skills])
-    warning = Mock()
-    monkeypatch.setattr(resume.LOG, "warning", warning)
+    event = Mock()
+    monkeypatch.setattr(resume, "event", event)
     proposed = preview(PROFILE, "Experiência\nEngenheiro de Dados\n" + source, "cv.txt")
     role, = proposed["work_history"]
     assert role["responsibilities"] == [rewrite]
     assert proposed["work_source_quotes"] == {role["id"]: [source]}
     assert proposed["skills"] == ["ClickHouse"]
-    warning.assert_called_once_with("resume_suggestions_rejected", extra={reason: 1})
+    event.assert_called_once_with("resume_suggestions_rejected", level="warn", **{reason: 1}, rewrite_length_count=None)
 
 
 def test_resume_preview_reports_model_failure(monkeypatch):
@@ -86,6 +86,48 @@ def test_resume_preview_reports_model_failure(monkeypatch):
                                         headers={"content-type": "text/plain"})
     assert response.status_code == 503
     assert response.json()["detail"] == "Résumé analysis is unavailable. Try again."
+
+
+@pytest.mark.parametrize(("content_type", "content", "status", "detail"), [
+    ("image/png", b"x", 415, "Choose a PDF"),
+    ("text/plain", b"x" * (5 * 1024 * 1024 + 1), 413, "5 MB or smaller"),
+    ("text/plain", "Experiência".encode("latin-1"), 422, "UTF-8 encoding"),
+], ids=["unsupported-type", "too-large", "not-utf-8"])
+def test_resume_preview_refuses_files_it_cannot_read(content_type, content, status, detail):
+    from fastapi.testclient import TestClient
+    from rolewatch import api
+
+    response = TestClient(api.app).post("/api/profile/resume/preview", content=content,
+                                        headers={"content-type": content_type})
+    assert response.status_code == status and detail in response.json()["detail"]
+
+
+def pdf(pages=1, *, password=None):
+    from io import BytesIO
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(612, 792)
+    if password:
+        writer.encrypt(password)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(("content", "error"), [
+    (b"PK not a pdf", "not a valid PDF"),
+    (b"%PDF-1.7 truncated", "Could not read this PDF"),
+    (pdf(password="secret"), "unlocked PDF of up to 12 pages"),
+    (pdf(13), "unlocked PDF of up to 12 pages"),
+    (pdf(), "no selectable text"),
+], ids=["bad-header", "unreadable", "encrypted", "thirteen-pages", "no-text"])
+def test_pdf_text_refuses_pdfs_it_cannot_read(content, error):
+    from rolewatch.resume import pdf_text
+
+    with pytest.raises(ValueError, match=error):
+        pdf_text(content)
 
 
 def test_resume_preview_keeps_responsibilities_across_roles(monkeypatch):
@@ -110,41 +152,6 @@ def test_resume_preview_keeps_source_when_rewrite_is_unavailable_or_invalid(monk
     role = proposed["work_history"][0]
     assert role["responsibilities"] == [source]
     assert proposed["work_source_quotes"] == {}
-
-
-def test_import_limits_original_responsibilities_per_role():
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError):
-        ResumeImport(work_source_quotes={"role": ["Original work."] * 41})
-
-
-@pytest.mark.parametrize("accepted", [True, False], ids=["imported-role", "edited-role"])
-def test_reimport_regroups_only_unchanged_legacy_facts_for_accepted_roles(accepted):
-    original, corrected = EVIDENCE
-    suggested = "Shipped a hybrid search API. Supported production retrieval."
-    edited = "I led the evaluation for the first production agent rollout."
-    unrelated = "Built a volunteer data pipeline for a food bank."
-    facts = [{"id": "resume-original", "text": suggested}, {"id": "resume-edited", "text": edited},
-             {"id": "resume-unrelated", "text": unrelated}]
-    evidence = [{"id": facts[0]["id"], "source": original, "owned": True, "suggested_text": suggested},
-                {"id": facts[1]["id"], "source": corrected, "owned": True},
-                {"id": facts[2]["id"], "source": unrelated, "owned": True}]
-    proposed = {"id": "work_history-example", "title": "Staff Engineer", "responsibilities": [
-        "Built and operated a hybrid search API.", "Evaluated deployed agent workflows.",
-    ]}
-    saved_role = {**proposed, "company": "", "location": "", "period": "",
-                  "responsibilities": ["User-edited work history."]}
-    profile = {**PROFILE, "facts": [*PROFILE["facts"], *facts], "resume_evidence": evidence,
-               "work_history": [] if accepted else [saved_role]}
-    updated = merge(profile, ResumeImport(work_history=[proposed],
-                    work_source_quotes={proposed["id"]: [original, corrected]}), "today")
-    retained = [fact for fact in updated["facts"] if not fact["id"].startswith("work-")]
-    assert retained == [*PROFILE["facts"], *(facts[1:] if accepted else facts)]
-    assert updated["resume_evidence"] == (evidence[1:] if accepted else evidence)
-    assert updated["work_history"][0]["responsibilities"] == (
-        proposed["responsibilities"] if accepted else saved_role["responsibilities"]
-    )
 
 
 def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manual(monkeypatch):

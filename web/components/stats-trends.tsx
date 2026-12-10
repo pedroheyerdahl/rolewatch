@@ -5,7 +5,7 @@ import { useT } from './locale-provider';
 
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiQuery } from '../lib/api-client';
+import { api, apiQuery, refreshQueries } from '../lib/api-client';
 import { ApplicationFlow, type ApplicationReport } from './application-flow';
 import { RetryAlert } from './workflow-feedback';
 import { WorkspaceSelect } from './workspace-select';
@@ -288,10 +288,7 @@ export function StatsTrends() {
         }
       } finally {
         controller.current = null;
-        const reports = { queryKey: skillReportsKey };
-        // Discard reports requested before the batch saved its results.
-        await queryClient.cancelQueries(reports);
-        await queryClient.invalidateQueries(reports);
+        await refreshQueries(queryClient, skillReportsKey);
       }
     },
   });

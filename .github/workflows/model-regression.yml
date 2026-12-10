@@ -9,7 +9,7 @@ on:
         options: [panel, prompt-tests, record]
         default: panel
       overrides:
-        description: Space-separated module.CONSTANT=value overrides, such as preferred.OPENAI_MODEL=openai:gpt-6.1-terra
+        description: Space-separated module.CONSTANT=value overrides, such as preferred.OPENAI_MODEL=openai:gpt-6-luna
         type: string
         default: ''
       target:

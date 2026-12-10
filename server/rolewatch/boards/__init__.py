@@ -6,6 +6,7 @@ from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, employment_terms, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
+from .facts import board_facts
 
 ADAPTERS = {
     **feeds.ADAPTERS,
@@ -54,16 +55,34 @@ def validate_source(kind: str, url: str) -> str:
     parts = https_parts(url)
     hostname = career.teamtailor_board_host(parts.hostname) if kind == "teamtailor" else parts.hostname
     adapter = ADAPTERS[kind]
-    hosts, route, _ = adapter.route
-    match = route.fullmatch(adapter.route_target(parts))
-    slug = unquote(match.group(1)) if match else ""
-    host = matches_host(hosts, hostname)
-    if (not host or parts.fragment or not match
+    slug = _route_slug(kind, parts)
+    host = matches_host(adapter.route[0], hostname)
+    if (not host or parts.fragment
             or (kind == "workday" and host.group(1) != slug)
             or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
         raise ValueError("Unsupported public ATS endpoint")
     # Query parameters are not part of board identity and can carry provider options.
     return urlunsplit(("https", hostname, parts.path.rstrip("/"), parts.query if adapter.query_route else "", ""))
+
+
+def board_name(kind: str, board_url: str, link: str | None = None) -> str:
+    """The employer name a validated board's URL carries: the account in its host or path, or the one employer a
+    single-company site serves. A job link on the board names its employer the way the board's adapter does. It labels
+    the board until its postings name their employer."""
+    if link and (lead := ats_lead(link)) and lead[0]["url"] == board_url:
+        return lead[0]["name"]
+    adapter, parts = ADAPTERS[kind], https_parts(board_url)
+    if adapter.opening and adapter.opening[2]:
+        return adapter.opening[2]
+    if isinstance(adapter.route[0], re.Pattern) and not adapter.query_route:
+        return parts.hostname.split(".")[0]
+    return _route_slug(kind, parts)
+
+
+def _route_slug(kind, parts):
+    adapter = ADAPTERS[kind]
+    match = adapter.route[1].fullmatch(adapter.route_target(parts))
+    return unquote(match.group(1)) if match else ""
 
 
 def posting_key(kind: str, board_url: str, requisition: str) -> str:
@@ -73,14 +92,6 @@ def posting_key(kind: str, board_url: str, requisition: str) -> str:
 def ats_identity_key(key: str) -> str:
     """Convert a native posting key to its persisted opening alias."""
     return "ats:" + key.casefold()
-
-
-def _detail_board_lead(parts, path):
-    for kind, adapter in ADAPTERS.items():
-        if lead := match_opening(adapter, parts, path):
-            name, endpoint, requisition = lead
-            return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
-    return None
 
 
 def ats_lead(url: str):
@@ -93,18 +104,26 @@ def ats_lead(url: str):
     path = opening_path(parts)
     if lead := feeds.turing_lead(parts, path):
         return lead
-    if parts.hostname not in feeds.PUBLIC_FEEDS:
-        return _detail_board_lead(parts, path)
-    kind, endpoint, pattern = feeds.PUBLIC_FEEDS[parts.hostname]
-    match = re.fullmatch(pattern, path)
-    if not match:
+    for kind, adapter in ADAPTERS.items():
+        if lead := match_opening(adapter, parts, path):
+            name, endpoint, requisition = lead
+            try:
+                return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
+            except ValueError:
+                return None
+    return None
+
+
+def url_identity_key(url: str):
+    """The opening alias a supported job URL names: its board's posting key, with the requisition as the URL writes
+    it, or None."""
+    if not (lead := ats_lead(url)):
         return None
-    slug, requisition = match.groups()
-    try:
-        board_url = validate_source(kind, endpoint.format(slug))
-    except ValueError:
-        return None
-    return {"name": slug, "kind": kind, "url": board_url}, requisition.lower()
+    board, requisition = lead
+    adapter = ADAPTERS[board["kind"]]
+    if adapter.url_requisition and (parts := url_parts(url)):
+        requisition = adapter.url_requisition(parts, opening_path(parts)) or requisition
+    return ats_identity_key(posting_key(board["kind"], board["url"], requisition))
 
 
 def watchable_board(url: str) -> tuple[str, str]:
@@ -127,7 +146,7 @@ def _board_index(url):
             return kind, validate_source(kind, endpoint.format(path[1:]))
         if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{SITE_SLUG}", path):
             return "smartrecruiters", validate_source(
-                "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
+                "smartrecruiters", smartrecruiters.ADAPTER.opening[1].format(name=path[1:]))
         for kind in (kind for kind in ADAPTERS if kind not in UNWATCHABLE_KINDS):
             try:
                 return kind, validate_source(kind, url)
@@ -173,6 +192,10 @@ def posting_location(kind, raw):
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
+    if kind == "greenhouse" and not workplace:
+        # Greenhouse states the mode in a custom metadata field.
+        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
+                          if claim.value.mode), None)
     screening = raw.get("screening_locations") or labels
     if adapter and adapter.screening:
         screening = adapter.screening(raw, screening)

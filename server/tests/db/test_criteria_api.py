@@ -251,6 +251,12 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     saved = api_client.get("/api/profile").json()
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
 
+    # A renamed import keeps its ID and is dismissed by the name it now shows.
+    renamed = [{**fact, "text": "Skill: Go"} if fact["text"] == "Skill: SQL" else fact for fact in saved["facts"]]
+    assert api_client.put("/api/profile", json={"facts": renamed, "languages": []}).status_code == 200
+    assert api_client.put(path, json={"dismissed_skills": ["go"]}).status_code == 200
+    assert {fact["text"] for fact in api_client.get("/api/profile").json()["facts"]} == {"Skill: Rust"}
+
 
 def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
     before = api_client.get("/api/profile").json()
@@ -545,3 +551,14 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (started["id"],))
     existing = api_client.post("/api/runs", json={"kind": "search"}).json()
     assert existing == {**started, "phase": "screening"}
+
+
+def test_resume_migration_drops_the_retired_evidence_and_count(conn):
+    from psycopg.types.json import Jsonb
+    from rolewatch.migrations import resume_import
+
+    old = {"facts": [], "languages": [], "resume_evidence": [], "resume": {"filename": "cv.pdf", "count": 0}}
+    conn.execute("UPDATE profile SET data=%s", (Jsonb(old),))
+    resume_import.drop_evidence(conn, 43)
+    assert conn.execute("SELECT data FROM profile").fetchone()["data"] == {
+        "facts": [], "languages": [], "resume": {"filename": "cv.pdf"}}

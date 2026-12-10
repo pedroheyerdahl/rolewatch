@@ -1,4 +1,6 @@
 """Evaluate the screening graph on synthetic cases or saved decisions."""
+# The only target that reads a live workspace: its frozen sample and its history replay.
+ACCEPTS_WORKSPACE = True
 import argparse
 import json
 import re
@@ -6,32 +8,35 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from psycopg import sql
-
-from ... import graph
+from ... import application_facts, description_facts, employer, graph
 from ...boards.application import Form
 from ...config import exa_configured
+from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
-from ...queues import CANONICAL_JOB, SCREENING_INPUT
-from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
-                      profile_data, replay_workspace_id, with_board_facts)
+from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
+from ...store import (POLICY, bind_workspace, db, digest, posting_board_facts, profile_data, replay_workspace_id,
+                      with_board_facts)
 from ..decision_set import LOCATION_REASONS, decision_rows
-from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
+from ..posting_facts_sample import stored_form
+from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, measured
 from ..screening_sample import sample_rows, write_sample
-from .application_facts import stored_form
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
                    "primary_work", "screening_criterion", "screening_stage", "unknowns"}
-EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
+EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence",
+                   "missing_skills"}
+# The saved missing skills a card flags, read back from the flag the fit step writes.
+MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
 LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
-APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
+# The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
+# judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
+SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
 # A rejection is an employer outcome. An explicit candidate skip is negative.
-DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
-                        WHEN j.status='Decided not to apply' THEN 'skip' END"""
+DECISION_CASE = f"CASE WHEN {SKIPPED} THEN 'skip' WHEN {APPLICATIONS} THEN 'consider' END"
 
 # One comparison per opening, using the posting saved with the assessment.
 # Use the last saved automatic screening from a run started by the first recorded decision,
@@ -40,7 +45,7 @@ REPLAY_ROWS = f"""
 WITH decisions AS (
  SELECT j.id, {DECISION_CASE} AS label,
         (SELECT min(e.recorded_at) FROM application_events e WHERE e.job_id=j.id
-         AND e.status IN ({APPLIED_STATUS_SQL},'Decided not to apply')) AS decided_at
+         AND e.status<>'Not applied yet') AS decided_at
  FROM jobs j WHERE {CANONICAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
 )
 SELECT d.label, screening.stratum, screening.version, screening.input, screening.result AS original_result
@@ -68,12 +73,17 @@ def decision_evidence(decision, *, include_profile_question=False):
 
 
 def flagged(row):
-    """Whether a flag case was handled right: kept visible with something to ask the user, or, when it was declined for
-    its location, hidden by a location rule. Scored from the saved card, so a baseline report is judged by the same
-    rule as the run it is compared with."""
+    """Whether a flag case was handled right: kept visible with something to ask the user, hidden by another saved
+    setting, such as work the brief avoids or a posting language, or, when it was declined for its location, hidden by
+    a location rule. A location hide of a case declined for another reason counts against, since the decision does
+    not confirm the place. Scored from the saved card, so a baseline report is judged by the same rule as the run it
+    is compared with."""
     card = row.get("result") or {}
     if row.get("current") == "excluded":
-        return row.get("reason") in LOCATION_REASONS and card.get("screening_criterion") in LOCATION_CRITERIA
+        criterion = card.get("screening_criterion")
+        if criterion in LOCATION_CRITERIA:
+            return row.get("reason") in LOCATION_REASONS
+        return criterion in SETTING_CRITERIA
     return row.get("current") in VISIBLE_OUTCOMES and (
         card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
 
@@ -132,7 +142,8 @@ def legacy_rows(case, profiles):
     expected = case.get("expected")
     if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
             or expected.keys() - EXPECTED_FIELDS
-            or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
+            or not all(isinstance(value, str) for field, value in expected.items() if field not in ("evidence", "missing_skills"))
+            or not all(isinstance(skill, str) for skill in expected.get("missing_skills", []))):
         raise ValueError(f"Case {case['id']} needs supported expectation fields and an outcome of visible or excluded.")
     evidence = expected.get("evidence", [])
     if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
@@ -168,7 +179,8 @@ def fixture_panel(path):
             rows.append({"version": row["id"], "label": "consider" if row["expected"]["outcome"] == "visible" else "skip",
                          "expected": row["expected"], "stratum": None,
                          "input": {"posting": posting, "profile": row["profile"]},
-                         "group": case.get("group"), "split": case.get("split")})
+                         "group": case.get("group"), "split": case.get("split"),
+                         "expected_facts": case.get("expected_facts")})
     return {"version": data["version"], "digest": digest(data)}, rows
 
 
@@ -189,7 +201,8 @@ def fixture_score(item):
         return None
     actual = item.get("result") or {}
     screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
-    actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
+    actual = {**actual, "outcome": "excluded" if screened_out else "visible",
+              "missing_skills": [match[1] for flag in actual.get("uncertainties", ()) if (match := MISSING_SKILL.fullmatch(flag))]}
     expected = item["expected"]
     mismatches = {field: actual.get(field) for field, value in expected.items()
                   if field not in ("evidence", "unknowns") and actual.get(field) != value}
@@ -207,7 +220,7 @@ def fixture_score(item):
 
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
-FACT_STEPS = ("application_requirements", "description_location", "description_facts", "research_facts")
+FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, employer.STEP)
 SEARCH_STEPS = ("eligibility_research",)
 
 
@@ -237,7 +250,7 @@ def rows_with_board_facts(workspace, rows):
     return rows
 
 
-def cases(args):
+def cases(args):  # noqa: C901
     if args.baseline_report is not None and not args.dataset:
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
                    for item in args.baseline_report["items"]):
@@ -270,7 +283,8 @@ def cases(args):
         with bind_workspace(workspace), db() as conn:
             rows = conn.execute(REPLAY_ROWS).fetchall()
             profile = profile_data(conn) if args.current_brief else None
-        rows = rows_with_board_facts(workspace, rows)
+        # Saved decisions are workspace data, so the runner keeps the reports under data/evals/.
+        rows = [{**row, "private": True} for row in rows_with_board_facts(workspace, rows)]
         if not rows and not args.baseline:
             raise ValueError("No labeled decisions have a comparable screening.")
         panel = None
@@ -381,9 +395,7 @@ def summary(rows):
     usable = [row for row in rows if row["current"] != "unavailable"]
     failures = {}
     for row in usable:
-        # Older Model regression reports have the result and expectations but no scored checks.
-        checks = row["failed_checks"] if "failed_checks" in row else fixture_score(row)
-        if checks:
+        if checks := row["failed_checks"]:
             failures[row.get("id") or row["version"]] = checks
     false_drops = sorted(case for case, checks in failures.items() if checks.get("outcome") == "excluded")
     missed_conflicts = sorted(case for case, checks in failures.items() if checks.get("outcome") == "visible")
@@ -409,6 +421,115 @@ def preserved_unknowns(row):
     return scalar + len(listed) - len(missing_unknowns(listed, result.get("unknowns")))
 
 
+def markdown_details(report, _amount, _whole):
+    quality = report["quality"]
+    lines = []
+    if "quality_cases" in quality:
+        lines.extend(["", f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed across "
+                      f"{quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}"])
+    if "comparable_consider" in quality:
+        kept = quality["comparable_consider"] - quality["current_screened_out"]
+        removed = quality["comparable_skip"] - quality["current_unwanted_in_inbox"]
+        lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
+                      f"bad removed {removed} of {quality['labeled_skip']}** · "
+                      f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
+        flag = [row for row in report["items"] if row.get("label") == "flag"]
+        if flag:
+            settled = [row for row in flag if row["current"] == "excluded" and flagged(row)]
+            located = sum((row.get("result") or {}).get("screening_criterion") in LOCATION_CRITERIA for row in settled)
+            hidden = sum(row["current"] == "excluded" for row in flag) - len(settled)
+            right = sum(map(flagged, flag))
+            unavailable = sum(row["current"] == "unavailable" for row in flag)
+            lines.extend(["", f"**Flagged correctly {right} of {len(flag)}** (hidden by a location rule for a "
+                          f"location decline {located}, by another setting {len(settled) - located}) · "
+                          f"shown without a flag "
+                          f"{len(flag) - right - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
+        by_reason = {}
+        for row in report["items"]:
+            # Only the decision set records why an opening was declined.
+            if row.get("label") == "skip" and (reason := row.get("reason")):
+                total, gone = by_reason.get(reason, (0, 0))
+                by_reason[reason] = (total + 1, gone + (row["current"] == "excluded"))
+        if by_reason:
+            lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
+            lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))
+    if "cases_missing_expected_evidence" in quality:
+        lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
+                      f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
+    if issues := [row for row in report["items"] if row.get("screening_issues") and row["status"] != "ok"]:
+        lines.extend(["", "| Incomplete screening | Issues |", "| --- | --- |"])
+        lines.extend(f"| `{row['id']}` | {', '.join(row['screening_issues'])} |" for row in issues)
+    return lines
+
+
+def configure(args, recorded):
+    if args.max_calls is None and args.dataset and args.dataset.is_file():
+        args.max_calls = 120
+    if args.mode == "replay" and "providers" not in recorded and not (args.dataset and args.dataset.is_file()):
+        raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
+
+
+def review_digest(header, rows, workspace):
+    """What the owner reviewed on a traffic sample. Cached replies reproduce it though elapsed time and spend change."""
+    return digest({
+        "workspace": str(workspace),
+        "settings": {key: header.get(key) for key in
+                     ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
+        "items": [{key: row.get(key) for key in
+                   ("id", "quality", "status", "current", "result", "screening_features", "screening_issues", "error", "path",
+                    "cost_usd", "latency_ms")} for row in rows],
+    })
+
+
+PROMOTION_QUALITY = ("case_count", "primary_before", "primary_after", "secondary_before", "secondary_after")
+FEATURE_LOSSES = ("lost_warranted_questions", "lost_supported_recommendations")
+
+
+def promotion_verdict(evidence, thresholds, challenge_failure):
+    """Promote on the owner's adjudicated traffic cohort, with fresh traffic cost and live p95 in place of the
+    fixture's. Missing review or measures leave the verdict inconclusive before quality can reject it."""
+    quality = evidence["adjudicated_quality"]
+    if (evidence.get("feature_review_complete") is not True or evidence.get("challenge_complete") is not True
+            or any(not isinstance(evidence.get(key), list) for key in FEATURE_LOSSES)):
+        return "inconclusive"
+    arms = [{"primary_errors": quality[f"primary_{arm}"], "secondary_errors": quality[f"secondary_{arm}"],
+             "cost": evidence.get(f"traffic_cost_{arm}"), "p95": evidence.get(f"live_p95_{arm}"),
+             "retained_p95": evidence.get(f"live_retained_p95_{arm}")} for arm in ("before", "after")]
+    if not measured(*(arm[key] for arm in arms for key in ("cost", "p95", "retained_p95"))):
+        return "inconclusive"
+    rejected = (challenge_failure or bool(evidence.get("new_challenge_failures"))
+                or any(evidence[key] for key in FEATURE_LOSSES))
+    return impact_verdict(*arms, thresholds, case_count=quality["case_count"], new_challenge_failure=rejected)
+
+
+def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
+                 challenge_failure, review_workspace):
+    header = report["header"]
+    previous_header = saved.get("header", {})
+    summary = report["comparison"]["summary"]
+    verdict = "inconclusive"
+    if evidence is not None:
+        # The adjudicated cohort is a separate denominator from the fixture panel.
+        quality = evidence.get("adjudicated_quality", {})
+        if isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
+                                             for field in PROMOTION_QUALITY):
+            if review_workspace is not None:
+                before_digest = review_digest(previous_header, baseline.values(), review_workspace)
+                digests = {"baseline_review_digest": before_digest,
+                           "candidate_review_digest": header.get("review_digest")}
+                if (previous_header.get("review_digest") != before_digest
+                        or any(evidence.get(key) != value for key, value in digests.items())
+                        or quality["case_count"] != summary["candidate"]["quality_completed"]):
+                    return {"verdict": "inconclusive", "component_verdict": component,
+                            "reason": "promotion_evidence_mismatch"}
+            verdict = promotion_verdict(evidence, header["thresholds"], challenge_failure)
+            if verdict != "inconclusive" and all(
+                "primary_errors" in arm and "secondary_errors" in arm for arm in (before, after)
+            ) and exceeds_quality_allowance(before, after, case_count):
+                verdict = "reject"
+    return {"verdict": verdict, "component_verdict": component}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build a private screening traffic sample.")
     parser.add_argument("--build", type=Path, required=True, metavar="DIR")
@@ -430,77 +551,3 @@ def main(argv=None):
 if __name__ == "__main__":
     raise SystemExit(main())
 
-
-def markdown_details(report, _amount, _whole):
-    quality = report["quality"]
-    lines = []
-    if "comparable_consider" in quality:
-        kept = quality["comparable_consider"] - quality["current_screened_out"]
-        removed = quality["comparable_skip"] - quality["current_unwanted_in_inbox"]
-        lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
-                      f"bad removed {removed} of {quality['labeled_skip']}** · "
-                      f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
-        flag = [row for row in report["items"] if row.get("label") == "flag"]
-        if flag:
-            located = sum(row["current"] == "excluded" and flagged(row) for row in flag)
-            hidden = sum(row["current"] == "excluded" for row in flag) - located
-            right = sum(map(flagged, flag))
-            unavailable = sum(row["current"] == "unavailable" for row in flag)
-            lines.extend(["", f"**Flagged correctly {right} of {len(flag)}** (hidden by a location rule for a "
-                          f"location decline {located}) · shown without a flag "
-                          f"{len(flag) - right - hidden - unavailable} · hidden {hidden} · unavailable {unavailable}"])
-        by_reason = {}
-        for row in report["items"]:
-            # Only the decision set records why an opening was declined.
-            if row.get("label") == "skip" and (reason := row.get("reason")):
-                total, gone = by_reason.get(reason, (0, 0))
-                by_reason[reason] = (total + 1, gone + (row["current"] == "excluded"))
-        if by_reason:
-            lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
-            lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))
-    if "cases_missing_expected_evidence" in quality:
-        lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
-                      f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
-    return lines
-
-
-def configure(args, recorded):
-    if args.max_calls is None and args.dataset and args.dataset.is_file():
-        args.max_calls = 120
-    if args.mode == "replay" and "providers" not in recorded and not (args.dataset and args.dataset.is_file()):
-        raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
-
-
-def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
-                 challenge_failure, review_workspace):
-    header = report["header"]
-    previous_header = saved.get("header", {})
-    summary = report["comparison"]["summary"]
-    verdict = "inconclusive"
-    if evidence is not None:
-        # The adjudicated cohort is a separate denominator from the fixture panel.
-        quality = evidence.get("adjudicated_quality", {})
-        quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
-        if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
-                                            for field in quality_fields)):
-            if review_workspace is not None:
-                before_digest = review_digest(previous_header, baseline.values(), review_workspace)
-                digests = {"baseline_review_digest": before_digest,
-                           "candidate_review_digest": header.get("review_digest")}
-                if (previous_header.get("review_digest") != before_digest
-                        or any(evidence.get(key) != value for key, value in digests.items())
-                        or quality["case_count"] != summary["candidate"]["quality_completed"]):
-                    return {"verdict": "inconclusive", "component_verdict": component,
-                            "reason": "promotion_evidence_mismatch"}
-            verdict = impact_verdict(
-                {"primary_errors": quality["primary_before"], "secondary_errors": quality["secondary_before"]},
-                {"primary_errors": quality["primary_after"], "secondary_errors": quality["secondary_after"]},
-                header["thresholds"], case_count=quality["case_count"],
-                new_challenge_failure=challenge_failure or bool(evidence.get("new_challenge_failures")),
-                promotion=evidence,
-            )
-            if verdict != "inconclusive" and all(
-                "primary_errors" in arm and "secondary_errors" in arm for arm in (before, after)
-            ) and exceeds_quality_allowance(before, after, case_count):
-                verdict = "reject"
-    return {"verdict": verdict, "component_verdict": component}

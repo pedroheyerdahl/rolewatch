@@ -10,7 +10,6 @@ from . import source_http
 from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, career, posting_key,
                      posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
-from .boards.facts import board_facts
 
 
 class PartialBoardRead(Exception):
@@ -30,7 +29,7 @@ def _board_result(future):
 
 def _throttled(source, cause):
     if isinstance(cause, workday.WorkdayRateLimited):
-        return not isinstance(cause, workday.WorkdayStopped)  # A read its run stopped gets no second pass.
+        return True
     return source["kind"] in ENTERPRISE_KINDS and isinstance(cause, HTTPError) and cause.code in (429, 503)
 
 
@@ -83,7 +82,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),  # noqa: C901
             known_postings=None, refresh=None, without_posting=(), outcomes=None, saved_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 
@@ -150,6 +149,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
+                    except source_http.ReadStopped as exc:
+                        error = exc  # The read ends with what it fetched, whatever else failed before the stop.
                     except (OSError, ValueError) as exc:
                         key = keys.get(target) if adapter.new_detail_limit is not None else None
                         if isinstance(exc, career.PageWithoutPosting) and key in known_postings:
@@ -167,14 +168,15 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             if outcomes is not None:
                                 outcomes.setdefault("without_posting", set()).add(key)
                             continue
-                        # Keep a throttle as the cause, so the board still gets its second pass.
-                        if error is None or (_throttled(source, exc)
+                        # Keep a throttle as the cause, so the board still gets its second pass, unless the read
+                        # was stopped, which keeps what it fetched instead.
+                        if error is None or (_throttled(source, exc) and not isinstance(error, source_http.ReadStopped)
                                              and (getattr(exc, "attempted", False) or not _throttled(source, error))):
                             error = exc
             except CancelledError:
                 pool.shutdown(cancel_futures=True)
                 raise
-        if missing_schema:
+        if missing_schema and not isinstance(error, source_http.ReadStopped):
             unresolved = {req: missing_schema[path] for req, path in exact.items() if path in missing_schema}
             try:
                 for row in adapter.read_board(source, requisitions=unresolved):
@@ -260,13 +262,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = adapter.description(raw)
-    if kind == "workday":
-        raw = workday.posting_fields(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    if kind == "greenhouse" and not workplace:
-        # Greenhouse states the mode in a custom metadata field.
-        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
-                          if claim.value.mode), None)
     salary, cap = adapter.salary(raw)
     if cap and salary == "Not disclosed":
         salary = f"{cap[0]} {cap[1]:,.2f}".removesuffix(".00") + " maximum per year"

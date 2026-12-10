@@ -1,19 +1,18 @@
 """Board facts: what each board publishes as a field, turned into posting facts.
 
-Every kind in ADAPTERS has one mapping, and so do pages verified on employer sites. A mapping reads the saved payload
-only, so facts are computed when they are needed and no stored posting changes. When fields in one payload disagree,
-the mapping decides and emits one claim, and its ref names the field that won.
+Every kind in MAPPINGS has one mapping, with the shape of the fields it reads, and any other kind reads as a labelled
+page. A mapping reads the saved payload only, so facts are computed when they are needed and no stored posting
+changes. When fields in one payload disagree, the mapping decides and emits one claim, and its ref names the field that
+won.
 """
 import json
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
-from ..countries import CITY_COUNTRIES, COUNTRIES, STATE_NAMES, country_code, folded, subdivision_country
-from .. import criteria
-from ..criteria import WORK_ARRANGEMENTS
-from ..posting_facts import PostingFacts
-from . import bamboohr, feeds, forem, pinpoint, workday
+from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, folded, subdivision_country
+from .. import countries as country_data, posting_facts
+from ..posting_facts import WORK_ARRANGEMENTS, PostingFacts
 from .common import employment_terms, plain
 
 # Labels of employer-defined fields that hold the work mode or the employment type.
@@ -21,15 +20,16 @@ MODE_FIELDS = frozenset({"workplace type", "role type", "work arrangement", "loc
 EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contract type", "type of contract"})
 # A mode field's value, compared by its letters: the mode words, plus the terms boards use in mode fields.
 _MODE_TERMS = {
-    **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in criteria.MODE_WORDS.items() for word in words},
+    **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in posting_facts.MODE_WORDS.items() for word in words},
     "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
 # and has one way to match, so a long label from a board costs linear time.
 # Labels also name remote work in words a sentence uses otherwise, such as `Virtual - Chicago`.
 _MODE_WORD = "|".join(sorted({re.escape(word).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
-                               for words in [*criteria.MODE_WORDS.values(), ("virtual", "distributed")]
+                               for words in [*posting_facts.MODE_WORDS.values(), ("virtual", "distributed")]
                                for word in words}, key=len, reverse=True))
+_MODE_ANYWHERE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
@@ -39,10 +39,30 @@ _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
+PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+_COMMA = re.compile(",")
+_OR = re.compile(r"\s+or\s+", re.I)
+# The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
+_TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
+# A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
+_TITLE_JOINER = re.compile(r"^(?:(?:\b(?:or|and)\b|[&/,+])\s*)+|(?:\s*(?:\b(?:or|and)\b|[&/,+]))+$", re.I)
+# Titles are short. The cap bounds the work on a malformed one.
+TITLE_CHARS = 300
+# Words that take places out of an area, as in `LATAM (excluding Brazil)`.
+_EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", re.I)
 # The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
 _AREA_LIST = re.compile(r"/|&|\band\b", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
+# A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
+# some boards list departments such as `Clinical Development` or `Quality` beside the job's real locations.
+_FUNCTION_WORDS = frozenset({
+    "administration", "administrative", "affairs", "and", "business", "clinical", "commercial", "compliance",
+    "development", "digital", "drug", "engineering", "finance", "financial", "general", "human", "legal",
+    "manufacturing", "marketing", "medical", "operations", "people", "quality", "regulatory", "research", "resources",
+    "sales", "services", "strategy", "supply", "chain", "support", "technical", "technology"})
+_FUNCTION_WORD = re.compile(r"[a-z]{1,3}&[a-z]{1,3}|[a-z]+")
 # One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
 _PERIOD = re.compile(r"(?:1\s+|per[\s_-]+)?(year|annual|month|week|day|dai|hour)(?:ly)?(?:[\s_-]+(?:salary|wage))?",
                      re.I)
@@ -132,14 +152,13 @@ def code(country):
 
 
 def country_named(name):
-    """A country given by its name. A name that is also a US state, such as Georgia, names no country for certain."""
-    return None if name.strip().casefold() in STATE_NAMES else nation(name)
+    """A country given by its name, or by its three-letter code as a whole place, in capitals as in `CZE - Remote`."""
+    return country_data.country_named(name) or COUNTRIES["alpha3"].get(name.strip())
 
 
 def nation(name):
-    """The country a name can stand for, also where it is a US state's too. Boards write `and` where the country list
-    writes `&`, as in Bosnia and Herzegovina."""
-    return country_code(name, allow_iso_code=False) or country_code(name.replace(" and ", " & "), allow_iso_code=False)
+    """The country a name can stand for, also where it is a US state's too."""
+    return country_code(name, allow_iso_code=False)
 
 
 # Work options
@@ -226,12 +245,20 @@ def trimmed(value):
 
 
 def label_parts(label):
-    """The parts of a label. A comma separates parts too when each piece names its own mode, as in
-    `LATAM (Remote), US (Remote)`, though not in a place such as `Austin, TX`."""
+    """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
+    `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
+    `Austin, TX`."""
     for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
-        pieces = [label_part(piece.strip()) for piece in part.split(",")]
-        yield from pieces if len(pieces) > 1 and all(modes and where for modes, where in pieces) else [
-            label_part(part.strip())]
+        for side in own_mode_pieces(part, _OR):
+            yield from map(label_part, own_mode_pieces(side, _COMMA))
+
+
+def own_mode_pieces(text, separator):
+    """`text` split at `separator` when every piece names its own mode and a place in a known country or region, else
+    `text` whole, so `Remote - Europe or Remote America` stays one unplaced entry instead of a European one."""
+    pieces = [piece.strip() for piece in separator.split(text)]
+    return pieces if len(pieces) > 1 and all(modes and where and any(located(where, None)[::2])
+                                             for modes, where in map(label_part, pieces)) else [text.strip()]
 
 
 def label_part(part):
@@ -248,12 +275,27 @@ def label_part(part):
         modes.append(mode_term(match["mode"]))
         core = trimmed(rest)
     where = core if modes else part
-    return modes, "" if re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE else where
+    return modes, "" if no_place(where) else where
+
+
+def no_place(where):
+    """Whether a label's place is a placeholder such as `TBD` or a business function such as `G&A`. Places joined by
+    `&`, such as `US&UK`, stay a place."""
+    words = _FUNCTION_WORD.findall(where.casefold())
+    return re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE or bool(words) and all(
+        word in _FUNCTION_WORDS or "&" in word and not all(map(area, word.upper().split("&"))) for word in words
+    ) and not re.search(r"\d", where)
 
 
 def area(piece):
     """The countries a region or a country names, or None."""
-    return criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
+    return country_data.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
+
+
+def outside_region(name, countries):
+    """Whether `name` is a world region that holds none of `countries`, as `Latin America` holds no US."""
+    region = country_data.REGIONS.get(name.strip().casefold())
+    return bool(region and countries and not set(countries) & set(region))
 
 
 def located(where, country):
@@ -279,13 +321,21 @@ def located(where, country):
     # Brazil`, or as country names, as in `Canada, United States`; a region beside a city, as in `LATAM, São Paulo`, is
     # a worksite. Codes are left out of the names, since `LA, CA, US` is Los Angeles, not Laos and Canada, and so are
     # names that are also US states, since `Georgia, US` is one place.
-    if all(areas) and (any(piece.casefold() in criteria.REGIONS for piece in listed) or joined
+    if all(areas) and (any(piece.casefold() in country_data.REGIONS for piece in listed) or joined
                        or len({country_named(piece) for piece in listed} - {None}) == len(listed) > 1):
         return [country_ for area in areas for country_ in area], None, [], False
-    named = country_named(where) or (country if code(where) == country else None)
+    # A whole place that is a country code names that country, as a city name names its own, unless the code is a US
+    # state or Canadian province, as `CA` is.
+    lone = where if where in COUNTRIES["names"] and not subdivision_country(where) else None
+    named = country_named(where) or lone or (country if code(where) == country else None)
     if named and (not country or named == country):
         return [named], None, [], bool(country)
+    # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
+    pieces = [piece.strip() for piece in PLACE_PIECE.split(where)]
     reached = [country] if country else place_country(pieces)
+    # A place whose parts disagree, such as `Austin, Latin America, US`, is in no known country.
+    if any(outside_region(piece, reached) for piece in pieces):
+        reached = []
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 
@@ -354,6 +404,7 @@ def entries(location, labelled):
     # A place is in a known country only when it reads cleanly: no mode word left inside it and no mode field that no
     # term reads. A board's one country field, as Lever's, cannot say which place it is for, so a place that names
     # another country disputes it: `San Francisco, CA; Toronto, ON, Canada` with `US` puts no place in a known country.
+    # A region that holds that country, as `Latam` with `AR`, agrees with it and keeps its area.
     unread = location.mode is not None and location.mode.mode is None
     for entry in found:
         for where in entry.where:
@@ -363,7 +414,7 @@ def entries(location, labelled):
                 continue
             if location.country:
                 own, _, own_reached, _ = located(where, None)
-                if {*own, *own_reached} - {"anywhere", location.country}:
+                if {*own, *own_reached} - {"anywhere", location.country} and location.country not in own:
                     entry.sites.append(where)
                     entry.disputed = True
                     continue
@@ -517,9 +568,17 @@ def language(ref, value):
 # One mapping per board kind: the facts its payload can state, each read by one function.
 
 
+def ashby_address(item):
+    address = item.get("address")
+    if not isinstance(address, dict):
+        return {}
+    postal = address.get("postalAddress")
+    return postal if isinstance(postal, dict) else address
+
+
 def ashby_country(item, secondary):
     """The country of an address as a raw field with its ref, from the item at `secondary`, or the posting at -1."""
-    postal = feeds.ashby_address(item)
+    postal = ashby_address(item)
     path = "address" if postal is item.get("address") else "address.postalAddress"
     return source(postal, "addressCountry", f"secondaryLocations[{secondary}].{path}" if secondary >= 0 else path)
 
@@ -608,9 +667,19 @@ def workable(raw):
                                                                     flagged(raw, "telecommuting", "remote"))])}
 
 
+def workday_requisition_country(info):
+    """The country Workday gives for the primary location, as its path in the info and its code and name."""
+    requisition_location = info.get("jobRequisitionLocation")
+    country = requisition_location.get("country") if isinstance(requisition_location, dict) else None
+    path = "jobRequisitionLocation.country" if country else "country"
+    country = country or info.get("country")
+    return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
+
+
 def workday_(raw):
     if "jobPostingInfo" not in raw and "place_labels" in raw:
-        # Postings collected before the adapter kept Workday's payload hold only its saved labels and workplace.
+        # Workspace jobs saved before the adapter kept Workday's payload hold only its labels and workplace (1,238 in
+        # December 2026; every index version keeps the payload). Drop this branch when no such job is screened.
         return labels(raw)
     info = lambda: child(raw, "jobPostingInfo")
 
@@ -618,7 +687,7 @@ def workday_(raw):
         details = info()
         additional = child(details, "additionalLocations", list)
         remote_type = mode("jobPostingInfo.remoteType", details.get("remoteType"))
-        ref, alpha2, descriptor = workday.requisition_country(details)
+        ref, alpha2, descriptor = workday_requisition_country(details)
         # With other locations listed, the remote type describes the primary location only.
         primary = place("jobPostingInfo.location", text(details, "location"),
                         first((f"jobPostingInfo.{ref}.alpha2Code", alpha2),
@@ -645,9 +714,10 @@ def breezy(raw):
     return {"work_options": lambda: work_options(locations())}
 
 
-def labels(raw):
-    """The place labels and workplace an adapter saved with the posting."""
-    return {"work_options": lambda: work_options([place(path, label) for path, label in records(raw, "place_labels", str)],
+def labels(raw, skip=0):
+    """The place labels and workplace an adapter saved with the posting, past the first `skip`."""
+    return {"work_options": lambda: work_options([place(path, label) for path, label
+                                                  in list(records(raw, "place_labels", str))[skip:]],
                                                  [mode("workplaceType", raw.get("workplaceType"))])}
 
 
@@ -716,9 +786,16 @@ def personio(raw):
     }
 
 
+def pinpoint_pay(raw):
+    if raw.get("compensation_visible") is not True:
+        return None
+    return {key: raw[key] for key in ("compensation", "compensation_minimum", "compensation_maximum",
+                                      "compensation_currency", "compensation_frequency") if raw.get(key) not in (None, "")}
+
+
 def pinpoint_(raw):
     def salary():
-        if not pinpoint.pay(raw):
+        if not pinpoint_pay(raw):
             return []
         return pay(*(source(raw, key) for key in ("compensation_minimum", "compensation_maximum",
                                                   "compensation_currency", "compensation_frequency")))
@@ -731,11 +808,23 @@ def pinpoint_(raw):
     }
 
 
+BAMBOOHR_WORKPLACES = {"0": "OnSite", "1": "Remote", "2": "Hybrid"}
+
+
+def bamboohr_location(raw):
+    """Prefer the structured ATS address and fall back to the legacy city and state."""
+    ats = raw.get("atsLocation") if isinstance(raw.get("atsLocation"), dict) else {}
+    legacy = raw.get("location") if isinstance(raw.get("location"), dict) else {}
+    source = ats if any(ats.get(key) for key in ("city", "state", "province", "country")) else legacy
+    path = "atsLocation" if source is ats else "location"
+    return path, source.get("city"), source.get("state") or source.get("province"), source.get("country") or source.get("addressCountry")
+
+
 def bamboohr_(raw):
     def options():
-        path, city, region, country = bamboohr.location(raw)
+        path, city, region, country = bamboohr_location(raw)
         location_type = text(raw, "locationType")
-        workplace = bamboohr.WORKPLACES.get(location_type)
+        workplace = BAMBOOHR_WORKPLACES.get(location_type)
         modes = [Mode(mode_term(workplace), "locationType", location_type)] if workplace else []
         # The older remote flag can disagree with the location type. Both fields are the board's, so both options stand.
         if not any(found.mode == "remote" for found in modes):
@@ -783,8 +872,14 @@ def oracle(raw):
             "employment_types": lambda: employment("requisition.JobSchedule", job().get("JobSchedule"))}
 
 
-def job_posting(raw):
-    """Schema.org JobPosting markup, as career.schema_posting saves it."""
+def job_posting(raw, requirements=True):  # noqa: C901
+    """Schema.org JobPosting markup, as career.schema_posting saves it. `requirements` is False for a board that fills
+    applicantLocationRequirements with the employer's own country instead of the job's, as Teamtailor does on every
+    remote job: a Polish agency's Romania-only job states Poland there."""
+    if "jobPosting" not in raw and "place_labels" in raw:
+        # Postings collected before the adapter kept the markup hold only its saved labels and workplace: the
+        # applicant requirements, saved again as screening_locations, then the job's addresses.
+        return labels(raw, skip=0 if requirements else len(raw.get("screening_locations") or []))
     job = lambda: child(raw, "jobPosting")
 
     def applicants(details):
@@ -828,7 +923,8 @@ def job_posting(raw):
         cited = []
         for path, _, address in addresses(details):
             country = country_of(address) if isinstance(address, dict) else None
-            if not isinstance(country, str) or not code(country):
+            if not isinstance(country, str) or not code(country) or outside_region(text(address, "addressRegion"),
+                                                                                    [code(country)]):
                 return None
             cited.append((f"jobPosting.{path}.address.addressCountry", country))
         return (cited, [code(country) for _, country in cited]) if cited else None
@@ -839,7 +935,7 @@ def job_posting(raw):
         remote = [Mode("remote", "jobPosting.jobLocationType", "TELECOMMUTE")] if telecommute else []
         # The worksite country states the hiring area only when no applicant requirement exists. A requirement
         # the code cannot resolve to countries, even one with no name, states none.
-        hiring = applicants(details)
+        hiring = applicants(details) if requirements else None
         if hiring is None and telecommute:
             hiring = worksite_countries(details)
         return work_options(locations(details), remote, hiring)
@@ -877,6 +973,21 @@ def jobtech_(raw):
     return {"work_options": lambda: work_options([location()])}
 
 
+def forem_localities(raw):
+    """Each place of work once. The feed repeats a town in other cases and accents."""
+    towns = {}
+    for town in raw.get("lieuxtravaillocalite") or []:
+        if isinstance(town, str) and town.strip():
+            towns.setdefault(folded(town.strip()), town.strip())
+    return list(towns.values())
+
+
+def forem_places(raw):
+    """The towns, or the regions when the offer names no town."""
+    regions = [region for region in raw.get("lieuxtravailregion") or [] if isinstance(region, str) and region]
+    return forem_localities(raw) or ([", ".join(regions)] if regions else [])
+
+
 def forem_(raw):
     """Le Forem lists towns, or regions when it names none, and the NUTS codes of those regions. Its contract labels
     are French, so the description step reads them."""
@@ -884,23 +995,91 @@ def forem_(raw):
         country = next(((f"lieuxtravailregionnuts[{index}]", value) for index, value
                         in enumerate(raw.get("lieuxtravailregionnuts") or []) if isinstance(value, str) and len(value) == 2),
                        None)
-        towns = forem.localities(raw)
-        for index, label in enumerate(towns or forem.places(raw)):
+        towns = forem_localities(raw)
+        for index, label in enumerate(towns or forem_places(raw)):
             yield place(f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, country)
 
     return {"work_options": lambda: work_options(locations())}
 
 
+def fields(names, **nested):
+    return dict.fromkeys(names.split()) | nested
+
+
+# The raw fields each mapping reads. Only these define an index posting version and reach its reader.
+LABELS = fields("place_labels workplaceType")
+POSTAL = fields("addressLocality addressRegion", addressCountry=fields("name"))
+JOB_POSTING = fields("", jobPosting=fields(
+    "jobLocationType employmentType",
+    jobLocation=fields("name", address=POSTAL),
+    applicantLocationRequirements=fields("name @id"),
+    baseSalary=fields("currency", value=fields("minValue maxValue value unitText")),
+))
+ASHBY_ADDRESS = fields("addressCountry", postalAddress=fields("addressCountry"))
+BREEZY_LOCATION = fields("name is_remote", country=fields("id name"))
+BAMBOOHR_LOCATION = fields("city state province country addressCountry")
+WORKDAY_COUNTRY = fields("alpha2Code descriptor")
+WORKDAY = fields("", jobPostingInfo=fields(
+    "location additionalLocations remoteType timeType", country=WORKDAY_COUNTRY,
+    jobRequisitionLocation=fields("", country=WORKDAY_COUNTRY),
+))
+# Each kind's reader and the shape of the fields it reads. A kind without a mapping reads as a labelled page.
 MAPPINGS = {
-    "ashby": ashby, "lever": lever, "greenhouse": greenhouse, "workable": workable, "workday": workday_,
-    "breezy": breezy, "codelitt": labels, "smartrecruiters": smartrecruiters, "strider": job_posting,
-    "teamtailor": job_posting, "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
-    "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
-    "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
-    "jobtech": jobtech_, "forem": forem_,
-    # A page earlier releases verified on an employer site, saved with its employer and location.
-    "web": labels, "extracted": labels,
+    "ashby": (ashby, fields("location workplaceType isRemote employmentType", address=ASHBY_ADDRESS,
+                            secondaryLocations=fields("location", address=ASHBY_ADDRESS),
+                            compensation=fields("", compensationTiers=fields("title", components=fields(
+                                "compensationType minValue maxValue currencyCode interval"))))),
+    "lever": (lever, fields("country workplaceType", categories=fields("location allLocations commitment"),
+                            salaryRange=fields("min max currency interval"))),
+    "greenhouse": (greenhouse, fields("", location=fields("name"), metadata=fields("name value"),
+                                      pay_input_ranges=fields("min_cents max_cents currency_type title"))),
+    "workable": (workable, fields("workplaceType telecommuting",
+                                  locations=fields("city region country countryCode"))),
+    "workday": (workday_, WORKDAY),
+    "breezy": (breezy, fields("", locations=BREEZY_LOCATION, location=BREEZY_LOCATION)),
+    "smartrecruiters": (smartrecruiters, fields("", customField=fields("fieldLabel valueLabel"),
+                                                language=fields("code"),
+                                                location=fields("fullLocation city region country remote hybrid"),
+                                                typeOfEmployment=fields("label id"))),
+    "recruitee": (recruitee_, fields("remote hybrid on_site employment_type_code",
+                                     locations=fields("name country_code country"),
+                                     salary=fields("min max currency period"))),
+    "personio": (personio, fields("office additionalOffices employmentType timeType",
+                                  salaryInformation=fields("min max currencyCode type"))),
+    "pinpoint": (pinpoint_, fields("workplace_type employment_type compensation compensation_visible "
+                                   "compensation_minimum compensation_maximum compensation_currency "
+                                   "compensation_frequency", location=fields("name"))),
+    "bamboohr": (bamboohr_, fields("locationType isRemote employmentStatusLabel", atsLocation=BAMBOOHR_LOCATION,
+                                   location=BAMBOOHR_LOCATION)),
+    "rippling": (rippling_, fields("workLocations employmentType",
+                                   locations=fields("name countryCode country workplaceType"),
+                                   payRangeDetails=fields("rangeStart rangeEnd currency frequency location"))),
+    "oracle": (oracle, fields("", requisition=fields("PrimaryLocation PrimaryLocationCountry WorkplaceType JobSchedule",
+                                                      secondaryLocations=fields("Name CountryCode")))),
+    "jobtech": (jobtech_, fields("", workplace_address=fields("city municipality region country"))),
+    "forem": (forem_, fields("lieuxtravailregionnuts lieuxtravaillocalite lieuxtravailregion")),
+    "successfactors": (lambda raw: {}, {}),
+    **dict.fromkeys(("jsonld", "strider", "agileengine", "howdy", "icims"), (job_posting, JOB_POSTING)),
+    "teamtailor": (lambda raw: job_posting(raw, requirements=False), JOB_POSTING),
+    # `web` pages were verified on an employer site by earlier releases, and `extracted` ones read by a written extractor.
+    **dict.fromkeys(("codelitt", "taleo", "web", "extracted"), (labels, LABELS)),
 }
+
+
+def _project(value, shape):
+    if shape is None:
+        return value
+    if isinstance(value, dict):
+        return {key: _project(value[key], nested) for key, nested in shape.items() if key in value}
+    if isinstance(value, list):
+        return [_project(item, shape) for item in value]
+    # Preserve malformed values and schema.org fields that may also be text or a number.
+    return value
+
+
+def board_inputs(kind, raw):
+    """The fields of a board payload that its mapping reads."""
+    return _project(raw, MAPPINGS.get(kind, MAPPINGS["web"])[1])
 
 
 def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
@@ -909,7 +1088,7 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
     facts = {}
     if employer := plain(posting.get("company")):
         facts["employer"] = {"claims": [claim(employer, [("company", employer)])]}
-    readers = MAPPINGS[kind](raw if isinstance(raw, dict) else {})
+    readers = MAPPINGS.get(kind, MAPPINGS["web"])[0](raw if isinstance(raw, dict) else {})
     for name, read in readers.items():
         try:
             facts[name] = {"claims": read()} if isinstance(raw, dict) else {"unread_cause": "read_failed"}
@@ -917,4 +1096,104 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {"unread_cause": "read_failed"}
         except Unattributed:
             facts[name] = {}
+    # A board read that failed may list the residence, so a title never stands in for it.
+    options = facts.setdefault("work_options", {})
+    if "unread_cause" not in options:
+        options["claims"] = [*options.get("claims", []), *title_options(plain(posting.get("title")))]
     return PostingFacts.model_validate(facts)
+
+
+def title_options(title):
+    """The work options a title's location suffix states, as `Remote, Latin America` does in `Data Engineer - Remote,
+    Latin America`. A board that lists such a posting once per city states only one of its places, so the title is a
+    source of its own beside the board's location. A title is short and loosely written, so its options are uncertain:
+    one that fits the search keeps the job visible with a flag where the board would hide it, but none ever hides or
+    clears a job.
+
+    The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
+    or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A new option starts after one that names a
+    mode and a place, at a part that names a mode or follows a pipe or a joining word, as in `Mexico (Hybrid) or Brazil
+    (Remote)`. A part beside the run that may be about location but is not read, such as a city, `excluding
+    Brazil` or `100% Remote India`, may narrow the run or add an option, so the run states nothing then. Parts with
+    no letters, such as a requisition number, are skipped. The title states no worksite."""
+    text = " ".join((title or "").split())[:TITLE_CHARS]
+    parts, joined, listed, pipe = [], [], [], False
+    for index, piece in enumerate(_TITLE_PART.split(text)):
+        if index % 2:
+            pipe = pipe or "|" in piece
+        elif re.search(r"[^\W\d_]", piece):
+            core = _TITLE_JOINER.sub("", piece.strip())
+            if parts:
+                joined.append(pipe or core != piece.strip())
+                listed.append(core != piece.strip())
+            parts.append(core)
+            pipe = False
+    read = [title_part(part) for part in parts]
+    found = []
+    for first, last in [(0, next((i for i, item in enumerate(read) if item is None), len(read))),
+                        (next((i + 1 for i in reversed(range(len(read))) if read[i] is None), 0), len(read))]:
+        # A part the reader cannot place beside the run may be another option, as `UAE` is in `Remote (UAE) | Remote
+        # (Saudi Arabia)`: so is one a joining word ties to the run, or one beyond which another part is about
+        # location. A run that starts and ends with a bare mode, as `Remote (Japan) | Remote` before `(Korea)`, leaves
+        # one mode's place outside it.
+        if first == last or any(location_like(part) for part in parts[:first] + parts[last:]) or (
+                listed[first - 1] if first else last < len(parts) and listed[last - 1]) or (
+                last - first > 1 and not read[first][1] and not read[last - 1][1]):
+            continue
+        options = [[first]]
+        for index in range(first + 1, last):
+            whole = any(read[i][0] for i in options[-1]) and any(read[i][1] for i in options[-1])
+            options[-1:] = [options[-1], [index]] if whole and (read[index][0] or joined[index - 1]) else \
+                [options[-1] + [index]]
+        # Options are certain when a pipe or a joining word parts each, or every part names both a mode and a place,
+        # and each names a mode. Otherwise which place goes with which mode is unsure, so every mode takes them all.
+        certain = all(any(read[i][0] for i in option_) for option_ in options) and (
+            all(joined[option_[0] - 1] for option_ in options[1:]) or all(all(read[i]) for i in range(first, last)))
+        for option_ in options if certain else [list(range(first, last))]:
+            modes = list(dict.fromkeys(mode_ for i in option_ for mode_ in read[i][0]))
+            places = [read[i][1] for i in option_ if read[i][1]]
+            # Places a pipe or a joining word parts, or that a mode named more than once separates, are alternatives.
+            unsure = sum(len(read[i][0]) for i in option_) > 1 or any(joined[i - 1] for i in option_[1:]) or (
+                not certain and len(options) > 1)
+            found += [claim({"mode": mode_, "hiring_area": hiring(places, unsure), "worksites": [],
+                             "worksite_countries": None, "uncertain": True}, [("title", title)])
+                      for mode_ in modes if places]
+    return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
+
+
+def hiring(places, unsure):
+    """The hiring area a title option's places state. A place inside all the others narrows them, as Argentina does
+    `LATAM` in `Remote - LATAM - Argentina`. Alternatives, places that do not nest, and a worldwide place state them
+    all, which keeps the job visible."""
+    if ["anywhere"] in places:
+        return "anywhere"
+    inside = [] if unsure else [places_ for places_ in places if all(set(places_) <= set(other) for other in places)]
+    return list(dict.fromkeys(inside[0] if inside else [country for places_ in places for country in places_]))
+
+
+def title_part(part):
+    """The modes and the countries a title part names, or None for a part that is not only about location. A bare
+    `Global` or `Worldwide` describes the role's scope, so it states an area only beside a mode, as `Remote Anywhere`."""
+    modes, where = label_part(part)
+    area_ = title_place(where) if where else None
+    if area_ == ["anywhere"] and not modes:
+        area_ = None
+    return (modes, area_) if (modes or area_) and (area_ or not where) else None
+
+
+def location_like(part):
+    """Whether a part may be about location: a mode word, a city or country the reader resolves, or an exclusion. A
+    part such as `100% Remote India` reads as neither, but may be another option."""
+    _, where = label_part(part)
+    areas, _, reached, _ = located(where, None) if where else ([], None, [], False)
+    return bool(areas or reached or _EXCLUSION.search(part) or _MODE_ANYWHERE.search(part))
+
+
+def title_place(where):
+    """The countries a title part names when it names only countries or regions. Codes count only alone, since
+    `AI/ML` is a field, not Anguilla and Mali. A country whose name holds `and`, such as Trinidad and Tobago, is one."""
+    areas, site, _, _ = located(where, None)
+    pieces = [piece.strip() for piece in re.split(r",|/|&|\band\b", where, flags=re.I) if piece.strip()]
+    named = len(pieces) == 1 or country_named(where) or all(
+        piece.casefold() in country_data.REGIONS or country_named(piece) for piece in pieces)
+    return areas if areas and not site and named else None
