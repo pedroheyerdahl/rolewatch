@@ -340,15 +340,14 @@ def unread_backlogs(conn, step_digest):
         if number % 500 == 0:
             store.check_worker_stopping()
         target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
-        newest = (row["seen_at"], row["opening_id"])
-        if row["read_digest"] not in target or newest > target[row["read_digest"]][0]:
-            target[row["read_digest"]] = newest, (row["opening_id"], row["version"])
+        if row["read_digest"] not in target or (row["seen_at"], row["opening_id"]) > target[row["read_digest"]][0]:
+            target[row["read_digest"]] = (row["seen_at"], row["opening_id"]), (row["opening_id"], row["version"])
 
-    def newest_first(candidates):
-        return {key: candidate for key, (_, candidate) in sorted(candidates.items(), key=lambda item: item[1][0],
-                                                                  reverse=True)}
-    return newest_first(undetermined), {key: candidate for key, candidate in newest_first(board_tagged).items()
-                                        if key not in undetermined}
+    def newest_first(found):
+        return {key: candidate for key, (_, candidate) in sorted(found.items(), key=lambda item: item[1][0], reverse=True)}
+
+    board_tagged = {key: found for key, found in board_tagged.items() if key not in undetermined}
+    return newest_first(undetermined), newest_first(board_tagged)
 
 
 def coverage_counts(conn, step_digest):
