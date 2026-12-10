@@ -575,9 +575,9 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
-`rolewatch_index.feed_files`, and imports it in a process of its own (inside the worker it would share one CPU core with
-the crawl and screening). A deploy stops that process and releases the claim, so the next worker imports the file again
-at its first check. The import saves each row under its Workday site, registering sites the index lacks with origin
+`rolewatch_index.feed_files`, and downloads and imports it in a process of its own (inside the worker it would share one CPU core with
+the crawl and screening). A deploy stops that process and releases the claim. The next worker resumes after the last
+saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
 `workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
 reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
 last read changes nothing, and a file never reopens a closed posting.
