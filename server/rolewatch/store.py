@@ -119,8 +119,10 @@ def database_url() -> str:
     # A process killed mid-transaction can leave its session open. The idle timeout releases an idle session's locks,
     # and the TCP timeout ends a session left writing results to a client that is gone. Parallel workers share
     # the host's small /dev/shm, and large index scans exhausted it ("could not resize shared memory segment").
+    # Keepalives let the server drop an idle session whose container is gone: orphans filled all 100 slots at 18:15 UTC.
     return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min "
-                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0".strip())
+                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0 "
+                                      "-c tcp_keepalives_idle=60 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3".strip())
 
 
 def connection_pool(*, max_size=8, conninfo=None):
