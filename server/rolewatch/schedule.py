@@ -1,5 +1,5 @@
 """User schedule validation and calculation of due search slots."""
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -51,7 +51,7 @@ class SearchSchedule(BaseModel):
         if previous and public_schedule(previous) == public_schedule(settings):
             # Saving unchanged settings keeps the slot but marks the rule as the user's own.
             return {key: value for key, value in previous.items() if key != "source"}
-        return {**settings, "anchor": now.astimezone(timezone.utc).isoformat()}
+        return {**settings, "anchor": now.astimezone(UTC).isoformat()}
 
 
 def weekly_from(now, zone_name):
@@ -77,7 +77,7 @@ def due_slot(now, rule):
         return None
     if rule["mode"] == "weekly" and local_now.weekday() not in rule["weekdays"]:
         return None
-    slot = local_now.replace(second=0, microsecond=0).astimezone(timezone.utc)
+    slot = local_now.replace(second=0, microsecond=0).astimezone(UTC)
     if rule.get("anchor") and slot < datetime.fromisoformat(rule["anchor"]):
         return None
     return slot

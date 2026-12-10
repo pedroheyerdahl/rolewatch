@@ -81,7 +81,7 @@ PAY_HEADING_WORDS = PAY_HEADINGS + ("equity", "base", "annual", "total", "range"
                                     "transparency", "information", "details", "and", "&", "the", "our", "expected",
                                     "estimated")
 LABEL_WORDS = 6
-CURRENCY_CODES = (
+CURRENCY_CODES = (  # noqa: SIM905
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
     "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
     "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "

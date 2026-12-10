@@ -38,6 +38,19 @@ jobs:
             ':(top,glob,exclude)docs/**/*.webp'; then
             echo 'docs_only=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Report net lines by kind
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --numstat --no-renames "$BASE_SHA" HEAD | awk -F'\t' '
+            $1 == "-" { next }
+            { kind = $3 ~ /(^|\/)tests?\// ? "tests" : ($3 ~ /\.md$|^docs\// ? "docs" : ($3 ~ /\.lock$|package-lock\.json$/ ? "lockfiles" : "code"))
+              added[kind] += $1; removed[kind] += $2 }
+            END {
+              print "### Net lines\n\n| kind | added | removed | net |\n|---|---:|---:|---:|"
+              split("code tests docs lockfiles", kinds, " ")
+              for (i = 1; i <= 4; i++) { k = kinds[i]; printf "| %s | %d | %d | %+d |\n", k, added[k], removed[k], added[k] - removed[k] }
+            }' >> "$GITHUB_STEP_SUMMARY"
 
   server:
     needs: changes
@@ -60,6 +73,9 @@ jobs:
           db_start_pid=$!
           trap 'kill "$db_start_pid" 2>/dev/null || true' EXIT
           uv run --locked --python 3.12 --directory server ruff check .
+          uv run --locked --python 3.12 --directory server vulture
+          uv run --locked --python 3.12 --directory server deptry .
+          uv run --locked --python 3.12 --directory server lint-imports
           uv run --locked --python 3.12 --directory server python -m pytest -q \
             tests/unit --cov=rolewatch --cov-branch --cov-report=
           wait "$db_start_pid"
@@ -215,6 +231,8 @@ jobs:
           npm ci --no-audit --prefer-offline
           npm run lint
           npm run format:check
+          npm run knip
+          npm run dupes
 
   tests:
     runs-on: ubuntu-latest

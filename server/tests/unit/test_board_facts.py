@@ -568,7 +568,7 @@ def test_every_board_claim_on_a_saved_feed_quotes_the_fields_it_cites(monkeypatc
             for item in fact.claims:
                 if item.ref == "company":
                     continue
-                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)
+                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)  # noqa: B023
 
 
 def test_a_salary_claim_cites_the_amount_currency_period_and_market_fields(monkeypatch):

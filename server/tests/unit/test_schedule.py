@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -25,7 +25,7 @@ def test_weekly_slot_requires_the_configured_weekday_and_minute():
 @pytest.mark.parametrize(("zone_name", "expected"), [(ZONE.key, ZONE.key), ("Not/AZone", "UTC"), (None, "UTC")])
 def test_default_schedule_repeats_the_first_search_next_week(zone_name, expected):
     started = MONDAY.replace(minute=7, second=30)
-    rule = weekly_from(started.astimezone(timezone.utc), zone_name)
+    rule = weekly_from(started.astimezone(UTC), zone_name)
     local = started.astimezone(ZoneInfo(expected))
     assert public_schedule(rule) == {"mode": "weekly", "times": [local.strftime("%H:%M")],
                                      "weekdays": [local.weekday()], "timezone": expected}
@@ -58,7 +58,7 @@ def test_daily_slot_occurs_once_when_the_clock_goes_back():
     zone = ZoneInfo("America/New_York")
     first = datetime(2026, 11, 1, 1, 30, tzinfo=zone)
     daily = SearchSchedule(mode="daily", timezone=zone.key, times=["01:30"]).stored(first - timedelta(days=1))
-    assert due_slot(first, daily) == first.astimezone(timezone.utc)
+    assert due_slot(first, daily) == first.astimezone(UTC)
     assert due_slot(first.replace(fold=1), daily) is None
 
 

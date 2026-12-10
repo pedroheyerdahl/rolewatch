@@ -5,7 +5,7 @@ from collections import deque
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html import escape
 from io import BytesIO
 from pathlib import Path
@@ -1015,7 +1015,7 @@ def test_jobstream_halves_a_window_too_large_to_read(monkeypatch):
         return []
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
-    since = datetime.now(timezone.utc) - timedelta(hours=1, minutes=50)
+    since = datetime.now(UTC) - timedelta(hours=1, minutes=50)
     _changes(since)
     # A split window is halved until it reads, and the next window starts at the full width again.
     assert spans[:4] == [jobtech.WINDOW, jobtech.WINDOW / 2, jobtech.WINDOW / 4, jobtech.WINDOW]
@@ -1027,7 +1027,7 @@ def test_jobstream_halves_a_window_too_large_to_read(monkeypatch):
 def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     requests = []
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(url) or SERVICES["jobtech"]["window"])
-    since = datetime.now(timezone.utc) - timedelta(minutes=30)
+    since = datetime.now(UTC) - timedelta(minutes=30)
     (postings, removed, through), = _changes(since)
 
     query = parse_qs(urlsplit(requests[0]).query)
@@ -1052,7 +1052,7 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
 def test_jobstream_reads_each_hour_since_the_last_read_in_its_own_window(monkeypatch):
     requests = []
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(parse_qs(urlsplit(url).query)) or [])
-    batches = _changes(datetime.now(timezone.utc) - timedelta(hours=3))
+    batches = _changes(datetime.now(UTC) - timedelta(hours=3))
     assert len(batches) == len(requests) == 4  # Three hours and the overlap.
     windows = [(query["updated-after"][0], query["updated-before"][0]) for query in requests]
     assert all(end == following for (_, end), (following, _) in zip(windows, windows[1:]))

@@ -180,7 +180,7 @@ def _publisher(item, data, redirects):
     return None
 
 
-def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
+def verify_pages(pages, *, fetch=None, brief=None, evidence=()):  # noqa: C901
     """Read a bounded set of observed links and verify quotes against live pages."""
     result = WebFindings()
     if not pages or not model_configured():

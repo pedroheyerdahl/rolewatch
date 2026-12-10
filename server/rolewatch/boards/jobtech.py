@@ -9,7 +9,7 @@ ad removed in it. Its times are Swedish local time.
 import json
 import re
 from codecs import getincrementaldecoder
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -98,7 +98,7 @@ def array_items(response):
 
 
 def _snapshot():
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
     request = source_http.build_request(SNAPSHOT, "application/json")
     batch = []
     with source_http.open_response(request, SNAPSHOT_TIMEOUT) as response:
@@ -118,7 +118,7 @@ def read_changes(source, since):
     if since is None:
         yield from _snapshot()
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start, window = since - OVERLAP, WINDOW
     while start < now:
         end = min(start + window, now)

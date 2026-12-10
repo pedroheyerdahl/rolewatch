@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from threading import Event
 
 import pytest
@@ -18,7 +18,7 @@ def add_job(conn, job_id, *, title="Data Engineer", status=None, description="Bu
 
 
 def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, api_client):
-    today = datetime.now(timezone.utc)
+    today = datetime.now(UTC)
     add_job(conn, "active")
     store.record_status(conn, "active", "Technical interview")
     store.record_status(conn, "active", "Not applied yet")

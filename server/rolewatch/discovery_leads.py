@@ -383,7 +383,7 @@ def _read_web_pages(run_id, urls, deadline):
     return pages, None if pages else overflow
 
 
-def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, deadline,
+def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, deadline,  # noqa: C901
                       page_step, site_searches, rechecks, *, preferred):
     brief = stage_brief(criteria, "page_reader")
     payload = page_step["payload"]
@@ -400,7 +400,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
         crawl_failure = None
 
         def reserve_inspections(targets, recheck_urls=(), *, hold=0):
-            if not (targets or recheck_urls) or crawl_failure or (deadline is not None and monotonic() >= deadline):
+            if not (targets or recheck_urls) or crawl_failure or (deadline is not None and monotonic() >= deadline):  # noqa: B023
                 return []
             allowed = []
             with db() as conn:

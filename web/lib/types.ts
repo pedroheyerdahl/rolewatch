@@ -9,7 +9,7 @@ export const ROLE_LEVEL_LABELS = {
 
 export type RoleLevel = keyof typeof ROLE_LEVEL_LABELS;
 
-export type JobFit = {
+type JobFit = {
   role: 'target' | 'other' | 'unclear';
   requirements: 'met' | 'gaps' | 'unknown' | 'conflict';
   location: 'eligible' | 'excluded' | 'unknown';

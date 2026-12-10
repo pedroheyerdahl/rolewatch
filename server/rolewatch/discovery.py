@@ -433,7 +433,7 @@ def search_feedback(conn, reasons):
           "applied": list(APPLIED_STATUSES), "reasons": Jsonb(reasons)}).fetchall()
 
 
-def run_search_agent(run_id):
+def run_search_agent(run_id):  # noqa: C901
     deadline = monotonic() + DISCOVERY_MAX_SECONDS
     with db() as conn:
         check_run_cancelled(conn, run_id)

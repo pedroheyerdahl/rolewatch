@@ -2,7 +2,7 @@
 import time
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Annotated, Literal
 from urllib.parse import unquote
 
@@ -211,7 +211,7 @@ def get_schedule():
 def set_schedule(schedule: SearchSchedule):
     with db() as conn:
         previous = search_rule(conn, lock=True)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             rule = schedule.stored(now, previous=previous)
         except ValueError as exc:
@@ -837,7 +837,7 @@ def run(request: RunRequest):
         """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
         if search_rule(conn, lock=True) is None:
-            rule = weekly_from(datetime.now(timezone.utc), request.timezone)
+            rule = weekly_from(datetime.now(UTC), request.timezone)
             conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)", (Jsonb(rule),))
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
         return conn.execute(f"""SELECT id,created_at,finished_at,{RUN_PHASE} AS phase
@@ -1536,7 +1536,7 @@ def save_resume(request: resume.ResumeImport):
     with db() as conn:
         old = profile_data(conn, lock=True)
         try:
-            saved = resume.merge(old, request, datetime.now(timezone.utc).isoformat())
+            saved = resume.merge(old, request, datetime.now(UTC).isoformat())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         update_skill_gaps(saved, None)

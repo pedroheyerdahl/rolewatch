@@ -16,6 +16,7 @@ from rolewatch import api, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
+from datetime import UTC
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
@@ -531,7 +532,7 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
 
 def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(
         disposable_database, token, hosted_worker_email, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from threading import Event
     from types import SimpleNamespace
 
@@ -541,7 +542,7 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
     scheduler = new_workspace("user_scheduler")
-    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    slot = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
     rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
@@ -590,13 +591,13 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
 def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database, token, hosted_worker_email, monkeypatch,
                                                              capsys):
     import json
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from threading import Event, Lock
     from types import SimpleNamespace
     from unittest.mock import Mock
 
     workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
-    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    slot = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
     rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.db(control=True) as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
@@ -697,7 +698,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
 
 
 def test_assessment_batches_rotate_between_workspaces_after_quick_completions(disposable_database, profile):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from tests.search_fixtures import POSTING
 
@@ -705,7 +706,7 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
     workspaces = [new_workspace(f"user_fair_{i}") for i in range(count + 1)]
     for age, workspace_id in enumerate(reversed(workspaces)):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            run_id = store.enqueue_run(conn, "live", created_at=datetime.now(timezone.utc) - timedelta(minutes=age))
+            run_id = store.enqueue_run(conn, "live", created_at=datetime.now(UTC) - timedelta(minutes=age))
             for index in range(2):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 assert store.version_posting(conn, posting, profile, run_id)
