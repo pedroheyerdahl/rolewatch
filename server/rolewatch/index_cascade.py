@@ -102,6 +102,11 @@ def live_run(run, title_filter):
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
                     raise ProfileChanged
                 links, seen, queued = [], 0, 0
+                # A posting this run already read (a watched board) is newer than the index's copy: link it only.
+                read_now = {row["key"]: row["id"] for row in conn.execute("""
+                    SELECT j.posting->>'key' AS key, j.id FROM run_postings r
+                    JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
+                    WHERE r.run_id=%s AND j.duplicate_of IS NULL""", (run["id"],))}
                 for row in batch:
                     posting = row["posting"]
                     aliases = set(row["identity_keys"])
@@ -110,6 +115,10 @@ def live_run(run, title_filter):
                     if (known and known["job_id"] not in repaired and row["id"] in known["openings"]
                             and aliases.issubset(known["identity_keys"] or ())):
                         store.record_run_posting(conn, run["id"], known["job_id"], "reused")
+                        seen += 1
+                        continue
+                    if (job_id := read_now.get(posting["key"])) is not None:
+                        links.append((job_id, row["id"]))
                         seen += 1
                         continue
                     if known is None and posting["title"] in dropped | deferred:

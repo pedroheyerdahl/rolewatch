@@ -25,7 +25,7 @@ from rolewatch import (api, description_facts, index_cascade, index_crawl, index
                        index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
+from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, workday
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
@@ -2699,6 +2699,22 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     ]
 
 
+def test_a_watched_refresh_keeps_its_newer_text_when_the_same_run_matches_the_opening(match_search, monkeypatch):
+    run, profile, _ = match_search
+    posting, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")
+    newer = {**posting["posting"], "description": "Read from the watched board after the last crawl."}
+
+    def refresh(claimed, **_):
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            store.ingest_posting(conn, newer, profile, claimed["id"])
+
+    monkeypatch.setattr(worker, "source_run", refresh)
+    run()
+    assert index_rows("""SELECT j.posting->>'description' AS description, x.opening_id IS NOT NULL AS linked
+                         FROM jobs j LEFT JOIN index_job_openings x ON x.job_id=j.id
+                         WHERE j.title='Engineer 1'""") == [{"description": newer["description"], "linked": True}]
+
+
 def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch):
     run, _, _ = match_search
 
@@ -2761,6 +2777,9 @@ def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_
     assert posting_status(job["id"]) == {"status": "Closed", "open": False}
 
 
+WORKDAY_REPOST = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Remote/Engineer_JR26-51933"
+
+
 def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_drops_untracked_sightings(match_search, capsys):
     from rolewatch import pilot
     from tests.search_fixtures import POSTING
@@ -2778,6 +2797,10 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
                         VALUES (%s,'https://example.test/repost','Engineer 1','','',%s,'99','verified',%s)""",
                      (found, Jsonb(board), applied))
+        # A Workday lead's requisition is the routing ID; its URL keeps the dashed requisition exact.
+        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
+                        VALUES (%s,%s,'Engineer 1','','',%s,'jr26','verified',%s)""",
+                     (found, WORKDAY_REPOST, Jsonb(ats_lead(WORKDAY_REPOST)[0]), applied))
         # A copy merged into the application after its discovery round keeps that round's leads.
         merged = store.ingest_posting(conn, third["posting"], profile, found)[0]
         conn.execute("UPDATE jobs SET duplicate_of=%s WHERE id=%s", (applied, merged))
@@ -2804,6 +2827,7 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     assert index_rows("SELECT DISTINCT on_board,last_check_present FROM job_sources") == [
         {"on_board": False, "last_check_present": None}]
     replacements = [ats_identity_key(posting_key(board["kind"], board["url"], req)) for req in ("99", "98")]
+    replacements.append(url_identity_key(WORKDAY_REPOST))
     assert index_rows("SELECT %s::text[] <@ identity_keys AS kept FROM jobs WHERE id=%s", replacements, applied) == [
         {"kept": True}]
 

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 
 from .auth import local_workspace_id
-from .boards import ats_identity_key, posting_key
+from .boards import ats_identity_key, posting_key, url_identity_key
 from .index_store import WORKSPACE_OPENINGS
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
                      LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED, TO_REVIEW)
@@ -71,11 +71,13 @@ def remember_replacement_requisitions(conn):
     Discovery history was the only record of some replacement requisitions, and it is no longer read."""
     keys = defaultdict(set)
     for lead in conn.execute("""
-            SELECT a.id AS job_id, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+            SELECT a.id AS job_id, l.url, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
             JOIN jobs a ON a.id=COALESCE(j.duplicate_of, j.id)  -- a merged copy's leads belong to its application
             WHERE a.status=ANY(%s) AND a.duplicate_of IS NULL AND l.state IN ('verified','known')
               AND l.board IS NOT NULL AND l.requisition IS NOT NULL""", (list(APPLIED_STATUSES),)):
-        keys[lead["job_id"]].add(ats_identity_key(posting_key(lead["board"]["kind"], lead["board"]["url"], lead["requisition"])))
+        # A lead's requisition may be a routing ID cut for Workday; its job URL keeps the exact one.
+        keys[lead["job_id"]].add(url_identity_key(lead["url"]) or ats_identity_key(
+            posting_key(lead["board"]["kind"], lead["board"]["url"], lead["requisition"])))
     for job_id, job_keys in keys.items():
         remember_identities(conn, job_id, sorted(job_keys))
 
