@@ -17,7 +17,6 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
@@ -34,6 +33,7 @@ from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pa
                          slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
+from .text import text_key
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
@@ -213,12 +213,7 @@ def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | No
     with db(control=True) as conn:
         row = conn.execute("SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
                            (step_digest, read_digest)).fetchone()
-    if row is None:
-        return None
-    try:
-        return PostingFacts.model_validate(row["facts"])
-    except ValidationError:
-        return None
+    return None if row is None else index_version.saved_facts(row["facts"])
 
 
 @contextmanager
@@ -421,11 +416,6 @@ def posting_id(posting: dict) -> str:
 
 def web_source_id(url):
     return "web:" + digest(url)[:20]
-
-
-def text_key(value):
-    """Compare names and titles without case or spacing differences."""
-    return " ".join((value or "").casefold().split())
 
 
 def identity_keys(posting):
@@ -874,7 +864,7 @@ def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
                if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
     if "company" in content:
-        content["company"] = " ".join(content["company"].casefold().split())
+        content["company"] = text_key(content["company"])
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})

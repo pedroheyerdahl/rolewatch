@@ -19,15 +19,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from openai import OpenAI
-from pydantic import ValidationError
 
 from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
-               index_store, paid_usage, source_http, store)
+               index_store, index_version, paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
 from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
-from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -367,10 +365,8 @@ def coverage_counts(conn, step_digest):
         if row["facts"] is None:
             count["unread"] += 1
             continue
-        try:
-            count["silent"] += index_store.needs_description_facts(PostingFacts.model_validate(row["facts"]))
-        except ValidationError:
-            count["silent"] += 1
+        facts = index_version.saved_facts(row["facts"])
+        count["silent"] += facts is None or index_store.needs_description_facts(facts)
     return counts
 
 
