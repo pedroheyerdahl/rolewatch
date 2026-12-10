@@ -153,6 +153,8 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
                 'idle_in_transaction_session_timeout': '10min'}
             assert conn.execute("SHOW tcp_user_timeout").fetchone() == {'tcp_user_timeout': '60000'}
+            assert conn.execute("SHOW max_parallel_workers_per_gather").fetchone() == {
+                'max_parallel_workers_per_gather': '0'}
             assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
             assert conn.execute("SELECT current_setting('rolewatch.workspace_id', true) AS scope").fetchone()['scope'] == ''
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
@@ -325,8 +327,12 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
 def test_company_watch_block_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     watched = pilot_client.post('/api/companies/watch', headers=alice,
-                          json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
+                          json={'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example'}).json()
     assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    # The index is shared, so it labels the board with the name its URL carries, never the name a workspace typed.
+    with store.db(control=True) as conn:
+        assert conn.execute('SELECT employer FROM rolewatch_index.sources WHERE url=%s',
+                            (watched['url'],)).fetchone()['employer'] == 'example'
     assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
     assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200

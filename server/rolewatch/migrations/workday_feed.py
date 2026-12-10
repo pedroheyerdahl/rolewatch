@@ -131,3 +131,12 @@ def split_collapsed_openings(conn):
         repair_split_links(conn, opening_ids, [])
         event("index_openings_split", kind="workday", openings=len(split), new_openings=len(opening_ids) - len(split))
     return split
+
+
+def resume(conn, _version):
+    """Record the row groups an import saved, so a file a deploy stopped resumes rather than starting over."""
+    conn.execute("""
+        ALTER TABLE rolewatch_index.feed_files ADD COLUMN saved_groups integer NOT NULL DEFAULT 0;
+        COMMENT ON COLUMN rolewatch_index.feed_files.saved_groups IS
+            'Row groups of the file saved so far, in file order; an import resumes after them.';
+    """)

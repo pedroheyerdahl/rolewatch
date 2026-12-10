@@ -71,7 +71,7 @@ def test_incomplete_http_body_cannot_be_used_as_a_listing(monkeypatch):
     response = HTTPResponse(SimpleNamespace(makefile=lambda _mode: wire))
     response.begin()
     monkeypatch.setattr(source_http, "open_response", lambda *_: nullcontext(response))
-    with pytest.raises(EOFError, match="declared length"):
+    with pytest.raises(source_http.TruncatedResponse, match="declared length"):
         extracted.PublicSite(HOST)._fetch(LISTING)
 
 

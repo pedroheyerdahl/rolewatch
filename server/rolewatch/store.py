@@ -37,7 +37,7 @@ from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-lone-country-codes"
+POLICY = "2026-12-state-areas-and-department-labels"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -51,7 +51,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
-              (41, index_facts.parallel_batches))
+              (41, index_facts.parallel_batches), (42, workday_feed.resume))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -117,9 +117,10 @@ def database_url() -> str:
     options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
     # Compilation can dominate execution time for short queries with high estimated costs.
     # A process killed mid-transaction can leave its session open. The idle timeout releases an idle session's locks,
-    # and the TCP timeout ends a session left writing results to a client that is gone.
+    # and the TCP timeout ends a session left writing results to a client that is gone. Parallel workers share
+    # the host's small /dev/shm, and large index scans exhausted it ("could not resize shared memory segment").
     return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min "
-                                      "-c tcp_user_timeout=60s".strip())
+                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0".strip())
 
 
 def connection_pool(*, max_size=8, conninfo=None):
