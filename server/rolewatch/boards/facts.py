@@ -51,8 +51,9 @@ _TITLE_JOINER = re.compile(r"^(?:(?:\b(?:or|and)\b|[&/,+])\s*)+|(?:\s*(?:\b(?:or
 TITLE_CHARS = 300
 # Words that take places out of an area, as in `LATAM (excluding Brazil)`.
 _EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", re.I)
-# The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
-_AREA_LIST = re.compile(r"/|&|\+|\b(?:and|or)\b", re.I)
+# The words that join the places of a list of regions and countries, as in `NAMER and LatAm` or `US or Canada`. Only a
+# lowercase `or` joins, since `OR` is Oregon.
+_AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
 # A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
