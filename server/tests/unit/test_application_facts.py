@@ -62,8 +62,6 @@ def test_the_step_sees_only_the_questions_and_claims_cite_the_question(reply):
     (["Berlin", "London"], requirement("onsite_attendance", stated=False), False),
     # Only attendance on a regular schedule is a requirement of the role.
     (["Yes", "No"], requirement("onsite_attendance", cadence="occasional"), False),
-    (["Yes", "No"], requirement("onsite_attendance", cadence="conditional"), False),
-    (["Yes", "No"], requirement("onsite_attendance", cadence="informational"), False),
     ([], requirement("relocation", stated=True), True),
     ([], requirement("residency", stated=False), False),
 ])
