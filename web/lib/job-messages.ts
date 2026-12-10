@@ -258,6 +258,10 @@ export const jobMessages = {
     'Me faltan habilidades requeridas',
   ],
   'Possible duplicate': ['Possível duplicata', 'Posible duplicado'],
+  'Job is closed or no longer available': [
+    'A vaga foi encerrada ou não está mais disponível',
+    'La oferta está cerrada o ya no está disponible',
+  ],
   'I can work from my location': [
     'Posso trabalhar da minha localização',
     'Puedo trabajar desde mi ubicación',
