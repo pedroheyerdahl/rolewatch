@@ -55,7 +55,7 @@ The `index_dedup` scorecard on the labeled set, the share of new openings merged
 **At deploy**
 
 - Deploy outside the crawls (05:00 and 17:00 UTC, 02:00 and 14:00 in São Paulo, while a crawl runs): the migration drops `opening_sources`, which a crawl still running on the old worker reads, so that crawl would fail and its unread sources would wait for the next slot.
-- The rollback is to revert the change, then reverse the merges already made with `index_store.unmerge_opening`.
+- There is no runtime switch. To stop merges, deploy a change that makes `index_dedup.dedup_new_openings` return without checking (the schema stays as it is), then reverse the merges already made with `index_store.unmerge_opening`.
 
 ## Stop and report if
 
