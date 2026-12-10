@@ -35,6 +35,7 @@ MANIFEST_URL = "https://storage.stapply.ai/jobs/v1/manifest.json"
 COLUMNS = ("url", "title", "company", "description", "requisition_id", "fetched_at", "locations", "raw")
 # A new file is published once a day, at about 14:30 UTC. Checking hourly picks it up within the hour.
 CHECK_EVERY = timedelta(hours=1)
+HELD_RETRY = timedelta(minutes=1)
 STALE_AFTER = timedelta(hours=48)
 FEED_LOCK = 111941
 _checked_at = None  # When this worker last checked the manifest.
@@ -69,12 +70,12 @@ def file_sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def file_rows(path, columns=COLUMNS):
-    """The file's rows a row group at a time, so the worker never holds the whole file."""
+def file_rows(path, columns=COLUMNS, start=0):
+    """The file's rows a row group at a time from group start, so the worker never holds the whole file."""
     import pyarrow.parquet as pq  # Only the dataset reader needs Parquet.
 
     parquet = pq.ParquetFile(path)
-    for group in range(parquet.num_row_groups):
+    for group in range(start, parquet.num_row_groups):
         yield parquet.read_row_group(group, columns=list(columns)).to_pylist()
 
 
@@ -136,11 +137,12 @@ def _sources(conn, boards):
         (list(boards),))}
 
 
-def import_file(path, *, dry_run=False):
+def import_file(path, *, dry_run=False, file_id=None):
     """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
-    counts what the import would add without writing."""
+    counts what the import would add without writing. With the file's feed_files ID, each saved row group is recorded,
+    so an import a deploy stopped resumes after the last one; its counts then cover only the groups it saved."""
     listed, snapshot, employers = defaultdict(set), {}, {}
     for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "company")):
         for row in rows:
@@ -162,6 +164,8 @@ def import_file(path, *, dry_run=False):
         return summary
     with db(control=True) as conn:
         sources = _sources(conn, {url: employers[url] for url in listed})
+        saved_groups = conn.execute("SELECT saved_groups FROM rolewatch_index.feed_files WHERE id=%s",
+                                    (file_id,)).fetchone()["saved_groups"] if file_id else 0
     totals = defaultdict(int)
 
     def save(sites):
@@ -176,7 +180,7 @@ def import_file(path, *, dry_run=False):
         return counts
 
     with ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers:
-        for rows in file_rows(path):
+        for group, rows in enumerate(file_rows(path, start=saved_groups), saved_groups):
             store.check_worker_stopping()
             by_tenant = defaultdict(dict)
             for row in rows:
@@ -193,6 +197,9 @@ def import_file(path, *, dry_run=False):
             for counts in writers.map(lambda sites: copy_context().run(save, sites), by_tenant.values()):
                 for field, count in counts.items():
                     totals[field] += count
+            if file_id:
+                with db(control=True) as conn:
+                    conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=%s WHERE id=%s", (group + 1, file_id))
     candidates = unread = 0
     for url, source in sources.items():
         with db(control=True) as conn:
@@ -203,11 +210,12 @@ def import_file(path, *, dry_run=False):
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 
-def _import_apart(path, summary_path):
+def _import_apart(path, summary_path, file_id):
     """Import the file in a process of its own. The import is CPU-bound Python: inside the worker it shared one
     interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a minute against ~8,000
     alone. A stopping worker stops it too."""
-    child = subprocess.Popen([sys.executable, "-m", __name__, str(path), "--summary", str(summary_path)],
+    child = subprocess.Popen([sys.executable, "-m", __name__, str(path), "--summary", str(summary_path),
+                              "--file-id", str(file_id)],
                              cwd=Path(__file__).parent.parent)
     try:
         while child.poll() is None:
@@ -246,14 +254,21 @@ def feed_tick(*, now=None):
             ON CONFLICT (dataset,sha256) DO UPDATE SET started_at=now()
                 WHERE feed_files.finished_at IS NULL AND feed_files.started_at<now()-interval '6 hours'
             RETURNING id""", (DATASET, file["published"], file["url"], file["sha256"])).fetchone()
+        held = claimed is None and conn.execute("""
+            SELECT EXISTS (SELECT FROM rolewatch_index.feed_files WHERE dataset=%s AND sha256=%s AND finished_at IS NULL)
+            AS held""", (DATASET, file["sha256"])).fetchone()["held"]
     if claimed is None:
-        return None  # Imported, or another worker is importing it.
+        if held:
+            # Another worker holds it, often one a deploy is stopping, which releases it within its drain. Check again
+            # in a minute rather than an hour.
+            _checked_at = now - CHECK_EVERY + HELD_RETRY
+        return None
     try:
         with tempfile.TemporaryDirectory() as directory:
-            summary = _import_apart(download(file, directory), Path(directory) / "summary.json")
+            summary = _import_apart(download(file, directory), Path(directory) / "summary.json", claimed["id"])
     except CancelledError:
-        # A stopping worker (a deploy, say) releases its claim so the next worker imports the file at once. Saving it
-        # again only sights the postings already saved.
+        # A stopping worker (a deploy, say) releases its claim so the next worker resumes the file at once, after its
+        # last saved row group.
         with db(control=True) as conn:
             conn.execute("UPDATE rolewatch_index.feed_files SET started_at='epoch' WHERE id=%s", (claimed["id"],))
         event("workday_feed_released", reason="worker_stopping")
@@ -274,9 +289,10 @@ def main(argv=None):
     parser.add_argument("path", type=Path, help="A downloaded file, pinned by its hash in the report.")
     parser.add_argument("--dry-run", action="store_true", help="Count sites and rows without writing.")
     parser.add_argument("--summary", type=Path, help="Write the summary here instead of printing it.")
+    parser.add_argument("--file-id", type=int, help="The file's feed_files ID, to record and resume saved row groups.")
     args = parser.parse_args(argv)
     with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool):
-        summary = import_file(args.path, dry_run=args.dry_run)
+        summary = import_file(args.path, dry_run=args.dry_run, file_id=args.file_id)
     if args.summary:
         args.summary.write_text(json.dumps(summary))
     else:
