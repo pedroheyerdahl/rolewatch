@@ -101,12 +101,14 @@ function Tags({
   help,
   values,
   disabled,
+  maxLength,
   onChange,
 }: {
   label: string;
   help: string;
   values: string[];
   disabled: boolean;
+  maxLength?: number;
   onChange: (values: string[]) => void;
 }) {
   const t = useT(settingsMessages);
@@ -120,6 +122,7 @@ function Tags({
         inputLabel={t('Add {label}', { label })}
         removeLabel={(value) => t('Remove {value} from {label}', { value, label })}
         disabled={disabled}
+        maxLength={maxLength}
       />
     </div>
   );
@@ -436,6 +439,7 @@ export function SearchPreferences({
                     help={t(help)}
                     values={criteria[field]}
                     disabled={loadingSuggestions && (field === 'titles' || field === 'skills')}
+                    maxLength={field === 'skills' ? 2000 : undefined}
                     onChange={(values) => onChange({ ...criteria, [field]: values })}
                   />
                 ))}

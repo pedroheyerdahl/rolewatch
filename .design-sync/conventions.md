@@ -13,7 +13,7 @@ HTML elements and app class names**, plus a small set of React components on
   wrapper from the component's `components/<Name>/preview.html`. For example, put `JobCard` rows
   in `<div className="workspace"><section className="jobs-list">`, with the list as
   the only child so the frame grows to fit,
-  and `TagInput` in `.preferences-tag-grid > .preferences-tag-field`.
+  and `TagList` in `.preferences-tag-grid > .preferences-tag-field`.
 - Components take plain data objects (`JobRow`, `Run`, `ApplicationReport`, …).
   `components/index.d.ts` names these types but doesn't define them. Each
   `components/<Name>/preview.html` script builds complete, realistic objects

@@ -42,19 +42,21 @@ export function Chip({
   );
 }
 
-/** Chips plus an input for a list of short terms; the server's `Term` limit is 100 characters. */
+/** Chips plus an input for a list of terms. The default length is the server's `Term` limit. */
 export function TagList({
   values,
   onChange,
   inputLabel,
   removeLabel,
   disabled,
+  maxLength = 100,
 }: {
   values: string[];
   onChange: (values: string[]) => void;
   inputLabel: string;
   removeLabel: (value: string) => string;
   disabled?: boolean;
+  maxLength?: number;
 }) {
   const t = useT(settingsMessages);
   const [draft, setDraft] = useState('');
@@ -83,7 +85,7 @@ export function TagList({
           aria-label={inputLabel}
           disabled={disabled}
           value={draft}
-          maxLength={100}
+          maxLength={maxLength}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {

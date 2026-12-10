@@ -184,9 +184,6 @@ export async function verifyEmailSignup(
 ): Promise<VerificationResult> {
   'use server';
   if (!pilotEnabled() || !signupMode(mode)) notFound();
-  if ((await publicFormAttempt('verify')).limited) {
-    return { error: 'Too many attempts. Try again later.' };
-  }
   const session = await signupSession();
   const { pending } = session;
   if (!pending || pending.mode !== mode) {

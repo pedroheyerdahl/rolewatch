@@ -23,7 +23,7 @@
     "RunProgress": "components/run-progress.tsx",
     "SavedNotice": "components/workflow-feedback.tsx",
     "StatusBadge": "components/job-card.tsx",
-    "TagInput": "components/input-controls.tsx",
+    "TagList": "components/input-controls.tsx",
     "WorkHistory": "components/profile-records.tsx",
     "WorkspaceDialog": "components/workspace-dialog.tsx",
     "WorkspaceIcon": "components/workspace-icon.tsx",

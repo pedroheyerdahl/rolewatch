@@ -32,7 +32,7 @@ There is no Storybook and no package build.
 
 - Components only look right inside their app wrapper classes; previews copy
   the app's wrapper markup (e.g. `.workspace > .jobs-list` for JobCard,
-  `.preferences-tag-grid > .preferences-tag-field` for TagInput, `.runs-page`
+  `.preferences-tag-grid > .preferences-tag-field` for TagList, `.runs-page`
   for finished RunProgress rows).
 - RunProgress rows start expanded only when `onCancel` is passed (active runs);
   finished runs render collapsed, which is the real default.
