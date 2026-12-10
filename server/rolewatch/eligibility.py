@@ -14,6 +14,7 @@ from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
 )
+from .boards.facts import located
 from .posting_facts import AUTHORIZATION_KINDS, Claim, Fact, FactState, PostingFacts, UnreadCause
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
@@ -304,7 +305,8 @@ def locations(facts, settings) -> list[Location]:
         # board places either.
         sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
-        areas = [(claim, claim.value.hiring_area) for claim in group if claim.value.hiring_area] + residency
+        areas = [(claim, area) for claim in group if (area := claim.value.hiring_area or office_countries(claim.value))] \
+            + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
         implied = [] if areas else questions
@@ -316,6 +318,19 @@ def locations(facts, settings) -> list[Location]:
             contradicted=contradicted(home, areas, ranges),
         ))
     return result
+
+
+def office_countries(option):
+    """Where a hybrid or on-site option that states no hiring area is worked: the countries of its worksites, when
+    every worksite reads in a known country, as a description's "Hybrid, 6 days a month in Wrocław, Poland" does."""
+    if option.mode not in ("hybrid", "onsite") or not option.worksites:
+        return None
+    if option.worksite_countries:
+        return option.worksite_countries
+    countries = [located(site, None) for site in option.worksites]
+    if not all(areas or reached for areas, _, reached, _ in countries):
+        return None
+    return list(dict.fromkeys(country for areas, _, reached, _ in countries for country in areas or reached))
 
 
 def contradicted(home, areas, ranges):
