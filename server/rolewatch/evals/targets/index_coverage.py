@@ -1,6 +1,8 @@
 """Estimate how much of every posted job the shared index holds, from independent reference samples."""
 import argparse
 import json
+import re
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
@@ -29,6 +31,12 @@ USER_FINDS_DAYS = 30
 BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=UTC)
 LICENSED_DAYS = 7
 LICENSED_ROOT = PRIVATE_EVALS / "licensed"
+# Sample build notes the scorecard reports beside recall, and how many unscored hosts its Markdown lists.
+SAMPLE_NOTES = ("unmeasured_countries", "unscored_links")
+UNSCORED_SHOWN = 15
+# Legal forms and filler words dropped from an employer's name before looking for it in a host.
+NAME_FILLER = frozenset({"the", "group", "groupe", "gruppe", "inc", "llc", "ltd", "limited", "plc", "gmbh", "ag", "sa",
+                         "sas", "spa", "bv", "nv", "ab", "co", "corp", "corporation", "company", "holding", "holdings"})
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
@@ -183,17 +191,16 @@ def cases(args):
                 raise ValueError(f"Unknown sample {ref['sample']!r} in {path}.")
             yield {"id": f"{ref['sample']}:{store.digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
                    "split": "test", "input": ref, "expected": {}, "steps": (), "providers": ()}
-        # A country the sample holds records for but nothing to score: the scorecard must name it, not drop it.
-        for country, records in data.get("unmeasured_countries", {}).items():
-            yield {"id": f"{data['sample']}:unmeasured:{country}", "group": f"unmeasured:{country}", "split": "test",
-                   "input": {"sample": data["sample"], "country": country, "unmeasured_records": records},
-                   "expected": {}, "steps": (), "providers": ()}
+        # What the sample could not score reaches the scorecard as one notes case, so the report names it.
+        if notes := {key: data[key] for key in SAMPLE_NOTES if data.get(key)}:
+            yield {"id": f"{data['sample']}:notes", "group": f"notes:{data['sample']}", "split": "test",
+                   "input": {"sample": data["sample"], "notes": notes}, "expected": {}, "steps": (), "providers": ()}
 
 
 def run(case):
     ref = case["input"]
-    if "unmeasured_records" in ref:
-        return {"unmeasured_records": ref["unmeasured_records"]}
+    if "notes" in ref:
+        return {"notes": ref["notes"]}
     with store.db(control=True) as conn:
         found = lookup_all(conn, [ref])[0]
     if not found["found"]:
@@ -203,8 +210,8 @@ def run(case):
 
 def score(case, output):
     ref = case["input"]
-    if "unmeasured_records" in ref:
-        return {**output, "sample": ref["sample"], "country": ref["country"]}
+    if "notes" in ref:
+        return {**output, "sample": ref["sample"]}
     keys, alias = reference_keys(ref)
     return {**output, **{key: ref[key] for key in ("sample", "country", "family", "source_kind")},
             "match_keys": [*keys, alias]}
@@ -323,26 +330,29 @@ def index_metrics(conn):
 
 
 def scorecard(conn, rows):
-    """Recall over the scored references. A sample's country with records but no reference is named under
-    `unmeasured` in that country's cell, beside whatever other samples measured there (recall None if none did)."""
-    unmeasured = [row for row in rows if "unmeasured_records" in row]
-    rows = [row for row in rows if "unmeasured_records" not in row]
+    """Recall over the scored references, plus what each sample left unscored.
+
+    A sample's country with records but no reference is named under `unmeasured` in that country's cell, beside
+    whatever other samples measured there (recall None if none did)."""
+    notes = [row for row in rows if "notes" in row]
+    rows = [row for row in rows if "notes" not in row]
     by_country = _by(rows, "country")
-    for row in unmeasured:
-        cell = by_country.setdefault(row["country"], _recall([]))
-        cell.setdefault("unmeasured", {})[row["sample"]] = row["unmeasured_records"]
+    for row in notes:
+        for country, records in row["notes"].get("unmeasured_countries", {}).items():
+            by_country.setdefault(country, _recall([])).setdefault("unmeasured", {})[row["sample"]] = records
+    unscored = {row["sample"]: row["notes"]["unscored_links"] for row in notes if "unscored_links" in row["notes"]}
     return {"recall": _recall(rows),
             "recall_by": {field: _by(rows, field) for field in ("sample", "family", "source_kind")}
             | {"country": dict(sorted(by_country.items()))},
             "workday_paths": workday_paths(rows), "capture_recapture": capture_recapture(rows),
-            **index_metrics(conn)}
+            **({"unscored_links": unscored} if unscored else {}), **index_metrics(conn)}
 
 
 def summary(rows):
     valid = [row for row in rows if completed(row)]
     with store.db(control=True) as conn:
         card = scorecard(conn, valid)
-    scored = [row for row in valid if "unmeasured_records" not in row]
+    scored = [row for row in valid if "notes" not in row]
     return {"primary_errors": sum(not row["found"] for row in scored), "secondary_errors": 0,
             "primary_denominator": len(scored), "secondary_denominator": 0, **card}
 
@@ -367,6 +377,10 @@ def markdown_details(report, _amount, _whole):
                 recall += " (" + ", ".join(f"{sample} unmeasured: {n} records"
                                           for sample, n in cell["unmeasured"].items()) + ")"
             lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {recall} |")
+    for sample, hosts in quality.get("unscored_links", {}).items():
+        lines.extend(["", f"Unscored {sample} links: {sum(hosts.values())} (not an employer or ATS posting)", "",
+                      "| Host | Records |", "| --- | ---: |"])
+        lines.extend(f"| {host} | {count} |" for host, count in list(hosts.items())[:UNSCORED_SHOWN])
     paths = quality["workday_paths"]
     lines.extend(["", f"Workday by read path, of {paths['references']} references", "",
                   "| Path | Found | Recall |", "| --- | ---: | ---: |"])
@@ -426,14 +440,23 @@ def _host(url):
         return ""
 
 
-def _employer_posting(url, employer_domain):
-    """Whether a link is the employer's own posting: on an ATS, or on the employer's domain.
+def _name_in_host(employer, host):
+    """Whether a host spells the employer's name: jobs.hirslanden.ch for Hirslanden AG, recrutement.lapostegroupe.com
+    for La Poste. Vendors' company domains are often missing or another of the employer's domains."""
+    plain = unicodedata.normalize("NFKD", employer).encode("ascii", "ignore").decode().casefold()
+    name = "".join(word for word in re.findall(r"[a-z0-9]+", plain) if word not in NAME_FILLER)
+    return len(name) >= 4 and any(label.startswith(name) for label in host.split(".")[:-1])
+
+
+def _employer_posting(url, employer, employer_domain):
+    """Whether a link is the employer's own posting: on an ATS, on the employer's domain, or on a host named after it.
 
     Anything else (a job board, a government job bank, a recruiter) reposts it, so it is no reference."""
     if not (host := _host(url)):
         return False
-    employer = [employer_domain.casefold().removeprefix("www.")] if employer_domain else []
-    return bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *employer])
+    domain = [employer_domain.casefold().removeprefix("www.")] if employer_domain else []
+    return (bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *domain])
+            or _name_in_host(employer, host))
 
 
 def licensed_references(root=LICENSED_ROOT):
@@ -457,7 +480,7 @@ def licensed_references(root=LICENSED_ROOT):
         records[country] += 1
         url = job.get("final_url") or job.get("url") or ""
         domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
-        if not _employer_posting(url, domain):
+        if not _employer_posting(url, job["company"], domain):
             unscored[_host(url) or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],

@@ -106,14 +106,17 @@ def test_licensed_references_score_employer_postings_and_name_unmeasured_countri
         {**record, "final_url": "https://apply.workable.com/j/ABC123"},
         {**record, "final_url": "https://jobs.acme.example/?locale=de_DE"},
         {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
+        {**record, "company": "La Poste SA", "company_domain": "laposte.fr",
+         "final_url": "https://recrutement.lapostegroupe.com/offre/7"},
         {**record, "final_url": "http://[malformed/job/6"},
         {**record, "final_url": "https://jobs.acme.example/4", "closed_at": "2026-12-09T12:00:00"},
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
     assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
-                                                   "https://jobs.acme.example/?locale=de_DE"]
+                                                   "https://jobs.acme.example/?locale=de_DE",
+                                                   "https://recrutement.lapostegroupe.com/offre/7"]
     assert notes == {"unscored_links": {"mycareersfuture.gov.sg": 1, "no link": 1, "linkedin.com": 1},
-                     "references_by_country": {"AU": 2}, "unmeasured_countries": {"BR": 1}}
+                     "references_by_country": {"AU": 3}, "unmeasured_countries": {"BR": 1}}
 
     brazil_find = index_coverage.reference("user_finds", "https://jobs.lever.co/acme/1", "Acme", "Nurse",
                                            country="BR")
@@ -122,6 +125,8 @@ def test_licensed_references_score_employer_postings_and_name_unmeasured_countri
     monkeypatch.setattr(index_coverage, "index_metrics", lambda conn: {})
     rows = [index_coverage.score(case, {"found": True} if "url" in case["input"] else index_coverage.run(case))
             for case in index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json"))]
-    countries = index_coverage.scorecard(None, rows)["recall_by"]["country"]
-    assert countries["BR"] == {"found": 1, "references": 1, "recall": 1.0, "unmeasured": {"licensed": 1}}
-    assert countries["AU"]["references"] == 2
+    card = index_coverage.scorecard(None, rows)
+    assert card["recall_by"]["country"]["BR"] == {"found": 1, "references": 1, "recall": 1.0,
+                                                  "unmeasured": {"licensed": 1}}
+    assert card["recall_by"]["country"]["AU"]["references"] == 3
+    assert card["unscored_links"] == {"licensed": notes["unscored_links"]}
