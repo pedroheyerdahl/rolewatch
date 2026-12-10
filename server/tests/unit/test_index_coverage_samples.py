@@ -99,26 +99,28 @@ def test_cases_reject_an_unknown_sample(tmp_path):
         list(index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))
 
 
-def test_licensed_references_skip_job_boards_and_name_unmeasured_countries(tmp_path, monkeypatch):
-    record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU"}
+def test_licensed_references_score_employer_postings_and_name_unmeasured_countries(tmp_path, monkeypatch):
+    record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU",
+              "company_domain": "acme.example"}
     (tmp_path / "page.json").write_text(json.dumps({"data": [
         {**record, "final_url": "https://apply.workable.com/j/ABC123"},
         {**record, "final_url": "https://jobs.acme.example/?locale=de_DE"},
-        {**record, "final_url": "https://www.seek.com.au/job/3"},
+        {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
         {**record, "final_url": "https://jobs.acme.example/4", "closed_at": "2026-12-09T12:00:00"},
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
     assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
                                                    "https://jobs.acme.example/?locale=de_DE"]
-    assert notes == {"job_board_listings": {"seek": 1, "linkedin": 1}, "references_by_country": {"AU": 2},
-                     "unmeasured_countries": {"BR": 1}}
+    assert notes == {"unscored_links": {"www.mycareersfuture.gov.sg": 1, "www.linkedin.com": 1},
+                     "references_by_country": {"AU": 2}, "unmeasured_countries": {"BR": 1}}
 
-    (tmp_path / "cases.json").write_text(json.dumps({"sample": "licensed", "references": references, **notes}))
+    brazil_find = index_coverage.reference("user_finds", "https://jobs.lever.co/acme/1", "Acme", "Nurse",
+                                           country="BR")
+    (tmp_path / "cases.json").write_text(json.dumps({"sample": "licensed", "references": [*references, brazil_find],
+                                                     **notes}))
     monkeypatch.setattr(index_coverage, "index_metrics", lambda conn: {})
-    rows = []
-    for case in index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")):
-        output = ({"found": True} if "url" in case["input"] else index_coverage.run(case))
-        rows.append(index_coverage.score(case, output))
+    rows = [index_coverage.score(case, {"found": True} if "url" in case["input"] else index_coverage.run(case))
+            for case in index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json"))]
     countries = index_coverage.scorecard(None, rows)["recall_by"]["country"]
-    assert countries["BR"] == {"found": 0, "references": 0, "recall": None, "unmeasured_records": 1}
+    assert countries["BR"] == {"found": 1, "references": 1, "recall": 1.0, "unmeasured": {"licensed": 1}}
     assert countries["AU"]["references"] == 2

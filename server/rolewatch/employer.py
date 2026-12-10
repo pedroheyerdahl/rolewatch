@@ -7,7 +7,8 @@ import re
 from contextlib import AbstractContextManager
 from functools import lru_cache
 from time import time
-from typing import Callable, NamedTuple
+from typing import NamedTuple
+from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 

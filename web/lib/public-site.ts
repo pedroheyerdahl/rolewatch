@@ -1,6 +1,5 @@
 export const siteOrigin = 'https://rolewatch.app';
 export const landingPaths = { en: '/', 'pt-BR': '/pt-br', es: '/es' } as const;
-export type LandingLocale = keyof typeof landingPaths;
 export const guidesPath = '/guides';
 export const signupEntryParam = 'signup_entry';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
@@ -39,9 +38,4 @@ export function encodeJsonLd(value: unknown) {
 
 export function inviteSource(value: string | string[] | undefined) {
   return typeof value === 'string' && value.length <= 32 && value ? value : undefined;
-}
-
-export function withInviteSource(path: string, value: string | string[] | undefined) {
-  const source = inviteSource(value);
-  return source ? campaignPath(path, new URLSearchParams({ utm_source: source })) : path;
 }

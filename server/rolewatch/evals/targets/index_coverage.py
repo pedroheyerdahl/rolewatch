@@ -2,15 +2,15 @@
 import argparse
 import json
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import combinations
 from pathlib import Path
-from urllib.parse import urlsplit
 from statistics import median
+from urllib.parse import urlsplit
 
-from ... import index_store, job_search_apis, store
+from ... import index_harvest, index_store, job_search_apis, store
 from ...boards import ats_lead
 from ...config import INDEX_WORKSPACE_ID, provider_call_limit
 from ...countries import COUNTRIES, country_code
@@ -26,12 +26,9 @@ USER_FINDS_DAYS = 30
 # a day after the find. Since then a verified find registers its board at once. A find from before then whose board
 # the index registered after it could not be in the index, so it does not count. Such finds leave the 30 days by
 # 2027-01-09, and this rule with them.
-BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=timezone.utc)
+BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=UTC)
 LICENSED_DAYS = 7
 LICENSED_ROOT = PRIVATE_EVALS / "licensed"
-# Job boards and aggregators whose listings repost employers' jobs. A licensed record linking to one is no reference.
-JOB_BOARDS = ("linkedin", "indeed", "glassdoor", "seek", "xing", "stepstone", "ziprecruiter", "monster", "jobstreet",
-              "naukri", "totaljobs", "jooble", "careerjet", "simplyhired", "infojobs", "catho", "bebee", "jora")
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
@@ -326,12 +323,14 @@ def index_metrics(conn):
 
 
 def scorecard(conn, rows):
-    """Recall over the scored references. A country with records but no reference is listed with recall None."""
-    unmeasured = {row["country"]: row["unmeasured_records"] for row in rows if "unmeasured_records" in row}
+    """Recall over the scored references. A sample's country with records but no reference is named under
+    `unmeasured` in that country's cell, beside whatever other samples measured there (recall None if none did)."""
+    unmeasured = [row for row in rows if "unmeasured_records" in row]
     rows = [row for row in rows if "unmeasured_records" not in row]
-    by_country = _by(rows, "country") | {country: {"found": 0, "references": 0, "recall": None,
-                                                    "unmeasured_records": records}
-                                         for country, records in unmeasured.items()}
+    by_country = _by(rows, "country")
+    for row in unmeasured:
+        cell = by_country.setdefault(row["country"], _recall([]))
+        cell.setdefault("unmeasured", {})[row["sample"]] = row["unmeasured_records"]
     return {"recall": _recall(rows),
             "recall_by": {field: _by(rows, field) for field in ("sample", "family", "source_kind")}
             | {"country": dict(sorted(by_country.items()))},
@@ -364,6 +363,9 @@ def markdown_details(report, _amount, _whole):
     for field, groups in quality["recall_by"].items():
         for value, cell in groups.items():
             recall = "unmeasured" if cell["recall"] is None else f"{cell['recall']:.1%}"
+            if cell.get("unmeasured"):
+                recall += " (" + ", ".join(f"{sample} unmeasured: {n} records"
+                                          for sample, n in cell["unmeasured"].items()) + ")"
             lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {recall} |")
     paths = quality["workday_paths"]
     lines.extend(["", f"Workday by read path, of {paths['references']} references", "",
@@ -412,18 +414,24 @@ def user_finds_references(conn):
     return list(references.values())
 
 
-def _job_board(url):
-    """The job board a link points at, when it is one of JOB_BOARDS, else None."""
-    labels = (urlsplit(url).hostname or "").casefold().split(".")
-    return next((board for board in JOB_BOARDS if board in labels), None)
+def _host_on(host, domains):
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _employer_posting(url, employer_domain):
+    """Whether a link is the employer's own posting: on an ATS, or on the employer's domain.
+
+    Anything else (a job board, a government job bank, a recruiter) reposts it, so it is no reference."""
+    host = (urlsplit(url).hostname or "").casefold().removeprefix("www.")
+    domains = [*index_harvest.harvest_domains(), *([employer_domain.casefold().removeprefix("www.")] if employer_domain else [])]
+    return bool(ats_lead(url)) or _host_on(host, domains)
 
 
 def licensed_references(root=LICENSED_ROOT):
     """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting.
 
-    A listing on a job board (JOB_BOARDS) is not a posting the index could hold, so it is no reference; the notes
-    count those by board. Any other link counts, even one the index cannot parse, since missing it is a real gap. A country with open records but no reference is unmeasured, not covered:
-    buy a sample for that country (idx-2b)."""
+    Other links are not scored; the notes count them by host, so a large unscored host is visible. A country with
+    open records but no reference is unmeasured, not covered: buy a sample for that country (idx-2b)."""
     jobs = []
     for path in sorted(root.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -432,22 +440,23 @@ def licensed_references(root=LICENSED_ROOT):
         raise ValueError(f"Place the licensed sample's JSON pages under {root}.")
     seen = [datetime.fromisoformat(job["discovered_at"]) for job in jobs]
     cutoff = max(seen) - timedelta(days=LICENSED_DAYS)
-    references, listings, records = {}, Counter(), Counter()
+    references, unscored, records = {}, Counter(), Counter()
     for job, discovered in zip(jobs, seen):
         if discovered < cutoff or job.get("closed_at") or not job.get("company") or not job.get("job_title"):
             continue
         country = job.get("country_code") or UNKNOWN
         records[country] += 1
-        url = job.get("final_url")
-        if not url or (board := _job_board(url)):
-            listings[board if url else _job_board(job.get("url") or "") or "no employer link"] += 1
+        url = job.get("final_url") or job.get("url") or ""
+        domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
+        if not _employer_posting(url, domain):
+            unscored[urlsplit(url).hostname or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
                                              job.get("location") or "", country=country,
                                              posted_at=job.get("date_posted")))
     covered = Counter(ref["country"] for ref in references.values())
     return list(references.values()), {
-        "job_board_listings": dict(listings.most_common()),
+        "unscored_links": dict(unscored.most_common()),
         "references_by_country": dict(sorted(covered.items())),
         "unmeasured_countries": {country: count for country, count in sorted(records.items()) if not covered[country]}}
 
@@ -559,7 +568,7 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
             finally:
                 provider_observer.reset(token)
         # Publish inside the locked directory. The atomic write never leaves a partial cases.json.
-        write_json(destination / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
+        write_json(destination / "cases.json", {"sample": sample, "built_at": datetime.now(UTC).isoformat(),
                                                 "references": references, **notes}, rows=True)
     return {"sample": sample, "references": len(references), "provider_calls": len(calls.calls),
             "spent_usd": float(recorder.spent + recorder.unreported), **notes}
@@ -574,7 +583,7 @@ def after_crawl(run_id):
         references = user_finds_references(conn)
         index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
-    due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
+    due = last is None or last["created_at"] <= datetime.now(UTC) - AUDIT_INTERVAL
     if not due or not (engines := audit_engines(scheduled=True)):
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
@@ -603,7 +612,7 @@ def gate(conn):
     if latest is None:
         return {"holds": False, "scored_at": None, "failures": ["no scorecard"]}
     failed = failures(latest["scorecard"])
-    if latest["created_at"] < datetime.now(timezone.utc) - GATE_MAX_AGE:
+    if latest["created_at"] < datetime.now(UTC) - GATE_MAX_AGE:
         failed.insert(0, f"scored {latest['created_at']:%Y-%m-%d %H:%M} UTC, older than {GATE_MAX_AGE.days} days")
     return {"holds": not failed, "scored_at": latest["created_at"].isoformat(), "recall": latest["scorecard"]["recall"],
             "failures": failed}

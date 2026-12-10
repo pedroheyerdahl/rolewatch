@@ -26,7 +26,8 @@ export const runSummary = (watching, inboxRevision = '0') => ({
   watching,
   polling: watching,
   inbox_revision: inboxRevision,
-  latest: {
+  search_running: false,
+  latest_search: {
     phase: 'ready',
     created_at: '2026-11-24T12:00:00Z',
     finished_at: null,

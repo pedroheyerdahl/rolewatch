@@ -1,7 +1,7 @@
 """Persist search-run and screening transitions for the request and worker paths."""
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
@@ -600,7 +600,7 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
+def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):  # noqa: C901
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     if blocked:
@@ -673,7 +673,7 @@ def _assessment_retry_delay(exc, attempt):
     if isinstance(exc, APIStatusError) and (exc.status_code in (408, 429) or 500 <= exc.status_code < 600):
         headers = exc.response.headers
         # Retry timestamps are written by PostgreSQL and read back as Python datetimes.
-        max_delay = (datetime.max.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+        max_delay = (datetime.max.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds()
         try:
             retry_after = float(headers.get("Retry-After-Ms", "")) / 1000
         except ValueError:

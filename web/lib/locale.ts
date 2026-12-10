@@ -14,7 +14,10 @@ export function localeCookieHeader(locale: Locale, secure: boolean) {
   return `${localeCookie}=${locale}; Path=/; Max-Age=${lifetime}; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
-/** Text known only at runtime, such as an API error, falls back to English when it has no entry. */
+/**
+ * Text known only at runtime, such as an API error, falls back to English when it has no entry.
+ * Terms that several screens show live in `domain-messages.ts` and are spread into each catalog.
+ */
 export function translate(
   locale: Locale,
   messages: Messages,

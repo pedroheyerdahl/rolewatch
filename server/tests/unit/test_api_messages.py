@@ -1,0 +1,46 @@
+"""Every fixed message the API shows a user has a translation in the web's error catalog."""
+import ast
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCES = ROOT / "server" / "rolewatch"
+CATALOG = ROOT / "web" / "lib" / "api-messages.ts"
+# Exception classes the API turns into an error message, mapped to the argument holding the text.
+RAISED = {"HTTPException": 1, "RunControlError": 1, "PaidUsageLimit": 0, "WorkspaceBlocked": 0, "ProfileTooLarge": 0}
+# Modules whose ValueError text reaches the user through request validation.
+VALIDATED = ("schedule.py",)
+
+
+def literal(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def api_messages():
+    found = set()
+    for path in SOURCES.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ClassDef) and node.name in RAISED:
+                # An exception that carries its own fixed message.
+                found |= {literal(call.args[0]) for call in ast.walk(node) if isinstance(call, ast.Call) and call.args
+                          and getattr(call.func, "attr", None) == "__init__"}
+            if not isinstance(node, ast.Raise) or not isinstance(node.exc, ast.Call):
+                continue
+            name = getattr(node.exc.func, "id", None) or getattr(node.exc.func, "attr", None)
+            args = node.exc.args
+            if name in RAISED and len(args) > RAISED[name]:
+                found.add(literal(args[RAISED[name]]))
+            elif name == "ValueError" and path.name in VALIDATED and args:
+                found.add(literal(args[0]))
+    return found - {None}
+
+
+def catalog_keys():
+    text = CATALOG.read_text()
+    keys = re.findall(r"""^  (?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"):\s*\[""", text, re.M)
+    return {re.sub(r"\\(.)", r"\1", single or double) for single, double in keys}
+
+
+def test_api_messages_are_translated():
+    missing = sorted(api_messages() - catalog_keys())
+    assert not missing, f"Add these to web/lib/api-messages.ts: {missing}"

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Chip, TagInput } from 'rolewatch-web';
+import { Chip, TagList } from 'rolewatch-web';
 
 export function Languages() {
   const [languages, setLanguages] = useState(['english', 'portuguese', 'spanish']);
@@ -26,22 +26,17 @@ export function Disabled() {
   );
 }
 
-export function WithTagInput() {
+export function WithTagList() {
   const [skills, setSkills] = useState(['TypeScript', 'React', 'PostgreSQL']);
   return (
     <div className="preferences-tag-grid">
       <div className="preferences-tag-field">
-      <div className="input-chips">
-        {skills.map((value) => (
-          <Chip
-            key={value}
-            label={value}
-            removeLabel={`Remove skill ${value}`}
-            onRemove={() => setSkills(skills.filter((item) => item !== value))}
-          />
-        ))}
-      </div>
-      <TagInput values={skills} onChange={setSkills} inputLabel="Add a skill" buttonLabel="Add skill" buttonClassName="quiet" />
+        <TagList
+          values={skills}
+          onChange={setSkills}
+          inputLabel="Add a skill"
+          removeLabel={(value) => `Remove skill ${value}`}
+        />
       </div>
     </div>
   );

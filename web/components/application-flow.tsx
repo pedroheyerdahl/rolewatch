@@ -1,6 +1,6 @@
 import { statsMessages } from '../lib/stats-messages';
 import { translate } from '../lib/locale';
-import { useLocale, useT } from './locale-provider';
+import { useFormatLocale, useLocale, useT } from './locale-provider';
 import Link from 'next/link';
 import { useState } from 'react';
 import {
@@ -281,11 +281,10 @@ function DailyBars({ days }: { days: number }) {
 
 function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
   const t = useT(statsMessages);
-  const locale = useLocale();
+  const formatLocale = useFormatLocale();
   if (!volume.length) return null;
   const spansYears = volume[0].date.slice(0, 4) !== volume[volume.length - 1].date.slice(0, 4);
-  // English keeps the browser's regional date format, such as the Persian calendar.
-  const dates = new Intl.DateTimeFormat(locale === 'en' ? undefined : locale, {
+  const dates = new Intl.DateTimeFormat(formatLocale, {
     month: 'short',
     day: 'numeric',
     year: spansYears ? 'numeric' : undefined,
