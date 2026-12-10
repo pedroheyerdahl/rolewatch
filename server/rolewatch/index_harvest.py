@@ -120,8 +120,7 @@ def candidate_board(url):
         kind, board_url = watchable_board(url)
     except ValueError:
         return None
-    lead = ats_lead(url)
-    return {"kind": kind, "url": board_url, "name": lead[0]["name"] if lead else board_name(kind, board_url)}
+    return {"kind": kind, "url": board_url, "name": board_name(kind, board_url)}
 
 
 def wdc_domains(release):
