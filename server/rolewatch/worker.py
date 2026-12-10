@@ -34,13 +34,13 @@ from .invitation_email import email_configured, send_first_matches_email, send_i
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
-from .schedule import due_slot, schedule_zone
+from .schedule import latest_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
                     save_employer_pages, save_posting_facts, saved_criteria, saved_employer_pages, saved_posting_facts,
-                    search_rule, stop_worker_work_on_exit, version_posting, worker_draining, workspace_blocked)
+                    search_rule, scheduled_searches, stop_worker_work_on_exit, version_posting, worker_draining, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -459,7 +459,7 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
         if rule is None or workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
             return False
         queued_at = now if now is not None else datetime.now(UTC)
-        if due_slot(queued_at, rule) != slot:
+        if latest_slot(queued_at, rule) != slot:
             return False
         midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
         searched_today = conn.execute("""
@@ -488,11 +488,7 @@ def maintenance_tick():
             SELECT DISTINCT workspace_id FROM assessments
             WHERE state='running' AND lease_expires_at<=statement_timestamp()
         """).fetchall()
-        schedules = conn.execute("""
-            SELECT p.workspace_id,p.data->'search_schedule' AS rule FROM profile p
-            JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
-            WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
-        """).fetchall()
+        schedules = scheduled_searches(conn)
 
     for run in recovered:
         event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
@@ -501,8 +497,8 @@ def maintenance_tick():
     for schedule in schedules:
         workspace_id = schedule["workspace_id"]
         try:
-            rule = schedule["rule"]
-            if rule and (slot := due_slot(now, rule)) is not None:
+            slot = latest_slot(now, schedule["rule"])
+            if slot is not None and slot not in schedule["queued_slots"]:
                 with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
                     queue_scheduled_run(slot, now=now)
         except LockNotAvailable:

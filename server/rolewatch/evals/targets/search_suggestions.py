@@ -1,7 +1,7 @@
 """Evaluate suggestions in three directions for each frozen synthetic profile."""
 from ... import config, discovery, jev
 from ..scorecard import completed
-from ._profile_panel import case_input, parsed_outputs, read_panel, text_key
+from ._panel import case_input, parsed_outputs, read_panel, text_key
 
 STEP = "search_suggestions"
 DEFAULT_DATASET = "tests/fixtures/suggestions_eval.json"
@@ -22,7 +22,7 @@ def configure(args, recorded):
 
 
 def cases(args):
-    data, panel = read_panel(args)
+    data, panel = read_panel(args.dataset)
     for row in data["cases"]:
         for direction in row["directions"]:
             variant = {**row, "id": f"{row['id']}-{direction['id']}"}

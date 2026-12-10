@@ -102,8 +102,7 @@ def _has_text(value):
 
 def _questions(fields):
     """Questions from (ID, label, required, options) rows. A row without a string label is not a question. An optional
-    question whose label or an option has no text is left out, as screening always did, so it never fails the read or
-    hides an option. A required one fails the read."""
+    question whose label or an option has no text is left out, so it never fails the read or hides an option. A required one fails the read."""
     return [Question(id=field_id if isinstance(field_id, str) and field_id else f"questions[{index}]",
                      label=label, required=required is True, options=options)
             for index, (field_id, label, required, options) in enumerate(fields)
@@ -181,43 +180,39 @@ def _target(url):
     return host, board["name"], job_id
 
 
-def _observed_read(target, step, request_format, reply):
+def _observed_read(target) -> Form:
     """Read a form at most once a day, observed as a free ats_form call so evaluations record and replay it."""
     host, slug, job_id = target
     observer = provider_observer.get()
 
     def read():
         try:
-            form = _read(*target) if observer else _cached_read(*target, int(time()) // 86400)
+            return _read(*target) if observer else _cached_read(*target, int(time()) // 86400)
         except HTTPError as error:
             # Greenhouse and Lever address the posting itself, so "not found" means it closed. Ashby's
             # endpoint is shared by all postings and says a posting closed only with a null jobPosting.
             closed = error.code in (404, 410) and host != "jobs.ashbyhq.com"
-            form = Form(state="no_reader" if closed else "read_failed", url=_form_url(host, slug, job_id))
+            return Form(state="no_reader" if closed else "read_failed", url=_form_url(host, slug, job_id))
         except (OSError, ValueError, TypeError, AttributeError):
-            form = Form(state="read_failed", url=_form_url(host, slug, job_id))
-        return reply(form)
+            return Form(state="read_failed", url=_form_url(host, slug, job_id))
 
     if observer is None:
         return read()
 
     def observe():
         started = monotonic()
-        return provider_reply(read(), started, dollars=0)
+        return provider_reply(read().model_dump(mode="json"), started, dollars=0)
 
-    return observe_provider_call(
-        "ats_form", step, {"host": host, "board": slug, "job": job_id, "format": request_format}, 0, observe,
-    )["parsed"]
+    return Form.model_validate(observe_provider_call(
+        "ats_form", "application_requirements",
+        {"host": host, "board": slug, "job": job_id, "format": "form_questions"}, 0, observe,
+    )["parsed"])
 
 
 def read_form(url) -> Form:
     """Read the questions of a posting's public application form, or say why it was not read."""
     target = _target(url)
-    if target is None:
-        form = Form(state="no_reader")
-    else:
-        form = Form.model_validate(_observed_read(target, "application_requirements", "form_questions",
-                                                  lambda form: form.model_dump(mode="json")))
+    form = Form(state="no_reader") if target is None else _observed_read(target)
     if form.state != "read":
         event("application_form_unread", level="warn" if form.state == "read_failed" else "info",
               host=urlsplit(url).hostname, cause=form.state)

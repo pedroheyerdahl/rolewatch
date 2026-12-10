@@ -24,10 +24,8 @@ from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, loca
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
-from .countries import COUNTRIES
-from .criteria import (
-    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
-)
+from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
+from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .discovery import suggest_search_targets
 from .index_store import activate_board_facts_reader, index_summary, watch_board
 from .invitation_email import send_invitation_email
@@ -1369,8 +1367,7 @@ def block_company(company: BlockCompanyRequest):
 
 
 def update_skill_gaps(profile: dict, gaps: list[str] | None):
-    known = {fact["text"].removeprefix("Skill: ").casefold() for fact in profile["facts"]
-             if fact["id"].startswith("skill-")}
+    known = {resume.skill_name(fact).casefold() for fact in profile["facts"] if fact["id"].startswith("skill-")}
     missing = {}
     for skill in gaps if gaps is not None else profile.get("missing_skills", []):
         key = skill.casefold()
@@ -1387,7 +1384,7 @@ def experience_notes(facts):
 
 
 def public_profile(data):
-    profile = {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
+    profile = {key: item for key, item in data.items() if key != "criteria"}
     if "resume" in profile:
         profile["resume"] = {key: value for key, value in profile["resume"].items() if key != "imported_work"}
     return {**profile, "revision": digest(profile)}

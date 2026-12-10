@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
-from .boards.facts import MAPPINGS, board_facts
+from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
@@ -30,8 +30,8 @@ from . import index_version
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
                          extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel, slow_crawl,
-                         source_discovery, stops, work_leases, workday_feed, workday_queue)
+                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, screening_funnel,
+                         slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -51,7 +51,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
-              (41, index_facts.parallel_batches), (42, workday_feed.resume))
+              (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -617,6 +617,18 @@ def search_rule(conn, *, lock=False):
                         (" FOR UPDATE" if lock else "")).fetchone()["rule"]
 
 
+def scheduled_searches(conn):
+    """Each searchable workspace's schedule with the slots it queued in the last four days. Needs control access."""
+    rows = conn.execute("""
+        SELECT p.workspace_id,p.data->'search_schedule' AS rule,p.data->'criteria' AS criteria,
+               ARRAY(SELECT r.scheduled_for FROM runs r WHERE r.workspace_id=p.workspace_id
+                      AND r.scheduled_for>now()-interval '4 days') AS queued_slots
+        FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
+        WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
+    """).fetchall()
+    return [row for row in rows if row["rule"] and not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
+
+
 def saved_criteria(conn):
     saved = conn.execute("SELECT data->'criteria' AS criteria FROM profile").fetchone()["criteria"]
     return criteria_from({"criteria": saved or {}})
@@ -871,7 +883,7 @@ def screening_profile(profile: dict) -> dict:
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
-    saved = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
+    saved = {key: value for key, value in profile.items() if key != "resume"}
     return {**saved, "criteria": criteria}
 
 
@@ -940,7 +952,7 @@ def board_kind(posting, lead):
 
 def posting_board_facts(kind, raw, posting):
     """The facts the board's own fields state, read once when the posting is versioned."""
-    return board_facts(kind if kind in MAPPINGS else "web", raw, posting).model_dump(mode="json")
+    return board_facts(kind, raw, posting).model_dump(mode="json")
 
 
 def with_board_facts(posting, job=None, reread=False, *, conn=None):

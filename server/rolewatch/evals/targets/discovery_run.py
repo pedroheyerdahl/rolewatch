@@ -18,7 +18,7 @@ from ... import config, discovery, discovery_leads, screening_runs, store, worke
 from ...criteria import criteria_from, search_setup_error
 from ...paid_usage import provider_observer
 from ...queues import JOBS, LOCATION_SCOPE, TO_REVIEW
-from ..recordings import CaseStopped, Recorder
+from ..recordings import CaseStopped, write_json
 from ..scorecard import completed
 from .screening import FACT_STEPS, FIT_STEPS, SEARCH_STEPS
 
@@ -88,7 +88,7 @@ def capture_planner(case, stopped):
             saved = {"id": case_id, "group": case["group"], "split": "development", "run_complete": False,
                      "input": {"criteria": case["input"]["criteria"], "payload": payload}}
             path = CAPTURE_ROOT / group / f"{case_id}.json"
-            Recorder.save(path, saved)
+            write_json(path, saved)
             captures.append((path, saved))
         try:
             return observer(provider, step, request, maximum, call)
@@ -164,7 +164,7 @@ def run(case):
                 saved["run_complete"] = True
                 saved["expected"] = {"verified_leads": [lead["id"] for lead in saved["input"]["payload"]["leads"]
                                                        if lead["url"] in verified_urls]}
-                Recorder.save(path, saved)
+                write_json(path, saved)
 
     return {"openings": openings, "planner_requests": len(captures), "run_state": run_state,
             "searches_used": sum(len(step["payload"].get("searches", ())) for step in steps

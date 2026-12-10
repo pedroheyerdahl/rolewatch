@@ -62,7 +62,7 @@ class DedupVerdict(BaseModel):
     verdict: Literal["same", "different", "unclear"]
 
 
-def _places(location, *, every_part=False):
+def places(location, *, every_part=False):
     """A posting's places, each a comma-separated location whose first part is the most specific. A posting that
     names no place has none, so it can match any place."""
     return {text_key(part) for listed in (location or "").split("|")
@@ -94,7 +94,7 @@ def may_repeat(first, second):
 def candidate(first, second):
     """Whether a pair can be one opening: may_repeat, a shared place when both name one, and no conflict between the
     work modes (remote, hybrid, onsite) both boards state."""
-    first_places, second_places = _places(first.get("location")), _places(second.get("location"))
+    first_places, second_places = places(first.get("location")), places(second.get("location"))
     modes = {"remote", "hybrid", "onsite"}
     first_mode, second_mode = first.get("workplace"), second.get("workplace")
     return (not (first_mode in modes and second_mode in modes and first_mode != second_mode)
@@ -113,8 +113,8 @@ def similarity(first, second):
     return {"title": title_similarity(first["title"], second["title"]),
             "same_title": text_key(first["title"]) == text_key(second["title"]),
             # Every part counts here, so Remote, Austria and Remote, Switzerland differ.
-            "same_places": _places(first.get("location"), every_part=True)
-            == _places(second.get("location"), every_part=True),
+            "same_places": places(first.get("location"), every_part=True)
+            == places(second.get("location"), every_part=True),
             "same_text": bool(text_key(first.get("description"))) and text_key(first.get("description"))
             == text_key(second.get("description")),
             "overlap": shared / len(first_text | second_text) if first_text | second_text else 0.0,
