@@ -37,6 +37,9 @@ def country_code(value, *, allow_iso_code=True):
     value = value.strip()
     if allow_iso_code and value in COUNTRIES["names"]:
         return value
+    # A three-letter code, in capitals as boards write it in labels such as `CZE - Remote`, is no US state or word.
+    if value in COUNTRIES["alpha3"]:
+        return COUNTRIES["alpha3"][value]
     return {"us": "US", "usa": "US", "uk": "GB"}.get(
         value.casefold().replace(".", ""),
         COUNTRY_CODES_BY_FOLDED_NAME.get(folded(value)),

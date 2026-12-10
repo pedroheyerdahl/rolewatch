@@ -42,6 +42,8 @@ _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
 PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
+_COMMA = re.compile(",")
+_OR = re.compile(r"\s+or\s+", re.I)
 # The parts of a title, between spaced dashes, pipes, or parentheses, as in `Data Engineer - Remote, Latin America`.
 _TITLE_PART = re.compile(r"(\s+[-–—|]\s+|[()])")
 # A word joining one title part to the last, as in `Mexico (Hybrid) or India (Hybrid)`.
@@ -237,12 +239,18 @@ def trimmed(value):
 
 
 def label_parts(label):
-    """The parts of a label. A comma separates parts too when each piece names its own mode, as in
-    `LATAM (Remote), US (Remote)`, though not in a place such as `Austin, TX`."""
+    """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
+    `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
+    `Austin, TX`."""
     for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
-        pieces = [label_part(piece.strip()) for piece in part.split(",")]
-        yield from pieces if len(pieces) > 1 and all(modes and where for modes, where in pieces) else [
-            label_part(part.strip())]
+        for side in own_mode_pieces(part, _OR):
+            yield from map(label_part, own_mode_pieces(side, _COMMA))
+
+
+def own_mode_pieces(text, separator):
+    """`text` split at `separator` when every piece names its own mode and a place, else `text` whole."""
+    pieces = [piece.strip() for piece in separator.split(text)]
+    return pieces if len(pieces) > 1 and all(modes and where for modes, where in map(label_part, pieces)) else [text.strip()]
 
 
 def label_part(part):
@@ -668,9 +676,10 @@ def breezy(raw):
     return {"work_options": lambda: work_options(locations())}
 
 
-def labels(raw):
-    """The place labels and workplace an adapter saved with the posting."""
-    return {"work_options": lambda: work_options([place(path, label) for path, label in records(raw, "place_labels", str)],
+def labels(raw, skip=0):
+    """The place labels and workplace an adapter saved with the posting, past the first `skip`."""
+    return {"work_options": lambda: work_options([place(path, label) for path, label
+                                                  in list(records(raw, "place_labels", str))[skip:]],
                                                  [mode("workplaceType", raw.get("workplaceType"))])}
 
 
@@ -810,6 +819,10 @@ def job_posting(raw, requirements=True):
     """Schema.org JobPosting markup, as career.schema_posting saves it. `requirements` is False for a board that fills
     applicantLocationRequirements with the employer's own country instead of the job's, as Teamtailor does on every
     remote job: a Polish agency's Romania-only job states Poland there."""
+    if "jobPosting" not in raw and "place_labels" in raw:
+        # Postings collected before the adapter kept the markup hold only its saved labels and workplace: the
+        # applicant requirements, saved again as screening_locations, then the job's addresses.
+        return labels(raw, skip=0 if requirements else len(raw.get("screening_locations") or []))
     job = lambda: child(raw, "jobPosting")
 
     def applicants(details):
