@@ -10,7 +10,8 @@ from .boards.application import Form, Question
 from .config import OPENAI_MODEL
 from .countries import country_code
 from .paid_usage import invoke_openai, structured_model
-from .posting_facts import AUTHORIZATION_KINDS, ApplicationRequirement, Claim, Fact, PostingFacts
+from .posting_facts import (ATTENDANCE_CADENCE, AUTHORIZATION_KINDS, ApplicationRequirement, AttendanceCadence, Claim,
+                            Fact, PostingFacts)
 from .store import digest
 
 MODEL = OPENAI_MODEL
@@ -25,7 +26,7 @@ VISA_COUNTRIES = {
 }
 VisaType = Literal[(*VISA_COUNTRIES, "other")]
 
-PROMPT = """You read the questions of one job application form. For each question, list the requirements it states \
+PROMPT = f"""You read the questions of one job application form. For each question, list the requirements it states \
 about the applicant. Return every question by its id, with an empty list when it states none.
 
 Requirement kinds:
@@ -60,7 +61,8 @@ requirement, such as another country, remote work, another office, or not applic
 text. A plain No or a refusal is not an alternative. Empty when the question has no options or none is an \
 alternative.
 - stated: true when the question text names this requirement as a condition or asks whether the applicant meets \
-it. False when the text only asks for information from which a requirement might be guessed."""
+it. False when the text only asks for information from which a requirement might be guessed.
+- {ATTENDANCE_CADENCE}"""
 
 
 class FormRequirement(BaseModel):
@@ -70,6 +72,7 @@ class FormRequirement(BaseModel):
     visas: list[VisaType]
     alternatives: list[str]
     stated: bool
+    cadence: AttendanceCadence | None
 
 
 class QuestionRequirements(BaseModel):
@@ -108,10 +111,12 @@ def _country(requirement):
 
 
 def _kept(requirement):
-    """Code decides which stated requirements are real, from its alternatives and whether the question states it."""
+    """Code decides which stated requirements are real, from its alternatives, whether the question states it, and for
+    attendance whether it is regular."""
     if requirement.kind in AUTHORIZATION_KINDS:
         return True
-    return requirement.stated and not requirement.alternatives
+    regular = requirement.kind != "onsite_attendance" or requirement.cadence == "regular"
+    return requirement.stated and not requirement.alternatives and regular
 
 
 def requirements(questions: list[Question]) -> dict[str, list[ApplicationRequirement]]:

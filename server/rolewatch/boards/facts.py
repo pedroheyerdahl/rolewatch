@@ -51,8 +51,9 @@ _TITLE_JOINER = re.compile(r"^(?:(?:\b(?:or|and)\b|[&/,+])\s*)+|(?:\s*(?:\b(?:or
 TITLE_CHARS = 300
 # Words that take places out of an area, as in `LATAM (excluding Brazil)`.
 _EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", re.I)
-# The words that join the places of a list of regions and countries, as in `NAMER and LatAm`.
-_AREA_LIST = re.compile(r"/|&|\band\b", re.I)
+# The words that join the places of a list of regions and countries, as in `NAMER and LatAm` or `US or Canada`. Only a
+# lowercase `or` joins, since `OR` is Oregon.
+_AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
 # A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
@@ -289,12 +290,12 @@ def no_place(where):
 
 def area(piece):
     """The countries a region or a country names, or None."""
-    return country_data.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
+    return country_data.region(piece) or ([found] if (found := code(piece)) else None)
 
 
 def outside_region(name, countries):
     """Whether `name` is a world region that holds none of `countries`, as `Latin America` holds no US."""
-    region = country_data.REGIONS.get(name.strip().casefold())
+    region = country_data.region(name)
     return bool(region and countries and not set(countries) & set(region))
 
 
@@ -304,10 +305,11 @@ def located(where, country):
     names another country than the board's is a worksite, such as `Georgia` in the United States. A region, or a list
     of countries and regions such as `LATAM, US` or `US/Canada`, is a hiring area of all their countries. The last value tells
     whether the board's country shaped the answer."""
-    # `Only` restates the place, as in `Remote - United States Only`.
+    # `Only` and `within` restate the place, as in `Remote - United States Only` and `Remote (within Germany)`.
     head, _, last = where.rpartition(" ")
     if last.casefold() == "only" and head.rstrip(" -–—,;:/|"):
         where = head.rstrip(" -–—,;:/|")
+    where = re.sub(r"^within\s+", "", where, flags=re.I)
     if where.casefold() in _ANYWHERE:
         return ["anywhere"], None, [], False
     pieces = [piece.strip() for piece in where.split(",")]
@@ -321,7 +323,7 @@ def located(where, country):
     # Brazil`, or as country names, as in `Canada, United States`; a region beside a city, as in `LATAM, São Paulo`, is
     # a worksite. Codes are left out of the names, since `LA, CA, US` is Los Angeles, not Laos and Canada, and so are
     # names that are also US states, since `Georgia, US` is one place.
-    if all(areas) and (any(piece.casefold() in country_data.REGIONS for piece in listed) or joined
+    if all(areas) and (any(country_data.region(piece) for piece in listed) or joined
                        or len({country_named(piece) for piece in listed} - {None}) == len(listed) > 1):
         return [country_ for area in areas for country_ in area], None, [], False
     # A whole place that is a country code names that country, as a city name names its own, unless the code is a US
@@ -1111,7 +1113,7 @@ def title_options(title):
     Latin America`. A board that lists such a posting once per city states only one of its places, so the title is a
     source of its own beside the board's location. A title is short and loosely written, so its options are uncertain:
     one that fits the search keeps the job visible with a flag where the board would hide it, but none ever hides or
-    clears a job.
+    clears a job. A mode with no place, as in `Analyst (Remote)`, takes the board's places like any unplaced option.
 
     The suffix is a run of adjacent parts at the title's start or end that each name a mode, only countries or regions,
     or both, as in `Remote - LATAM - Argentina` or `Hybrid, US | Remote, Brazil`. A new option starts after one that names a
@@ -1158,9 +1160,9 @@ def title_options(title):
             # Places a pipe or a joining word parts, or that a mode named more than once separates, are alternatives.
             unsure = sum(len(read[i][0]) for i in option_) > 1 or any(joined[i - 1] for i in option_[1:]) or (
                 not certain and len(options) > 1)
-            found += [claim({"mode": mode_, "hiring_area": hiring(places, unsure), "worksites": [],
-                             "worksite_countries": None, "uncertain": True}, [("title", title)])
-                      for mode_ in modes if places]
+            found += [claim({"mode": mode_, "hiring_area": hiring(places, unsure) if places else None,
+                             "worksites": [], "worksite_countries": None, "uncertain": True}, [("title", title)])
+                      for mode_ in modes]
     return list({(item["value"]["mode"], str(item["value"]["hiring_area"])): item for item in found}.values())
 
 
@@ -1196,7 +1198,7 @@ def title_place(where):
     """The countries a title part names when it names only countries or regions. Codes count only alone, since
     `AI/ML` is a field, not Anguilla and Mali. A country whose name holds `and`, such as Trinidad and Tobago, is one."""
     areas, site, _, _ = located(where, None)
-    pieces = [piece.strip() for piece in re.split(r",|/|&|\band\b", where, flags=re.I) if piece.strip()]
+    pieces = [piece.strip() for piece in re.split(rf",|{_AREA_LIST.pattern}", where, flags=re.I) if piece.strip()]
     named = len(pieces) == 1 or country_named(where) or all(
-        piece.casefold() in country_data.REGIONS or country_named(piece) for piece in pieces)
+        country_data.region(piece) or country_named(piece) for piece in pieces)
     return areas if areas and not site and named else None
