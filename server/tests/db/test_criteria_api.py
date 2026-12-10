@@ -553,6 +553,6 @@ def test_resume_migration_drops_the_retired_evidence_and_count(conn):
 
     old = {"facts": [], "languages": [], "resume_evidence": [], "resume": {"filename": "cv.pdf", "count": 0}}
     conn.execute("UPDATE profile SET data=%s", (Jsonb(old),))
-    resume_import.drop_evidence(conn, 42)
+    resume_import.drop_evidence(conn, 43)
     assert conn.execute("SELECT data FROM profile").fetchone()["data"] == {
         "facts": [], "languages": [], "resume": {"filename": "cv.pdf"}}
