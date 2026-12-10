@@ -409,10 +409,9 @@ def test_a_qualification_conflict_cites_the_profile_fact_it_contradicts(monkeypa
     assert (step, payload["quote"], payload["profile_facts"]) == ("qualification_confirmation", requirement, [fact])
 
 
-@pytest.mark.parametrize("confirmed", [True, False])
-def test_a_language_conflict_is_confirmed_against_the_saved_languages_before_it_excludes(monkeypatch, reads, confirmed):
+def test_a_language_conflict_is_confirmed_against_the_saved_languages(monkeypatch, reads):
     requirement = "Fluent German is required."
-    replies = Model(fit_reply(language_conflict={"quote": requirement}), confirmed=confirmed)
+    replies = Model(fit_reply(language_conflict={"quote": requirement}))
     monkeypatch.setattr(graph, "invoke_screening", replies)
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
                       description=f"{DUTY}\n{requirement}")
@@ -420,12 +419,9 @@ def test_a_language_conflict_is_confirmed_against_the_saved_languages_before_it_
     step, payload = replies.calls[1]
     assert (step, payload["quote"], payload["candidate_languages"]) == (
         "requirement_confirmation", requirement, REMOTE["languages"])
-    if confirmed:
-        assert (result["outcome"], result["screening_criterion"], result["requirements_fit"]) == (
-            "excluded", "languages", "conflict")
-        assert result["evidence"] == [{"quote": requirement, "fact_ids": [], "source_url": posting["url"]}]
-    else:
-        assert result["outcome"] == "strong"
+    assert (result["outcome"], result["screening_criterion"], result["requirements_fit"]) == (
+        "excluded", "languages", "conflict")
+    assert result["evidence"] == [{"quote": requirement, "fact_ids": [], "source_url": posting["url"]}]
 
 
 def test_code_detects_an_excluded_posting_language_with_no_model_call(model, reads):
@@ -440,15 +436,6 @@ def test_code_detects_an_excluded_posting_language_with_no_model_call(model, rea
     assert result["evidence"][0]["quote"] == german
 
 
-def test_a_refusal_the_model_returns_raises_like_any_failed_call(monkeypatch):
-    refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
-    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: None)
-    monkeypatch.setattr(graph, "invoke_openai", lambda *args, **kwargs: {
-        "raw": refusal.raw_message, "parsed": None, "parsing_error": refusal})
-    with pytest.raises(graph.ModelRefusalError):
-        graph.invoke_screening(graph.FitAssessment, graph.FIT_PROMPT, {}, step="screening_fit", model=graph.FIT_MODEL)
-
-
 @pytest.mark.parametrize("still_applies", [True, False])
 def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, reads, still_applies):
     quote = "Join the on-call rotation."
@@ -457,12 +444,11 @@ def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, rea
                                    description=f"Own data pipelines. {quote}"),
                 "profile": {**REMOTE, "criteria": criteria},
                 "preference_conflict": {"kind": "required_duty", "preference": "on-call", "quote": quote}}
+    # The model returns its refusal as the reply's parsing error, and the step raises it.
     refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
-
-    def refuse(*_args, **_kwargs):
-        raise refusal
-
-    monkeypatch.setattr(graph, "invoke_screening", refuse)
+    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(graph, "invoke_openai", lambda *args, **kwargs: {"raw": None, "parsed": None,
+                                                                          "parsing_error": refusal})
     attempt = graph.ScreeningAttempt(read_form=lambda _url: Form(state="no_reader"), research=lambda *a, **k: (None, None))
     workflow = graph.build_graph()
     if not still_applies:

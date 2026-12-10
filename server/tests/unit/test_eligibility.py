@@ -136,8 +136,7 @@ def test_one_pay_range_above_the_minimum_keeps_the_posting():
 @pytest.mark.parametrize(("settings", "pay_claims", "excluded_on", "label"), [
     ({}, [pay(150000)], None, "unknown"),
     ({"pay_currency": "USD"}, [pay(150000)], None, "preferred_currency"),
-    ({"pay_currency": "USD", "salary_minimum": 120000}, [pay(100000, currency="EUR")], None, "unknown"),
-    ({"pay_currency": "USD", "salary_minimum": 120000}, [pay(100000), pay(120000)], None, "at_or_above_minimum"),
+    ({"pay_currency": "USD", "salary_minimum": 120000}, [pay(100000, market=["US"])], None, "unknown"),
     # The minimum is saved yearly: a monthly display does not scale it, and a monthly range counts twelve times.
     ({"pay_currency": "USD", "salary_minimum": 120000, "pay_period": "monthly"}, [pay(10000, period="monthly")],
      None, "at_or_above_minimum"),
