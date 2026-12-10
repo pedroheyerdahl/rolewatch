@@ -15,7 +15,7 @@ from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .source_http import egress_lane
-from .schedule import CATCH_UP, latest_slot
+from .schedule import CATCH_UP, unqueued_slot
 from .store import PENDING_INVITE_REQUEST, database_url, db, scheduled_searches
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
@@ -187,8 +187,7 @@ def _dropped_search_slots(conn, now):
     Checks the day after the window, and a later queued slot also covers an earlier one, since it searched since."""
     dropped = []
     for schedule in scheduled_searches(conn):
-        slot = latest_slot(now - CATCH_UP, schedule["rule"], within=timedelta(days=1))
-        if slot is not None and not (schedule["queued_slot"] and schedule["queued_slot"] >= slot):
+        if (slot := unqueued_slot(now - CATCH_UP, schedule, within=timedelta(days=1))) is not None:
             dropped.append((schedule["workspace_id"], slot))
     return dropped
 

@@ -34,7 +34,7 @@ from .invitation_email import email_configured, send_first_matches_email, send_i
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
-from .schedule import latest_slot, schedule_zone
+from .schedule import latest_slot, schedule_zone, unqueued_slot
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
@@ -497,8 +497,7 @@ def maintenance_tick():
     for schedule in schedules:
         workspace_id = schedule["workspace_id"]
         try:
-            slot = latest_slot(now, schedule["rule"])
-            if slot is not None and not (schedule["queued_slot"] and schedule["queued_slot"] >= slot):
+            if (slot := unqueued_slot(now, schedule)) is not None:
                 with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
                     queue_scheduled_run(slot, now=now)
         except LockNotAvailable:

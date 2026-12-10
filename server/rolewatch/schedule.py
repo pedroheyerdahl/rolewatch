@@ -93,3 +93,10 @@ def latest_slot(now, rule, *, within=CATCH_UP):
             if earliest <= slot <= now and (anchor is None or slot >= anchor):
                 return slot
     return None
+
+
+def unqueued_slot(now, schedule, *, within=CATCH_UP):
+    """Return latest_slot unless the workspace already queued it or a later one (`schedule` is a scheduled_searches row)."""
+    slot = latest_slot(now, schedule["rule"], within=within)
+    queued = schedule["queued_slot"]
+    return slot if slot is not None and not (queued and queued >= slot) else None
