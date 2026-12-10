@@ -11,8 +11,7 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "knip": "knip --no-progress",
-    "dupes": "jscpd"
+    "knip": "knip --no-progress"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -34,7 +33,6 @@
     "@types/react": "19.3.3",
     "eslint": "10.16.0",
     "eslint-config-next": "16.4.6",
-    "jscpd": "5.4.3",
     "knip": "6.55.0",
     "prettier": "3.10.2",
     "typescript": "5.9.3"

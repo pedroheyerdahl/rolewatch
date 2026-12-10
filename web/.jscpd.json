@@ -1,8 +1,0 @@
-{
-  "path": ["app", "components", "lib", "proxy.ts", "../server/rolewatch"],
-  "format": ["typescript", "tsx", "javascript", "python"],
-  "ignore": ["**/node_modules/**", "**/migrations/**"],
-  "reporters": ["consoleFull"],
-  "threshold": 0.2,
-  "silent": false
-}

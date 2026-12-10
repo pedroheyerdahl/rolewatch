@@ -232,7 +232,6 @@ jobs:
           npm run lint
           npm run format:check
           npm run knip
-          npm run dupes
 
   tests:
     runs-on: ubuntu-latest

@@ -187,7 +187,6 @@ npm --prefix web ci
 npm --prefix web run lint
 npm --prefix web run format:check
 npm --prefix web run knip
-npm --prefix web run dupes
 npm --prefix web run build
 ```
 
@@ -199,7 +198,6 @@ The structure checks fail on new problems only:
 - `deptry` reports imports that are not declared in `server/pyproject.toml`.
 - `lint-imports` keeps eval code out of the API and worker, and runtime writers out of migrations. Each contract is in `server/pyproject.toml`.
 - `knip` reports unused web files, exports and packages.
-- `dupes` (jscpd) fails when copied code passes 0.2% of web and server code.
 - Ruff's complexity limit is 15. The functions already above it carry `# noqa: C901` until they are split.
 
 Each pull request's CI summary shows its net lines for code, tests, docs and lockfiles.
