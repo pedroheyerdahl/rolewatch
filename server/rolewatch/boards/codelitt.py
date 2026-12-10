@@ -15,7 +15,7 @@ def _listing(html):
     return [{'id': _OPENING.fullmatch(link['href'])['req'],
              'title': ''.join(h3.get_text() for h3 in link.find_all('h3')),
              'location': ''.join(p.get_text() for p in link.find_all('p'))}
-            for link in BeautifulSoup(html, 'html.parser').find_all('a', href=_OPENING.fullmatch)]
+            for link in BeautifulSoup(html, 'html.parser').find_all('a', href=True) if _OPENING.fullmatch(link['href'])]
 
 
 def _read_board(source):
