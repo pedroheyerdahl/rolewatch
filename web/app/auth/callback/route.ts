@@ -39,10 +39,13 @@ export async function GET(request: NextRequest) {
     return finish(flow === 'social' ? '/auth/start' : failed);
   }
 
-  const { problem } = await completeSignIn(session, flow === 'social' ? 'social' : 'hosted');
+  const { problem, destination } = await completeSignIn(
+    session,
+    flow === 'social' ? 'social' : 'hosted',
+  );
   if (problem === 'password-confirmation') {
     const mode = openSignupEnabled() ? 'register' : 'invite';
     return finish(`${signupPath(mode)}&problem=${problem}`);
   }
-  return finish(problem ? `/sign-in?problem=${problem}` : '/inbox');
+  return finish(problem ? `/sign-in?problem=${problem}` : (destination ?? '/inbox'));
 }

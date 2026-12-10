@@ -2,6 +2,12 @@ import { saveSession } from '@workos-inc/authkit-nextjs';
 import { cookies } from 'next/headers';
 import { apiOrigin } from './api-upstream';
 import { pilotCallback } from './auth-mode';
+import {
+  googleAdsClickCookie,
+  googleAdsSignupCookie,
+  googleAdsSignupPath,
+  googleAdsSignupSettings,
+} from './google-ads';
 import { signupCompletedCookie } from './public-site';
 
 export type SignInProblem = 'invite' | 'full' | 'blocked' | 'session' | 'password-confirmation';
@@ -14,7 +20,7 @@ const admissionProblems: Record<number, SignInProblem> = {
 export async function completeSignIn(
   session: Parameters<typeof saveSession>[0],
   source: 'hosted' | 'social' | 'confirmed-password',
-): Promise<{ problem: SignInProblem | null }> {
+): Promise<{ problem: SignInProblem | null; destination?: typeof googleAdsSignupPath }> {
   const { accessToken, refreshToken, user, impersonator, authenticationMethod } = session;
   if (!accessToken || !refreshToken) return { problem: 'session' };
   const existingOnly =
@@ -33,15 +39,26 @@ export async function completeSignIn(
       { accessToken, refreshToken, user, impersonator, authenticationMethod },
       callback.href,
     );
-    if (!existingOnly && process.env.UMAMI_WEBSITE_ID) {
+    const umami = process.env.UMAMI_WEBSITE_ID;
+    const googleAds = googleAdsSignupSettings();
+    if (!existingOnly && (umami || googleAds)) {
       const result = await admission.json().catch(() => null);
       if (result?.open_signup_completed === true) {
-        (await cookies()).set(signupCompletedCookie, '1', {
-          path: '/',
+        const cookieStore = await cookies();
+        const options = {
           maxAge: 300,
-          sameSite: 'lax',
+          sameSite: 'lax' as const,
           secure: callback.protocol === 'https:',
-        });
+        };
+        if (umami) cookieStore.set(signupCompletedCookie, '1', { ...options, path: '/' });
+        if (googleAds && cookieStore.get(googleAdsClickCookie)?.value === '1') {
+          cookieStore.set(googleAdsSignupCookie, '1', {
+            ...options,
+            httpOnly: true,
+            path: googleAdsSignupPath,
+          });
+          return { problem: null, destination: googleAdsSignupPath };
+        }
       }
     }
     return { problem: null };

@@ -3,6 +3,7 @@
 import Script from 'next/script';
 import { useEffect, useState } from 'react';
 import {
+  analyticsOptOutKey,
   campaignKeys,
   campaignQuery,
   landingPaths,
@@ -31,7 +32,7 @@ export function trackLandingEvent(event: LandingClick | 'invite-request-submitte
 // Umami's own opt-out flag (https://docs.umami.is/docs/exclude-my-own-visits).
 function umamiDisabled() {
   try {
-    return Boolean(localStorage.getItem('umami.disabled'));
+    return Boolean(localStorage.getItem(analyticsOptOutKey));
   } catch {
     return false;
   }
@@ -220,7 +221,7 @@ export function LandingAnalytics({
   websiteId?: string;
   messages?: { off: string; on: string };
 }) {
-  if (!websiteId) return null;
+  if (!websiteId && !messages) return null;
 
   return (
     <>
@@ -229,8 +230,8 @@ export function LandingAnalytics({
         // Opt a browser out of (or back into) analytics: /?analytics=off or /?analytics=on.
         try {
           const choice = new URLSearchParams(location.search).get('analytics');
-          if (choice === 'off') localStorage.setItem('umami.disabled', '1');
-          if (choice === 'on') localStorage.removeItem('umami.disabled');
+          if (choice === 'off') localStorage.setItem(${JSON.stringify(analyticsOptOutKey)}, '1');
+          if (choice === 'on') localStorage.removeItem(${JSON.stringify(analyticsOptOutKey)});
           if (choice === 'off' || choice === 'on') {
             const clean = new URL(location.href);
             clean.searchParams.delete('analytics');
@@ -266,11 +267,13 @@ export function LandingAnalytics({
           return { ...payload, url: url.href, referrer };
         };
       `}</Script>
-      <Script
-        src="https://cloud.umami.is/script.js"
-        data-website-id={websiteId}
-        data-before-send="umamiFilterLanding"
-      />
+      {websiteId && (
+        <Script
+          src="https://cloud.umami.is/script.js"
+          data-website-id={websiteId}
+          data-before-send="umamiFilterLanding"
+        />
+      )}
     </>
   );
 }

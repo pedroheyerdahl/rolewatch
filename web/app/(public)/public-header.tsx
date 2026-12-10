@@ -55,7 +55,7 @@ export async function PublicHeader({
               <LandingLink href="/inbox">{t('Open workspace')}</LandingLink>
             ) : (
               <>
-                <Link href={campaignPath('/sign-in', campaign)}>{t('Sign in')}</Link>
+                <LandingLink href={campaignPath('/sign-in', campaign)}>{t('Sign in')}</LandingLink>
                 {openSignupEnabled() && (
                   <LandingLink
                     href={signupHref}

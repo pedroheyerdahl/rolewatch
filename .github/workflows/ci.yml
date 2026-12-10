@@ -177,7 +177,8 @@ jobs:
               web sh -c 'node tests/fixtures/workos.mjs & exec node start.cjs'
           }
           start_workos_fixture 3140 3143 -e ROLEWATCH_INVITE_ONLY=true
-          start_workos_fixture 3142 3144 -e UMAMI_WEBSITE_ID=fixture
+          start_workos_fixture 3142 3144 -e UMAMI_WEBSITE_ID=fixture \
+            -e GOOGLE_ADS_SIGNUP_DESTINATION=AW-123456789/fixture-signup
           docker compose run -d --no-deps -p 127.0.0.1:3141:3000 \
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= web
           for web_port in 3140 3142; do
