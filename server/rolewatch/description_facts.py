@@ -813,13 +813,18 @@ def _quoted_maximum(quote, currency):
     return amounts[-1][0], values[-1]
 
 
+# The words that state a range's period. A quote naming two, as "$50 an hour, 40 hours a week", states none.
+PAY_PERIODS = {"annual": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
+               "monthly": r"\bmonth(?:ly)?\b|/\s*mo\b", "weekly": r"\bweek(?:ly)?\b|/\s*wk\b",
+               "daily": r"\b(?:daily|day)\b|/\s*d\b", "hourly": r"\bhour(?:ly)?\b|/\s*h(?:r|our)?\b|\bp/h\b"}
+
+
 def quoted_pay_terms(quote, currency):
     """Read the upper amount and unambiguous cadence from a complete posting line."""
     if not (maximum := _quoted_maximum(quote, currency)):
         return None
-    periods = {"annual": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
-               "monthly": r"\bmonth(?:ly)?\b|/\s*mo\b"}
-    cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
+    cadences = [(period, match[0]) for period, pattern in PAY_PERIODS.items()
+                if (match := re.search(pattern, quote, re.I))]
     if len(cadences) == 1:
         period, cadence = cadences[0]
         return maximum[0], period, cadence

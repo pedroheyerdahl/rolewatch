@@ -403,6 +403,14 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     assert facts.local_payroll_only.state == "unstated"
 
 
+@pytest.mark.parametrize("quote, period", [("Freelance Rate Range: $22-45/hr USD", "hourly"),
+                                           ("Day rate: EUR 400 - 500 per day", "daily"),
+                                           ("USD 50 an hour, 40 hours a week", None)])
+def test_code_reads_an_hourly_or_daily_period_and_none_from_two(quote, period):
+    terms = description_facts.quoted_pay_terms(quote, "EUR" if "EUR" in quote else "USD")
+    assert (terms[1] if terms else None) == period
+
+
 # The incident set covers ranges whose period and market code verifies. These are the readings it does not hold.
 @pytest.mark.parametrize("claim, expected", [
     # Code reads the period from the quote, so the model returns none.

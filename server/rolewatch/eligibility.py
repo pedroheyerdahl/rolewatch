@@ -19,7 +19,8 @@ from .text import text_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
 UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())
-PERIODS_PER_YEAR = {"annual": 1, "monthly": 12}
+# A full-time year: the most a weekly, daily, or hourly range pays in a year, so one below the floor even then is below.
+PERIODS_PER_YEAR = {"annual": 1, "monthly": 12, "weekly": 52, "daily": 260, "hourly": 2080}
 # Causes after which a later stage can still read the fact.
 PENDING_CAUSES = ("deferred", "not_run")
 # A form that exists but was not read can still state what a setting needs. A board with no form reader has none.

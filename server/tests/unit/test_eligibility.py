@@ -116,7 +116,6 @@ def test_a_time_zone_range_includes_a_country_when_any_of_its_zones_fits(residen
 @pytest.mark.parametrize("pay_claim", [
     pay(100000, market=["US"]),
     pay(100000, currency="EUR"),
-    pay(50, period="hourly"),
     pay(None),
 ])
 def test_pay_that_does_not_apply_to_the_candidate_stays_unverified(pay_claim):
@@ -131,6 +130,13 @@ def test_pay_that_does_not_apply_to_the_candidate_stays_unverified(pay_claim):
 def test_one_pay_range_above_the_minimum_keeps_the_posting():
     settings = {"salary_minimum": 120000, "pay_currency": "USD", "residence": "BR"}
     assert decide(settings, pay=fact(pay(100000), pay(150000))).outcome == "continue"
+
+
+@pytest.mark.parametrize(("pay_claim", "outcome"), [(pay(45, period="hourly"), "excluded"),
+                                                    (pay(500, period="daily"), "continue")])
+def test_an_hourly_or_daily_rate_counts_over_a_full_time_year(pay_claim, outcome):
+    settings = {"salary_minimum": 120000, "pay_currency": "USD", "residence": "BR"}
+    assert decide(settings, pay=fact(pay_claim)).outcome == outcome
 
 
 @pytest.mark.parametrize(("settings", "pay_claims", "excluded_on", "label"), [
