@@ -208,7 +208,7 @@ def _import_apart(path, summary_path):
     interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a minute against ~8,000
     alone. A stopping worker stops it too."""
     child = subprocess.Popen([sys.executable, "-m", __name__, str(path), "--summary", str(summary_path)],
-                             stdout=subprocess.DEVNULL, cwd=Path(__file__).parent.parent)
+                             cwd=Path(__file__).parent.parent)
     try:
         while child.poll() is None:
             store.check_worker_stopping()
