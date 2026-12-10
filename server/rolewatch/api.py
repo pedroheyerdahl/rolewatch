@@ -1307,7 +1307,7 @@ def watch_company(company: WatchCompanyRequest):
             raise ValueError("Enter the company name.")
         with db() as conn:
             require_company_allowed_for_watch(conn, name)
-            return watch_board(conn, name, kind, url)
+            return watch_board(conn, name, kind, url, company.url.strip())
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1328,7 +1328,7 @@ def watch_job_company(job_id: str):
         except ValueError:
             pass
         else:
-            watch_board(conn, name, kind, url)
+            watch_board(conn, name, kind, url, job["url"])
             return {"mode": "board"}
 
         profile = profile_data(conn, lock=True)

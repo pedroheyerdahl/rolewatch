@@ -82,9 +82,12 @@ def validate_source(kind: str, url: str) -> str:
     return urlunsplit(("https", hostname, parts.path.rstrip("/"), parts.query if adapter.query_route else "", ""))
 
 
-def board_name(kind: str, board_url: str) -> str:
+def board_name(kind: str, board_url: str, link: str | None = None) -> str:
     """The employer name a validated board's URL carries: the account in its host or path, or the one employer a
-    single-company site serves. It labels the board until its postings name their employer."""
+    single-company site serves. A job link on the board names its employer the way the board's adapter does. It labels
+    the board until its postings name their employer."""
+    if link and (lead := ats_lead(link)) and lead[0]["url"] == board_url:
+        return lead[0]["name"]
     adapter, parts = ADAPTERS[kind], https_parts(board_url)
     if adapter.opening and adapter.opening[2]:
         return adapter.opening[2]

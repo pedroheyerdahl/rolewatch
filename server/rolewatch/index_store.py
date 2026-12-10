@@ -71,14 +71,15 @@ def register_feeds(conn):
         register_source(conn, kind, url, publisher, "feed")
 
 
-def watch_board(conn, name, kind, url):
-    """Watch a board under the name the workspace gave it, and register it in the shared index."""
+def watch_board(conn, name, kind, url, link):
+    """Watch a board under the name the workspace gave it, and register it in the shared index. link is the job or
+    board link the user gave."""
     board = add_source(conn, name, kind, url)
-    register_workspace_board(conn, kind, url)
+    register_workspace_board(conn, kind, url, link)
     return board
 
 
-def register_workspace_board(conn, kind, url):
+def register_workspace_board(conn, kind, url, link=None):
     """Register a board a workspace watches or found, inside that workspace's transaction.
 
     The index is shared, so the board is labeled with the name its URL carries, never a name a workspace typed."""
@@ -86,7 +87,7 @@ def register_workspace_board(conn, kind, url):
         return
     # The workspace role can only read the index. Both role changes end with the transaction.
     conn.execute("SET LOCAL ROLE NONE")
-    register_source(conn, kind, url, board_name(kind, url), "workspace")
+    register_source(conn, kind, url, board_name(kind, url, link), "workspace")
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
 
 
