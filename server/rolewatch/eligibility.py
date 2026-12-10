@@ -17,7 +17,7 @@ from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
 )
-from .posting_facts import AUTHORIZATION_KINDS, Claim, Fact, FactState, PostingFacts, UnreadCause
+from .posting_facts import AUTHORIZATION_KINDS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
 UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())
@@ -277,8 +277,10 @@ def locations(facts, settings) -> list[Location]:
     requirements = [claim for claim in facts.application_requirements.claims if claim.value.country]
     # A residency rule quoted from a passage that also states one option's hiring area, such as "Remote applicants
     # must live in the United States", belongs to that option and not to the whole posting, also when one quote holds
-    # the other.
-    scoped = [(claim.source, claim.quote) for claim in options if claim.value.mode and claim.value.hiring_area]
+    # the other. Only the option's own statement counts: a posting-wide residency line it also cites for its hiring
+    # area, such as "All applicants must reside in the United States", still restricts every option.
+    scoped = [(claim.source, own_quote(claim.quote)) for claim in options
+              if claim.value.mode and claim.value.hiring_area]
     residency = [(claim, [claim.value.country]) for claim in requirements
                  if claim.value.kind == "residency"
                  and not any(source == claim.source and (claim.quote in quote or quote in claim.quote)
