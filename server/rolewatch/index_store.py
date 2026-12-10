@@ -1481,7 +1481,8 @@ def record_employer_lookups(conn, employers, backoff_days):
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,evidence,retry_at)
         VALUES (%(key)s,%(employer)s,%(url)s,now() + make_interval(days => %(first)s))
-        ON CONFLICT (employer_key) DO UPDATE SET evidence=EXCLUDED.evidence, attempts=discovery_employers.attempts+1,
+        ON CONFLICT (employer_key) DO UPDATE SET evidence=COALESCE(NULLIF(EXCLUDED.evidence,''),discovery_employers.evidence),
+            attempts=discovery_employers.attempts+1,
             retry_at=now() + make_interval(days => least(%(first)s * 2 ^ discovery_employers.attempts, %(last)s)::int)
     """, [{**employer, "first": backoff_days[0], "last": backoff_days[1]} for employer in employers])
 

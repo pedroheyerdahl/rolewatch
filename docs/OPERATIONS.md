@@ -429,7 +429,7 @@ python -m rolewatch.pilot hand-over-postings
 
 The report counts inbox jobs that stay open, jobs that leave the inbox because
 the index has their opening closed, jobs that leave because the index does not
-hold them under one opening, and applications the hand-over turns closed (not ones already shown closed), with examples. It
+hold them under one opening, and applications whose Closed label the hand-over adds or removes, with examples. It
 changes nothing. It first copies each application's requisitions that discovery
 verified into the job's identity keys, since discovery history is no longer read.
 With the owner's approval, run it again with `--apply` outside

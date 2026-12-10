@@ -2709,10 +2709,17 @@ def test_a_watched_refresh_keeps_its_newer_text_when_the_same_run_matches_the_op
             store.ingest_posting(conn, newer, profile, claimed["id"])
 
     monkeypatch.setattr(worker, "source_run", refresh)
+    with store.db(control=True) as conn:  # A merged-in replacement requisition the board posting doesn't name.
+        conn.execute("""UPDATE rolewatch_index.openings SET identity_keys=identity_keys || 'ats:replacement'::text
+                        WHERE title='Engineer 1'""")
     run()
     assert index_rows("""SELECT j.posting->>'description' AS description, x.opening_id IS NOT NULL AS linked
                          FROM jobs j LEFT JOIN index_job_openings x ON x.job_id=j.id
                          WHERE j.title='Engineer 1'""") == [{"description": newer["description"], "linked": True}]
+    # The link still saves the opening's aliases, so later reposts resolve to this job.
+    assert index_rows("""SELECT o.identity_keys <@ j.identity_keys AS kept FROM jobs j
+                         JOIN index_job_openings x ON x.job_id=j.id JOIN rolewatch_index.openings o ON o.id=x.opening_id
+                         WHERE j.title='Engineer 1'""") == [{"kept": True}]
 
 
 def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch):
