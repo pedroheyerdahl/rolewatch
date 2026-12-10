@@ -1,6 +1,6 @@
 """Rolewatch database migration, invitation, and one-time backfill commands."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from decimal import Decimal
 
 from .auth import local_workspace_id
@@ -9,7 +9,7 @@ from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDAT
                      LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, OPEN, TO_REVIEW)
 from .screening_runs import finish_rescreen, mark_inbox_changed
 from .index_store import WORKSPACE_OPENINGS
-from .store import (APPLICATION_STAGES, POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate,
+from .store import (APPLICATION_STAGES, APPLIED_STATUSES, POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate,
                     profile_data, remember_identities, version_posting)
 
 # Open jobs that automatic screening excluded, under an earlier policy, on a rule that has since changed: on
@@ -67,7 +67,7 @@ HANDOVER_EXAMPLES = 3
 
 
 def remember_replacement_requisitions(conn):
-    """Copy the requisitions discovery verified for each application into its identity keys.
+    """Copy the requisitions discovery verified for each application, closed ones too, into its identity keys.
 
     Discovery history was the only record of some replacement requisitions, and it is no longer read."""
     keys = defaultdict(set)
@@ -75,7 +75,7 @@ def remember_replacement_requisitions(conn):
             SELECT a.id AS job_id, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
             JOIN jobs a ON a.id=COALESCE(j.duplicate_of, j.id)  -- a merged copy's leads belong to its application
             WHERE a.status=ANY(%s) AND a.duplicate_of IS NULL AND l.state IN ('verified','known')
-              AND l.board IS NOT NULL AND l.requisition IS NOT NULL""", (list(APPLICATION_STAGES),)):
+              AND l.board IS NOT NULL AND l.requisition IS NOT NULL""", (list(APPLIED_STATUSES),)):
         keys[lead["job_id"]].add(ats_identity_key(posting_key(lead["board"]["kind"], lead["board"]["url"], lead["requisition"])))
     for job_id, job_keys in keys.items():
         remember_identities(conn, job_id, sorted(job_keys))
@@ -89,7 +89,7 @@ def hand_over_postings(apply):
     # Blocked workspaces too: the command only corrects saved data, and their sightings would outlive an unblock.
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
-    totals = {"stay": 0, "closed_in_index": 0, "not_linked": 0, "applications_closed": 0}
+    totals = Counter(dict.fromkeys(("stay", "closed_in_index", "not_linked", "applications_closed"), 0))
     examples = {reason: [] for reason in ("closed_in_index", "not_linked")}
     for workspace in workspaces:
         with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
@@ -110,21 +110,24 @@ def hand_over_postings(apply):
                 [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None and not job["linked"]])
             conn.execute(f"UPDATE job_sources s SET on_board=false WHERE {UNTRACKED_SIGHTING}")
             shown = {job["id"] for job in jobs if job["shown"]}
+            counts = Counter()
             for job in conn.execute(f"""
                 SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting, {ON_BOARD} AS open,
                        {INBOX_CANDIDATE} AS inbox, j.status=ANY(%s) AS applied, {INDEX_TRACKED} AS tracked
                 FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", (list(APPLICATION_STAGES), [job["id"] for job in jobs])):
                 reason = "closed_in_index" if job["tracked"] else "not_linked"
                 if job["applied"]:
-                    totals["applications_closed"] += job["tracked"] and not job["open"]
+                    counts["applications_closed"] += job["tracked"] and not job["open"]
                 elif job["awaiting"] and job["id"] in shown:
-                    totals["stay" if job["inbox"] else reason] += 1
+                    counts["stay" if job["inbox"] else reason] += 1
                     if not job["inbox"] and len(examples[reason]) < HANDOVER_EXAMPLES:
-                        examples[reason].append(f"{job['title']} at {job['company']}")
+                        examples[reason].append(f"{job['title']} at {job['company']} ({workspace})")
             if apply:
                 mark_inbox_changed(conn)
             if jobs:
-                print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else ""))
+                print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else "") + "; "
+                      + ", ".join(f"{reason.replace('_', ' ')} {counts[reason]}" for reason in totals))
+            totals.update(counts)
     print(f"Inbox jobs that stay: {totals['stay']}. Leave the inbox, closed in the index: "
           f"{totals['closed_in_index']}; not linked to one index opening: {totals['not_linked']}. "
           f"Applications shown as closed: {totals['applications_closed']}.")

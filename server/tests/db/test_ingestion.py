@@ -316,6 +316,9 @@ def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(sea
     assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
     board, _ = ats_lead(jr1["url"])
     source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    # Another career site of the same tenant shares its key prefix.
+    sibling, _ = ats_lead("https://repostfixture.wd1.myworkdayjobs.com/en-US/External/job/Engineer_JR1")
+    sibling_source = add_source(conn, "Repostfixture External", sibling["kind"], sibling["url"])
     conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)", (job_id, source["id"]))
     # The employer moved the replacement to another watched board.
     other, _ = ats_lead("https://otherfixture.wd5.myworkdayjobs.com/en-US/Jobs/job/Engineer_JR9")
@@ -326,7 +329,10 @@ def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(sea
     # Title triage may skip a replacement's detail read, so the refresh must already know it is the application.
     tracked = worker.tracked_application_keys(run)
     replacement = ats_identity_key(posting_key(board["kind"], board["url"], "JR2")).removeprefix("ats:")
-    assert replacement in tracked[source["id"]]
+    assert replacement in tracked[source["id"]] and replacement in tracked[sibling_source["id"]]
+    # Only the saved page's own site decides the application closed.
+    assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND source_id=%s",
+                        (job_id, sibling_source["id"])).fetchone() is None
     assert ats_identity_key(moved).removeprefix("ats:") in tracked[other_source["id"]]
     # Its board can list it by ID alone, which nothing here could read, so it never decides the job closed.
     assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND source_id=%s",

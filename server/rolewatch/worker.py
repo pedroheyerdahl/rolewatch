@@ -313,8 +313,11 @@ def tracked_application_keys(run_id):
     other application's opening."""
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
-        boards = {posting_key(row["kind"], row["url"], "").casefold(): row["id"]
-                  for row in conn.execute("SELECT id,kind,url FROM sources WHERE watched")}
+        watched, boards = {}, defaultdict(set)
+        for row in conn.execute("SELECT id,kind,url FROM sources WHERE watched"):
+            watched[row["url"]] = row["id"]
+            # Workday keys name the tenant, not the career site, so sites of one tenant share a prefix.
+            boards[posting_key(row["kind"], row["url"], "").casefold()].add(row["id"])
         keys, links = defaultdict(set), set()
         for job in conn.execute("SELECT id,url,identity_keys FROM jobs WHERE duplicate_of IS NULL AND status=ANY(%s)",
                                 (list(APPLICATION_STAGES),)).fetchall():
@@ -326,12 +329,13 @@ def tracked_application_keys(run_id):
                     remember_identities(conn, job["id"], [ats_identity_key(key)])
                 # Only the saved page's board links the job: the refresh can read that page even when the board
                 # lists it by ID alone, so its absence there is a real closure.
-                if (source_id := boards.get(posting_key(lead[0]["kind"], lead[0]["url"], "").casefold())) is not None:
+                if (source_id := watched.get(lead[0]["url"])) is not None:
                     links.add((job["id"], source_id))
             for key in tracked:
-                for board, source_id in boards.items():
+                for board, source_ids in boards.items():
                     if key.casefold().startswith(board):
-                        keys[source_id].add(key)
+                        for source_id in source_ids:
+                            keys[source_id].add(key)
         if links:
             conn.cursor().executemany("""INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)
                                          ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", sorted(links))
