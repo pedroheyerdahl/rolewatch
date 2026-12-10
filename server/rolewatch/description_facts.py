@@ -610,14 +610,16 @@ def zone_range(words, quote):
 
 def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
     """The separate passage a remote option's hiring area may come from, as the description writes it, and its text
-    outside pay statements, when that text says who can apply from where. A pay tier such as "For candidates based in
-    the United States, the salary is USD 100,000" states a pay market, not a hiring area."""
+    outside pay statements, when that text says who can apply from where and names no pay. A pay tier such as "For
+    candidates based in the United States, the salary is USD 100,000" or "For candidates in the United States,
+    compensation depends on experience" states a pay market, not a hiring area."""
     if reading.mode != "remote" or not (passage := matching_posting_quote(getattr(reading, "area_quote", None),
                                                                            description)):
         return None
     base = description.find(passage)
     kept, _ = without_pay(passage, description, base)
-    return (passage, kept) if states(AREA_WORDS, kept) and not under_pay_heading(passage, description, base) else None
+    return (passage, kept) if states(AREA_WORDS, kept) and not states(PAY_HEADINGS, kept) and \
+        not under_pay_heading(passage, description, base) else None
 
 
 def hiring_area(reading, kept, description):
@@ -831,9 +833,10 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
             continue
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
-        if name == "work_options" and value and value.hiring_area and not written(item.hiring_area, quote):
+        if name == "work_options" and value and value.hiring_area and not written(item.hiring_area, quote) and \
+                (passage := area_passage(item, description)):
             # The claim cites the passage its hiring area came from too.
-            quote = f"{quote}\n…\n{area_passage(item, description)[0]}"
+            quote = f"{quote}\n…\n{passage[0]}"
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.

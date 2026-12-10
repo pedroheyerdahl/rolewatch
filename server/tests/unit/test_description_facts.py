@@ -695,6 +695,7 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     ("remote", "Our headquarters are in Austin, United States.", "United States"),
     ("remote", "Our company is based in the United States.", "United States"),
     ("remote", "For candidates based in the United States, the salary is USD 100,000 per year.", "United States"),
+    ("remote", "For candidates in the United States, compensation depends on experience.", "United States"),
     ("hybrid", "This role is open to candidates based in Brazil.", "Brazil"),
 ])
 def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_apply(mode, area_quote, place):
