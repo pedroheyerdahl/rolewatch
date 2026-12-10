@@ -279,3 +279,6 @@ def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
         conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest=%s AND read_digest=ANY(%s)",
                      (job["step_digest"], list(job["items"])))
         conn.execute("DELETE FROM rolewatch_index.description_batches WHERE id=%s", (job["id"],))
+        # Saving thousands of facts can outlast the lease. Renewing last, in the same transaction, rolls the save back if
+        # another poll took the lease meanwhile, and otherwise leaves a fresh lease for the poll's next step.
+        index_store.renew_description_facts(conn, claim_id)

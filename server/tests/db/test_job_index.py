@@ -1958,9 +1958,14 @@ def test_collecting_a_big_batch_keeps_the_facts_lease_alive(disposable_database,
     assert list(index_facts_batch.holding_lease(["a", "b"], claim)) == ["a", "b"]
     row, = index_rows("SELECT expires_at > clock_timestamp() + interval '4 minutes' AS renewed FROM rolewatch_index.description_facts_lease")
     assert row["renewed"]
-    # A lease that expired while the lines were read is lost, so the stale poll stops instead of racing a new one.
+    # A lapsed lease that nobody took over is still ours, so a slow save does not cancel its own poll.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()-interval '1 second'")
+    assert list(index_facts_batch.holding_lease(["a"], claim)) == ["a"]
+    # Once another poll claims it, the stale poll stops and its save rolls back.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()-interval '1 second'")
+        assert index_store.claim_description_facts(conn, uuid4())
     with pytest.raises(CancelledError):
         list(index_facts_batch.holding_lease(["a"], claim))
 
@@ -2010,6 +2015,7 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
 
     def lose_lease(conn, claim_id):
         conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()")
+        index_store.claim_description_facts(conn, uuid4())
         renew(conn, claim_id)
 
     monkeypatch.setattr(index_store, "renew_description_facts", lose_lease)
