@@ -441,15 +441,22 @@ def _posting_keys(posting):
 def _linked_opening(conn, page_keys, *, feed):
     """The one opening a feed ad and the employer posting it links to share, found from either side, or None."""
     lookup = page_keys if feed else ["feed-lead:" + key for key in page_keys]
+    # The openings come from the identity_keys index first, by themselves: joined in one query, the planner
+    # misjudges how many openings share a key and walks every feed presence instead (~190 ms per new posting on
+    # production against well under 1 ms), and most new postings have no such opening at all.
+    ids = [row["id"] for row in conn.execute(
+        "SELECT id FROM rolewatch_index.openings WHERE identity_keys && %s AND state<>'merged'", (lookup,))]
+    if not ids:
+        return None
     candidates = conn.execute("""
         SELECT o.id,o.identity_keys,v.posting
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
         JOIN rolewatch_index.sources s ON s.id=p.source_id
-        WHERE o.identity_keys && %s AND o.state<>'merged' AND p.present AND (s.kind=ANY(%s))<>%s
+        WHERE o.id=ANY(%s) AND o.identity_keys && %s AND o.state<>'merged' AND p.present AND (s.kind=ANY(%s))<>%s
         ORDER BY o.id FOR UPDATE OF o
-    """, (lookup, list(FEEDS), feed)).fetchall()
+    """, (ids, lookup, list(FEEDS), feed)).fetchall()
     field = "url" if feed else "application_url"
     page_keys = set(page_keys)
     matches = {row["id"]: row for row in candidates
