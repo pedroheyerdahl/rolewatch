@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from contextvars import copy_context
 from ipaddress import ip_address
 from pathlib import Path
-from threading import Event, Lock
+from threading import BoundedSemaphore, Event, Lock
 from time import sleep
 from uuid import uuid4
 
@@ -30,6 +30,10 @@ HAS_IMPACT_GATE = False
 STEPS = ("discovery_planner", "discovery_search", "offer_lookup", "page_fetch", "page_reader",
          *FACT_STEPS, *FIT_STEPS, *SEARCH_STEPS)
 _MIGRATION_LOCK = Lock()
+# Each case's pool can hold 2 * CONCURRENT_ASSESSMENTS + 1 connections, plus one for its admin session, and the CLI runs
+# up to 24 cases at once. Cap the databases open together so they fit PostgreSQL's default 100 connections.
+_POOL_CONNECTIONS = 2 * screening_runs.CONCURRENT_ASSESSMENTS + 2
+_OPEN_DATABASES = BoundedSemaphore(max(1, 100 // _POOL_CONNECTIONS))
 
 
 def cases(args):
@@ -50,6 +54,11 @@ def cases(args):
 
 @contextmanager
 def disposable_database():
+    with _OPEN_DATABASES:
+        yield from _disposable_database()
+
+
+def _disposable_database():
     admin_url = os.environ["ROLEWATCH_EVAL_DB_URL"]
     database_name = f"rolewatch_eval_{uuid4().hex}"
     name = sql.Identifier(database_name)
@@ -66,7 +75,7 @@ def disposable_database():
         try:
             url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
             # Every assessment holds a connection for its fact-read claim and borrows another, and one renews the lease.
-            with (store.connection_pool(max_size=2 * screening_runs.CONCURRENT_ASSESSMENTS + 1, conninfo=url) as pool,
+            with (store.connection_pool(max_size=_POOL_CONNECTIONS - 1, conninfo=url) as pool,
                   store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
                 # Migrations can create the workspace role shared by every database on this server.
                 with _MIGRATION_LOCK:
