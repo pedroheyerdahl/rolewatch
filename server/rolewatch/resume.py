@@ -234,7 +234,7 @@ def docx_text(content: bytes) -> str:
 
 
 def fact_id(source: str) -> str:
-    return "resume-" + digest(" ".join(source.split()).casefold())[:24]
+    return "resume-" + digest(text_key(source))[:24]
 
 
 def resume_record_id(section, row):

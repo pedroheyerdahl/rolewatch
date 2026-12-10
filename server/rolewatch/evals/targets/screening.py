@@ -14,6 +14,7 @@ from ...config import exa_configured
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...queues import CANONICAL_JOB, SCREENING_INPUT
+from ...text import text_key
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
                       profile_data, replay_workspace_id, with_board_facts)
 from ..decision_set import LOCATION_REASONS, decision_rows
@@ -210,9 +211,9 @@ def fixture_score(item):
     if missing := missing_unknowns(expected.get("unknowns", ()), actual.get("unknowns")):
         mismatches["unknowns"] = missing
     if actual["outcome"] == expected["outcome"] and (groups := expected.get("evidence")):
-        quotes = [" ".join(evidence["quote"].casefold().split()) for evidence in actual.get("evidence", [])]
+        quotes = [text_key(evidence["quote"]) for evidence in actual.get("evidence", [])]
         missing = [group for group in groups if not any(
-            re.search(rf"(?<!\w){re.escape(' '.join(excerpt.casefold().split()))}(?!\w)", quote)
+            re.search(rf"(?<!\w){re.escape(text_key(excerpt))}(?!\w)", quote)
             for excerpt in group for quote in quotes
         )]
         if missing:
