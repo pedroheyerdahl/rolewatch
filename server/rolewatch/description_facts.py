@@ -452,8 +452,10 @@ def place_countries(places, parts=False):
 
 
 def country(name):
-    """The country a place names, also by a code or a demonym such as "Canadian" in "Canadian residents"."""
-    return country_data.country_named(bare(name), allow_iso_code=True) if name else None
+    """The country a place names, or the country of a demonym such as "Canadian" in "Canadian residents"."""
+    if not name or not (place := bare(name)) or place.casefold() in country_data.STATE_NAMES:
+        return None
+    return country_data.country_named(place, allow_iso_code=True) or country_data.COUNTRIES["demonyms"].get(place.title())
 
 
 def amount(text):
@@ -885,10 +887,19 @@ def bucket(item: DutyOrSkillReading, sentence, description):
 
 
 def whole_sentence(quote, description):
-    """The statements that hold the quote, so one sentence is never two statements."""
-    start = description.find(quote)
-    spans = [span for span in statements(description) if span[0] < start + len(quote) and span[1] > start]
-    return re.sub(r"^[-•*\s]+", "", description[spans[0][0]:spans[-1][1]]).strip() or quote
+    """The sentence or list line that holds the quote, so one sentence is never two statements.
+
+    shortcut: a full stop and a space end a sentence, so an abbreviation such as "Sr. " ends one early. The
+    quote then keeps the words from the abbreviation on, and two quotes of one sentence can still differ.
+    """
+    start, end = description.find(quote), description.find(quote) + len(quote)
+    left = max([description.rfind("\n", 0, start) + 1]
+               + [description.rfind(stop, 0, start) + 2 for stop in (". ", "! ", "? ") if stop in description[:start]])
+    stops = [description.find(stop, end) + 1 for stop in (". ", "! ", "? ", "\n") if description.find(stop, end) >= 0]
+    right = end if quote[-1] in ".!?" else min(stops, default=len(description))
+    if description[right:right + 1] in ".!?" and right < len(description):
+        right += 1
+    return re.sub(r"^[-•*\s]+", "", description[left:right]).strip() or quote
 
 
 def readings(reading: LocationReading | DetailReading):

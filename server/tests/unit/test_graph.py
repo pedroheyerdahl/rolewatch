@@ -190,16 +190,11 @@ def test_a_remote_label_waits_for_the_form_of_a_remote_only_search(monkeypatch, 
 
 
 def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
-    relocation = "You will relocate to Lisbon within six months."
-    reads["facts"] = PostingFacts.model_validate({
-        "role_level": claim("senior", "Senior hands-on role."),
-        "application_requirements": claim({"kind": "relocation", "country": "PT"}, relocation)})
-    output = screen(opening({"workplaceType": "remote"}, description=f"{DUTY}\nSenior hands-on role.\n{relocation}"))
+    reads["facts"] = PostingFacts.model_validate({"role_level": claim("senior", "Senior hands-on role.")})
+    output = screen(opening({"workplaceType": "remote"}, description=f"{DUTY}\nSenior hands-on role."))
     result = output["result"]
     assert (result["outcome"], result["screening_stage"], result["location_scope"]) == ("strong", "fit", "unknown")
     assert result["role_level"] == {"level": "senior", "quote": "Senior hands-on role."}
-    # A relocation requirement never excludes, and the card asks to confirm it.
-    assert result["uncertainties"] == [f"Confirm you would relocate: “{relocation}”"]
     assert {(unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]} >= {
         ("residence", "no_reader")}
     assert (result["model_calls"], reads["description"]) == (3, 2)

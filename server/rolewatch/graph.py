@@ -29,7 +29,7 @@ from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RU
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, applying_pay, check
 from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
-                            own_quote, unread_facts)
+                            unread_facts)
 from .resume import experience_fact_id, profile_facts
 from .store import digest
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
@@ -731,10 +731,6 @@ def card(state, work) -> dict:
     if quote := next((claim.quote for claim in facts.pay.claims if claim.source == "description"), None):
         decision["published_pay_quote"] = quote
     decision["pay_fit"] = pay_fit(facts, rules, criterion)
-    # A relocation requirement never excludes, so the card asks the person to confirm it.
-    relocation = [f"Confirm you would relocate: “{own_quote(claim.quote)}”"
-                  for claim in facts.application_requirements.claims if claim.value.kind == "relocation"]
-    decision["uncertainties"] = list(dict.fromkeys([*decision["uncertainties"], *relocation]))
     decision["unknowns"] = [unknown.model_dump(exclude={"claims"}) for unknown in result_of_check.unknowns]
     return decision
 

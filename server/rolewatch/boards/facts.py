@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
-from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, country_named, folded, subdivision_country
+from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, folded, subdivision_country
 from .. import countries as country_data, posting_facts
 from ..posting_facts import WORK_ARRANGEMENTS, PostingFacts
 from .common import employment_terms, plain
@@ -149,6 +149,11 @@ def code(country):
     if not isinstance(country, str):
         return None
     return country.upper() if country.upper() in COUNTRIES["names"] else country_named(country)
+
+
+def country_named(name):
+    """A country given by its name, or by its three-letter code as a whole place, in capitals as in `CZE - Remote`."""
+    return country_data.country_named(name) or COUNTRIES["alpha3"].get(name.strip())
 
 
 def nation(name):

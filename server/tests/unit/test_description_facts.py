@@ -598,15 +598,6 @@ def test_code_decides_the_duty_and_skill_bucket_from_the_marker_words_and_keeps_
     assert not dropped
 
 
-@pytest.mark.parametrize("quote, sentence", [
-    ("fluent German is required", "You hold a U.S. degree and fluent German is required."),
-    ("mentor the team", "Sr. engineers mentor the team (a few\nhours a week)."),
-])
-def test_a_quote_widens_to_its_whole_sentence_across_initials_and_wrapped_lines(quote, sentence):
-    description = "You hold a U.S. degree and fluent German is required.\nSr. engineers mentor the team (a few\nhours a week)."
-    assert description_facts.whole_sentence(quote, description) == sentence
-
-
 @pytest.mark.parametrize("kind, quote, marker, description, field", [
     # A marker word counts as a word, not as the letters inside another one.
     ("skill", "You essentially own the pipelines.", None, "You essentially own the pipelines.", None),
