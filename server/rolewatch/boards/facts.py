@@ -550,7 +550,7 @@ def pay(low, high, currency, period=None, market=None, *, scale=1):
     # A market is a place label, such as `Remote (United States)`.
     if market_label and not (countries := code(label_part(market_label)[1])):
         raise Unattributed(market[0])
-    if currency_code not in posting_facts.CURRENCY_CODES or not (minimum or maximum) or (minimum and maximum and minimum > maximum):
+    if not re.fullmatch(r"[A-Z]{3}", currency_code) or not (minimum or maximum) or (minimum and maximum and minimum > maximum):
         return []
     used = [field for field, number in ((low, minimum), (high, maximum)) if number]
     used += [currency, *([period] if match else []), *([market] if market_label else [])]

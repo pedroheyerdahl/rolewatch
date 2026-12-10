@@ -83,6 +83,14 @@ PAY_HEADING_WORDS = PAY_HEADINGS + ("equity", "base", "annual", "total", "range"
                                     "transparency", "information", "details", "and", "&", "the", "our", "expected",
                                     "estimated")
 LABEL_WORDS = 6
+CURRENCY_CODES = (  # noqa: SIM905
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
+    "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
+    "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
+    "MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
+    "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX "
+    "USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL"
+).split()
 _SALARY = r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
 PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b(?P<before>[A-Z]{{3}})\b\s*{_SALARY}|{_SALARY}\s*\b(?P<after>[A-Z]{{3}})\b"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
@@ -462,7 +470,7 @@ def amount(text):
     """Where the first amount in the text starts and ends. A range counts from its first number, so the amount of
     `150,000 - 180,000 USD` starts at 150,000."""
     for match in re.finditer(PAY_LINE, text):
-        if (match["before"] or match["after"] or "USD") in posting_facts.CURRENCY_CODES:
+        if (match["before"] or match["after"] or "USD") in CURRENCY_CODES:
             start = match.start()
             while start and (text[start - 1] in "0123456789., \t-–—$€£"
                              or text[start - 1] in "kK" and text[start - 2:start - 1].isdigit()):
@@ -747,7 +755,7 @@ def currency_code(marker):
     explicit marker, so it never decides a salary setting.
     """
     marker = marker.strip()
-    if marker in posting_facts.CURRENCY_CODES:
+    if re.fullmatch(r"[A-Z]{3}", marker):
         return marker
     if marker == "$":
         return "USD"
