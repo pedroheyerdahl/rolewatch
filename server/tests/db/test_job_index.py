@@ -181,7 +181,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         assert index_store.refresh_board_facts() == 0
     assert index_store.refresh_board_facts() == 3
     assert boards.reads == reads_before and reader.call_count == 3
-    assert set(reader.call_args_list[0].args[2]) == {"company", "title", "raw"}
+    assert reader.call_args_list[0].args[2]["description"] == "Build streaming pipelines."
     with store.db(control=True) as conn:
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement

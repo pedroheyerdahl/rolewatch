@@ -675,10 +675,6 @@ def _listed_keys(conn, source_id):
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
 
 
-# The posting fields board_facts reads, so a refresh does not load descriptions.
-BOARD_FACT_POSTING = "jsonb_build_object('company',v.posting->'company','title',v.posting->'title','raw',v.posting->'raw')"
-
-
 def _write_board_facts(conn, facts_by_version, *, first_read=False):
     opening_ids, versions = map(list, zip(*facts_by_version))
     # Merges lock openings before moving their versions.
@@ -727,11 +723,11 @@ def refresh_board_facts():
                 return refreshed
             rows = []
             if after_opening is not None:
-                rows = conn.execute(f"""
+                rows = conn.execute("""
                     SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
                     FROM rolewatch_index.openings o
                     CROSS JOIN LATERAL (
-                        SELECT {BOARD_FACT_POSTING} AS posting,v.source_id FROM rolewatch_index.posting_versions v
+                        SELECT v.posting,v.source_id FROM rolewatch_index.posting_versions v
                         WHERE (v.opening_id,v.version)=(o.id,o.current_version) AND v.board_facts_revision<>%s
                         LIMIT 1
                     ) v
@@ -742,9 +738,8 @@ def refresh_board_facts():
                 # Walk the open openings once instead of searching from the start for every batch.
                 after_opening = rows[-1]["opening_id"] if rows else None
             if not rows:
-                rows = conn.execute(f"""
-                    SELECT v.opening_id,v.version,{BOARD_FACT_POSTING} AS posting,s.kind
-                    FROM rolewatch_index.posting_versions v
+                rows = conn.execute("""
+                    SELECT v.opening_id,v.version,v.posting,s.kind FROM rolewatch_index.posting_versions v
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
                     WHERE v.board_facts_revision=%s LIMIT 1000
                 """, (reader["stale_revision"],)).fetchall()
