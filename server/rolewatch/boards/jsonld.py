@@ -250,8 +250,7 @@ def _discover_host(host):
         pass  # Keep the job sitemaps found before the limit.
     if not found:
         # A sitemap that did not answer may still hold the postings, so the harvest tries again before rejecting.
-        transient = [error for error in failures if not isinstance(error, ValueError)
-                     and not (isinstance(error, HTTPError) and error.code < 500 and error.code != 429)]
+        transient = [error for error in failures if source_http.transient(error)]
         raise transient[0] if transient else ValueError(f"{host} lists no JobPosting pages in its sitemaps")
     # Read a few more postings so a staffing site's newest ads for one client do not make it that client's site.
     pages = [page for listed in zip_longest(*found.values()) for page in listed if page]

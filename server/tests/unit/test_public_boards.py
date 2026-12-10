@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
+from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead, board_name,
                               canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
@@ -575,6 +575,7 @@ def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_link
 def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monkeypatch, terms):
     url = "https://careers.flylance.com/jobs/745538-engineer"
     board, _ = ats_lead(url)
+    assert board["name"] == board_name("teamtailor", board["url"]) == "Flylance"
     detail = {"@type": "JobPosting", "identifier": {"value": "745538"}, "title": "Engineer",
               "description": "Serve US clients. " + terms,
               "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE"}
@@ -594,6 +595,9 @@ def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monke
 def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, job_url, identifier, name):
     board, req = ats_lead(job_url)
     assert (board["kind"], board["url"], req) == (kind, board_url, identifier.lower())
+    # Watching the careers page or a job link labels the board with the site's employer, not its path.
+    assert board["name"] in {"AgileEngine", "Howdy"}
+    assert {board_name(kind, board_url, link) for link in (None, board_url, job_url)} == {board["name"]}
     job = {"@type": "JobPosting", "title": "Engineer", "description": "Build production systems.",
            "identifier": {"value": identifier}, "url": job_url, "validThrough": "2000-01-01",
            "hiringOrganization": {"name": name}, "jobLocationType": "TELECOMMUTE",
@@ -1151,12 +1155,16 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     # are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
-    # A new page that fails waits like a page without a posting, without failing the site's read.
-    jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = 500
-    outcomes = {}
-    assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
-                                 outcomes=outcomes)) == 3
-    assert posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/") in outcomes["without_posting"]
+    # A new page that fails never fails the site's read. One gone for good waits like a page without a posting, and
+    # one that may answer next time, such as a server error or a cut reply, is read again by the next crawl.
+    page = f"{CAREERS}/vacatures/magazijnmedewerker/"
+    for failure, parked in ((404, True), (500, False), (source_http.TruncatedResponse("cut"), False)):
+        jsonld_site.pages[page] = failure
+        outcomes = {}
+        assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
+                                     outcomes=outcomes)) == 3
+        key = posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/")
+        assert (key in outcomes.get("without_posting", ())) is parked
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
         watchable_board(CAREERS_SITEMAP)

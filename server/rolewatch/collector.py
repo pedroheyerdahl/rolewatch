@@ -185,8 +185,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             continue
                         if key is not None and key not in known_postings:
                             # A new page left unread closes nothing, so one broken page cannot fail the site's read.
-                            # It waits like a page without a posting, so it does not hold back newer pages.
-                            if outcomes is not None:
+                            # One that failed for good waits like a page without a posting, so it does not hold back
+                            # newer pages. One that may answer next time is read again by the next crawl.
+                            if outcomes is not None and not source_http.transient(exc):
                                 outcomes.setdefault("without_posting", set()).add(key)
                             continue
                         # Keep a throttle as the cause, so the board still gets its second pass, unless the read
