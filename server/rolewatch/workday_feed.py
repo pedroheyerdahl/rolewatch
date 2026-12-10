@@ -255,7 +255,7 @@ def feed_tick(*, now=None):
         # A stopping worker (a deploy, say) releases its claim so the next worker imports the file at once. Saving it
         # again only sights the postings already saved.
         with db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_index.feed_files SET started_at='-infinity' WHERE id=%s", (claimed["id"],))
+            conn.execute("UPDATE rolewatch_index.feed_files SET started_at='epoch' WHERE id=%s", (claimed["id"],))
         event("workday_feed_released", reason="worker_stopping")
         raise
     except Exception as exc:
