@@ -23,8 +23,9 @@ from . import posting_facts
 from .config import OPENAI_MODEL
 from .countries import state_countries, subdivision_country
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
-from .posting_facts import (ATTENDANCE_CADENCE, PASSAGE_MARK, ApplicationRequirement, AttendanceCadence, Claim, EmploymentType, Fact, PayRange, PostingFacts,
-                           Statement, WorkArrangement, WorkOption, matching_posting_quote)
+from .posting_facts import (ATTENDANCE_CADENCE, PASSAGE_MARK, ApplicationRequirement, AttendanceCadence, Claim,
+                            EmploymentType, Fact, PayRange, PostingFacts, Statement, WorkArrangement, WorkOption,
+                            matching_posting_quote)
 from .store import digest
 from .telemetry import event
 
@@ -260,11 +261,12 @@ Leave zone_words null for working-hours overlap or an office time zone.""", list
 work_authorization for existing permission to work in a country, or a question about it or about visa
 sponsorship; citizenship; sponsorship_declined when the employer states it will not sponsor a visa; residency
 when the applicant must already live in a country; relocation when the applicant must move; onsite_attendance
-when this role, though otherwise worked remotely, asks for in-person work at a worksite. A role offered only
-on-site is a work option instead. A company-wide description of office culture is not onsite_attendance. Your quote
-must state the requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied
-exactly from your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that
-applies only to hires in some places, and a benefit are not requirements. """ + ATTENDANCE_CADENCE,
+when this role, though otherwise worked remotely, requires in-person work at a worksite on a regular schedule,
+even one day a week. A role offered only on-site is a work option instead. A company-wide description of office
+culture, occasional travel, team gatherings, and quarterly visits are not onsite_attendance. Your quote must state the
+requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from
+your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that applies only
+to hires in some places, and a benefit are not requirements. """ + ATTENDANCE_CADENCE,
                                       list[RequirementReading],
                                       ("application_requirements",)),
     "employment": Group("""employment_types: each employment type this role offers: full-time, part-time,
