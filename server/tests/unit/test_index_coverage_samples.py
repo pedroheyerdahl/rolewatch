@@ -99,23 +99,25 @@ def test_cases_reject_an_unknown_sample(tmp_path):
         list(index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))
 
 
-def test_licensed_references_score_employer_postings_and_name_unmeasured_countries(tmp_path, monkeypatch):
+def test_licensed_references_score_employer_openings_and_name_unmeasured_countries(tmp_path, monkeypatch):
     record = {"company": "Acme", "job_title": "Nurse", "discovered_at": "2026-12-09T00:00:00", "country_code": "AU",
               "company_domain": "acme.example"}
     (tmp_path / "page.json").write_text(json.dumps({"data": [
         {**record, "final_url": "https://apply.workable.com/j/ABC123"},
-        {**record, "final_url": "https://jobs.acme.example/?locale=de_DE"},
-        {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
-        {**record, "company": "La Poste SA", "company_domain": "laposte.fr",
+        {**record, "final_url": "https://jobs.acme.example/jobs/2"},
+        {**record, "company": "Colissimo", "company_domain": "colissimo.fr",
          "final_url": "https://recrutement.lapostegroupe.com/offre/7"},
+        {**record, "final_url": "https://jobs.acme.example/pro/cleaner-signup"},
+        {**record, "final_url": "https://www.mycareersfuture.gov.sg/job/3"},
         {**record, "final_url": "http://[malformed/job/6"},
-        {**record, "final_url": "https://jobs.acme.example/4", "closed_at": "2026-12-09T12:00:00"},
+        {**record, "final_url": "https://jobs.acme.example/jobs/4", "closed_at": "2026-12-09T12:00:00"},
         {**record, "country_code": "BR", "url": "https://www.linkedin.com/jobs/view/5"}]}))
     references, notes = index_coverage.licensed_references(tmp_path)
     assert [ref["url"] for ref in references] == ["https://apply.workable.com/j/ABC123",
-                                                   "https://jobs.acme.example/?locale=de_DE",
+                                                   "https://jobs.acme.example/jobs/2",
                                                    "https://recrutement.lapostegroupe.com/offre/7"]
-    assert notes == {"unscored_links": {"mycareersfuture.gov.sg": 1, "no link": 1, "linkedin.com": 1},
+    assert notes == {"unscored_links": {"jobs.acme.example": 1, "mycareersfuture.gov.sg": 1, "no link": 1,
+                                        "linkedin.com": 1},
                      "references_by_country": {"AU": 3}, "unmeasured_countries": {"BR": 1}}
 
     brazil_find = index_coverage.reference("user_finds", "https://jobs.lever.co/acme/1", "Acme", "Nurse",

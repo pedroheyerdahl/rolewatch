@@ -1,8 +1,6 @@
 """Estimate how much of every posted job the shared index holds, from independent reference samples."""
 import argparse
 import json
-import re
-import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
@@ -34,9 +32,9 @@ LICENSED_ROOT = PRIVATE_EVALS / "licensed"
 # Sample build notes the scorecard reports beside recall, and how many unscored hosts its Markdown lists.
 SAMPLE_NOTES = ("unmeasured_countries", "unscored_links")
 UNSCORED_SHOWN = 15
-# Legal forms and filler words dropped from an employer's name before looking for it in a host.
-NAME_FILLER = frozenset({"the", "group", "groupe", "gruppe", "inc", "llc", "ltd", "limited", "plc", "gmbh", "ag", "sa",
-                         "sas", "spa", "bv", "nv", "ab", "co", "corp", "corporation", "company", "holding", "holdings"})
+# Employers' own careers hosts, checked by hand, for employers whose licensed records name a division or clinic and
+# carry another company domain. Add one only after opening the site and confirming the employer runs it.
+EMPLOYER_CAREERS_HOSTS = ("recrutement.lapostegroupe.com", "jobs.hirslanden.ch")
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
@@ -440,23 +438,23 @@ def _host(url):
         return ""
 
 
-def _name_in_host(employer, host):
-    """Whether a host spells the employer's name: jobs.hirslanden.ch for Hirslanden AG, recrutement.lapostegroupe.com
-    for La Poste. Vendors' company domains are often missing or another of the employer's domains."""
-    plain = unicodedata.normalize("NFKD", employer).encode("ascii", "ignore").decode().casefold()
-    name = "".join(word for word in re.findall(r"[a-z0-9]+", plain) if word not in NAME_FILLER)
-    return len(name) >= 4 and any(label.startswith(name) for label in host.split(".")[:-1])
+def _names_opening(url):
+    """Whether a link names one opening: an ATS requisition, or an id (a digit) in its path or query.
+
+    A careers home page or a signup page (wecasa.co.uk/pro/cleaner-signup) names none, so it is no reference."""
+    if (lead := ats_lead(url)) and lead[1]:
+        return True
+    parts = urlsplit(url)
+    return any(char.isdigit() for char in parts.path + parts.query)
 
 
-def _employer_posting(url, employer, employer_domain):
-    """Whether a link is the employer's own posting: on an ATS, on the employer's domain, or on a host named after it.
-
-    Anything else (a job board, a government job bank, a recruiter) reposts it, so it is no reference."""
-    if not (host := _host(url)):
+def _employer_posting(url, employer_domain):
+    """Whether a link is one of the employer's own openings: on an ATS, the employer's domain, or a careers host in
+    EMPLOYER_CAREERS_HOSTS. Anything else (a job board, a government job bank, a recruiter) reposts it."""
+    if not (host := _host(url)) or not _names_opening(url):
         return False
     domain = [employer_domain.casefold().removeprefix("www.")] if employer_domain else []
-    return (bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *domain])
-            or _name_in_host(employer, host))
+    return bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *EMPLOYER_CAREERS_HOSTS, *domain])
 
 
 def licensed_references(root=LICENSED_ROOT):
@@ -480,7 +478,7 @@ def licensed_references(root=LICENSED_ROOT):
         records[country] += 1
         url = job.get("final_url") or job.get("url") or ""
         domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
-        if not _employer_posting(url, job["company"], domain):
+        if not _employer_posting(url, domain):
             unscored[_host(url) or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
