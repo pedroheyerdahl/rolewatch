@@ -294,6 +294,9 @@ def feed_tick(*, now=None):
     try:
         with tempfile.TemporaryDirectory() as directory:
             summary = _import_apart(claimed, Path(directory) / "summary.json")
+        with db(control=True) as conn:
+            _held(conn, claimed, "finished_at=now(),summary=%s,snapshot_at=%s", json.dumps(summary),
+                  summary["snapshot_at"])
     except ClaimLost:
         event("workday_feed_lost", level="warn")
         return None
@@ -310,13 +313,6 @@ def feed_tick(*, now=None):
                 event("workday_feed_released", reason="worker_stopping")
         if stopping:
             raise
-        return None
-    try:
-        with db(control=True) as conn:
-            _held(conn, claimed, "finished_at=now(),summary=%s,snapshot_at=%s", json.dumps(summary),
-                  summary["snapshot_at"])
-    except ClaimLost:
-        event("workday_feed_lost", level="warn")
         return None
     event("workday_feed_imported", **summary)
     return summary
