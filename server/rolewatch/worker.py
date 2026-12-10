@@ -19,7 +19,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_store, screening_runs,
+from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store, screening_runs,
                source_discovery, stops, workday_feed)
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
@@ -49,9 +49,10 @@ CONCURRENT_RUNS = 6
 BACKGROUND_TASKS = 7 + len(index_store.CRAWL_SCOPES)
 # Each run and background task holds a connection, plus one spare. Each assessment holds its fact-read claim's
 # connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
-# known-posting reads (index_crawl), the Workday file's writers and the board facts refresh.
+# known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
+# embedding pass saves at once.
 WORKER_POOL_SIZE = (CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
-                    + 2 * screening_runs.CONCURRENT_ASSESSMENTS)
+                    + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
 # platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
 DRAIN_SECONDS = 90
