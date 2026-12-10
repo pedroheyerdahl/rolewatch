@@ -180,15 +180,14 @@ def salary_minimum(facts, settings):
 
 
 def pay_fit(facts, settings, excluded_on):
-    """The card's pay label, from the same yearly caps and saved yearly floor as `salary_minimum`."""
+    """The card's pay label. `salary_minimum` decides whether a range reaches the saved minimum."""
     if excluded_on == "salary_minimum":
         return "below_minimum"
-    caps = [cap for _, cap in applying_pay(facts, settings)[1]] if settings.pay_currency else []
-    if not caps:
+    if not (settings.pay_currency and applying_pay(facts, settings)[1]):
         return "unknown"
     if not settings.salary_minimum:
         return "preferred_currency"
-    return "at_or_above_minimum" if max(caps) >= settings.salary_minimum else "unknown"
+    return "at_or_above_minimum" if salary_minimum(facts, settings) == CLEAR else "unknown"
 
 
 def allowed_modes(settings):
