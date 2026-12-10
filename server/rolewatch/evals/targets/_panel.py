@@ -1,4 +1,4 @@
-"""Frozen inputs and provider replies for the three profile evaluations."""
+"""Committed fixture panels and the provider replies a target inspects before validation."""
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -7,21 +7,20 @@ from ...paid_usage import provider_observer
 from ...store import digest
 
 
-def read_panel(args):
-    if args.workspace is not None or args.current_brief:
-        raise ValueError("Profile panels use frozen synthetic inputs. Omit --workspace and --current-brief.")
-    path = Path(args.dataset)
-    data = json.loads(path.read_text(encoding="utf-8"))
+def read_panel(path):
+    """A panel's data and its identity: the version and a digest of the whole file."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     if (not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]
             or not isinstance(data.get("cases"), list) or not data["cases"]):
-        raise ValueError("A profile panel needs a version and cases.")
+        raise ValueError("A fixture panel needs a version and cases.")
     return data, {"version": data["version"], "digest": digest(data)}
 
 
-def case_input(row, panel, step, inputs, expected):
-    return {"id": row["id"], "group": row["group"], "split": row["split"], "panel": panel,
+def case_input(row, panel, step, inputs, expected, *, providers=("openai",), report_fields=None):
+    case = {"id": row["id"], "group": row["group"], "split": row["split"], "panel": panel,
             "input": inputs, "expected": expected, "steps": (step,) if isinstance(step, str) else step,
-            "providers": ("openai",)}
+            "providers": providers}
+    return case if report_fields is None else {**case, "report_fields": report_fields}
 
 
 @contextmanager

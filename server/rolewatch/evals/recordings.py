@@ -59,15 +59,26 @@ def write_json(path, data, *, replace=True, rows=False):
     write_atomic(path, lambda file: dump_json(data, file, rows=rows), replace=replace)
 
 
+def read_json(source):
+    """A JSON object from a path or an open file such as stdin."""
+    data = json.load(source) if hasattr(source, "read") else json.loads(Path(source).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected a JSON object in {getattr(source, 'name', source)}.")
+    return data
+
+
 def recording_metadata(directory):
     for name in (RECORDING_METADATA, "report.json"):
         path = directory / name
         if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError(f"Expected a JSON object in {path}.")
+            data = read_json(path)
             return data if name == RECORDING_METADATA else data.get("header", {})
     return {}
+
+
+def shared_replies(header):
+    """Whether a recording or report header describes a shared reply cache. Older ones saved only the mode."""
+    return header.get("shared_replies", header.get("mode") == "cache")
 
 
 @contextmanager
@@ -137,20 +148,20 @@ class Recorder:
                 for name in (RECORDING_METADATA, "report.json"):
                     private_path(directory / name)
             metadata = recording_metadata(directory)
-            shared = metadata.get("shared_replies", metadata.get("mode") == "cache")
+            shared = shared_replies(metadata)
             if not metadata and not any(directory.glob("*/*/*.json")):
                 shared = self.shared_replies or any(len(path.stem) == 64 for path in directory.glob("*/*.json"))
             manifest = directory / RECORDING_METADATA
             if self.mode == "record":
                 if shared:
                     raise ValueError(f"{directory} is a shared reply cache. Record into a separate directory.")
-                self.save(manifest, {"providers": sorted(providers), "overrides": overrides or {},
-                                     "shared_replies": False})
+                write_json(manifest, {"providers": sorted(providers), "overrides": overrides or {},
+                                      "shared_replies": False})
             elif shared:
                 updated = metadata | {"providers": sorted(set(providers) | set(metadata.get("providers", ()))),
                                       "shared_replies": True}
                 if updated != metadata:
-                    self.save(manifest, updated)
+                    write_json(manifest, updated)
             elif not allow_recording_seed:
                 raise ValueError(f"{directory} is a per-case recording. Use a separate directory for the reply cache.")
             yield
@@ -181,7 +192,7 @@ class Recorder:
                 # A budget arm must pay for its own searches, so only this step is shared across cases.
                 reply = self.once(key, dispatch) if (provider, step) == ("exa", "eligibility_research") else dispatch()
                 if path is not None:
-                    self.save(path, reply)
+                    write_json(path, reply)
         except CaseStopped as exc:
             case.stopped = exc
             raise
@@ -225,7 +236,7 @@ class Recorder:
             if seed and self.private:
                 private_path(seed)
             reply = json.loads(seed.read_text(encoding="utf-8")) if seed else dispatch()
-            self.save(path, reply)
+            write_json(path, reply)
             owner.set_result(reply)
             return reply
         except Exception as exc:
@@ -270,7 +281,3 @@ class Recorder:
                     self.unreported += maximum
                 else:
                     self.spent += actual
-
-    @staticmethod
-    def save(path, reply, *, replace=True):
-        write_json(path, reply, replace=replace)

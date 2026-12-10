@@ -30,8 +30,8 @@ from . import index_version
 from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
                          extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, run_steps, saved_facts, screening_funnel, slow_crawl,
-                         source_discovery, stops, work_leases, workday_feed, workday_queue)
+                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, screening_funnel,
+                         slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
 
@@ -51,7 +51,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
-              (41, index_facts.parallel_batches), (42, workday_feed.resume))
+              (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -883,7 +883,7 @@ def screening_profile(profile: dict) -> dict:
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
-    saved = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
+    saved = {key: value for key, value in profile.items() if key != "resume"}
     return {**saved, "criteria": criteria}
 
 

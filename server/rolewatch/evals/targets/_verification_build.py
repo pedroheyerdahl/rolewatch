@@ -20,7 +20,8 @@ from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
 from .. import recordings
-from ..recordings import RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
+from ..recordings import (RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory, private_path,
+                          write_json)
 from .page_reader import opening
 
 
@@ -100,9 +101,9 @@ def build_dataset(target, args, build):
                 with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
                     staged = Path(directory)
                     if review := data.pop("review", None):
-                        Recorder.save(staged / "review.json", review)
+                        write_json(staged / "review.json", review, rows=True)
                         summary["review"] = str(args.build / "review.json")
-                    Recorder.save(staged / "cases.json", data)
+                    write_json(staged / "cases.json", data, rows=True)
                     staged.rename(destination)
                 return summary | {"dataset": str(args.build / "cases.json")}
             finally:

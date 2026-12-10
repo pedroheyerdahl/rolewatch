@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import job_search_apis
+from rolewatch import index_coverage, job_search_apis
 from rolewatch.evals import recordings
-from rolewatch.evals.targets import index_coverage
+from rolewatch.evals.targets import index_coverage as coverage_target
 
 
 def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypatch, tmp_path):
@@ -41,9 +41,9 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
 
     monkeypatch.setattr(job_search_apis, "read_response", read_response)
 
-    first = index_coverage.write_sample("audit", tmp_path / "first", tmp_path / "cache", max_usd=1)
+    first = coverage_target.write_sample("audit", tmp_path / "first", tmp_path / "cache", max_usd=1)
     assert len(requests) == 2 and first["references_by_country"] == {"GB": 4}
-    second = index_coverage.write_sample("audit", tmp_path / "second", tmp_path / "cache", max_usd=1)
+    second = coverage_target.write_sample("audit", tmp_path / "second", tmp_path / "cache", max_usd=1)
     assert len(requests) == 2 and second["provider_calls"] == 2
     assert all("test-key" not in path.read_text() and "test-id" not in path.read_text()
                for path in (tmp_path / "cache").rglob("*.json"))
@@ -59,20 +59,35 @@ def test_a_second_audit_build_on_the_same_cache_makes_no_provider_calls(monkeypa
 
 def coverage_row(sample, url, title, location, found=False):
     ref = index_coverage.reference(sample, url, "Acme", title, location, country="GB")
-    return index_coverage.score({"input": ref}, {"found": found})
+    return index_coverage.scored(ref, {"found": found})
 
 
 def test_capture_recapture_pairs_each_opening_once():
     rows = [coverage_row("audit", "https://acme.example/a", "Nurse", "Leeds", found=True),
             coverage_row("audit", "https://acme.example/b", "Nurse", "Leeds"),
-            coverage_row("licensed", "https://board.example/c", "Nurse", "Leeds")]
+            coverage_row("licensed", "https://board.example/c", "Nurse", "York, England | Leeds, England")]
     cell, = index_coverage.capture_recapture(rows)
     assert (cell["overlap"], cell["estimated_total"], cell["index_share"]) == (1, 2.0, 0.5)
+
+
+def test_capture_recapture_pairs_requisitions_first_whatever_the_order():
+    audit = [coverage_row("audit", "https://acme.example/x", "Nurse", "Leeds"),
+             coverage_row("audit", "https://acme.example/y", "Nurse", "York")]
+    licensed = [coverage_row("licensed", "https://acme.example/y", "Nurse", "York | Leeds"),
+                coverage_row("licensed", "https://board.example/w", "Nurse", "Leeds")]
+    for rows in (audit + licensed, audit[::-1] + licensed[::-1]):
+        cell, = index_coverage.capture_recapture(rows)
+        assert (cell["overlap"], cell["estimated_total"]) == (2, 2.0)
 
 
 def test_fallback_location_matches_whole_places():
     assert index_coverage._location_agrees("York, England", "Leeds, England | York, England")
     assert not index_coverage._location_agrees("York, England", "New York, NY, USA")
+    assert index_coverage._location_agrees("york ,  England", "Not disclosed")
+    # A shared work mode is no shared place.
+    assert not index_coverage._location_agrees("Remote, Canada", "Warsaw, Poland | Remote, Brazil")
+    assert index_coverage._location_agrees("Remote, Canada", "Remote, Canada")
+    assert index_coverage._location_agrees("Remote", "Warsaw, Poland")
 
 
 def test_an_audit_with_a_failed_cell_is_incomplete(monkeypatch, tmp_path):
@@ -89,11 +104,11 @@ def test_an_audit_with_a_failed_cell_is_incomplete(monkeypatch, tmp_path):
                                              "apply_options": [{"link": "https://nhs.example/jobs/1"}]}]})
 
     monkeypatch.setattr(job_search_apis, "read_response", read_response)
-    built = index_coverage.write_sample("audit", tmp_path / "panel", tmp_path / "cache", max_usd=1)
+    built = coverage_target.write_sample("audit", tmp_path / "panel", tmp_path / "cache", max_usd=1)
     assert built["references_by_country"] == {"GB": 1, "US": 0} and built["complete"] is False
 
 
 def test_cases_reject_an_unknown_sample(tmp_path):
     (tmp_path / "cases.json").write_text(json.dumps({"references": [{"sample": "../escape", "url": "x"}]}))
     with pytest.raises(ValueError, match="Unknown sample"):
-        list(index_coverage.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))
+        list(coverage_target.cases(SimpleNamespace(dataset=tmp_path / "cases.json")))
