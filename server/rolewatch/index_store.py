@@ -242,9 +242,10 @@ def claim_description_facts(conn, claim_id):
 
 
 def renew_description_facts(conn, claim_id):
+    # A lapsed lease is still ours until another claim replaces it, and that replacement is what stops a stale poll.
     renewed = conn.execute("""UPDATE rolewatch_index.description_facts_lease
         SET expires_at=clock_timestamp()+interval '5 minutes'
-        WHERE claim_id=%s AND expires_at>clock_timestamp()""", (claim_id,)).rowcount
+        WHERE claim_id=%s""", (claim_id,)).rowcount
     if not renewed:
         raise CancelledError
 
