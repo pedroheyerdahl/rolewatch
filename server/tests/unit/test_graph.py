@@ -85,12 +85,17 @@ def test_a_board_conflict_on_a_fact_no_other_source_reads_excludes_with_no_model
     assert result["location_scope"] == "unknown"
 
 
-def test_the_text_decides_the_posting_language_when_the_board_label_disagrees(model, reads):
-    text = ("Estamos em busca de uma pessoa engenheira de dados para construir pipelines de ingestão e "
-            "disponibilização de dados em larga escala, com foco em confiabilidade e governança.")
+@pytest.mark.parametrize(("label", "text"), [
+    # The text decides when code can tell its language, even against the board's label.
+    ("en", "Estamos em busca de uma pessoa engenheira de dados para construir pipelines de ingestão e "
+           "disponibilização de dados em larga escala, com foco em confiabilidade e governança."),
+    # A text too short to tell leaves the board's label in force.
+    ("pt", "Engenheiro de dados."),
+])
+def test_the_text_decides_the_posting_language_and_the_board_label_is_the_fallback(model, reads, label, text):
     posting = {"key": "smartrecruiters:example:1", "title": "Engenheiro de Dados", "company": "Northstar AI",
                "url": "https://example.test/jobs/1", "description": text}
-    posting["board_facts"] = posting_board_facts("smartrecruiters", {"language": {"code": "en"}}, posting)
+    posting["board_facts"] = posting_board_facts("smartrecruiters", {"language": {"code": label}}, posting)
     result = screen(posting, {**REMOTE, "criteria": {**REMOTE["criteria"], "excluded_posting_languages": ["pt"]}})["result"]
     assert (result["outcome"], result["screening_criterion"]) == ("excluded", "excluded_posting_languages")
 
