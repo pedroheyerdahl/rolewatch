@@ -74,6 +74,13 @@ def index_rows(sql, *args):
         return conn.execute(sql, args).fetchall()
 
 
+def settled_scan(conn):
+    """A facts scan whose horizon is past every read saved so far. Another test's open transaction can hold the real
+    horizon back, which keeps keys stale and the opening in the pool."""
+    keys = index_crawl.location_keys_scan(conn)
+    return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
+
+
 def openings():
     return {row["title"]: row["state"] for row in index_rows("SELECT title,state FROM rolewatch_index.openings")}
 
@@ -2177,8 +2184,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
-        keys = index_crawl.location_keys_scan(conn)
-        index_store.save_location_keys(conn, keys, revision)
+        index_store.save_location_keys(conn, settled_scan(conn), revision)
         assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
@@ -2201,8 +2207,8 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         keys = index_crawl.location_keys_scan(conn)
         index_store.save_location_keys(conn, keys, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
-    # A slow scan reads the US-only facts. Newer scans see the Brazil read, publish, and advance the horizon past it,
-    # so the slow scan's keys are discarded instead of hiding the opening.
+    # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
+    # keys are discarded instead of hiding the opening.
     detail = index_match.fact_steps()[1]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys")
@@ -2296,8 +2302,7 @@ def test_shadow_ranks_and_checks_without_triage_or_screening(match_search, monke
     with store.db(control=True) as conn:
         store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
-        keys = index_crawl.location_keys_scan(conn)
-        index_store.save_location_keys(conn, keys, index_match.location_keys_revision())
+        index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
 
     run_id = run("shadow")
     index_cascade.shadow_tick()

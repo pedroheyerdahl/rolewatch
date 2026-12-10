@@ -37,9 +37,11 @@ def location_keys(conn, _version):
         CREATE INDEX location_keys_read_digests ON rolewatch_index.location_keys USING gin (read_digests);
         GRANT SELECT ON rolewatch_index.location_keys TO rolewatch_workspace;
 
-        -- The snapshot horizon of the scan that last saved keys: every read saved by an older transaction is in them.
+        -- The last scan to start, which alone may publish, and the snapshot horizon of the last scan that published:
+        -- every read saved by an older transaction is in the keys.
         CREATE TABLE rolewatch_index.location_keys_scan (
             id boolean PRIMARY KEY DEFAULT true CHECK (id),
+            scan_id uuid NOT NULL,
             snapshot_xmin xid8 NOT NULL
         );
         GRANT SELECT ON rolewatch_index.location_keys_scan TO rolewatch_workspace;

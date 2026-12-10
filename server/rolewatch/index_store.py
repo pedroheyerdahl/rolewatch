@@ -4,6 +4,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, timezone
 from time import monotonic
 from typing import NamedTuple
+from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
 from psycopg.errors import DeadlockDetected
@@ -1321,22 +1322,29 @@ def stale_key_openings(conn, step_digests):
 
 
 class LocationKeys(NamedTuple):
-    """A facts scan's location keys: its snapshot horizon, the (opening ID, version, board read, read digests, reads
-    saved, keys) rows it computed, and the openings whose keys were due but left for a later scan."""
+    """A facts scan's location keys: its ID, its snapshot horizon, the (opening ID, version, board read, read digests,
+    reads saved, keys) rows it computed, and the openings whose keys were due but left for a later scan."""
+    scan_id: UUID
     horizon: str
     rows: list
     left: list
 
 
+def start_location_keys_scan(conn):
+    """Register a new facts scan as the only one that may publish. Commit this before the scan reads, so a scan that
+    publishes before it read nothing this one cannot see. Until a first publish, the horizon holds every read stale."""
+    scan_id = uuid4()
+    conn.execute("""INSERT INTO rolewatch_index.location_keys_scan (scan_id,snapshot_xmin) VALUES (%s,'0')
+                    ON CONFLICT (id) DO UPDATE SET scan_id=EXCLUDED.scan_id""", (scan_id,))
+    return scan_id
+
+
 def save_location_keys(conn, keys, revision):
     """Publish a scan's keys under the keys revision, drop the stale keys it left, and record its horizon: every key
-    row then holds every read saved before it. A scan that began before one that already published is discarded, since
-    its keys may predate reads the newer horizon vouches for. Publishing takes the horizon row first, so publishes run
-    one at a time. Returns whether the scan was published."""
-    if not conn.execute("""INSERT INTO rolewatch_index.location_keys_scan (snapshot_xmin) VALUES (%s)
-                           ON CONFLICT (id) DO UPDATE SET snapshot_xmin=EXCLUDED.snapshot_xmin
-                           WHERE location_keys_scan.snapshot_xmin<=EXCLUDED.snapshot_xmin RETURNING 1""",
-                        (keys.horizon,)).fetchone():
+    row then holds every read saved before it. Only the last scan to start may publish, so an older scan's keys never
+    replace keys computed from newer reads, and publishes run one at a time. Returns whether the scan was published."""
+    if not conn.execute("""UPDATE rolewatch_index.location_keys_scan SET snapshot_xmin=%s
+                           WHERE scan_id=%s RETURNING 1""", (keys.horizon, keys.scan_id)).fetchone():
         return False
     with conn.cursor() as cursor:
         cursor.executemany("""

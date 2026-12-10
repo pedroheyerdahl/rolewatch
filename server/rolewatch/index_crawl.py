@@ -364,6 +364,8 @@ def location_keys_scan(conn):
     """Compute the location keys of read versions whose keys are missing or stale, at most KEYS_PER_SCAN, so matching
     can leave out the searches their facts rule out before ranking."""
     location, detail = index_match.fact_steps()
+    with db(control=True) as registry:
+        scan_id = index_store.start_location_keys_scan(registry)
     # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
     horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
     due, left = [], []
@@ -372,7 +374,7 @@ def location_keys_scan(conn):
         if number % 500 == 0:
             store.check_worker_stopping()
         (due if len(due) < KEYS_PER_SCAN else left).append(row["opening_id"])
-    return index_store.LocationKeys(horizon, index_match.location_key_rows(conn, due), left)
+    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), left)
 
 
 def description_coverage(counts):
