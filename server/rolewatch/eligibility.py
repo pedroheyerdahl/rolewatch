@@ -297,7 +297,6 @@ def locations(facts, settings) -> list[Location]:
     board_places = board if all(claim.value.worksite_countries if claim.value.worksites else claim.value.hiring_area
                                 for claim in listed) else []
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
-    board_sites = placed_sites(options)
     result = []
     for group in groups.values() or [unmoded]:
         placed = any(claim.value.hiring_area for claim in group)
@@ -308,7 +307,7 @@ def locations(facts, settings) -> list[Location]:
         sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
         areas = [(claim, area) for claim in group
-                 if (area := claim.value.hiring_area or office_countries(claim.value, board_sites))] + residency
+                 if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
         implied = [] if areas else questions
@@ -322,7 +321,7 @@ def locations(facts, settings) -> list[Location]:
     return result
 
 
-def office_countries(option, board_sites):
+def office_countries(option, options):
     """Where a hybrid or on-site option that states no hiring area is worked: the countries of its worksites, when
     every worksite reads in a known country. A site that names its country, state or province, as "Wrocław, Poland"
     or "Santa Clara, CA" do, reads by the board's place rules. A bare city reads only as the board places the same
@@ -335,7 +334,7 @@ def office_countries(option, board_sites):
             areas, _, reached, _ = located(site, None)
             found = areas or reached
         else:
-            found = board_sites.get(folded(site.strip()))
+            found = placed_sites(options).get(folded(site.strip()))
         if not found:
             return None
         countries += found
