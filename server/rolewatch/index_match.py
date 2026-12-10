@@ -122,17 +122,23 @@ def vector_text(vector):
 
 
 def _versions_to_embed(conn, after, model):
+    """The next window of open openings after `after`, with the current versions among them that lack an embedding.
+
+    The window comes from the primary key first, so each page reads a few rows and never joins the whole index."""
+    ids = [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings WHERE state='open' AND id > %s ORDER BY id LIMIT %s
+    """, (after, EMBEDDING_BATCH))]
+    if not ids:
+        return [], None
     return conn.execute("""
         SELECT o.id,v.embedding_key,v.posting
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-        WHERE o.state='open' AND o.id > %(after)s AND NOT EXISTS (
+        WHERE o.id = ANY(%(ids)s) AND NOT EXISTS (
             SELECT FROM rolewatch_index.embeddings e WHERE e.text_digest=v.embedding_key AND e.model=%(model)s
         )
-        ORDER BY o.id LIMIT %(limit)s
-    """, {
-        "after": after, "model": model, "limit": EMBEDDING_BATCH,
-    }).fetchall()
+        ORDER BY o.id
+    """, {"ids": ids, "model": model}).fetchall(), ids[-1]
 
 
 def embed_openings(check_cancelled):
@@ -153,8 +159,8 @@ def embed_openings(check_cancelled):
         while True:
             check_cancelled()
             with db(control=True) as conn:
-                page = _versions_to_embed(conn, after, model)
-            if not page:
+                page, last = _versions_to_embed(conn, after, model)
+            if last is None:
                 return total
             rows = {row["embedding_key"]: row["posting"] for row in page}
             keys = list(rows)
@@ -182,7 +188,7 @@ def embed_openings(check_cancelled):
                           for key, vector in zip(keys[offset:end], vectors, strict=True)])
                 total += len(batch)
                 offset = end
-            after = page[-1]["id"]
+            after = last
 
 
 def rank_legs(engine, limit, dense, lexical):
