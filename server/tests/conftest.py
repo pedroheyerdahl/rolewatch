@@ -15,6 +15,7 @@ from psycopg.conninfo import make_conninfo
 
 from rolewatch import api, index_harvest, index_store, paid_usage, source_http, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
+from datetime import UTC
 
 pytest_plugins = ("tests.search_fixtures",)
 JSONLD_SITES = json.loads((Path(__file__).parent / "fixtures" / "jsonld_sites.json").read_text())
@@ -210,7 +211,7 @@ def hosted_worker_email(monkeypatch):
 
 @pytest.fixture
 def token(monkeypatch, workos_signing_key):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     import jwt
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -226,7 +227,7 @@ def token(monkeypatch, workos_signing_key):
 
     def sign(subject='user_alice', email='alice@example.test', *, wrong_signature=False,
              expires_in=timedelta(minutes=5), **changes):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         claims = {'iss': issuer, 'client_id': 'client_test', 'sub': subject,
                   'sid': f'session_{subject}', 'auth_time': int(now.timestamp()),
                   'iat': now, 'exp': now + expires_in, 'email': email, 'email_verified': True}

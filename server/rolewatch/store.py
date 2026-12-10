@@ -979,7 +979,7 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:
+def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:  # noqa: C901
     """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
     an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
     posting = normalize_screening_posting(posting)

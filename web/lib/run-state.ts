@@ -2,14 +2,23 @@ import type { QueryClient } from '@tanstack/react-query';
 import { apiQuery, invalidateJobs, refreshQueries, send } from './api-client';
 import type { Run, RunSummary } from './types';
 
-export const ACTIVE_RUN_PHASES: Run['phase'][] = ['queued', 'collecting', 'screening'];
+const ACTIVE_RUN_PHASES: Run['phase'][] = ['queued', 'collecting', 'screening'];
 export const ACTIVE_RUN_POLL_MS = 3500;
 export const IDLE_RUN_POLL_MS = 30_000;
-export const inboxRunSummaryQuery = apiQuery<RunSummary>('runs/latest?include_onboarding=true', [
+const inboxRunSummaryQuery = apiQuery<RunSummary>('runs/latest?include_onboarding=true', [
   'run-latest',
   'onboarding',
 ]);
-export const runSummaryQuery = apiQuery<RunSummary>('runs/latest', ['run-latest']);
+const runSummaryQuery = apiQuery<RunSummary>('runs/latest', ['run-latest']);
+
+export function runSummaryQueryFor(inInbox: boolean) {
+  return inInbox ? inboxRunSummaryQuery : runSummaryQuery;
+}
+
+/** A run that is working or paused, as opposed to finished. */
+export function isRunInProgress(phase: Run['phase']) {
+  return ACTIVE_RUN_PHASES.includes(phase) || phase === 'paused';
+}
 
 export const RUN_PHASES = {
   queued: 'Queued',
@@ -30,7 +39,7 @@ export function waitsForScreeningBudget(run: Run) {
   );
 }
 
-function invalidateRuns(queryClient: QueryClient) {
+export function invalidateRuns(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ['runs'] });
   void queryClient.invalidateQueries({ queryKey: ['run-latest'] });
 }

@@ -33,7 +33,7 @@ class Sampler:
         self.absent = defaultdict(set)
         self.cursors = {}
 
-    def read(self, source, hour):
+    def read(self, source, hour):  # noqa: C901
         kind, source_id = source["kind"], source["id"]
         adapter = ADAPTERS.get(kind)
         # Workday's own transport bypasses request_slot. The current route already fails the throttling stop rule.

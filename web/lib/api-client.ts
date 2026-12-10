@@ -53,7 +53,7 @@ export function jobMetadataQuery(filtersQuery: string) {
   };
 }
 
-export async function refreshQueries(queryClient: QueryClient, queryKey: string[]) {
+export async function refreshQueries(queryClient: QueryClient, queryKey: readonly string[]) {
   const filter = { queryKey };
   // Replace even a first request that captured the old results.
   await queryClient.cancelQueries(filter);

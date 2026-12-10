@@ -2,14 +2,14 @@
 import time
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from langchain_core.exceptions import ModelRefusalError
 from openai import OpenAIError
@@ -123,7 +123,9 @@ async def profile_too_large(request: Request, exc: ProfileTooLarge):
 @app.exception_handler(RequestValidationError)
 async def observe_validation(request: Request, exc: RequestValidationError):
     request.state.reason = "validation_error"
-    return await request_validation_exception_handler(request, exc)
+    # Validators raise ValueError, which Pydantic prefixes. The text itself is the user-facing message.
+    detail = [{**error, "msg": error["msg"].removeprefix("Value error, ")} for error in exc.errors()]
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
 
 
 class RunRequest(BaseModel):
@@ -211,7 +213,7 @@ def get_schedule():
 def set_schedule(schedule: SearchSchedule):
     with db() as conn:
         previous = search_rule(conn, lock=True)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             rule = schedule.stored(now, previous=previous)
         except ValueError as exc:
@@ -839,7 +841,7 @@ def run(request: RunRequest):
         """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
         if search_rule(conn, lock=True) is None:
-            rule = weekly_from(datetime.now(timezone.utc), request.timezone)
+            rule = weekly_from(datetime.now(UTC), request.timezone)
             conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)", (Jsonb(rule),))
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
         return conn.execute(f"""SELECT id,created_at,finished_at,{RUN_PHASE} AS phase
@@ -1338,7 +1340,9 @@ def watch_job_company(job_id: str):
             try:
                 settings = SearchCriteria(**{**settings, "preferred_employers": [*employers, name]}).model_dump()
             except ValidationError as exc:
-                raise HTTPException(422, exc.errors()[0]["msg"]) from exc
+                raise HTTPException(
+                    422, "You can keep up to 25 preferred employers, each up to 100 characters."
+                ) from exc
             save_profile(conn, {**profile, "criteria": settings})
         return {"mode": "discovery", "criteria": settings}
 
@@ -1534,7 +1538,7 @@ def save_resume(request: resume.ResumeImport):
     with db() as conn:
         old = profile_data(conn, lock=True)
         try:
-            saved = resume.merge(old, request, datetime.now(timezone.utc).isoformat())
+            saved = resume.merge(old, request, datetime.now(UTC).isoformat())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         update_skill_gaps(saved, None)

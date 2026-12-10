@@ -212,11 +212,11 @@ def page_reader_dataset(workspace):
         sources = evidence.get((row["run_id"], host_of(url)), [])
 
         def fetch(urls):
-            pages.update({url: initial[url] for url in urls if url in initial})
-            missing = [url for url in urls if url not in attempted and url not in pages]
+            pages.update({url: initial[url] for url in urls if url in initial})  # noqa: B023
+            missing = [url for url in urls if url not in attempted and url not in pages]  # noqa: B023
             if missing:
-                pages.update(fetch_batch(missing))
-            return {url: pages[url] for url in urls if url in pages}
+                pages.update(fetch_batch(missing))  # noqa: B023
+            return {url: pages[url] for url in urls if url in pages}  # noqa: B023
 
         findings = web_postings.verify_pages(first, fetch=fetch, brief=brief, evidence=sources)
         case_id = store.digest(url)[:20]
@@ -321,7 +321,7 @@ def preferred_selection_dataset(workspace):
 
             def fetch(urls):
                 read = fetch_batch(urls)
-                pages.update(read)
+                pages.update(read)  # noqa: B023
                 return read
 
             findings = web_postings.verify_pages(pages.copy(), fetch=fetch, brief=brief | {"preferred_employer": company})

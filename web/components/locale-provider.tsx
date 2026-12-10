@@ -33,6 +33,12 @@ export function useLocale() {
   return useContext(LocaleContext);
 }
 
+/** Locale for dates and numbers. English keeps the browser's regional format, such as the Persian calendar. */
+export function useFormatLocale() {
+  const locale = useLocale();
+  return locale === 'en' ? undefined : locale;
+}
+
 export function useT<M extends Messages>(messages: M) {
   return translator(useLocale(), messages);
 }

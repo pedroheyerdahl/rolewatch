@@ -4,6 +4,7 @@ import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { apiOrigin } from '../../../lib/api-upstream';
 import {
+  hostCookie,
   openSignupEnabled,
   pilotCallback,
   pilotEnabled,
@@ -58,12 +59,12 @@ export async function submitInviteRequest(
 }
 
 async function signupSession() {
-  const secure = pilotCallback().protocol === 'https:';
+  const { name: cookieName, ...cookieOptions } = hostCookie('rolewatch-signup', pilotCallback());
   return getIronSession<{ pending?: PendingVerification }>(await cookies(), {
-    cookieName: secure ? '__Host-rolewatch-signup' : 'rolewatch-signup',
+    cookieName,
     password: process.env.WORKOS_COOKIE_PASSWORD ?? '',
     ttl: 600,
-    cookieOptions: { httpOnly: true, secure, sameSite: 'lax', path: '/' },
+    cookieOptions,
   });
 }
 

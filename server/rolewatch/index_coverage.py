@@ -4,7 +4,7 @@ The worker scores recent user finds after every crawl and the keyed audit panel 
 per-user search reads the latest user_finds scorecard. The index_coverage eval target builds and scores the same
 samples by hand."""
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from itertools import combinations
 from statistics import median
 
@@ -21,7 +21,7 @@ USER_FINDS_DAYS = 30
 # a day after the find. Since then a verified find registers its board at once. A find from before then whose board
 # the index registered after it could not be in the index, so it does not count. Such finds leave the 30 days by
 # 2027-01-09, and this rule with them.
-BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=timezone.utc)
+BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=UTC)
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
 # The coverage gate per-user search retires on: the latest user_finds scorecard meets the bar.
@@ -398,7 +398,7 @@ def after_crawl(run_id):
         references = user_finds_references(conn)
         index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
-    due = last is None or last["created_at"] <= datetime.now(timezone.utc) - AUDIT_INTERVAL
+    due = last is None or last["created_at"] <= datetime.now(UTC) - AUDIT_INTERVAL
     if not due or not (engines := audit_engines(scheduled=True)):
         return
     with store.bind_workspace(INDEX_WORKSPACE_ID):
@@ -427,7 +427,7 @@ def gate(conn):
     if latest is None:
         return {"holds": False, "scored_at": None, "failures": ["no scorecard"]}
     failed = failures(latest["scorecard"])
-    if latest["created_at"] < datetime.now(timezone.utc) - GATE_MAX_AGE:
+    if latest["created_at"] < datetime.now(UTC) - GATE_MAX_AGE:
         failed.insert(0, f"scored {latest['created_at']:%Y-%m-%d %H:%M} UTC, older than {GATE_MAX_AGE.days} days")
     return {"holds": not failed, "scored_at": latest["created_at"].isoformat(), "recall": latest["scorecard"]["recall"],
             "failures": failed}

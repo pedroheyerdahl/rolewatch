@@ -148,7 +148,7 @@ class Grounding:
     rewrites_replaced: int = 0
 
 
-def ground_suggestions(text, suggestions):
+def ground_suggestions(text, suggestions):  # noqa: C901
     normalized = " ".join(text.split())
     grounding = Grounding()
 

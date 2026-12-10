@@ -103,7 +103,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),  # noqa: C901
             known_postings=None, refresh=None, without_posting=(), outcomes=None, saved_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 

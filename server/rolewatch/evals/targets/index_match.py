@@ -375,10 +375,10 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
             SELECT DISTINCT j.workspace_id FROM jobs j WHERE {CANONICAL_JOB}
               AND ({DECIDED} OR j.restore_override IS NOT NULL)
         """)}
-        has_embeddings = conn.execute("""SELECT EXISTS (
-            SELECT FROM ({}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
+        has_embeddings = conn.execute(f"""SELECT EXISTS (
+            SELECT FROM ({index_match.OPEN_POSTINGS}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
             WHERE e.model=%s
-        ) AS found""".format(index_match.OPEN_POSTINGS), (index_match.embedding_model(),)).fetchone()["found"]
+        ) AS found""", (index_match.embedding_model(),)).fetchone()["found"]
     recorder = Recorder("replay", query_replies, shared_replies=True, private=True) if query_replies else None
 
     def run(workspace, labels):

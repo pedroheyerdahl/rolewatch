@@ -1,3 +1,4 @@
+from datetime import UTC
 def test_replay_selects_the_latest_retained_screening_before_each_decision(conn):
     from uuid import uuid4
     from psycopg.types.json import Jsonb
@@ -108,7 +109,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
 def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monkeypatch, tmp_path, capsys):
     import json
     from contextlib import nullcontext
-    from datetime import datetime, timezone
+    from datetime import datetime
     from uuid import uuid4
 
     import pytest
@@ -118,7 +119,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     from rolewatch.evals import recordings
     from rolewatch.evals.targets import screening
 
-    window_end = datetime(2025, 3, 1, tzinfo=timezone.utc)
+    window_end = datetime(2025, 3, 1, tzinfo=UTC)
     old, first, later, rescreen, cancelled = [uuid4() for _ in range(5)]
     conn.execute("""INSERT INTO runs(id,kind,created_at,state)
                  VALUES (%s,'search','2025-01-01','partial'),(%s,'search','2025-02-01','complete'),

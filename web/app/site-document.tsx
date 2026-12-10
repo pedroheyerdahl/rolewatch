@@ -2,8 +2,9 @@ import './styles.css';
 import '../components/product-feedback.css';
 import { LocaleProvider } from '../components/locale-provider';
 import { restoreBrowserPreferences } from '../lib/browser-preferences';
+import type { Locale } from '../lib/locale';
 import { getLocale } from '../lib/server-locale';
-import { siteOrigin, type LandingLocale } from '../lib/public-site';
+import { siteOrigin } from '../lib/public-site';
 import type { Metadata } from 'next';
 export const siteMetadata: Metadata = {
   metadataBase: new URL(siteOrigin),
@@ -14,7 +15,7 @@ export const siteMetadata: Metadata = {
 export async function SiteDocument({
   children,
   lang,
-}: Readonly<{ children: React.ReactNode; lang?: LandingLocale }>) {
+}: Readonly<{ children: React.ReactNode; lang?: Locale }>) {
   const locale = lang ?? (await getLocale());
   return (
     <html lang={locale} suppressHydrationWarning>

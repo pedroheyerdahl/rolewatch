@@ -1,6 +1,6 @@
 import { translate } from '../lib/locale';
 import { runsMessages } from '../lib/runs-messages';
-import { useLocale, useT } from './locale-provider';
+import { useFormatLocale, useLocale, useT } from './locale-provider';
 import { useState } from 'react';
 import { RUN_PHASES, waitsForScreeningBudget, type SearchRunAction } from '../lib/run-state';
 import type { Run, ScreeningBudgetReason } from '../lib/types';
@@ -70,9 +70,8 @@ export function RunProgress({
 }) {
   const t = useT(runsMessages);
   const locale = useLocale();
-  // English keeps the browser's regional date format, such as the Persian calendar.
-  const dateLocale = locale === 'en' ? undefined : locale;
-  const formatCount = (count: number) => (locale === 'en' ? count : count.toLocaleString(locale));
+  const dateLocale = useFormatLocale();
+  const formatCount = (count: number) => count.toLocaleString(dateLocale);
   const [expanded, setExpanded] = useState(() => Boolean(onCancel));
   const reused = run.postings?.reused ?? 0;
   const hasResults = run.matches > 0 || run.waiting_for_review > 0 || reused > 0;
@@ -258,7 +257,7 @@ export function RunProgress({
                   {t(
                     'Your account can make {count} screening calls a day. Some jobs use more than one call.',
                     {
-                      count: run.screening_daily_call_limit.toLocaleString(dateLocale),
+                      count: formatCount(run.screening_daily_call_limit),
                     },
                   )}
                 </p>

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from decimal import Decimal
 from itertools import takewhile
 from queue import Full, Queue
@@ -173,7 +173,7 @@ def read_source(source, *, crawl_slot=None, outcomes=None):
     outcomes collects when the read began, the pages it found without a posting and the detail reads it made."""
     if outcomes is not None:
         # A throttled board is read again later, and keeps the start of its first read.
-        outcomes.setdefault("started", datetime.now(timezone.utc))
+        outcomes.setdefault("started", datetime.now(UTC))
     if source["kind"] == "extracted":
         return read_extractor(source, outcomes if outcomes is not None else {}, crawl_slot)
     # A board read from its feed fetches no details, so it has nothing to reuse.
@@ -221,7 +221,7 @@ def lanes(sources):
     return groups
 
 
-def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None, rolling=False):
+def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None, rolling=False):  # noqa: C901
     """Read every board source in its lane, yielding results as they finish.
 
     Once stop_when() is true, lanes start no new reads, and reads in flight end as partial reads. A rolling run's
@@ -241,7 +241,7 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None
                 return results.put(result, timeout=0.1)
             except Full:
                 if stopped.is_set():
-                    raise CancelledError
+                    raise CancelledError from None
 
     def produce(sources, concurrency):
         checks = ((source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources)
@@ -521,7 +521,7 @@ def poll_index_facts(budget, *, select):
     return False
 
 
-def run_crawl(run):
+def run_crawl(run):  # noqa: C901
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
     Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save.
@@ -534,7 +534,7 @@ def run_crawl(run):
     checked = [0.0]
 
     def handed_over():
-        return index_store.due_slot(datetime.now(timezone.utc)) > run["slot"]
+        return index_store.due_slot(datetime.now(UTC)) > run["slot"]
 
     def stopped():
         return store.worker_draining() or (rolling and handed_over())
@@ -679,7 +679,7 @@ def _add_step(totals, step):
 
 def crawl_tick(worker_id, scope, *, now=None):
     """Queue the latest slot's crawl of the scope (one of CRAWL_SCOPES) and run any one this worker can claim."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now), scope)
         run = index_store.claim_crawl(conn, worker_id, scope)

@@ -4,7 +4,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { completeSignIn } from '../../../lib/complete-sign-in';
 import {
   authState,
-  authVerifierCookie,
+  hostCookie,
   openSignupEnabled,
   pilotCallback,
   pilotEnabled,
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   const callback = pilotCallback();
   const params = request.nextUrl.searchParams;
   const [state, flow] = authState.exec(params.get('state') ?? '') ?? [];
-  const cookie = state ? authVerifierCookie(state, callback) : null;
+  const cookie = state ? hostCookie(state, callback) : null;
   const codeVerifier = cookie && request.cookies.get(cookie.name)?.value;
 
   function finish(path: string) {

@@ -1,4 +1,5 @@
 """Taleo career sections: the job board search API and the description on each job page."""
+import contextlib
 import json
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -62,10 +63,8 @@ def _locations(row):
     places = []
     for index in row.get("locationsColumns") or []:
         value = row["column"][index] if isinstance(index, int) and index < len(row.get("column") or []) else None
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             value = json.loads(value)
-        except (TypeError, ValueError):
-            pass
         places += [place for place in (value if isinstance(value, list) else [value]) if isinstance(place, str)]
     return tuple(places)
 

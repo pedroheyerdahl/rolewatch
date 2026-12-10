@@ -4,7 +4,7 @@ The scoring lives in rolewatch.index_coverage, which the worker runs after every
 hand and scores it the same way, and `--gate` prints whether the latest stored scorecard meets the bar."""
 import argparse
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
@@ -139,7 +139,7 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
             finally:
                 provider_observer.reset(token)
         # Publish inside the locked directory. The atomic write never leaves a partial cases.json.
-        write_json(destination / "cases.json", {"sample": sample, "built_at": datetime.now(timezone.utc).isoformat(),
+        write_json(destination / "cases.json", {"sample": sample, "built_at": datetime.now(UTC).isoformat(),
                                                 "references": references, **notes}, rows=True)
     return {"sample": sample, "references": len(references), "provider_calls": len(calls.calls),
             "spent_usd": float(recorder.spent + recorder.unreported), **notes}
