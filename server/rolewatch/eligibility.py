@@ -167,7 +167,7 @@ def applying_pay(facts, settings):
 def salary_minimum(facts, settings):
     if not (settings.salary_minimum and settings.pay_currency):
         return CLEAR
-    floor = settings.salary_minimum * PERIODS_PER_YEAR[settings.pay_period]
+    floor = settings.salary_minimum  # Saved yearly; pay_period only sets how the app shows it.
     pay = facts.pay
     if not pay.claims:
         return [], [gap("salary_minimum", "pay", pay)]
