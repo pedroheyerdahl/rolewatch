@@ -7,18 +7,21 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
-from time import time
+from threading import Condition
+from time import monotonic, time
 from urllib.parse import urlsplit
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.error import HTTPError
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 from zlib import crc32
 
+from protego import Protego
+
 MAX_RESPONSE_BYTES = 60_000_000
 # Names the crawler and a contact page. Sites match the "rolewatch" token in robots.txt.
 ROBOTS_AGENT = "rolewatch"
 USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app)"
-# The index crawl sets a per-host request slot. Workspace reads leave it unset.
+# The index crawl and the harvest set a per-host request slot (HostSlots). Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 # The index crawl sets when its reads stop: as its rolling run hands over, or as the worker drains for a deploy. Its
 # request slots and Workday's lanes check it before each request.
@@ -32,6 +35,66 @@ class ReadStopped(OSError):
 def check_stopped(url):
     if (stopped := stop_reads.get()) and stopped():
         raise ReadStopped(f"Reads stopped before {url}")
+
+
+# Requests in flight on a host that lists only a few sources: an employer's own site.
+HOST_CONCURRENCY = 2
+HOST_BACKOFF_SECONDS = 60
+# A longer Retry-After would hold a crawl's whole batch, so it retries the host sooner.
+HOST_BACKOFF_MAX_SECONDS = 300
+
+
+class HostSlots:
+    """Cap requests per host, and narrow a host's cap while it answers 429 or 503.
+
+    A throttled host waits out its backoff and then takes half as many requests at once, widening again by one after
+    as many successes as its cap. So a platform host read eight at a time settles at what it allows. A host's state
+    lives only while it has requests in flight, a backoff or a narrowed cap, so the table does not grow with every site
+    the crawl or harvest has ever read."""
+
+    def __init__(self, caps=None):
+        self.caps = caps or {}
+        self._hosts = {}
+        self._changed = Condition()
+
+    @contextmanager
+    def __call__(self, url):
+        host = urlsplit(url).hostname
+        cap = self.caps.get(host, HOST_CONCURRENCY)
+        with self._changed:
+            # Another request can extend the backoff or narrow the cap while this one waits.
+            while True:
+                check_stopped(url)
+                state = self._hosts.setdefault(host, {"limit": cap, "in_flight": 0, "ready_at": 0.0, "successes": 0})
+                full, wait = state["in_flight"] >= state["limit"], state["ready_at"] - monotonic()
+                if not full and wait <= 0:
+                    break
+                timeout = None if full else wait
+                if stop_reads.get():
+                    timeout = 1 if timeout is None else min(timeout, 1)  # So a stop ends the wait within a second.
+                self._changed.wait(timeout)
+            state["in_flight"] += 1
+        try:
+            yield
+        except HTTPError as error:
+            if error.code in (429, 503):
+                delay = retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
+                delay = min(max(delay, HOST_BACKOFF_SECONDS), HOST_BACKOFF_MAX_SECONDS)
+                with self._changed:
+                    state["ready_at"] = max(state["ready_at"], monotonic() + delay)
+                    state["limit"], state["successes"] = max(1, state["limit"] // 2), 0
+            raise
+        else:
+            with self._changed:
+                state["successes"] += 1
+                if state["limit"] < cap and state["successes"] >= cap:
+                    state["limit"], state["successes"] = state["limit"] + 1, 0
+        finally:
+            with self._changed:
+                state["in_flight"] -= 1
+                if not state["in_flight"] and state["limit"] == cap and state["ready_at"] <= monotonic():
+                    del self._hosts[host]
+                self._changed.notify_all()
 
 
 class ResponseTooLarge(ValueError):
@@ -147,8 +210,8 @@ def opener(url):
     return OPENER if lane is None else PROXY_OPENERS[lane]
 
 
-def build_request(url, accept, payload=None):
-    headers = {"Accept": accept, "User-Agent": USER_AGENT}
+def build_request(url, accept, payload=None, headers=()):
+    headers = {"Accept": accept, "User-Agent": USER_AGENT, **dict(headers)}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
@@ -160,6 +223,11 @@ def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
 
 def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
     return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes))
+
+
+def fetch_text(url: str, accept="text/html"):
+    """A page as text. A stray byte that is not UTF-8 becomes a replacement character and fails nothing."""
+    return fetch(url, accept).decode("utf-8", errors="replace")
 
 
 @contextmanager
@@ -215,3 +283,27 @@ def retry_after_seconds(value, *, default=None):
     if retry_at.tzinfo is None:
         retry_at = retry_at.replace(tzinfo=UTC)
     return max(0, retry_at.timestamp() - time())
+
+
+class RobotsUnavailable(OSError):
+    """A site's robots.txt could not be read, so the crawler reads nothing from it for now."""
+
+
+class RobotsRefused(RobotsUnavailable):
+    """The site refuses the crawler access to its robots.txt, which RFC 9309 treats as disallowing everything."""
+
+
+def read_robots(host, fetch_status):
+    """A site's robots.txt rules, with one status policy for every reader.
+
+    fetch_status(url) returns the status and body of the robots.txt, following redirects as that reader allows.
+    Per RFC 9309, a missing robots.txt (any other 4xx) allows everything, and a refusal (401, 403) or an unreadable
+    answer (429, 5xx or a redirect it did not follow) is raised for the caller to map onto its own failure."""
+    status, body = fetch_status(f"https://{host}/robots.txt")
+    if status == 200:
+        return Protego.parse(body.decode("utf-8", errors="replace"))
+    if status in (401, 403):
+        raise RobotsRefused(f"{host} refuses robots.txt")
+    if status == 429 or not 400 <= status < 500:
+        raise RobotsUnavailable(f"{host} answered robots.txt with {status}")
+    return Protego.parse("")

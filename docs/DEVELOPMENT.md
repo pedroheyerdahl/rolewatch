@@ -39,19 +39,22 @@ assessment, with the application or skip as a weak label. Pass
 Search Brief. Use `--workspace WORKSPACE_ID` if the database has more than one
 workspace. Live calls count toward the selected workspace's provider limits.
 
+The cases are workspace data, so the runner writes them only under the ignored
+`data/evals/` directory. Run it from the repository root against the Compose
+database, with `OPENAI_API_KEY` set for live calls:
+
 ```sh
-mkdir -p data/evals
-docker compose exec -T worker python -m rolewatch.evals screening --max-usd 1 > data/evals/baseline.json
-docker compose exec -T worker python -m rolewatch.evals screening --max-usd 1 \
-  --baseline - < data/evals/baseline.json > data/evals/candidate.json
+export DATABASE_URL=postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+  --max-usd 1 --out "$PWD/data/evals/baseline.json"
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+  --max-usd 1 --baseline "$PWD/data/evals/baseline.json" --out "$PWD/data/evals/candidate.json"
 ```
 
 The candidate runs only when the baseline has a complete result with the same
 input digest and label. The report shows which considered openings would be
 excluded and which skipped openings would enter the inbox. Use
-`comparison.changed_cases` to find changed, missing, or unavailable cases. Keep
-private outputs and recordings in the ignored `data/evals/` directory if you
-save them in the checkout.
+`comparison.changed_cases` to find changed, missing, or unavailable cases.
 
 ## Screening evaluation panel
 
@@ -104,10 +107,13 @@ key in the dashboard, and the eval key has none, so `--max-usd` is the cap that
 stops a run.
 A run searches the same employer headquarters request once, as production does
 for a company. Other Exa steps, such as source discovery, pay for every search.
-The attempt cap defaults to 120 and can be set with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
+Screening on a fixture file caps attempts at 120 unless `--max-calls` is set.
+Other runs have no call cap, and `--max-usd`, which reserves worst-case cost
+before dispatch, is the guard.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
-`--repeat N` reruns every case. Replay defaults to the route saved with the
-recording.
+`--repeat N` reruns every case on a recording or a live run. A reply cache
+serves every run the same reply, so it refuses repeats. Replay defaults to the
+route saved with the recording.
 
 Review false drops, missed confirmed conflicts, and expected evidence. Every
 exclusion evidence group needs a match, with any one of its alternatives
@@ -178,15 +184,29 @@ Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit l
 
 ```sh
 uv run --locked --python 3.12 --directory server ruff check .
+uv run --locked --python 3.12 --directory server vulture
+uv run --locked --python 3.12 --directory server deptry .
+uv run --locked --python 3.12 --directory server lint-imports
 uv run --locked --python 3.12 --directory server python -m pytest tests/unit
 uv run --locked --python 3.12 --directory server python -m pytest tests/db -n auto
 npm --prefix web ci
 npm --prefix web run lint
 npm --prefix web run format:check
+npm --prefix web run knip
 npm --prefix web run build
 ```
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
+
+The structure checks fail on new problems only:
+
+- `vulture` reports unused code. Names that stay on purpose are listed in `server/vulture_allowlist.py`. Delete a line there when its code goes.
+- `deptry` reports imports that are not declared in `server/pyproject.toml`.
+- `lint-imports` keeps eval code out of the API and worker, and runtime writers out of migrations. Each contract is in `server/pyproject.toml`.
+- `knip` reports unused web files, exports and packages.
+- Ruff's complexity limit is 15. The functions already above it carry `# noqa: C901` until they are split.
+
+Each pull request's CI summary shows its net lines for code, tests, docs and lockfiles.
 
 Every pull request needs a completed review cycle, which the `review-cycle` check verifies. Claude Code and Codex sessions hand out its steps through hooks. On a new machine, run `python3 .claude/hooks/review_cycle.py install` once for Claude Code, and again after that script changes. The cloud environment's setup script runs it for each session.
 

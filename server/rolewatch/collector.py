@@ -10,7 +10,6 @@ from . import source_http
 from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead, career, posting_key,
                      posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
-from .boards.facts import board_facts
 
 
 class PartialBoardRead(Exception):
@@ -103,7 +102,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),  # noqa: C901
             known_postings=None, refresh=None, without_posting=(), outcomes=None, saved_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized.
 
@@ -218,17 +217,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             raise PartialBoardRead(postings, error, closed_requisitions=closed)
         return postings
 
-    payload = source_http.fetch_json(f"{source['url']}?{adapter.route[2]}")
-    if adapter.list_rows:
-        jobs = adapter.list_rows(payload)
-    else:
-        jobs = payload.get("jobs") if isinstance(payload, dict) else None
-    if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
-        raise ValueError("Invalid ATS response")
-    jobs = [raw for raw in jobs if raw.get("isListed") is not False]
-    if adapter.merge_openings:
-        jobs = adapter.merge_openings(jobs)
-    return [_normalize(source, raw) for raw in jobs]
+    raise ValueError(f"{kind} boards are read through their change feed")
 
 
 def collect_changes(source, since):
@@ -284,13 +273,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = adapter.description(raw)
-    if kind == "workday":
-        raw = workday.posting_fields(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    if kind == "greenhouse" and not workplace:
-        # Greenhouse states the mode in a custom metadata field.
-        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
-                          if claim.value.mode), None)
     salary, cap = adapter.salary(raw)
     if cap and salary == "Not disclosed":
         salary = f"{cap[0]} {cap[1]:,.2f}".removesuffix(".00") + " maximum per year"

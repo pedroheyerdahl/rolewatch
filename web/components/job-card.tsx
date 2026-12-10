@@ -1,4 +1,4 @@
-import { useLocale, useT, useTranslateText } from './locale-provider';
+import { useFormatLocale, useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import {
   isClosedApplication,
@@ -23,9 +23,7 @@ export function JobDate({
   hideLabel?: boolean;
 }) {
   const t = useT(jobMessages);
-  const locale = useLocale();
-  // English keeps the browser's regional date format, such as the Persian calendar.
-  const dateLocale = locale === 'en' ? undefined : locale;
+  const dateLocale = useFormatLocale();
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
   const label = job.status_changed_at

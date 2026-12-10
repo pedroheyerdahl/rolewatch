@@ -2,7 +2,7 @@ import pytest
 
 from rolewatch import collector, source_http
 
-LIST = '''<main><a href="/careers/703dfbc6-7a71-4e39-9ffb-83d156a45fe0"><h3>Senior Data Platform Engineer</h3><p>Remote</p></a></main>'''
+LIST = '''<main><a name="top"></a><a href="/careers/703dfbc6-7a71-4e39-9ffb-83d156a45fe0"><h3>Senior Data Platform Engineer</h3><p>Remote</p></a></main>'''
 DETAIL = '''<main><a href="/careers/703dfbc6-7a71-4e39-9ffb-83d156a45fe0/apply">Apply now</a><article aria-label="Job description"><p>Remote position from LATAM.</p><p>Build Databricks systems.</p></article></main>'''
 BOARD = 'https://hirelitt.codelitt.dev/careers'
 SOURCE = {'kind': 'codelitt', 'url': BOARD, 'name': 'Codelitt'}

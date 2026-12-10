@@ -15,10 +15,10 @@ from rolewatch.web_postings import LivePage, PageRedirect, WebFindings
 
 def test_reader_scores_only_confirmed_references(tmp_path):
     dataset = tmp_path / "cases.json"
-    Recorder.save(dataset, {"version": "test", "requires_review": True, "cases": [
+    recordings.write_json(dataset, {"version": "test", "requires_review": True, "cases": [
         {"id": "seen"}, {"id": "waiting"},
     ]})
-    Recorder.save(tmp_path / "review.json", [
+    recordings.write_json(tmp_path / "review.json", [
         {"id": "seen", "expected": {"closure": "https://example.org/opening"}, "confirmed": True},
         {"id": "waiting", "expected": {}, "confirmed": False},
     ])
@@ -45,7 +45,7 @@ def test_private_build_and_cli_cannot_write_to_the_same_cache(private_build_args
     args = private_build_args
     build_dataset = verification_build.build_dataset
     panel = args.build.parent / "panel.json"
-    Recorder.save(panel, {"version": "test", "cases": [
+    recordings.write_json(panel, {"version": "test", "cases": [
         {"id": "example", "group": "example", "split": "development", "input": {"results": []}, "expected": {}},
     ]})
 
@@ -71,7 +71,7 @@ def test_private_build_and_cli_cannot_write_to_the_same_cache(private_build_args
 def test_failed_dataset_publish_leaves_destination_available_for_retry(private_build_args, monkeypatch):
     args = private_build_args
     build_dataset = verification_build.build_dataset
-    save = Recorder.save
+    save = verification_build.write_json
 
     def capture(_workspace):
         return {"cases": [], "review": [{"id": "fixture"}]}, {}
@@ -83,7 +83,7 @@ def test_failed_dataset_publish_leaves_destination_available_for_retry(private_b
         return save(path, *values, **options)
 
     with monkeypatch.context() as interrupted:
-        interrupted.setattr(Recorder, "save", staticmethod(interrupt))
+        interrupted.setattr(verification_build, "write_json", interrupt)
         with pytest.raises(OSError, match="failed to write cases"):
             build_dataset("page_reader", args, capture)
     assert not (args.build / "review.json").exists()
@@ -116,7 +116,7 @@ def test_private_publish_refuses_a_destination_claimed_by_a_cache_writer(private
 def test_private_build_rejects_per_case_recording_as_its_replay_cache(private_build_args):
     args = private_build_args
     manifest = args.cache / "recording.json"
-    Recorder.save(manifest, {"shared_replies": False})
+    recordings.write_json(manifest, {"shared_replies": False})
     original = manifest.read_bytes()
     with pytest.raises(ValueError, match="per-case recording"):
         verification_build.build_dataset("page_reader", args, lambda _: pytest.fail("Capture started"))

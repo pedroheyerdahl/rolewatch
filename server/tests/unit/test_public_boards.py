@@ -5,7 +5,7 @@ from collections import deque
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html import escape
 from io import BytesIO
 from pathlib import Path
@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rolewatch import collector, source_http, telemetry
+from rolewatch import collector, paid_usage, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead, board_name,
                               canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
@@ -654,6 +654,46 @@ def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(mo
         collector.collect(board, exact_urls=[urls[1]])
 
 
+def test_oracle_listing_skips_deleted_requisitions_and_fails_on_a_repeated_page(monkeypatch):
+    from rolewatch.boards import oracle
+
+    pages = iter([{"requisitionList": [{"Id": "1"}, {"Id": "2_2_ORA_DELETED"}]}])
+    monkeypatch.setattr(oracle, "_listing_page", lambda _source, _offset: next(pages))
+    assert oracle._targets({"url": _ORACLE}, (), exact_only=False) == ["1"]
+    monkeypatch.setattr(oracle, "LISTING_PAGE_SIZE", 1)
+    repeated = {"requisitionList": [{"Id": "1"}]}
+    monkeypatch.setattr(oracle, "_listing_page", lambda _source, _offset: repeated)
+    with pytest.raises(ValueError, match="repeated a listing page"):
+        oracle._targets({"url": _ORACLE}, (), exact_only=False)
+
+
+def test_a_workday_403_with_the_closed_posting_code_is_a_closed_posting_and_any_other_is_an_error(monkeypatch):
+    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    path = "/job/Remote/Engineer_JR1"
+
+    def forbidden(body):
+        def fetch(_url, payload=None):
+            raise HTTPError(board, 403, "Forbidden", {}, BytesIO(body))
+        return fetch
+
+    monkeypatch.setattr(workday, "fetch_json", forbidden(b'{"errorCode": "S22"}'))
+    assert workday._workday_detail({"url": board}, path) is None
+    monkeypatch.setattr(workday, "fetch_json", forbidden(b'{"errorCode": "other"}'))
+    with pytest.raises(HTTPError):
+        workday._workday_detail({"url": board}, path)
+
+
+def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_known(monkeypatch):
+    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
+    rows = [{"externalPath": "/job/Remote/Known_JR1", "title": "Janitor"},
+            {"externalPath": "/job/Remote/New_JR2", "title": "Janitor"}]
+    monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 2, "jobPostings": rows})
+    known = {ADAPTERS["workday"].posting_key("workday", board, "jr1")}
+    targets = workday._workday_targets({"url": board}, (), exact_only=False,
+                                       skip_titles=lambda titles: set(titles), known_keys=known)
+    assert targets == ["/job/Remote/Known_JR1"]
+
+
 def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
     board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
 
@@ -724,6 +764,8 @@ def test_read_form_keeps_every_visible_question_with_its_options(monkeypatch, ho
                 {"fieldEntries": [
                     {"field": {"path": "authorized", "title": AUTHORIZATION_QUESTION}, "isRequired": True},
                     {"field": {"title": "Are you a US citizen?"}, "isRequired": True, "isHidden": True},
+                    {"field": {"title": "Internal referral notes", "isPrivate": True}, "isRequired": True},
+                    {"field": {"title": "Retired question", "isDeactivated": True}, "isRequired": True},
                 ]},
                 {"isHidden": True, "fieldEntries": [
                     {"field": {"title": "What is your citizenship?"}, "isRequired": True},
@@ -762,6 +804,31 @@ def test_read_form_logs_why_it_read_no_form(monkeypatch, capsys, url, cause, lev
     logged = json.loads(capsys.readouterr().out)
     assert (logged["message"], logged["level"], logged["host"], logged["cause"]) == (
         "application_form_unread", level, urlsplit(url).hostname, cause)
+
+
+@pytest.mark.parametrize("url, state", [
+    # The board answers for another posting.
+    ("https://job-boards.greenhouse.io/mismatch/jobs/126", "read_failed"),
+    # A requisition that is not a form ID names no form.
+    ("https://jobs.lever.co/example/data-engineer", "no_reader"),
+])
+def test_a_form_for_another_posting_or_without_a_form_id_is_not_read(monkeypatch, url, state):
+    monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kwargs: {"id": 127, "questions": []})
+    assert application.read_form(url).state == state
+
+
+def test_an_observed_form_read_is_recorded_as_a_free_call_and_replays_offline(monkeypatch, record_provider_replies):
+    url = f"https://jobs.lever.co/observed/{FORM_JOB_ID}"
+    html = _LEVER_STANDARD_FORM.format("")
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
+    with record_provider_replies() as (replies, replay):
+        form = application.read_form(url)
+    [(provider, step, request)] = replies
+    assert (provider, step, json.loads(request)) == ("ats_form", "application_requirements", {
+        "host": "jobs.lever.co", "board": "observed", "job": FORM_JOB_ID, "format": "form_questions"})
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: pytest.fail("replay read the form"))
+    with paid_usage.replay_provider_calls(replay, providers={"ats_form"}):
+        assert application.read_form(url) == form
 
 
 def test_a_required_question_without_text_is_a_cached_failed_read(monkeypatch):
@@ -1019,7 +1086,7 @@ def test_jobstream_halves_a_window_too_large_to_read(monkeypatch):
         return []
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
-    since = datetime.now(timezone.utc) - timedelta(hours=1, minutes=50)
+    since = datetime.now(UTC) - timedelta(hours=1, minutes=50)
     _changes(since)
     # A split window is halved until it reads, and the next window starts at the full width again.
     assert spans[:4] == [jobtech.WINDOW, jobtech.WINDOW / 2, jobtech.WINDOW / 4, jobtech.WINDOW]
@@ -1031,7 +1098,7 @@ def test_jobstream_halves_a_window_too_large_to_read(monkeypatch):
 def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
     requests = []
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(url) or SERVICES["jobtech"]["window"])
-    since = datetime.now(timezone.utc) - timedelta(minutes=30)
+    since = datetime.now(UTC) - timedelta(minutes=30)
     (postings, removed, through), = _changes(since)
 
     query = parse_qs(urlsplit(requests[0]).query)
@@ -1056,7 +1123,7 @@ def test_jobstream_window_maps_ads_and_reports_removed_ones(monkeypatch):
 def test_jobstream_reads_each_hour_since_the_last_read_in_its_own_window(monkeypatch):
     requests = []
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: requests.append(parse_qs(urlsplit(url).query)) or [])
-    batches = _changes(datetime.now(timezone.utc) - timedelta(hours=3))
+    batches = _changes(datetime.now(UTC) - timedelta(hours=3))
     assert len(batches) == len(requests) == 4  # Three hours and the overlap.
     windows = [(query["updated-after"][0], query["updated-before"][0]) for query in requests]
     assert all(end == following for (_, end), (following, _) in zip(windows, windows[1:]))
@@ -1259,6 +1326,41 @@ def test_jsonld_site_whose_robots_txt_refuses_the_crawler_is_blocked(jsonld_site
     pages[f"{CAREERS}/robots.txt"] = 403
     with pytest.raises(jsonld.SiteBlocked):
         jsonld.discover("werkenbij.vanderzee.nl")
+
+
+def test_jsonld_site_with_no_robots_txt_is_open_and_one_that_cannot_answer_is_tried_again(jsonld_site):
+    host = "werkenbij.vanderzee.nl"
+    jsonld_site.pages[f"{CAREERS}/robots.txt"] = 400
+    assert jsonld._robots(host).can_fetch(f"{CAREERS}/vacatures/intern/", source_http.ROBOTS_AGENT)
+    jsonld_site.pages[f"{CAREERS}/robots.txt"] = 429
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld._robots(host)
+    # Discovery keeps that temporary failure when the other host has no sitemap, so the harvest tries again.
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 404
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/sitemap.xml"] = 404
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld.discover(host)
+    # A refusal from the other host does not turn that temporary failure into a block.
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 403
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld.discover(host)
+
+
+def test_a_sitemap_listing_more_urls_than_the_protocol_allows_is_invalid(monkeypatch):
+    urls = "".join(f"<url><loc>{CAREERS}/vacatures/{n}/</loc></url>" for n in range(jsonld.MAX_SITEMAP_ENTRIES + 1))
+    monkeypatch.setattr(source_http, "fetch", lambda *_args, **_kwargs: f"<urlset>{urls}</urlset>".encode())
+    with pytest.raises(ValueError, match="more than 50000 URLs"):
+        jsonld._sitemap(CAREERS_SITEMAP)
+
+
+def test_jsonld_discovery_samples_no_page_of_a_sitemap_it_cannot_register(jsonld_site, monkeypatch):
+    sampled = []
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = URLError("Name or service not known")
+    monkeypatch.setattr(jsonld, "_registrable", lambda _sitemap: False)
+    monkeypatch.setattr(jsonld, "read_page", lambda _source, url: sampled.append(url))
+    with pytest.raises(ValueError, match="lists no JobPosting pages"):
+        jsonld.discover("werkenbij.vanderzee.nl")
+    assert sampled == []
 
 
 @pytest.mark.parametrize(("failure", "raised"), [(503, HTTPError), (TimeoutError(), TimeoutError), (404, ValueError)])

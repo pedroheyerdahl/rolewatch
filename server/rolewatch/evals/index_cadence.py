@@ -33,11 +33,11 @@ class Sampler:
         self.absent = defaultdict(set)
         self.cursors = {}
 
-    def read(self, source, hour):
+    def read(self, source, hour):  # noqa: C901
         kind, source_id = source["kind"], source["id"]
         adapter = ADAPTERS.get(kind)
         # Workday's own transport bypasses request_slot. The current route already fails the throttling stop rule.
-        unsupported = {"workday": "Workday transport is challenged (see idx-4g)", "extracted": "No frozen extractor"}
+        unsupported = {"workday": "Workday transport is challenged", "extracted": "No frozen extractor"}
         requests, started = 0, monotonic()
         deadline = hour + HOUR
         known = self.known[source_id]

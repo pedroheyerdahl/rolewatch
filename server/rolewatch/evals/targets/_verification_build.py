@@ -20,7 +20,8 @@ from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
 from .. import recordings
-from ..recordings import RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
+from ..recordings import (RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory, private_path,
+                          write_json)
 from .page_reader import opening
 
 
@@ -100,9 +101,9 @@ def build_dataset(target, args, build):
                 with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
                     staged = Path(directory)
                     if review := data.pop("review", None):
-                        Recorder.save(staged / "review.json", review)
+                        write_json(staged / "review.json", review, rows=True)
                         summary["review"] = str(args.build / "review.json")
-                    Recorder.save(staged / "cases.json", data)
+                    write_json(staged / "cases.json", data, rows=True)
                     staged.rename(destination)
                 return summary | {"dataset": str(args.build / "cases.json")}
             finally:
@@ -211,11 +212,11 @@ def page_reader_dataset(workspace):
         sources = evidence.get((row["run_id"], host_of(url)), [])
 
         def fetch(urls):
-            pages.update({url: initial[url] for url in urls if url in initial})
-            missing = [url for url in urls if url not in attempted and url not in pages]
+            pages.update({url: initial[url] for url in urls if url in initial})  # noqa: B023
+            missing = [url for url in urls if url not in attempted and url not in pages]  # noqa: B023
             if missing:
-                pages.update(fetch_batch(missing))
-            return {url: pages[url] for url in urls if url in pages}
+                pages.update(fetch_batch(missing))  # noqa: B023
+            return {url: pages[url] for url in urls if url in pages}  # noqa: B023
 
         findings = web_postings.verify_pages(first, fetch=fetch, brief=brief, evidence=sources)
         case_id = store.digest(url)[:20]
@@ -320,7 +321,7 @@ def preferred_selection_dataset(workspace):
 
             def fetch(urls):
                 read = fetch_batch(urls)
-                pages.update(read)
+                pages.update(read)  # noqa: B023
                 return read
 
             findings = web_postings.verify_pages(pages.copy(), fetch=fetch, brief=brief | {"preferred_employer": company})

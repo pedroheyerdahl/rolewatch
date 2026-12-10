@@ -1,14 +1,16 @@
 import { useT } from './locale-provider';
 import { settingsMessages } from '../lib/settings-messages';
 import Link from 'next/link';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
-import { ApiErrorText, SavedNotice } from './workflow-feedback';
+import { ErrorAlert, SavedNotice } from './workflow-feedback';
 
-export type ResumeAction = 'resume-preview' | 'resume-save';
+/** Every profile write shares this key, so each one can see that another is running. */
+export const profileWriteKey = ['profile-write'] as const;
 
 const resumeTypes = new Map([
   ['pdf', 'application/pdf'],
@@ -25,30 +27,18 @@ export function ResumeImport({
   profile,
   preview,
   onPreviewChange,
-  busy,
   dirty,
   guidedSetup,
-  action,
-  error,
-  imported,
   continueSetup,
-  resetAction,
-  runAction,
   onImported,
 }: {
   active: boolean;
   profile: Profile;
   preview: ResumeReview | null;
   onPreviewChange: (value: ResumeReview | null) => void;
-  busy: boolean;
   dirty: boolean;
   guidedSetup: boolean;
-  action?: ResumeAction;
-  error?: string;
-  imported: boolean;
   continueSetup: ReactNode;
-  resetAction: () => void;
-  runAction: (action: { section: ResumeAction; perform: () => Promise<void> }) => void;
   onImported: (saved: Profile) => Promise<void>;
 }) {
   const t = useT(settingsMessages);
@@ -56,29 +46,36 @@ export function ResumeImport({
     null,
   );
   const [draggingResume, setDraggingResume] = useState(false);
-  const [fileError, setFileError] = useState<
-    | 'Choose one PDF, DOCX, or TXT file.'
-    | 'No profile details were found. Try a different file or add your experience manually.'
-  >();
+  const [clientError, setClientError] = useState<keyof typeof settingsMessages>();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
+  const autofill = useMutation({
+    mutationKey: profileWriteKey,
+    mutationFn: previewFile,
+  });
+  const saveResume = useMutation({ mutationKey: profileWriteKey, mutationFn: saveImport });
+  const busy = useIsMutating({ mutationKey: profileWriteKey }) > 0;
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
   const chooseResumeLabel = selectedResume ? t('Choose another résumé') : t('Choose résumé');
-  const resumeError = fileError ? t(fileError) : error;
+  const resumeError = clientError ? t(clientError) : (autofill.error ?? saveResume.error)?.message;
   const resumeUploadDescription = resumeError
     ? 'resume-upload-help resume-preview-error'
     : 'resume-upload-help';
   const showGuidedNext = !selectedResume && continueSetup;
+  function resetAction() {
+    autofill.reset();
+    saveResume.reset();
+  }
   function chooseResume(files: FileList) {
     const file = files[0];
     if (resumeDisabled || !file) return;
     resetAction();
-    setFileError(undefined);
+    setClientError(undefined);
     const dot = file.name.lastIndexOf('.');
     const contentType =
       dot >= 0 ? resumeTypes.get(file.name.slice(dot + 1).toLowerCase()) : undefined;
     if (files.length > 1 || !contentType) {
-      setFileError('Choose one PDF, DOCX, or TXT file.');
+      setClientError('Choose one PDF, DOCX, or TXT file.');
       return;
     }
     setSelectedResume({ file, contentType });
@@ -89,16 +86,15 @@ export function ResumeImport({
       headers: { 'Content-Type': contentType, 'X-Resume-Name': encodeURIComponent(file.name) },
       body: file,
     });
-    if (
-      ![
-        result.skills,
-        result.languages,
-        result.work_history,
-        result.education,
-        result.certifications,
-      ].some((values) => values?.length)
-    ) {
-      setFileError(
+    const found = [
+      result.skills,
+      result.languages,
+      result.work_history,
+      result.education,
+      result.certifications,
+    ].some((values) => values?.length);
+    if (!found) {
+      setClientError(
         'No profile details were found. Try a different file or add your experience manually.',
       );
       return;
@@ -112,7 +108,6 @@ export function ResumeImport({
       suggestedSkills,
       languages: spokenLanguages,
       work_history,
-      work_source_quotes,
       education,
       certifications,
     } = result;
@@ -122,7 +117,6 @@ export function ResumeImport({
       skills: skills.length ? skills : undefined,
       dismissed_skills: !skills.length && suggestedSkills.length ? suggestedSkills : undefined,
       work_history: workHistoryForSave(work_history),
-      work_source_quotes,
       education,
       certifications,
     });
@@ -140,7 +134,9 @@ export function ResumeImport({
       <h2 id="resume-heading" ref={resumeHeading} tabIndex={-1}>
         {t('Résumé')}
       </h2>
-      {!preview && imported && <SavedNotice>{t('Résumé imported.')}</SavedNotice>}
+      {!preview && !dirty && saveResume.isSuccess && (
+        <SavedNotice>{t('Résumé imported.')}</SavedNotice>
+      )}
       {showGuidedNext ? (
         continueSetup
       ) : (
@@ -162,10 +158,10 @@ export function ResumeImport({
             preview={preview}
             onChange={onPreviewChange}
             busy={busy}
-            saving={busy && action === 'resume-save'}
+            saving={saveResume.isPending}
             resumeError={resumeError}
             hasResume={!!profile.resume}
-            onSave={() => runAction({ section: 'resume-save', perform: () => saveImport(preview) })}
+            onSave={() => saveResume.mutate(preview)}
             onCancel={() => {
               resetAction();
               onPreviewChange(null);
@@ -235,7 +231,7 @@ export function ResumeImport({
                   disabled={resumeDisabled}
                   onClick={() => {
                     resetAction();
-                    setFileError(undefined);
+                    setClientError(undefined);
                     setSelectedResume(null);
                   }}
                 >
@@ -244,14 +240,11 @@ export function ResumeImport({
                 <button
                   type="button"
                   disabled={resumeDisabled}
-                  aria-busy={(busy && action === 'resume-preview') || undefined}
+                  aria-busy={autofill.isPending || undefined}
                   aria-describedby={resumeUploadDescription}
                   onClick={() => {
-                    setFileError(undefined);
-                    runAction({
-                      section: 'resume-preview',
-                      perform: () => previewFile(selectedResume),
-                    });
+                    setClientError(undefined);
+                    autofill.mutate(selectedResume);
                   }}
                 >
                   {t('Autofill profile')}
@@ -259,16 +252,12 @@ export function ResumeImport({
               </div>
             </div>
           )}
-          {busy && action === 'resume-preview' && (
+          {autofill.isPending && (
             <p className="resume-progress" role="status">
               {t('Reading résumé and preparing profile suggestions…')}
             </p>
           )}
-          {resumeError && (
-            <div id="resume-preview-error" className="error" role="alert">
-              <ApiErrorText message={resumeError} />
-            </div>
-          )}
+          {resumeError && <ErrorAlert message={resumeError} id="resume-preview-error" />}
           {guidedSetup && !profile.facts.length && !selectedResume && (
             <a className="guided-setup-manual" href="#profile-skills">
               {t('Add a skill manually')}
@@ -400,11 +389,7 @@ function ResumeReviewForm({
             {t('Saving résumé details to your profile…')}
           </p>
         )}
-        {resumeError && (
-          <div id="resume-save-error" className="error" role="alert">
-            <ApiErrorText message={resumeError} />
-          </div>
-        )}
+        {resumeError && <ErrorAlert message={resumeError} id="resume-save-error" />}
       </footer>
     </form>
   );

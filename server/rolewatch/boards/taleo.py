@@ -1,4 +1,5 @@
 """Taleo career sections: the job board search API and the description on each job page."""
+import contextlib
 import json
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -33,7 +34,7 @@ def _section(source):
 
 def _listing(source):
     host, _ = _section(source)
-    portal = _PORTAL.search(source_http.fetch(f"{source['url']}?lang=en", "text/html").decode("utf-8", errors="replace"))
+    portal = _PORTAL.search(source_http.fetch_text(f"{source['url']}?lang=en"))
     if not portal:
         raise ValueError("Taleo career section has no job board portal")
     page, last, seen = 1, 1, {}
@@ -62,10 +63,8 @@ def _locations(row):
     places = []
     for index in row.get("locationsColumns") or []:
         value = row["column"][index] if isinstance(index, int) and index < len(row.get("column") or []) else None
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             value = json.loads(value)
-        except (TypeError, ValueError):
-            pass
         places += [place for place in (value if isinstance(value, list) else [value]) if isinstance(place, str)]
     return tuple(places)
 
@@ -82,7 +81,7 @@ def _detail(source, target):
     job, places = target
     host, section = _section(source)
     url = f"https://{host}/careersection/{section}/jobdetail.ftl?job={job}"
-    html = source_http.fetch(f"{url}&lang=en", "text/html").decode("utf-8", errors="replace")
+    html = source_http.fetch_text(f"{url}&lang=en")
     if "'requisitionUnavailableInterface'" in html:
         return None  # Taleo answers 200 with this notice once a job closes.
     fields = re.search(r"api\.fillList\('requisitionDescriptionInterface', 'descRequisition', \[(.*?)\]\);", html, re.S)
@@ -98,7 +97,7 @@ def _detail(source, target):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(rf"/careersection/({_SECTION})/jobsearch\.ftl"), ""),
+    (_HOST, re.compile(rf"/careersection/({_SECTION})/jobsearch\.ftl")),
     lead=_lead, detail_targets=_targets, fetch_detail=_detail, search_domains=(_DOMAIN,),
     target_requisition=lambda _source, target: target[0].lower(),
 )

@@ -4,10 +4,9 @@ from decimal import Decimal
 import pytest
 
 from rolewatch.boards import ADAPTERS
-from rolewatch.boards.fact_inputs import BOARD_INPUTS, board_inputs
-from rolewatch.boards.facts import MAPPINGS, board_facts
+from rolewatch.boards.facts import MAPPINGS, board_facts, board_inputs
 from rolewatch.eligibility import Settings, check
-from rolewatch.criteria import REGIONS
+from rolewatch.countries import REGIONS
 from tests.citations import quotes_cited_fields, text_at
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
@@ -169,7 +168,8 @@ FULL = {
 def test_every_board_kind_has_a_fact_mapping():
     assert MAPPINGS.keys() == ADAPTERS.keys() | {"web", "extracted"}
     assert FULL.keys() == MAPPINGS.keys()
-    assert BOARD_INPUTS.keys() | {"workday"} == MAPPINGS.keys()
+    # A kind without a mapping, such as a page saved under a `web:` key, reads as a labelled page.
+    assert board_facts("unlisted", FULL["web"][0], POSTING) == board_facts("web", FULL["web"][0], POSTING)
 
 
 @pytest.mark.parametrize("kind", FULL)
@@ -573,7 +573,7 @@ def test_every_board_claim_on_a_saved_feed_quotes_the_fields_it_cites(monkeypatc
             for item in fact.claims:
                 if item.ref == "company":
                     continue
-                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)
+                assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)  # noqa: B023
 
 
 def test_a_salary_claim_cites_the_amount_currency_period_and_market_fields(monkeypatch):
@@ -655,3 +655,4 @@ def test_a_board_that_states_where_and_how_through_saved_fields_keeps_both(kind,
 def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, countries):
     [option] = board_facts(kind, raw, {}).work_options.claims
     assert option.value.worksite_countries == countries
+

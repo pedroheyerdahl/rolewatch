@@ -1,4 +1,4 @@
-"""Judge a daily Workday dataset file before it feeds the index (idx-4g).
+"""Judge a daily Workday dataset file before it feeds the index.
 
     python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/<panel>
     python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/<panel> 2026-12-09=path/to/file ...
@@ -19,10 +19,10 @@ from pathlib import Path
 from ... import store
 from ...boards import ats_lead, posting_key, url_identity_key, workday
 from ...boards.common import opening_path, url_parts
+from ...index_coverage import FOUND_WINDOW, user_finds_references
 from ...workday_feed import file_rows, file_sha256, row_site
 from ..recordings import write_json
 from ..scorecard import completed
-from .index_coverage import FOUND_WINDOW, user_finds_references
 
 HAS_IMPACT_GATE = False
 CHECK_OUTCOMES = ("closed", "live", "moved", "unreachable")

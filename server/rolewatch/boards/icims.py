@@ -8,20 +8,14 @@ from .common import Adapter, TENANT, exact_routes
 
 _DOMAIN = "icims.com"
 _HOST = re.compile(rf"(?:{TENANT})\.{re.escape(_DOMAIN)}")
-_POSTING = re.compile(r"/jobs/(\d{1,12})(?:/[^/]{1,300})?/job")
+_POSTING = re.compile(r"/jobs/(?P<req>\d{1,12})(?:/[^/]{1,300})?/job")
 # A portal past its last search page lists nothing. This bounds a portal that never stops.
 MAX_LISTING_PAGES = 500
 
 
-def _lead(parts, path):
-    if _HOST.fullmatch(parts.hostname) and (match := _POSTING.fullmatch(path)):
-        return parts.hostname.split(".")[0], f"https://{parts.hostname}/jobs", match[1]
-    return None
-
-
 def _page(url):
     parser = JobBoardHTML()
-    parser.feed(source_http.fetch(url, "text/html").decode("utf-8", errors="replace"))
+    parser.feed(source_http.fetch_text(url))
     return parser
 
 
@@ -49,12 +43,12 @@ def _detail(source, req):
         raise ValueError("Invalid iCIMS posting details")
     job = jobs[0]
     declared = _POSTING.fullmatch(urlsplit(job["url"]).path) if isinstance(job.get("url"), str) else None
-    if declared and declared[1] != req:
+    if declared and declared["req"] != req:
         raise ValueError("iCIMS posting belongs to another requisition")
     return schema_posting(job, req, f"{source['url']}/{req}/job")
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(r"/(jobs)/?"), ""),
-    lead=_lead, detail_targets=_targets, fetch_detail=_detail, search_domains=(_DOMAIN,),
+    (_HOST, re.compile(r"/(jobs)/?")),
+    opening=(_POSTING.pattern, "https://{host}/jobs", None), detail_targets=_targets, fetch_detail=_detail, search_domains=(_DOMAIN,),
 )

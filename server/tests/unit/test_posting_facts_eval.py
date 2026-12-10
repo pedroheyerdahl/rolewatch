@@ -90,7 +90,7 @@ def expectations():
 
 
 def test_spec_field_list_matches_posting_facts():
-    assert SPEC_FIELDS == PostingFacts.model_fields.keys()
+    assert PostingFacts.model_fields.keys() == SPEC_FIELDS
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
@@ -120,10 +120,23 @@ def test_board_facts_find_every_board_claim_and_no_other():
 
 
 def test_check_decides_every_case_from_its_expected_facts():
-    args = Namespace(dataset=FIXTURE_PATH, workspace=None, current_brief=False)
+    args = Namespace(dataset=FIXTURE_PATH)
     quality = check.summary([{"id": case["id"], "status": "ok", **check.score(case, check.run(case))}
                              for case in check.cases(args)])
     assert quality["failures"] == {}
+    # Every expectation of every case is decided, one row each.
+    assert quality["primary_denominator"] == sum(len(case["expected"]) for case in CASES)
+
+
+@pytest.mark.parametrize(("expected", "outcome", "criterion", "failed"), [
+    ("continue", "excluded", "residence", "false_drop"),
+    ("excluded", "continue", None, "missed_conflict"),
+    ("excluded", "excluded", "authorization", "wrong_criterion"),
+])
+def test_check_scores_each_kind_of_miss(expected, outcome, criterion, failed):
+    case = {"expected": {"outcome": expected, "criterion": "residence" if expected == "excluded" else None}}
+    scored = check.score(case, {"outcome": outcome, "criterion": criterion, "unknowns": []})
+    assert scored["failed_checks"] == {failed: 1}
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])

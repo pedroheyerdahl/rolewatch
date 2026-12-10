@@ -11,14 +11,15 @@ import argparse
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from uuid import UUID
 
 from .. import queues
-from ..store import APPLIED_STATUSES, PROFILE_DATA, screening_profile, with_board_facts
+from ..index_store import WORKSPACE_OPENINGS
+from ..store import PROFILE_DATA, screening_profile, with_board_facts
 from .posting_facts_sample import read_form
-from .recordings import Recorder, private_path
+from .recordings import private_path, write_json
 
 DECISIONS_VERSION = "screening-decisions-v1"
 PROD_SQL = Path(__file__).resolve().parents[3] / "ops" / "prod-sql.sh"
@@ -30,9 +31,8 @@ LOCATION_REASONS = {"country-restriction", "not-remote"}
 JSON_COLUMNS = {"posting", "data"}
 FORM_READERS = 8
 
-STATUSES = ", ".join(f"'{status}'" for status in (*APPLIED_STATUSES, "Decided not to apply"))
 DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
-  AND (j.status IN ({STATUSES}) OR j.restore_override IS NOT NULL)"""
+  AND ({queues.DECIDED} OR j.restore_override IS NOT NULL)"""
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
 JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
 REASONS = """
@@ -42,15 +42,16 @@ WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, decision_fee
 # Older assessments saved the scope on the posting in their input, and an unplaced scope is unclear.
 SCOPES = f"""SELECT j.id, COALESCE({queues.LOCATION_SCOPE}, a.input->'posting'->>'location_scope', 'unknown') AS scope
 {queues.JOBS} WHERE {DECIDED_JOBS}"""
-# Tracker imports and old tracked jobs keep no text. The job index may still hold the opening.
+# Tracker imports and old tracked jobs keep no text. The job index may still hold the opening the job is.
 INDEXED = f"""
-SELECT DISTINCT ON (j.id) j.id, pv.posting
-FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
+WITH workspace_jobs AS (
+ SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key FROM jobs j
+ WHERE {DECIDED_JOBS} AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
+)
+SELECT m.job_id AS id, pv.posting FROM ({WORKSPACE_OPENINGS}) m
+JOIN rolewatch_index.openings o ON o.id=m.opening_id
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
-WHERE {DECIDED_JOBS}
-  AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
-  AND NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
-ORDER BY j.id, o.last_seen DESC
+WHERE NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
 """
 PROFILE = f"{PROFILE_DATA} WHERE workspace_id=%(workspace)s"
 
@@ -123,9 +124,9 @@ def refresh(path, workspace):
         for case, form in zip(cases, forms):
             case["application"] = form
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
-            "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
+            "built_at": datetime.now(UTC).isoformat(), "missing_text": missing_text,
             "profile": screening_profile(profile), "cases": cases}
-    Recorder.save(saved, data, replace=True)
+    write_json(saved, data, rows=True)
     return data
 
 

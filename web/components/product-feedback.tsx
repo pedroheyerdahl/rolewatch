@@ -12,64 +12,9 @@ import {
 } from 'react';
 import { submitProductFeedback } from '../app/product-feedback-action';
 import { betaNoticeCookie } from '../lib/browser-preferences';
-import type { Locale } from '../lib/locale';
-import { useLocale } from './locale-provider';
+import { feedbackFailures, feedbackMessages } from '../lib/feedback-messages';
+import { useT } from './locale-provider';
 import { WorkspaceIcon } from './workspace-icon';
-
-const copy = {
-  en: {
-    beta: 'Beta',
-    publicBeta: 'Public beta',
-    betaNotice: 'Rolewatch is in beta.',
-    publicBetaNotice: 'Rolewatch is in public beta.',
-    notice:
-      'Thanks for giving it a try. If something isn’t working as expected, we’d appreciate a quick note.',
-    feedback: 'Send feedback',
-    dismiss: 'Dismiss beta notice',
-    prompt: 'What went wrong, or what could work better?',
-    send: 'Send',
-    sending: 'Sending…',
-    cancel: 'Cancel',
-    sent: 'Thanks, we got your feedback.',
-    invalid: 'Enter a message of up to 2,000 characters.',
-    limited: 'You’ve sent several messages. Please try again later.',
-    failed: 'We couldn’t send your feedback. Try again.',
-  },
-  'pt-BR': {
-    beta: 'Beta',
-    publicBeta: 'Beta público',
-    betaNotice: 'O Rolewatch está em beta.',
-    publicBetaNotice: 'O Rolewatch está em beta público.',
-    notice: 'Obrigado por testar. Se algo não funcionar como esperado, conte pra gente.',
-    feedback: 'Enviar feedback',
-    dismiss: 'Fechar aviso do beta',
-    prompt: 'O que deu errado ou poderia funcionar melhor?',
-    send: 'Enviar',
-    sending: 'Enviando…',
-    cancel: 'Cancelar',
-    sent: 'Obrigado, recebemos seu feedback.',
-    invalid: 'Escreva uma mensagem de até 2.000 caracteres.',
-    limited: 'Você já enviou várias mensagens. Tente novamente mais tarde.',
-    failed: 'Não foi possível enviar seu feedback. Tente novamente.',
-  },
-  es: {
-    beta: 'Beta',
-    publicBeta: 'Beta pública',
-    betaNotice: 'Rolewatch está en beta.',
-    publicBetaNotice: 'Rolewatch está en beta pública.',
-    notice: 'Gracias por probarlo. Si algo no funciona como esperabas, cuéntanos.',
-    feedback: 'Enviar comentarios',
-    dismiss: 'Cerrar aviso de la beta',
-    prompt: '¿Qué falló o qué podría funcionar mejor?',
-    send: 'Enviar',
-    sending: 'Enviando…',
-    cancel: 'Cancelar',
-    sent: 'Gracias, recibimos tus comentarios.',
-    invalid: 'Escribe un mensaje de hasta 2.000 caracteres.',
-    limited: 'Ya enviaste varios mensajes. Inténtalo de nuevo más tarde.',
-    failed: 'No pudimos enviar tus comentarios. Inténtalo de nuevo.',
-  },
-} satisfies Record<Locale, Record<string, string>>;
 
 const BetaDismissed = createContext(false);
 
@@ -85,7 +30,7 @@ export function BetaFeedback({
   children: ReactNode;
 }) {
   const [dismissed, setDismissed] = useState(initiallyDismissed);
-  const labels = copy[useLocale()];
+  const t = useT(feedbackMessages);
 
   function dismiss() {
     setDismissed(true);
@@ -102,8 +47,8 @@ export function BetaFeedback({
       {!dismissed && showBanner && (
         <FeedbackForm
           banner={{
-            label: inviteOnly ? labels.beta : labels.publicBeta,
-            notice: inviteOnly ? labels.betaNotice : labels.publicBetaNotice,
+            label: inviteOnly ? t('Beta') : t('Public beta'),
+            notice: inviteOnly ? t('Rolewatch is in beta.') : t('Rolewatch is in public beta.'),
             dismiss,
           }}
         />
@@ -122,7 +67,7 @@ export function FeedbackForm({
 }: {
   banner?: { label: string; notice: string; dismiss: () => void };
 }) {
-  const labels = copy[useLocale()];
+  const t = useT(feedbackMessages);
   const formId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -175,7 +120,10 @@ export function FeedbackForm({
         <div className="beta-feedback-row">
           {banner && (
             <p>
-              {banner.notice} {labels.notice}
+              {banner.notice}{' '}
+              {t(
+                'Thanks for giving it a try. If something isn’t working as expected, we’d appreciate a quick note.',
+              )}
             </p>
           )}
           <button
@@ -190,13 +138,13 @@ export function FeedbackForm({
               setOpen(!open);
             }}
           >
-            {labels.feedback}
+            {t('Send feedback')}
           </button>
           {banner && (
             <button
               type="button"
               className="beta-feedback-dismiss"
-              aria-label={labels.dismiss}
+              aria-label={t('Dismiss beta notice')}
               disabled={pending}
               onClick={banner.dismiss}
             >
@@ -207,7 +155,9 @@ export function FeedbackForm({
         <div id={formId}>
           {open && (
             <form className="beta-feedback-form" onSubmit={submit}>
-              <label htmlFor={`${formId}-message`}>{labels.prompt}</label>
+              <label htmlFor={`${formId}-message`}>
+                {t('What went wrong, or what could work better?')}
+              </label>
               <textarea
                 ref={input}
                 id={`${formId}-message`}
@@ -219,17 +169,17 @@ export function FeedbackForm({
                 readOnly={pending}
                 onChange={(event) => setMessage(event.target.value)}
               />
-              {result && !sent && <p role="alert">{labels[result]}</p>}
+              {result && !sent && <p role="alert">{t(feedbackFailures[result])}</p>}
               <div className="beta-feedback-actions">
                 <button
                   type="submit"
                   disabled={pending || !message.trim()}
                   aria-busy={pending || undefined}
                 >
-                  {pending ? labels.sending : labels.send}
+                  {pending ? t('Sending…') : t('Send')}
                 </button>
                 <button type="button" className="quiet" disabled={pending} onClick={closeForm}>
-                  {labels.cancel}
+                  {t('Cancel')}
                 </button>
               </div>
             </form>
@@ -240,7 +190,7 @@ export function FeedbackForm({
           aria-live="polite"
           role={sent ? 'status' : undefined}
         >
-          {sent && labels.sent}
+          {sent && t('Thanks, we got your feedback.')}
         </p>
       </div>
     </Container>

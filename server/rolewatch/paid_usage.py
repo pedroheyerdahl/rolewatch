@@ -6,7 +6,7 @@ from array import array
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, UTC
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
@@ -108,7 +108,7 @@ class PaidUsageLimit(Exception):
             workspace = current_workspace_id()
             event("paid_limit_reached", level="warn", reason=reason, workspace_id=workspace and str(workspace))
         self.work_deferred = day is not None
-        self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc) if day is not None else None
+        self.retry_at = datetime.combine(day + timedelta(days=1), time(), UTC) if day is not None else None
 
 
 _provider_claim_check = ContextVar("provider_claim_check", default=None)
@@ -165,7 +165,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
         return None
     if count < 1 or not maximum_cost.is_finite() or maximum_cost <= 0:
         raise ValueError("A positive provider reservation is required")
-    day = datetime.now(timezone.utc).date()
+    day = datetime.now(UTC).date()
     limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
     budget = _daily_budget.get()
     with (db() if conn is None else nullcontext(conn)) as conn:
@@ -239,7 +239,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
 
 def remaining_index_budget(conn):
     """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
-    day = datetime.now(timezone.utc).date()
+    day = datetime.now(UTC).date()
     name, dollars = _daily_budget.get()
     used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
                          WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
@@ -391,7 +391,7 @@ def _completion_usage(completion) -> UsageMetadata | None:
     return usage
 
 
-def invoke_openai(model, prompt: str, payload: str | dict, *, step):
+def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C901
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.

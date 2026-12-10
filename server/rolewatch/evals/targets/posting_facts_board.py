@@ -12,6 +12,7 @@ from ...boards.facts import board_facts
 from ...posting_facts import PostingFacts
 from ...store import digest
 from ..scorecard import completed
+from ._panel import case_input, read_panel
 
 HAS_IMPACT_GATE = False
 DEFAULT_DATASET = "tests/fixtures/posting_facts_eval.json"
@@ -26,16 +27,14 @@ def board_claims(facts):
 
 
 def cases(args):
-    path = args.dataset
-    data = json.loads(path.read_text(encoding="utf-8"))
-    panel = {"version": data["version"], "digest": digest(data["cases"])}
+    data, panel = read_panel(args.dataset)
+    # The digest covers the cases alone, so reports pair across edits to the incident set's other fields.
+    panel = {**panel, "digest": digest(data["cases"])}
     for row in data["cases"]:
         posting = row["posting"]
-        yield {"id": row["id"], "group": row["group"], "split": row["split"], "panel": panel,
-               "input": {"kind": posting["board"]["kind"], "payload": posting["board"]["payload"],
-                         "employer": posting["employer"]},
-               "expected": board_claims(row["expected_facts"]),
-               "steps": (), "providers": ()}
+        yield case_input(row, panel, (), {"kind": posting["board"]["kind"], "payload": posting["board"]["payload"],
+                                          "employer": posting["employer"]},
+                         board_claims(row["expected_facts"]), providers=())
 
 
 def run(case):

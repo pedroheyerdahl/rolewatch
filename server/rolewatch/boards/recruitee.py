@@ -50,7 +50,7 @@ def _salary(raw):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(r"/api/(offers)/?"), ""),
+    (_HOST, re.compile(r"/api/(offers)/?")),
     opening=(rf"/o/(?P<req>{_SLUG})", "https://{host}/api/offers", None),
     read_board=_read_board, places=places, salary=_salary,
     description=lambda raw: format_description([("Role", raw.get("description")),

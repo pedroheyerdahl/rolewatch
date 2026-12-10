@@ -14,7 +14,7 @@ OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
 LIFETIME_BUDGET_ERROR = 'account_lifetime'
 
-_context = ContextVar('telemetry_context', default={})
+_context = ContextVar('telemetry_context', default={})  # noqa: B039
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id', 'route', 'method', 'status',
            'reason', 'stage', 'step', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
@@ -23,10 +23,11 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'held_for_review', 'detail_reads', 'feed_leads', 'new_sources', 'dedup_checked', 'dedup_merged',
            'dedup_model_calls', 'embedded', 'host', 'lane', 'write_ms',
            'source_length_count', 'source_not_found_count', 'rewrite_length_count', 'skill_length_count',
-           'skill_not_found_count', 'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
+           'skill_not_found_count', 'field_not_found_count', 'untitled_record_field_count', 'language_not_found_count',
+           'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
            'cache_read_tokens', 'cache_write_tokens', 'reads', 'paid_reads', 'cache_hit_reads', 'assumed_reads', 'endpoint',
            'hold_usd', 'due', 'scope', 'left_unread', 'ok',
-           'throttled', 'interval_s', 'rest_s'}
+           'throttled', 'interval_s', 'rest_s', 'stopping', 'at'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 
