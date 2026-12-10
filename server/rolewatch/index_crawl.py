@@ -448,8 +448,9 @@ def run_index_facts(budget, *, announce=None, select=False):
             if capacity and budget > 0 and client is not None:
                 event("index_facts_idle", reason="budget_spent")
             return
-        # A failed or expired batch waits for the next selection rather than resubmitting at once.
-        submit = room and (select or not jobs or "completed" in settled)
+        # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
+        failed = any(status not in (False, "completed") for status in settled)
+        submit = room and (select or not jobs or ("completed" in settled and not failed))
         backlogs = ({}, {})
         if submit or announce:
             with db(control=True) as conn:
@@ -658,6 +659,10 @@ def embed_tick():
         return index_match.embed_openings(store.check_worker_stopping)
     except CancelledError:
         return 0  # The worker is stopping.
+    except Exception as exc:
+        # A bad reply must not stop the worker. The next hourly pass retries the postings left.
+        event("index_embedding_failed", level="warn", reason=failure_reason(exc))
+        return 0
 
 
 def _error_detail(exc):
