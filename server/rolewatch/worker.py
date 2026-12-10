@@ -653,6 +653,12 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
             if saved or time.monotonic() - draining_since >= DRAIN_SECONDS:
                 event("worker_drained", outcome="saved" if saved else "timed_out")
                 return
+            # Leases outlast a drain only if renewed, or the next worker takes over a run still saving its reads.
+            if (period := schedule_check_period()) != last_tick:
+                with db(control=True) as conn:
+                    screening_runs.renew_leases(conn, worker_id)
+                    index_store.renew_crawl_lease(conn, worker_id)
+                last_tick = period
             time.sleep(1)
             continue
         for active in (active_runs, active_assessments):
