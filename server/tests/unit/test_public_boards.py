@@ -1222,14 +1222,15 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)
     assert not any("/intern/" in url or "andere-site" in url for url in reads)
     # A new page that fails never fails the site's read. One gone for good waits like a page without a posting, and
-    # one that may answer next time, such as a server error or a cut reply, is read again by the next crawl.
+    # one that may answer next time, such as a server error or a cut reply, is retried by the next crawl.
     key = posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/")
     for failure, parked in ((404, True), (500, False), (source_http.TruncatedResponse("cut"), False)):
         jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = failure
         outcomes = {}
         assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
                                      outcomes=outcomes)) == 3
-        assert (key in outcomes.get("without_posting", ())) is parked
+        assert [name for name in ("without_posting", "retry") if key in outcomes.get(name, ())] == [
+            "without_posting" if parked else "retry"]
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
         watchable_board(CAREERS_SITEMAP)
@@ -1249,6 +1250,14 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
     assert outcomes["unread_details"] is True
     assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
+
+    # Pages to retry get a share of the budget, so ones that keep failing cannot keep untried pages unread.
+    monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2))
+    retry = {posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("chauffeur-ce", "teamleider")}
+    reads.clear()
+    collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
+                      without_posting=retry, retry_pages=retry, outcomes={})
+    assert reads[2:] == [f"{CAREERS}/vacatures/chauffeur-ce/", f"{CAREERS}/vacatures/magazijnmedewerker/"]
 
     # A known page that drops its markup keeps its posting until the posting's validThrough passes.
     jsonld_site.pages[f"{CAREERS}/vacatures/planner/"] = "<html><body>Planner</body></html>"

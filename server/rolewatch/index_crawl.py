@@ -116,7 +116,7 @@ def read_source(source, *, outcomes):
         return collect(source)
     with _known_reads, db(control=True) as conn:
         known = index_store.known_postings(conn, source)
-        without_posting = index_store.pages_without_posting(conn, source["id"])
+        pages = index_store.pages_without_posting(conn, source["id"])
         due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
@@ -126,8 +126,8 @@ def read_source(source, *, outcomes):
         _record_fetched(outcomes, postings, known)
 
     try:
-        postings = collect(source, known_postings=known, refresh=refresh, without_posting=without_posting,
-                           outcomes=outcomes)
+        postings = collect(source, known_postings=known, refresh=refresh, without_posting=set(pages),
+                           retry_pages={key for key, retry in pages.items() if retry}, outcomes=outcomes)
     except PartialBoardRead as failure:
         count_reads(failure.postings)
         raise
@@ -223,6 +223,7 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               duration_ms=duration_ms, started=pages["started"],
                                               gone=pages.get("gone", ()) if failure is None else (),
                                               without_posting=pages.get("without_posting", ()),
+                                              retry=pages.get("retry", ()),
                                               fetched=pages.get("fetched"),
                                               extractor_spec=pages.get("extractor_spec"), extractor_drift=drift,
                                               extractor_revision=revision,

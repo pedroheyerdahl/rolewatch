@@ -639,15 +639,18 @@ def details_due(conn, source, age):
 
 
 def pages_without_posting(conn, source_id):
-    return {row["key"] for row in conn.execute(
-        "SELECT key FROM rolewatch_index.pages_without_posting WHERE source_id=%s", (source_id,))}
+    """A source's pages without a posting, each with whether it is a page to retry."""
+    return {row["key"]: row["retry"] for row in conn.execute(
+        "SELECT key,retry FROM rolewatch_index.pages_without_posting WHERE source_id=%s", (source_id,))}
 
 
-def _record_pages_without_posting(conn, source_id, keys, posting_keys):
-    """Remember the pages this read found no posting on, forget the ones that now hold one, and drop the ones
-    no read has checked for a long time, which the source no longer lists."""
-    conn.execute("""INSERT INTO rolewatch_index.pages_without_posting (source_id,key) SELECT %s,unnest(%s::text[])
-                    ON CONFLICT (source_id,key) DO UPDATE SET checked_at=now()""", (source_id, sorted(keys)))
+def _record_pages_without_posting(conn, source_id, keys, posting_keys, retry=()):
+    """Remember the pages this read found no posting on and the ones to retry, forget the ones that now hold one, and
+    drop the ones no read has checked for a long time, which the source no longer lists."""
+    conn.execute("""INSERT INTO rolewatch_index.pages_without_posting (source_id,key,retry)
+                    SELECT %s,key,key=ANY(%s) FROM unnest(%s::text[]) AS key
+                    ON CONFLICT (source_id,key) DO UPDATE SET checked_at=now(),retry=EXCLUDED.retry""",
+                 (source_id, sorted(retry), sorted({*keys, *retry})))
     conn.execute("""DELETE FROM rolewatch_index.pages_without_posting
                     WHERE source_id=%s AND (key=ANY(%s) OR checked_at<now()-%s)""",
                  (source_id, posting_keys, PAGE_WITHOUT_POSTING_RETENTION))
@@ -983,7 +986,7 @@ def _write(save):
 
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
-                       without_posting=(), fetched=None, extractor_spec=None, extractor_drift=False,
+                       without_posting=(), retry=(), fetched=None, extractor_spec=None, extractor_drift=False,
                        extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False):
     """Save one source read of a crawl and its step in one transaction.
 
@@ -991,7 +994,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     a read that began before the read this board last saved is not saved: it would replace newer postings with
     older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
-    found no posting on, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
+    found no posting on, retry the new pages whose read failed in passing, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
     run stopped, so it records no step and counts as no failure of its source."""
     keys = [posting["key"] for posting in postings]
     write_started = monotonic()
@@ -1041,7 +1044,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone)
             _refresh_openings(conn, sorted(changed))
             seen = len(present)
-        _record_pages_without_posting(conn, source["id"], skipped, keys)
+        _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
         if complete:
             _completed(conn, source["id"], datetime.now(UTC), seen)
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
