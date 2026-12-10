@@ -506,7 +506,10 @@ export const settingsMessages = {
       'O preenchimento automático envia o texto do currículo, incluindo dados de contato, ao serviço de IA do Rolewatch para criar um rascunho do perfil. Você também pode preencher seu perfil abaixo.',
       'El autocompletado envía el texto del currículum, incluidos los datos de contacto, al servicio de IA de Rolewatch para crear un borrador del perfil. También puedes completar tu perfil abajo.',
     ],
-  'Last imported · {date}': ['Última importação · {date}', 'Última importación · {date}'],
+  'Last imported · {filename}': [
+    'Última importação · {filename}',
+    'Última importación · {filename}',
+  ],
   'Check that the draft reflects your experience. Open': [
     'Confira se o rascunho reflete sua experiência. Abra',
     'Comprueba que el borrador refleje tu experiencia. Abre',
