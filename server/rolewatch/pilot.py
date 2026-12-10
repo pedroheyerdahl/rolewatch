@@ -90,7 +90,7 @@ def hand_over_postings(apply):
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
     totals = Counter(dict.fromkeys(("stay", "closed_in_index", "not_linked", "applications_closed"), 0))
-    examples = {reason: [] for reason in ("closed_in_index", "not_linked")}
+    examples = {reason: [] for reason in ("closed_in_index", "not_linked", "applications_closed")}
     for workspace in workspaces:
         with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
             remember_replacement_requisitions(conn)
@@ -115,12 +115,15 @@ def hand_over_postings(apply):
                 SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting, {ON_BOARD} AS open,
                        {INBOX_CANDIDATE} AS inbox, j.status=ANY(%s) AS applied, {INDEX_TRACKED} AS tracked
                 FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", (list(APPLICATION_STAGES), [job["id"] for job in jobs])):
-                reason = "closed_in_index" if job["tracked"] else "not_linked"
                 if job["applied"]:
-                    counts["applications_closed"] += job["tracked"] and not job["open"]
+                    reason = "applications_closed" if job["tracked"] and not job["open"] else None
                 elif job["awaiting"] and job["id"] in shown:
-                    counts["stay" if job["inbox"] else reason] += 1
-                    if not job["inbox"] and len(examples[reason]) < HANDOVER_EXAMPLES:
+                    reason = "stay" if job["inbox"] else "closed_in_index" if job["tracked"] else "not_linked"
+                else:
+                    reason = None
+                if reason:
+                    counts[reason] += 1
+                    if reason != "stay" and len(examples[reason]) < HANDOVER_EXAMPLES:
                         examples[reason].append(f"{job['title']} at {job['company']} ({workspace})")
             if apply:
                 mark_inbox_changed(conn)
