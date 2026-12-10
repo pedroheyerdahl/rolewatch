@@ -136,7 +136,7 @@ def _sources(conn, boards):
         (list(boards),))}
 
 
-def import_file(path, file, *, dry_run=False):
+def import_file(path, *, dry_run=False):
     """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
@@ -275,13 +275,12 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="Count sites and rows without writing.")
     parser.add_argument("--summary", type=Path, help="Write the summary here instead of printing it.")
     args = parser.parse_args(argv)
-    digest = file_sha256(args.path)
     with connection_pool(max_size=INDEX_WRITERS + 2) as pool, bind_connection_pool(pool):
-        summary = import_file(args.path, {"sha256": digest}, dry_run=args.dry_run)
+        summary = import_file(args.path, dry_run=args.dry_run)
     if args.summary:
         args.summary.write_text(json.dumps(summary))
     else:
-        print(json.dumps({"sha256": digest, **summary}, indent=2))
+        print(json.dumps({"sha256": file_sha256(args.path), **summary}, indent=2))
 
 
 if __name__ == "__main__":

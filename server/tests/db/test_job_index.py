@@ -1455,7 +1455,7 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
             feed_row("JR26-1", "Porter", snapshot),
             # A row without a requisition is keyed by its URL ID.
             feed_row("JR26-77", "Pharmacist", snapshot, listed=False)]
-    summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows), {})
+    summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 1,
         "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
@@ -1477,14 +1477,14 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     # The next day's file sights the postings our reads saved again, still without writing over their text.
     later = snapshot + timedelta(days=1)
     workday_feed.import_file(write_feed(tmp_path / "day2.parquet", [{**row, "fetched_at": later.isoformat()}
-                                                                    for row in rows]), {})
+                                                                    for row in rows]))
     # The porter stays closed though the file still lists it: only our reads reopen a posting.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
     assert openings()["Porter"] == "closed"
 
     # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.
     summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row(
-        "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]), {})
+        "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]))
     assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
     assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
         {"feed_read_at": later}]
