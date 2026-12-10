@@ -1,11 +1,12 @@
+import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const adminMessages = {
+  ...domainMessages,
   'User feedback': ['Feedback de usuários', 'Comentarios de usuarios'],
   '1 new': ['1 nova', '1 nuevo'],
   '{count} new': ['{count} novas', '{count} nuevos'],
   'Back to Admin': ['Voltar para Administração', 'Volver a Administración'],
-  'Loading feedback…': ['Carregando feedback…', 'Cargando comentarios…'],
   'Couldn’t load product feedback.': [
     'Não foi possível carregar o feedback.',
     'No se pudieron cargar los comentarios.',
@@ -30,7 +31,6 @@ export const adminMessages = {
     'Introduce la dirección de correo que la persona usará para iniciar sesión.',
   ],
   'Email address': ['Endereço de e-mail', 'Dirección de correo'],
-  Cancel: ['Cancelar', 'Cancelar'],
   'Approving…': ['Aprovando…', 'Aprobando…'],
   'Approve and email': ['Aprovar e enviar e-mail', 'Aprobar y enviar correo'],
   'Create invitation': ['Criar convite', 'Crear invitación'],
@@ -59,7 +59,6 @@ export const adminMessages = {
   Decline: ['Recusar', 'Rechazar'],
   'Find an account': ['Encontrar uma conta', 'Buscar una cuenta'],
   'Email or WorkOS ID': ['E-mail ou ID do WorkOS', 'Correo o ID de WorkOS'],
-  Status: ['Status', 'Estado'],
   All: ['Todas', 'Todas'],
   Active: ['Ativa', 'Activa'],
   Blocked: ['Bloqueada', 'Bloqueada'],
@@ -75,7 +74,6 @@ export const adminMessages = {
     'As chamadas são acumuladas desde o início. O gasto com OpenAI abrange o período desde o início do monitoramento.',
     'Las llamadas se cuentan desde el inicio. El gasto de OpenAI cubre el uso desde que comenzó el seguimiento.',
   ],
-  Account: ['Conta', 'Cuenta'],
   Joined: ['Entrou em', 'Fecha de ingreso'],
   'Last active': ['Última atividade', 'Última actividad'],
   Searches: ['Buscas', 'Búsquedas'],
@@ -83,7 +81,6 @@ export const adminMessages = {
   'Post opened': ['Link da vaga aberto', 'Enlace de la oferta abierto'],
   Applied: ['Candidaturas', 'Postuladas'],
   Skipped: ['Puladas', 'Omitidas'],
-  Unknown: ['Desconhecido', 'Desconocido'],
   Unrecorded: ['Sem registro', 'Sin registro'],
   'WorkOS ID': ['ID do WorkOS', 'ID de WorkOS'],
   'Latest search': ['Última busca', 'Última búsqueda'],
@@ -111,7 +108,6 @@ export const adminMessages = {
   'Email not sent': ['E-mail não enviado', 'Correo sin enviar'],
   'Resend email to {email}': ['Reenviar e-mail para {email}', 'Reenviar correo a {email}'],
   'Send email to {email}': ['Enviar e-mail para {email}', 'Enviar correo a {email}'],
-  'Sending…': ['Enviando…', 'Enviando…'],
   'Cancel invite for {email}': [
     'Cancelar convite para {email}',
     'Cancelar invitación para {email}',

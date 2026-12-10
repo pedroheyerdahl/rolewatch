@@ -31,6 +31,8 @@ async function proxy(request: NextRequest, context: RouteContext) {
       'countries',
       'screening-feedback',
       'stats',
+      'admin',
+      'onboarding',
     ];
     if (groups.includes(path[0])) route = path[0];
     if (path[0] === 'profile' && path[1] === 'resume') route = 'profile/resume';

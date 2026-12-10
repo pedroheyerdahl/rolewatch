@@ -23,7 +23,9 @@ MAX_BYTES = 180_000_000
 # A batch is about 34M input tokens. OpenAI queues up to a billion a day for the reader's model, and the budget's holds
 # bound how many fit at once, so this only caps the files in flight.
 MAX_BATCHES = 12
-COUNT_CONCURRENCY = 12
+# Each read's input is counted by the provider before it is held, one free call per read. At 12 at a time a 16k-read
+# batch took about 20 minutes to prepare, which capped the backlog near 40k reads an hour.
+COUNT_CONCURRENCY = 48
 
 
 def pending(conn):

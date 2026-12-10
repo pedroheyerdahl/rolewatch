@@ -872,7 +872,7 @@ def oracle(raw):
             "employment_types": lambda: employment("requisition.JobSchedule", job().get("JobSchedule"))}
 
 
-def job_posting(raw, requirements=True):
+def job_posting(raw, requirements=True):  # noqa: C901
     """Schema.org JobPosting markup, as career.schema_posting saves it. `requirements` is False for a board that fills
     applicantLocationRequirements with the employer's own country instead of the job's, as Teamtailor does on every
     remote job: a Polish agency's Romania-only job states Poland there."""

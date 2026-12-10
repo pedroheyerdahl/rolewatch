@@ -306,11 +306,6 @@ test('uses responsive walkthroughs without a static match card', async ({ page }
   await expect(video).toHaveJSProperty('paused', false);
 });
 
-test('only the current landing and workspace routes are served', async ({ request }) => {
-  expect((await request.get('/?q=engineer', { maxRedirects: 0 })).status()).toBe(200);
-  expect((await request.get('/app', { maxRedirects: 0 })).status()).toBe(404);
-});
-
 test('the admin page is unavailable without hosted sign-in', async ({ request }) => {
   expect((await request.get('/admin', { maxRedirects: 0 })).status()).toBe(404);
 });

@@ -6,8 +6,16 @@ import type { ReactNode } from 'react';
 import { WorkspaceIcon } from './workspace-icon';
 
 /** API errors are known only at runtime, so an unlisted one stays in English. */
-export function ApiErrorText({ message }: { message: string }) {
+function ApiErrorText({ message }: { message: string }) {
   return translate(useLocale(), apiMessages, message);
+}
+
+export function ErrorAlert({ message, id }: { message: string; id?: string }) {
+  return (
+    <div id={id} className="error" role="alert">
+      <ApiErrorText message={message} />
+    </div>
+  );
 }
 
 export function RetryAlert({

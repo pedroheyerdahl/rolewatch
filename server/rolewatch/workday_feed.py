@@ -9,6 +9,7 @@ workplace type, remote flag) never become board facts, because Rolewatch reads w
 A file never closes a posting. A present posting a site's rows leave out becomes a closure candidate, which our own
 Workday reads check when a workspace needs it (see index_crawl.check_closure_candidates)."""
 import argparse
+import contextlib
 import hashlib
 import json
 import subprocess
@@ -17,7 +18,7 @@ import tempfile
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -100,7 +101,7 @@ def row_site(row):
         return None
     if not requisition:
         return None
-    return lead[0], requisition, seen if seen.tzinfo else seen.replace(tzinfo=timezone.utc)
+    return lead[0], requisition, seen if seen.tzinfo else seen.replace(tzinfo=UTC)
 
 
 def posting(source, row, requisition):
@@ -134,7 +135,7 @@ def _sources(conn, boards):
         (list(boards),))}
 
 
-def import_file(path, *, dry_run=False, file_id=None):
+def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
     """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
@@ -219,10 +220,8 @@ def _import_apart(file_id, summary_path):
     try:
         while child.poll() is None:
             store.check_worker_stopping()
-            try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
     finally:
         if child.poll() is None:
             child.terminate()
@@ -236,7 +235,7 @@ def _import_apart(file_id, summary_path):
 def feed_tick(*, now=None):
     """Import the dataset's file once a day when it is new, under a lock so one worker imports it."""
     global _checked_at
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if not workday_feed_enabled() or (_checked_at is not None and now - _checked_at < CHECK_EVERY):
         return None
     # Every manifest check counts, so an unchanged file or a failing manifest waits an hour like a new file.

@@ -178,15 +178,29 @@ Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit l
 
 ```sh
 uv run --locked --python 3.12 --directory server ruff check .
+uv run --locked --python 3.12 --directory server vulture
+uv run --locked --python 3.12 --directory server deptry .
+uv run --locked --python 3.12 --directory server lint-imports
 uv run --locked --python 3.12 --directory server python -m pytest tests/unit
 uv run --locked --python 3.12 --directory server python -m pytest tests/db -n auto
 npm --prefix web ci
 npm --prefix web run lint
 npm --prefix web run format:check
+npm --prefix web run knip
 npm --prefix web run build
 ```
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
+
+The structure checks fail on new problems only:
+
+- `vulture` reports unused code. Names that stay on purpose are listed in `server/vulture_allowlist.py`. Delete a line there when its code goes.
+- `deptry` reports imports that are not declared in `server/pyproject.toml`.
+- `lint-imports` keeps eval code out of the API and worker, and runtime writers out of migrations. Each contract is in `server/pyproject.toml`.
+- `knip` reports unused web files, exports and packages.
+- Ruff's complexity limit is 15. The functions already above it carry `# noqa: C901` until they are split.
+
+Each pull request's CI summary shows its net lines for code, tests, docs and lockfiles.
 
 Every pull request needs a completed review cycle, which the `review-cycle` check verifies. Claude Code and Codex sessions hand out its steps through hooks. On a new machine, run `python3 .claude/hooks/review_cycle.py install` once for Claude Code, and again after that script changes. The cloud environment's setup script runs it for each session.
 

@@ -8,7 +8,7 @@ import io
 import json
 import random
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from .. import store
@@ -156,7 +156,7 @@ def build(conn, destination, *, workspaces, size, seed):
                "workspaces": len({case["workspace"] for case in cases}),
                "forms": dict(Counter(case["form"].get("cause", "read") for case in cases))}
     Recorder.save(sample_path, {"version": SAMPLE_VERSION, "reader": FORM_READER, "seed": seed, "size": size,
-                                "built_at": datetime.now(timezone.utc).isoformat(),
+                                "built_at": datetime.now(UTC).isoformat(),
                                 "summary": summary, "cases": cases}, replace=False)
     write_atomic(review_path, lambda file: file.write(review_sheet(cases)), replace=False)
     return summary

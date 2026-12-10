@@ -212,10 +212,7 @@ def _observed_read(target) -> Form:
 def read_form(url) -> Form:
     """Read the questions of a posting's public application form, or say why it was not read."""
     target = _target(url)
-    if target is None:
-        form = Form(state="no_reader")
-    else:
-        form = _observed_read(target)
+    form = Form(state="no_reader") if target is None else _observed_read(target)
     if form.state != "read":
         event("application_form_unread", level="warn" if form.state == "read_failed" else "info",
               host=urlsplit(url).hostname, cause=form.state)

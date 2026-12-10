@@ -249,7 +249,7 @@ def replay_settings(args):
     return metadata or header
 
 
-def run(args, target, baseline, evidence):
+def run(args, target, baseline, evidence):  # noqa: C901
     dataset_name = str(args.dataset) if args.dataset is not None else getattr(target, "DEFAULT_DATASET", None)
     if args.dataset is None and dataset_name is not None:
         args.dataset = Path(__file__).resolve().parents[2] / dataset_name
@@ -344,7 +344,7 @@ def run(args, target, baseline, evidence):
                                   evidence, review_workspace=review_workspace)
 
 
-def main(argv=None):
+def main(argv=None):  # noqa: C901
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?")
     parser.add_argument("--affected", action="store_true", help="List recordings with stale step digests.")

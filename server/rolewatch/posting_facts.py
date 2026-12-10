@@ -25,14 +25,14 @@ MODE_WORDS = {
 }
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
-# ISO 4217 codes of the currencies in use, and the ones they recently replaced (ANG, ZWL). Pay is kept only in one of these.
-CURRENCY_CODES = frozenset((
+# ISO 4217 currency codes. Pay is kept only in one of these.
+CURRENCY_CODES = frozenset((  # noqa: SIM905
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
     "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
     "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
     "MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
     "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX "
-    "USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG ZWL"
+    "USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL"
 ).split())
 FactState = Literal["stated", "unstated", "unread"]
 UnreadCause = Literal["not_run", "deferred", "read_failed", "no_reader"]
@@ -111,7 +111,7 @@ def own_quote(quote):
     return quote.split(PASSAGE_MARK)[0]
 
 
-class Claim(BaseModel, Generic[T]):
+class Claim(BaseModel, Generic[T]):  # noqa: UP046 - type parameters rename the JSON schema the AI steps send
     value: T
     source: SourceKind
     ref: str = Field(min_length=1)
@@ -120,7 +120,7 @@ class Claim(BaseModel, Generic[T]):
     required: bool | None = None
 
 
-class Fact(BaseModel, Generic[T]):
+class Fact(BaseModel, Generic[T]):  # noqa: UP046
     claims: list[Claim[T]] = Field(default_factory=list)
     # A source that could state this fact was not read. A stated fact keeps it while that source is pending.
     unread_cause: UnreadCause | None = None

@@ -1,8 +1,9 @@
+import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const statsMessages = {
+  ...domainMessages,
   'Last 90 days': ['Últimos 90 dias', 'Últimos 90 días'],
-  'Last 30 days': ['Últimos 30 dias', 'Últimos 30 días'],
   'All time': ['Todo o período', 'Todo el período'],
   Documented: ['Documentado', 'Documentado'],
   'Partial evidence': ['Evidência parcial', 'Evidencia parcial'],
@@ -61,7 +62,6 @@ export const statsMessages = {
     'No hay candidaturas en este período.',
   ],
   'Add experience in': ['Adicione suas experiências em', 'Añade tu experiencia en'],
-  Profile: ['Perfil', 'Perfil'],
   'to compare it with your applications.': [
     'para compará-las com suas candidaturas.',
     'para compararla con tus candidaturas.',
@@ -99,7 +99,6 @@ export const statsMessages = {
       'Analise as descrições salvas para encontrar habilidades recorrentes e compará-las com seu perfil.',
       'Analiza las descripciones guardadas para identificar habilidades recurrentes y compararlas con tu perfil.',
     ],
-  'Stats & Trends': ['Estatísticas e tendências', 'Estadísticas y tendencias'],
   'Application date range': ['Período das candidaturas', 'Período de las candidaturas'],
   '{count} application has no recorded date.': [
     '{count} candidatura está sem data registrada.',
@@ -118,8 +117,6 @@ export const statsMessages = {
     ' Selecciona Todo el período para incluirlas.',
   ],
   'Report sections': ['Seções do relatório', 'Secciones del informe'],
-  Applications: ['Candidaturas', 'Candidaturas'],
-  Skills: ['Habilidades', 'Habilidades'],
   'Loading report…': ['Carregando relatório…', 'Cargando informe…'],
   '{count} application': ['{count} candidatura', '{count} candidatura'],
   '{count} applications': ['{count} candidaturas', '{count} candidaturas'],
@@ -158,12 +155,7 @@ export const statsMessages = {
   Active: ['Ativas', 'Activas'],
   'Interview or later': ['Entrevista ou etapa posterior', 'Entrevista o etapa posterior'],
   'Reached offer': ['Chegaram à proposta', 'Llegaron a una oferta'],
-  Submitted: ['Enviada', 'Enviada'],
-  'Recruiter screen': ['Triagem com recrutador', 'Evaluación inicial'],
   Interview: ['Entrevista', 'Entrevista'],
-  Offer: ['Proposta', 'Oferta'],
-  'Stage unknown': ['Etapa desconhecida', 'Etapa desconocida'],
   Rejected: ['Rejeitadas', 'Rechazadas'],
   Declined: ['Recusadas', 'Declinadas'],
-  Unknown: ['Desconhecido', 'Desconocido'],
 } as const satisfies Messages;

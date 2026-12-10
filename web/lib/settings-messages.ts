@@ -1,10 +1,11 @@
+import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const settingsMessages = {
+  ...domainMessages,
   'Find your first roles': ['Encontre suas primeiras vagas', 'Encuentra tus primeras vacantes'],
   'First-search steps': ['Etapas da primeira busca', 'Pasos de la primera búsqueda'],
   Experience: ['Experiência', 'Experiencia'],
-  'Search preferences': ['Preferências de busca', 'Preferencias de búsqueda'],
   'First search': ['Primeira busca', 'Primera búsqueda'],
   'Your first search couldn’t finish.': [
     'Sua primeira busca não pôde ser concluída.',
@@ -35,7 +36,6 @@ export const settingsMessages = {
       'Leva cerca de 15 minutos. As vagas aparecem aqui enquanto o Rolewatch verifica localização, remuneração e compatibilidade, e enviaremos um e-mail quando suas primeiras vagas estiverem prontas.',
       'Tarda unos 15 minutos. Las vacantes aparecen aquí mientras Rolewatch comprueba su ubicación, remuneración y compatibilidad, y te enviaremos un correo cuando tus primeras vacantes estén listas.',
     ],
-  'View Search runs': ['Ver buscas', 'Ver búsquedas'],
   'View search progress': ['Ver progresso da busca', 'Ver progreso de la búsqueda'],
   'Start with your experience': ['Comece pela sua experiência', 'Empieza por tu experiencia'],
   'Import a résumé or add a skill manually so Rolewatch can explain how the work fits your background.':
@@ -43,7 +43,6 @@ export const settingsMessages = {
       'Importe um currículo ou adicione uma habilidade manualmente para que o Rolewatch explique como a vaga combina com sua experiência.',
       'Importa un currículum o añade una habilidad manualmente para que Rolewatch explique cómo encaja el trabajo con tu experiencia.',
     ],
-  'Add your experience': ['Adicione sua experiência', 'Añade tu experiencia'],
   'Tell us what you’re looking for': ['Conte o que você procura', 'Cuéntanos qué estás buscando'],
   'Confirm the work you want and where you live, then add any other preferences.': [
     'Confirme o trabalho que procura e onde mora, e adicione outras preferências.',
@@ -67,15 +66,12 @@ export const settingsMessages = {
     'Después, volverá a buscar cada semana a esta hora.',
   ],
   'Change schedule': ['Alterar agendamento', 'Cambiar programación'],
-  'Run search again': ['Buscar novamente', 'Buscar de nuevo'],
   'Run first search': ['Iniciar primeira busca', 'Iniciar primera búsqueda'],
   'Dismiss setup': ['Dispensar configuração', 'Cerrar configuración'],
   'Original résumé wording': ['Texto original do currículo', 'Texto original del currículum'],
   'Work history': ['Experiência profissional', 'Experiencia laboral'],
   'No roles added yet.': ['Nenhum cargo adicionado ainda.', 'Aún no se han añadido puestos.'],
   'Role title': ['Cargo', 'Puesto'],
-  Company: ['Empresa', 'Empresa'],
-  Location: ['Localização', 'Ubicación'],
   Dates: ['Datas', 'Fechas'],
   'e.g. Jan 2022 – present': ['Ex.: jan. 2022 – atual', 'Ej.: ene. 2022 – actualidad'],
   Responsibilities: ['Responsabilidades', 'Responsabilidades'],
@@ -105,7 +101,6 @@ export const settingsMessages = {
     'URL da página de carreiras ou da vaga',
     'URL de la página de empleo o de la vacante',
   ],
-  'Watch company': ['Acompanhar empresa', 'Seguir empresa'],
   'Stop watching {name}': ['Parar de acompanhar {name}', 'Dejar de seguir a {name}'],
   'No job boards watched.': [
     'Nenhuma página de vagas acompanhada.',
@@ -118,7 +113,6 @@ export const settingsMessages = {
       'Introduce el nombre de la empresa tal como aparece en la vacante para ocultar sus empleos de la bandeja y de los descartados.',
     ],
   'Company to avoid': ['Empresa a evitar', 'Empresa que quieres evitar'],
-  'Avoid company': ['Evitar empresa', 'Evitar empresa'],
   'Stop avoiding {name}': ['Deixar de evitar {name}', 'Dejar de evitar a {name}'],
   'No companies to avoid.': ['Nenhuma empresa a evitar.', 'No hay empresas para evitar.'],
   'Time zone': ['Fuso horário', 'Zona horaria'],
@@ -167,10 +161,6 @@ export const settingsMessages = {
   Add: ['Adicionar', 'Añadir'],
   'Adding…': ['Adicionando…', 'Añadiendo…'],
   'Loading profile…': ['Carregando perfil…', 'Cargando perfil…'],
-  'Review search preferences': [
-    'Revisar preferências de busca',
-    'Revisar preferencias de búsqueda',
-  ],
   'For AI screening, Rolewatch sends your saved profile and job postings to its AI service to assess job fit.':
     [
       'Para a triagem com IA, o Rolewatch envia seu perfil salvo e as vagas ao serviço de IA para avaliar a compatibilidade.',
@@ -187,7 +177,6 @@ export const settingsMessages = {
     'Rolewatch puede descartar una vacante que requiera una habilidad indicada aquí.',
   ],
   Languages: ['Idiomas', 'Idiomas'],
-  'Screening notes': ['Notas de triagem', 'Notas de evaluación'],
   'Rolewatch uses these notes to assess jobs. Edit or remove them as your experience changes.': [
     'O Rolewatch usa estas notas para avaliar vagas. Edite ou remova conforme sua experiência mudar.',
     'Rolewatch usa estas notas para evaluar vacantes. Edítalas o elimínalas cuando cambie tu experiencia.',
@@ -257,7 +246,6 @@ export const settingsMessages = {
     'Salvar pode atualizar dados importados anteriormente.',
     'Guardar puede actualizar los datos importados anteriormente.',
   ],
-  Cancel: ['Cancelar', 'Cancelar'],
   'Save to profile': ['Salvar no perfil', 'Guardar en el perfil'],
   'Saving résumé details to your profile…': [
     'Salvando dados do currículo no perfil…',
@@ -279,7 +267,6 @@ export const settingsMessages = {
     'Nenhum dado de perfil encontrado. Tente outro arquivo ou adicione sua experiência manualmente.',
     'No se encontraron datos del perfil. Prueba otro archivo o añade tu experiencia manualmente.',
   ],
-  Skills: ['Habilidades', 'Habilidades'],
   'Remove suggested {term} {item}': [
     'Remover sugestão de {term}: {item}',
     'Eliminar sugerencia de {term}: {item}',
@@ -353,7 +340,6 @@ export const settingsMessages = {
   'Western Africa': ['África Ocidental', 'África Occidental'],
   'Western Asia': ['Ásia Ocidental', 'Asia Occidental'],
   'Western Europe': ['Europa Ocidental', 'Europa Occidental'],
-  'Employer headquarters': ['Sede da empresa', 'Sede de la empresa'],
   'Use this filter to choose where the employer is based. Jobs with unconfirmed headquarters can still appear in your inbox.':
     [
       'Use este filtro para escolher onde a empresa está sediada. Vagas com sede não confirmada ainda podem aparecer na caixa de entrada.',
@@ -494,13 +480,6 @@ export const settingsMessages = {
   Remote: ['Remoto', 'Remoto'],
   Hybrid: ['Híbrido', 'Híbrido'],
   'On-site': ['Presencial', 'Presencial'],
-  'Entry level': ['Inicial', 'Inicial'],
-  'Mid level': ['Intermediário', 'Intermedio'],
-  Senior: ['Sênior', 'Sénior'],
-  Lead: ['Liderança', 'Liderazgo'],
-  Manager: ['Gerência', 'Gerencia'],
-  Director: ['Diretoria', 'Dirección'],
-  Executive: ['Executivo', 'Ejecutivo'],
   'Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service to draft your profile. You can also fill in your profile below.':
     [
       'O preenchimento automático envia o texto do currículo, incluindo dados de contato, ao serviço de IA do Rolewatch para criar um rascunho do perfil. Você também pode preencher seu perfil abaixo.',
@@ -516,7 +495,4 @@ export const settingsMessages = {
   ],
   'No skills suggested.': ['Nenhuma habilidade sugerida.', 'No se sugirieron habilidades.'],
   'No languages suggested.': ['Nenhum idioma sugerido.', 'No se sugirieron idiomas.'],
-  'Entry-level': ['Inicial', 'Inicial'],
-  'Mid-level': ['Intermediário', 'Intermedio'],
-  'Staff / Principal': ['Especialista / Principal', 'Especialista / Principal'],
 } as const satisfies Messages;

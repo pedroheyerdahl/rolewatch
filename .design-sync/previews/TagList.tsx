@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Chip, TagInput } from 'rolewatch-web';
+import { TagList } from 'rolewatch-web';
 
 function TagField({ label, help, initial, disabled = false }: { label: string; help: string; initial: string[]; disabled?: boolean }) {
   const [values, setValues] = useState(initial);
@@ -7,18 +7,13 @@ function TagField({ label, help, initial, disabled = false }: { label: string; h
     <div className="preferences-tag-field" data-pending-action={disabled || undefined}>
       <h3>{label}</h3>
       <p>{help}</p>
-      <div className="input-chips">
-        {values.map((value) => (
-          <Chip
-            key={value}
-            label={value}
-            disabled={disabled}
-            removeLabel={`Remove ${value} from ${label}`}
-            onRemove={() => setValues(values.filter((item) => item !== value))}
-          />
-        ))}
-      </div>
-      <TagInput values={values} onChange={setValues} inputLabel={`Add ${label}`} disabled={disabled} />
+      <TagList
+        values={values}
+        onChange={setValues}
+        inputLabel={`Add ${label}`}
+        removeLabel={(value) => `Remove ${value} from ${label}`}
+        disabled={disabled}
+      />
     </div>
   );
 }
@@ -61,19 +56,11 @@ export function Languages() {
   return (
     <div className="preferences-tag-grid">
       <div className="preferences-tag-field">
-        <div className="input-chips">
-          {languages.map((value) => (
-            <Chip key={value} label={value} removeLabel={`Remove language ${value}`} onRemove={() => setLanguages(languages.filter((item) => item !== value))} />
-          ))}
-        </div>
-        <TagInput
+        <TagList
           values={languages}
           onChange={setLanguages}
           inputLabel="Add a language"
-          buttonLabel="Add language"
-          buttonClassName="quiet"
-          maxLength={100}
-          normalize={(value) => value.toLowerCase()}
+          removeLabel={(value) => `Remove language ${value}`}
         />
       </div>
     </div>

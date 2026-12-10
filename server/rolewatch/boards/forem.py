@@ -8,7 +8,7 @@ Most offers come from partner boards and agencies, named in the source field, an
 posting. Le Forem's own offer page is then the opening.
 """
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from .. import source_http
 from ..telemetry import event
@@ -24,7 +24,7 @@ def _read_board(source):
     rows = source_http.fetch_json(source["url"], timeout=EXPORT_TIMEOUT)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Invalid Le Forem export")
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(UTC).date().isoformat()
     offers, skipped = [], 0
     for row in rows:
         identifier, title = row.get("numerooffreforem"), row.get("titreoffre")
