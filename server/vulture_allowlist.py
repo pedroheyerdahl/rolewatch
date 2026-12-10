@@ -2,7 +2,7 @@
 
 Remove a line when its code goes. The dead functions are owned by cleanup phases
 (see the cleanup audit ledger): opening_aliases by P14.
-unmerge_opening is a kept operator tool. Pydantic fields, urllib handler hooks and
+unmerge_opening is a kept operator tool. Pydantic fields, urllib and HTMLParser handler hooks and
 row attributes below are read by their frameworks, not by name.
 """
 # ruff: noqa
@@ -37,3 +37,6 @@ _._create_connection  # unused attribute (rolewatch/source_http.py:69)
 _.http_open  # unused method (rolewatch/source_http.py:92)
 _.https_open  # unused method (rolewatch/source_http.py:97)
 STALE_AFTER  # unused variable (rolewatch/workday_feed.py:39)
+handle_starttag  # HTMLParser hooks (rolewatch/boards/common.py, career.py, application.py)
+handle_endtag
+handle_data

@@ -2,6 +2,7 @@
 import re
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from .. import source_http
 from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, jsonld, oracle, personio, pinpoint,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, employment_terms, https_parts,
@@ -36,7 +37,8 @@ UNWATCHABLE_KINDS = frozenset({*FEEDS, "jsonld"})
 # A feed ad that names no employer is saved under this name, never under the feed's publisher.
 UNDISCLOSED_EMPLOYER = "Not disclosed"
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
-ENTERPRISE_KINDS = frozenset({"workday", "icims", "oracle", "taleo", "successfactors"})
+ENTERPRISE_KINDS = frozenset(kind for kind, adapter in ADAPTERS.items()
+                             if set(adapter.search_domains) & set(source_http.PROXIED_DOMAINS))
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
 # The harvest reads these kinds' search domains. Discovery keeps searching only the hosts it searched before idx-2c and idx-2d.
 INDEX_ONLY_KINDS = frozenset({"recruitee", "personio", "pinpoint", "bamboohr", "rippling", *ENTERPRISE_KINDS - {"workday"}})

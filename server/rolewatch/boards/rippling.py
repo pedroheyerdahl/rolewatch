@@ -62,7 +62,7 @@ def _salary(raw):
 
 
 ADAPTER = Adapter(
-    (("api.rippling.com",), _BOARD, ""),
+    (("api.rippling.com",), _BOARD),
     opening=(rf"/(?:[a-z]{{2}}-[A-Z]{{2}}/)?(?P<company>{SITE_SLUG})/jobs/(?P<req>{_UUID})",
              "https://api.rippling.com/platform/api/ats/v1/board/{name}/jobs", None),
     public_host=("ats.rippling.com",), detail_targets=_targets, fetch_detail=_detail, salary=_salary,

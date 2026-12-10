@@ -41,7 +41,7 @@ def _salary(raw):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(r"/(postings)\.json"), ""),
+    (_HOST, re.compile(r"/(postings)\.json")),
     opening=(_OPENING, "https://{host}/postings.json", None),
     read_board=_read_board, places=places, salary=_salary,
     description=lambda raw: format_description([((raw.get(header) or "Details") if header else "Role", raw.get(field))

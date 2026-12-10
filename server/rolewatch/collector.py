@@ -216,17 +216,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             raise PartialBoardRead(postings, error, closed_requisitions=closed)
         return postings
 
-    payload = source_http.fetch_json(f"{source['url']}?{adapter.route[2]}")
-    if adapter.list_rows:
-        jobs = adapter.list_rows(payload)
-    else:
-        jobs = payload.get("jobs") if isinstance(payload, dict) else None
-    if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
-        raise ValueError("Invalid ATS response")
-    jobs = [raw for raw in jobs if raw.get("isListed") is not False]
-    if adapter.merge_openings:
-        jobs = adapter.merge_openings(jobs)
-    return [_normalize(source, raw) for raw in jobs]
+    raise ValueError(f"{kind} boards are read through their change feed")
 
 
 def collect_changes(source, since):

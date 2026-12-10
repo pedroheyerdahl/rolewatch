@@ -11,8 +11,6 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
-from protego import Protego
-
 from .. import source_http
 from .career import PageWithoutPosting, employer_name, page_job_postings, schema_posting, schema_salary
 from .common import Adapter, url_parts
@@ -21,7 +19,9 @@ _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0
 _SITEMAP = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/([A-Za-z0-9][A-Za-z0-9._-]{0,99})")
 # Sitemap files one read or one site's discovery follows, counting nested sitemap indexes.
 MAX_SITEMAP_FILES = 50
-MAX_SITEMAP_BYTES = 50_000_000  # The sitemap protocol's own limit, uncompressed.
+# The sitemap protocol's own limits: 50 MB uncompressed and 50,000 URLs.
+MAX_SITEMAP_BYTES = 50_000_000
+MAX_SITEMAP_ENTRIES = 50_000
 # Pages a read fetches that the index does not hold yet, newest first. A first read of a large site takes
 # several crawls, so one crawl of thousands of new sites still fits between slots.
 NEW_PAGES_PER_READ = 50
@@ -55,17 +55,16 @@ def _fetch(url, accept):
 
 def _robots(host):
     """The site's robots.txt rules, read as RFC 9309 specifies. A missing robots.txt allows everything."""
+    def status(url):
+        try:
+            return 200, _fetch(url, "text/plain")[1]
+        except HTTPError as error:
+            error.close()
+            return error.code, b""
     try:
-        _, body = _fetch(f"https://{host}/robots.txt", "text/plain")
-    except HTTPError as error:
-        if error.code in (401, 403):
-            error.close()
-            raise SiteBlocked(f"{host} refuses robots.txt") from error
-        if 400 <= error.code < 500:
-            error.close()
-            return Protego.parse("")
-        raise
-    return Protego.parse(body.decode("utf-8", errors="replace"))
+        return source_http.read_robots(host, status)
+    except source_http.RobotsRefused as error:
+        raise SiteBlocked(str(error)) from error
 
 
 def _tag(element):
@@ -101,7 +100,9 @@ def _sitemap(url):
                 root = element
             elif event == "end" and _tag(element) in ("url", "sitemap"):
                 entries[_text(element, "loc")] = _text(element, "lastmod")
-                root.clear()  # Keep memory flat on a sitemap of 50,000 URLs.
+                if len(entries) > MAX_SITEMAP_ENTRIES:
+                    raise ValueError(f"Sitemap {url} lists more than {MAX_SITEMAP_ENTRIES} URLs")
+                root.clear()  # Keep memory flat.
     except ElementTree.ParseError as error:
         raise ValueError(f"Invalid sitemap {url}") from error
     if root is None or _tag(root) not in ("urlset", "sitemapindex"):
@@ -243,8 +244,10 @@ def _discover_host(host):
     try:
         for root in _sitemap_roots(robots, host):
             for sitemap, pages in sitemap_pages(root, robots, seen=seen, failures=failures):
+                if not pages or not _registrable(sitemap):  # A sitemap that cannot be registered needs no sample.
+                    continue
                 sample = _sample(pages[:SAMPLE_PAGES], read)
-                if pages and sum(row is not None for row in sample) * 2 > len(sample) and _registrable(sitemap):
+                if sum(row is not None for row in sample) * 2 > len(sample):
                     found.setdefault(sitemap, pages)
     except TooManySitemaps:
         pass  # Keep the job sitemaps found before the limit.
@@ -282,7 +285,7 @@ def discover(domain):
 
 
 ADAPTER = Adapter(
-    (_HOST, _SITEMAP, ""),
+    (_HOST, _SITEMAP),
     detail_targets=_listed_pages, fetch_detail=read_page, target_requisition=lambda _source, url: requisition(url),
     salary=schema_salary, new_detail_limit=NEW_PAGES_PER_READ,
     expired=lambda raw: isinstance(raw.get("jobPosting"), dict) and expired(raw["jobPosting"]),

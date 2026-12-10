@@ -2,7 +2,7 @@
 import re
 
 from .. import source_http
-from .common import Adapter, TENANT, VisibleText, plain
+from .common import Adapter, TENANT, element_text, plain
 
 _BREEZY_DOMAIN = "breezy.hr"
 _BREEZY_HOST = re.compile(rf"({TENANT})\.{re.escape(_BREEZY_DOMAIN)}")
@@ -27,38 +27,13 @@ def _breezy_salary(raw):
     return text or "Not disclosed", None
 
 
-class _BreezyDescription(VisibleText):
-    def __init__(self):
-        super().__init__()
-        self.depth = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "div" and (self.depth or "description" in (dict(attrs).get("class") or "").split()):
-            self.depth += 1
-        if self.depth:
-            super().handle_starttag(tag, attrs)
-
-    def handle_endtag(self, tag):
-        if self.depth:
-            super().handle_endtag(tag)
-            if tag == "div":
-                self.depth -= 1
-
-    def handle_data(self, data):
-        if self.depth:
-            super().handle_data(data)
-
-
 def _breezy_detail(source, row):
     slug = row.get("friendly_id")
     match = re.fullmatch(_BREEZY_POSTING, f"/p/{slug}")
     if not match or match["req"] != row.get("id") or not row.get("name"):
         raise ValueError("Invalid Breezy listing identity")
     url = source["url"][:-len("/json")] + match[0]
-    parser = _BreezyDescription()
-    parser.feed(source_http.fetch(url, "text/html").decode("utf-8", errors="replace"))
-    parser.close()
-    description = plain("".join(parser.parts))
+    description = element_text(source_http.fetch_text(url), "div.description")
     if not description:
         raise ValueError("Breezy opening lacks a published description")
     locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
@@ -71,7 +46,7 @@ def _breezy_detail(source, row):
 
 
 ADAPTER = Adapter(
-    (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
+    (_BREEZY_HOST, re.compile(r"/(json)/?")),
     opening=(_BREEZY_POSTING, "https://{host}/json", None),
     detail_targets=_breezy_targets, target_requisition=lambda _source, row: row["id"], fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
     search_domains=(_BREEZY_DOMAIN,),
