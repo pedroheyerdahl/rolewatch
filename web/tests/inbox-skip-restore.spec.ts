@@ -35,7 +35,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   const summary = runSummary(false);
   await mockLatestRun(page, () => ({
     ...summary,
-    latest_search: { ...summary.latest, phase: 'paused' },
+    latest_search: { ...summary.latest_search, phase: 'paused' },
     onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },
   }));
   await page.route('**/api/jobs/browse?*', async (route) => {

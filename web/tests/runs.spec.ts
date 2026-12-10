@@ -144,7 +144,12 @@ test('inbox refreshes an older first page, then waits until deferred work can re
   await mockLatestRun(page, () => {
     statusReads++;
     const summary = runSummary(true, revision);
-    return { ...summary, polling, latest: { ...summary.latest, phase: 'screening' } };
+    return {
+      ...summary,
+      polling,
+      search_running: true,
+      latest_search: { ...summary.latest_search, phase: 'screening' },
+    };
   });
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   await page.route('**/api/jobs/browse?*', (route) =>
@@ -497,7 +502,7 @@ test('the empty inbox starts a search and shows progress and incomplete results'
         ...summary,
         active_run_id: activeRun,
         multiple_cancel_targets: multipleCancelTargets,
-        latest_search: { ...summary.latest, phase },
+        latest_search: { ...summary.latest_search, phase },
         search_running: searchRunning,
         screening_billing_blocked: phase === 'paused',
       },
@@ -723,13 +728,10 @@ test('a run that finishes between idle polls refreshes the inbox, counts, and op
   await page.clock.install();
   const job = { ...pollingJob, outcome: 'plausible' };
   const newJob = { ...job, id: 'new-posting', title: 'Analytics Engineer' };
-  const firstRun = { ...runSummary(false).latest, finished_at: '2026-11-24T12:00:15Z' };
+  const firstRun = { ...runSummary(false).latest_search, finished_at: '2026-11-24T12:00:15Z' };
   let complete = false;
   await mockLatestRun(page, () => ({
     ...runSummary(false, complete ? '1' : '0'),
-    latest: complete
-      ? { ...firstRun, created_at: '2026-11-24T13:00:00Z', finished_at: '2026-11-24T13:00:10Z' }
-      : firstRun,
     latest_search: firstRun,
   }));
   await mockBrowse(
@@ -785,9 +787,10 @@ test('a failed search shows a temporary link to its history even with jobs in th
   let phase = 'ready';
   await mockLatestRun(page, () => ({
     ...runSummary(phase === 'collecting'),
-    latest:
+    search_running: ['queued', 'collecting', 'screening'].includes(phase),
+    latest_search:
       phase === 'ready'
-        ? runSummary(false).latest
+        ? runSummary(false).latest_search
         : { ...run, phase, finished_at: phase === 'error' ? run.finished_at : null },
   }));
   await mockBrowse(page, () => [pollingJob]);

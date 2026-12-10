@@ -7,10 +7,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { api, jobCountsQuery, refreshQueries } from '../lib/api-client';
 import {
-  ACTIVE_RUN_PHASES,
   ACTIVE_RUN_POLL_MS,
   changeSearchRun,
   IDLE_RUN_POLL_MS,
+  isRunInProgress,
   startSearch,
   waitsForScreeningBudget,
   type SearchRunAction,
@@ -20,12 +20,8 @@ import { RunProgress } from './run-progress';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import Link from 'next/link';
 
-function isActiveRun(run: Run) {
-  return ACTIVE_RUN_PHASES.includes(run.phase) || run.phase === 'paused';
-}
-
 function hasRunWork(run: Run) {
-  return isActiveRun(run) || run.pending_assessments > 0;
+  return isRunInProgress(run.phase) || run.pending_assessments > 0;
 }
 
 export function SearchRuns() {
@@ -58,9 +54,7 @@ export function SearchRuns() {
       query.state.data?.some(
         (run) =>
           run.current_assessment ||
-          (run.phase !== 'paused' &&
-            !waitsForScreeningBudget(run) &&
-            (ACTIVE_RUN_PHASES.includes(run.phase) || run.pending_assessments > 0)),
+          (run.phase !== 'paused' && !waitsForScreeningBudget(run) && hasRunWork(run)),
       )
         ? ACTIVE_RUN_POLL_MS
         : IDLE_RUN_POLL_MS,
@@ -83,8 +77,8 @@ export function SearchRuns() {
   }, [countsRevision, queryClient, runs]);
 
   const latestSearch = runs?.find((run) => run.kind === 'search');
-  const activeRuns = runs?.filter(isActiveRun) ?? [];
-  const recentRuns = runs?.filter((run) => !isActiveRun(run)) ?? [];
+  const activeRuns = runs?.filter((run) => isRunInProgress(run.phase)) ?? [];
+  const recentRuns = runs?.filter((run) => !isRunInProgress(run.phase)) ?? [];
   const activeSearch = runs?.some((run) => run.blocks_search);
   const retrySearch = latestSearch?.phase === 'error';
   const {
@@ -115,7 +109,9 @@ export function SearchRuns() {
       latest={run === latestSearch}
       busy={busy}
       pendingAction={action && 'id' in action && action.id === run.id ? action.kind : undefined}
-      onCancel={isActiveRun(run) ? () => runAction({ kind: 'cancel', id: run.id }) : undefined}
+      onCancel={
+        isRunInProgress(run.phase) ? () => runAction({ kind: 'cancel', id: run.id }) : undefined
+      }
       onRetry={
         run.kind === 'rescreen' && run.phase === 'error'
           ? () => runAction({ kind: 'retry', id: run.id })

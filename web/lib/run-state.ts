@@ -11,6 +11,15 @@ export const inboxRunSummaryQuery = apiQuery<RunSummary>('runs/latest?include_on
 ]);
 export const runSummaryQuery = apiQuery<RunSummary>('runs/latest', ['run-latest']);
 
+export function runSummaryQueryFor(inInbox: boolean) {
+  return inInbox ? inboxRunSummaryQuery : runSummaryQuery;
+}
+
+/** A run that is working or paused, as opposed to finished. */
+export function isRunInProgress(phase: Run['phase']) {
+  return ACTIVE_RUN_PHASES.includes(phase) || phase === 'paused';
+}
+
 export const RUN_PHASES = {
   queued: 'Queued',
   collecting: 'Collecting openings',
@@ -30,7 +39,7 @@ export function waitsForScreeningBudget(run: Run) {
   );
 }
 
-function invalidateRuns(queryClient: QueryClient) {
+export function invalidateRuns(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ['runs'] });
   void queryClient.invalidateQueries({ queryKey: ['run-latest'] });
 }

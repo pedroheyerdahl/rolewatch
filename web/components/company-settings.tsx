@@ -2,7 +2,7 @@ import { useT } from './locale-provider';
 import { settingsMessages } from '../lib/settings-messages';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiQuery, send } from '../lib/api-client';
+import { api, apiQuery, invalidateJobs, send } from '../lib/api-client';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 
 type CompanySettingsData = {
@@ -32,7 +32,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ['companies'] }),
-        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        invalidateJobs(queryClient),
       ]),
   });
   const busy = change.isPending;

@@ -33,13 +33,7 @@ import {
   type ApplicationStage,
   type ApplicationStatus,
 } from '../lib/job-status';
-import {
-  ACTIVE_RUN_PHASES,
-  changeSearchRun,
-  inboxRunSummaryQuery,
-  runSummaryQuery,
-  startSearch,
-} from '../lib/run-state';
+import { changeSearchRun, runSummaryQueryFor, startSearch } from '../lib/run-state';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import {
@@ -170,7 +164,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   );
   const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
   const summaryQuery = useQuery({
-    ...(runView === 'review' ? inboxRunSummaryQuery : runSummaryQuery),
+    ...runSummaryQueryFor(runView === 'review'),
     enabled: false,
     subscribed: !!runView,
   });
@@ -583,10 +577,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       onChange={(values) => changeFilter('status', values)}
     />
   );
-  const latest =
-    runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
-  const activeSearch =
-    runSummary?.search_running ?? (latest && ACTIVE_RUN_PHASES.includes(latest.phase));
+  const latest = runSummary?.latest_search;
+  const activeSearch = runSummary?.search_running;
   const activeInboxRunId = runSummary?.active_run_id;
   const emptyInbox = inInbox && !filtered && page === 0 && jobs?.length === 0;
   const onboarding = inInbox ? runSummary?.onboarding : undefined;
