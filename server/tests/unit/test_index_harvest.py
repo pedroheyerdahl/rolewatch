@@ -7,7 +7,7 @@ def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(mon
     from rolewatch import index_harvest
     from rolewatch.boards.common import Adapter
 
-    adapter = Adapter((re.compile(r"([a-z0-9-]+)\.acmeats\.example"), re.compile(r"/(jobs)/?"), ""),
+    adapter = Adapter((re.compile(r"([a-z0-9-]+)\.acmeats\.example"), re.compile(r"/(jobs)/?")),
                       opening=(r"/jobs/(?P<req>\d+)", "https://{host}/jobs", None),
                       search_domains=("acmeats.example",))
     monkeypatch.setitem(boards.ADAPTERS, "acmeats", adapter)
