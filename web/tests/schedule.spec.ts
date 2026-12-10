@@ -86,9 +86,14 @@ test(
   },
 );
 
-test('loads a saved weekly schedule with the standard frequency options', async ({ page }) => {
+test('loads a saved weekly schedule and saves it with one time and a weekday', async ({ page }) => {
   const schedule = { mode: 'weekly', weekdays: [0, 2], times: ['09:00'], timezone: 'UTC' };
-  await page.route('**/api/schedule', (route) => route.fulfill({ json: schedule }));
+  const saved: unknown[] = [];
+  await page.route('**/api/schedule', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: schedule });
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({ json: schedule });
+  });
   await page.goto('/settings/schedule');
   await expect(page.getByLabel('Time', { exact: true })).toHaveValue('09:00');
   await expect(page.getByLabel('Monday')).toBeChecked();
@@ -98,24 +103,13 @@ test('loads a saved weekly schedule with the standard frequency options', async 
     'Daily',
     'Weekly',
   ]);
-});
-
-test('saves a weekly schedule with one time and needs a weekday', async ({ page }) => {
-  const saved: unknown[] = [];
-  await page.route('**/api/schedule', (route) => {
-    if (route.request().method() === 'GET')
-      return route.fulfill({
-        json: { mode: 'weekly', weekdays: [0], times: ['09:00'], timezone: 'UTC' },
-      });
-    saved.push(route.request().postDataJSON());
-    return route.fulfill({ json: saved[0] });
-  });
-  await page.goto('/settings/schedule');
+  await page.keyboard.press('Escape');
   const save = page.getByRole('button', { name: 'Save schedule' });
   await page.getByLabel('Monday').uncheck();
+  await page.getByLabel('Wednesday').uncheck();
   await expect(save).toBeDisabled();
-  await page.getByLabel('Wednesday').check();
+  await page.getByLabel('Friday').check();
   await save.click();
   await expect(page.getByText('Schedule saved.')).toBeVisible();
-  expect(saved).toEqual([{ mode: 'weekly', times: ['09:00'], weekdays: [2], timezone: 'UTC' }]);
+  expect(saved).toEqual([{ mode: 'weekly', times: ['09:00'], weekdays: [4], timezone: 'UTC' }]);
 });
