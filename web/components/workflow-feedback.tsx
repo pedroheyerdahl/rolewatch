@@ -10,6 +10,14 @@ export function ApiErrorText({ message }: { message: string }) {
   return translate(useLocale(), apiMessages, message);
 }
 
+export function ErrorAlert({ message, id }: { message: string; id?: string }) {
+  return (
+    <div id={id} className="error" role="alert">
+      <ApiErrorText message={message} />
+    </div>
+  );
+}
+
 export function RetryAlert({
   error,
   onRetry,

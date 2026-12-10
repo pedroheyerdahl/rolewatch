@@ -7,14 +7,15 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
 import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
-import { apiQuery, send } from '../lib/api-client';
+import { apiQuery, invalidateJobs, send } from '../lib/api-client';
+import { invalidateRuns } from '../lib/run-state';
 import { CompanySettings } from './company-settings';
 import { PayPreferences } from './pay-preferences';
 import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
 import { WorkspaceIcon } from './workspace-icon';
-import { Chip, TagInput, toggleValue } from './input-controls';
-import { ApiErrorText, RetryAlert, SavedNotice } from './workflow-feedback';
+import { Chip, TagList, toggleValue } from './input-controls';
+import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 
 const employmentTypes = [
   ['full-time', 'Full-time'],
@@ -95,19 +96,19 @@ const countryAliases = new Map([
   ['us', 'united states'],
   ['usa', 'united states'],
 ]);
-const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
-
 function Tags({
   label,
   help,
   values,
   disabled,
+  maxLength,
   onChange,
 }: {
   label: string;
   help: string;
   values: string[];
   disabled: boolean;
+  maxLength?: number;
   onChange: (values: string[]) => void;
 }) {
   const t = useT(settingsMessages);
@@ -115,22 +116,13 @@ function Tags({
     <div className="preferences-tag-field" data-pending-action={disabled || undefined}>
       <h3>{label}</h3>
       <p>{help}</p>
-      <div className="input-chips">
-        {values.map((value, i) => (
-          <Chip
-            key={value}
-            label={value}
-            disabled={disabled}
-            removeLabel={t('Remove {value} from {label}', { value, label })}
-            onRemove={() => onChange(values.filter((_, j) => j !== i))}
-          />
-        ))}
-      </div>
-      <TagInput
+      <TagList
         values={values}
         onChange={onChange}
         inputLabel={t('Add {label}', { label })}
+        removeLabel={(value) => t('Remove {value} from {label}', { value, label })}
         disabled={disabled}
+        maxLength={maxLength}
       />
     </div>
   );
@@ -258,22 +250,14 @@ export function SearchPreferences({
       criteria: SearchPreferencesData;
       returnAfterSave: boolean;
       submittedFrom: string;
-    }) =>
-      send<SearchPreferencesData>('criteria', 'PUT', {
-        ...criteria,
-        titles: terms(criteria.titles),
-        skills: terms(criteria.skills),
-        avoid: terms(criteria.avoid),
-        avoid_required_duties: terms(criteria.avoid_required_duties ?? []),
-      }),
+    }) => send<SearchPreferencesData>('criteria', 'PUT', criteria),
     onSuccess: async (saved, { returnAfterSave, submittedFrom }) => {
       await queryClient.cancelQueries({ queryKey: ['criteria'] });
       queryClient.setQueryData(['criteria'], saved);
       setDraft(null);
       setEmployerDraft(null);
-      for (const key of ['jobs', 'runs', 'run-latest']) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
+      void invalidateJobs(queryClient);
+      invalidateRuns(queryClient);
       const { pathname, search } = window.location;
       if (returnAfterSave && pathname + search === submittedFrom) {
         router.push('/inbox');
@@ -325,7 +309,7 @@ export function SearchPreferences({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!busy && !loadingSuggestions) {
-      if (guidedSetup && !terms(criteria.skills).length) {
+      if (guidedSetup && !criteria.skills.length) {
         setShowTargetError(true);
         return;
       }
@@ -352,9 +336,9 @@ export function SearchPreferences({
     employer_locations: locations,
     employment_types: selectedEmploymentTypes,
     excluded_posting_languages: selectedLanguages,
+    work_arrangements: selectedArrangements,
+    target_levels: targetLevels,
   } = criteria;
-  const selectedArrangements = criteria.work_arrangements ?? [];
-  const targetLevels = criteria.target_levels ?? [];
   const canAddCountry = authorizationOptions.length > 1;
   const query = locationSearch.trim().toLowerCase();
   const nameQuery = countryAliases.get(query) ?? query;
@@ -420,11 +404,7 @@ export function SearchPreferences({
                 'Suggestions replace the titles and responsibilities in this form. You can edit them before saving.',
               )}
             </p>
-            {suggestions.error && (
-              <p className="error" role="alert">
-                <ApiErrorText message={suggestions.error.message} />
-              </p>
-            )}
+            {suggestions.error && <ErrorAlert message={suggestions.error.message} />}
             {suggestionStatus && (
               <p className="notice" role="status">
                 {suggestionStatus}
@@ -457,8 +437,9 @@ export function SearchPreferences({
                     key={field}
                     label={t(label)}
                     help={t(help)}
-                    values={criteria[field] ?? []}
+                    values={criteria[field]}
                     disabled={loadingSuggestions && (field === 'titles' || field === 'skills')}
+                    maxLength={field === 'skills' ? 2000 : undefined}
                     onChange={(values) => onChange({ ...criteria, [field]: values })}
                   />
                 ))}
@@ -759,16 +740,12 @@ export function SearchPreferences({
       >
         {busy ? t('Saving…') : guidedSetup ? t('Save and continue') : t('Save search preferences')}
       </button>
-      {guidedSetup && showTargetError && !terms(criteria.skills).length && (
+      {guidedSetup && showTargetError && !criteria.skills.length && (
         <p className="error" role="alert">
           {t('Add at least one target responsibility before continuing.')}
         </p>
       )}
-      {save.error && (
-        <p className="error" role="alert">
-          <ApiErrorText message={save.error.message} />
-        </p>
-      )}
+      {save.error && <ErrorAlert message={save.error.message} />}
       {save.isSuccess && <SavedNotice>{t('Search preferences saved.')}</SavedNotice>}
     </section>
   );
