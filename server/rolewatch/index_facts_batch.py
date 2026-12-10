@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
 from itertools import islice
+from time import monotonic
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
@@ -26,6 +27,7 @@ MAX_BATCHES = 12
 # Each read's input is counted by the provider before it is held, one free call per read. At 12 at a time a 16k-read
 # batch took about 20 minutes to prepare, which capped the backlog near 40k reads an hour.
 COUNT_CONCURRENCY = 48
+RENEW_SECONDS = 60
 
 
 def pending(conn):
@@ -193,6 +195,17 @@ def result_usage(row, *, chat=False):
     return ResultUsage(cost, input_tokens, output_tokens, cached, written, reported=True)
 
 
+def holding_lease(lines, claim_id):
+    """Yield the lines, renewing the lease while grounding tens of thousands of readings outlasts its five minutes."""
+    renewed_at = monotonic()
+    for line in lines:
+        if monotonic() - renewed_at >= RENEW_SECONDS:
+            with store.db(control=True) as conn:
+                index_store.renew_description_facts(conn, claim_id)
+            renewed_at = monotonic()
+        yield line
+
+
 def collect(client, job, claim_id):
     if job["batch_id"] is None:
         dispatch(client, job, claim_id)
@@ -214,7 +227,7 @@ def collect(client, job, claim_id):
             lines = client.files.content(file_id).text.splitlines()
         except NotFoundError:
             continue
-        for line in lines:
+        for line in holding_lease(lines, claim_id):
             store.check_worker_stopping()
             row = json.loads(line)
             key = row.get("custom_id")

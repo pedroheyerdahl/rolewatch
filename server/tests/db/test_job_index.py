@@ -1949,6 +1949,22 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
             assert check(merge(boards[titles[row["id"]]], saved[step]), settings).outcome == "continue"
 
 
+def test_collecting_a_big_batch_keeps_the_facts_lease_alive(disposable_database, monkeypatch):
+    claim = uuid4()
+    with store.db(control=True) as conn:
+        assert index_store.claim_description_facts(conn, claim)
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()+interval '1 second'")
+    monkeypatch.setattr(index_facts_batch, "RENEW_SECONDS", 0)
+    assert list(index_facts_batch.holding_lease(["a", "b"], claim)) == ["a", "b"]
+    row, = index_rows("SELECT expires_at > clock_timestamp() + interval '4 minutes' AS renewed FROM rolewatch_index.description_facts_lease")
+    assert row["renewed"]
+    # A lease that expired while the lines were read is lost, so the stale poll stops instead of racing a new one.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.description_facts_lease SET expires_at=clock_timestamp()-interval '1 second'")
+    with pytest.raises(CancelledError):
+        list(index_facts_batch.holding_lease(["a"], claim))
+
+
 def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards, location_batch, monkeypatch):
     facts_boards.rows[BOARD] = [listing(1)]
     crawl()
