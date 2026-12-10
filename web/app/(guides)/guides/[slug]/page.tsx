@@ -2,6 +2,7 @@ import { compiler, RuleType, sanitizer } from 'markdown-to-jsx/react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import Script from 'next/script';
 import { randomUUID } from 'node:crypto';
 import {
   Children,
@@ -11,8 +12,9 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { GuideView } from '../../../../components/landing-analytics';
+import { GuideView, LandingLink } from '../../../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
+import { googleAdsScript, googleAdsSignupSettings } from '../../../../lib/google-ads';
 import { findGuideEdition } from '../../../../lib/guides';
 import {
   campaignPath,
@@ -134,7 +136,14 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   const showSignup = pilotEnabled() && openSignupEnabled();
   const websiteId = showSignup ? process.env.UMAMI_WEBSITE_ID : undefined;
   const visit = websiteId ? `${guide.slug}:${randomUUID()}` : undefined;
-  const campaign = campaignQuery(await searchParams);
+  const query = await searchParams;
+  const campaign = campaignQuery(query);
+  const googleAds =
+    showSignup &&
+    campaign.get('utm_source') === 'google_ads_br' &&
+    [query.gclid, query.gbraid, query.wbraid].some((click) => typeof click === 'string' && click)
+      ? googleAdsSignupSettings()
+      : undefined;
   const landingCampaign = new URLSearchParams({
     utm_source: 'guide',
     ...Object.fromEntries(campaign),
@@ -143,9 +152,9 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   const signupHref = showSignup ? signupEntryPath(campaign, visit) : undefined;
   const signupAction = signupHref ? (
     <div className="guide-signup">
-      <Link href={signupHref} prefetch={false} className="button-link">
+      <LandingLink href={signupHref} className="button-link">
         {labels.signup}
-      </Link>
+      </LandingLink>
       <small>{labels.freeBeta}</small>
     </div>
   ) : null;
@@ -163,6 +172,7 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
       )}
       signupHref={signupHref}
     >
+      {googleAds && <Script id="google-ads-guide">{googleAdsScript(googleAds)}</Script>}
       {visit && websiteId && (
         <GuideView
           websiteId={websiteId}
