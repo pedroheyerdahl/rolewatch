@@ -2,50 +2,26 @@
 
 import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
-import type { MessageValues } from '../lib/locale';
 import { workspaceMessages } from '../lib/workspace-messages';
 
-import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  apiQuery,
-  invalidateJobs,
-  jobMetadataQuery,
-  refreshQueries,
-  send,
-} from '../lib/api-client';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { apiQuery, jobMetadataQuery } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
-import type {
-  SearchPreferencesData,
-  JobBrowse,
-  JobDetail,
-  JobFacetName,
-  JobRow,
-} from '../lib/types';
-import {
-  jobStatusLabel,
-  NOT_APPLIED,
-  SUBMITTED,
-  type ApplicationStage,
-  type ApplicationStatus,
-} from '../lib/job-status';
-import { changeSearchRun, runSummaryQueryFor, startSearch } from '../lib/run-state';
+import type { JobBrowse, JobFacetName } from '../lib/types';
+import { jobStatusLabel } from '../lib/job-status';
+import { runSummaryQueryFor } from '../lib/run-state';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
-import {
-  SelectedJob,
-  type CompanyAction,
-  type JobAction,
-  type ReviewDecision,
-} from './selected-job';
+import { SelectedJob } from './selected-job';
 import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
+import { useJobActions, useJobFilters, type JobSelection } from './use-job-workspace';
 
 const JOBS_PER_PAGE = 10;
 const NOTICE_DURATION = 8_000;
@@ -103,37 +79,12 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const jobView = JOB_VIEWS[queue];
   const inInbox = queue === 'review';
   const applicationView = queue === 'applications';
-  const searchParams = useSearchParams();
-  const requestedDays = searchParams.get('days');
-  const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
-  const filters = {
-    title: searchParams.getAll('title'),
-    place: searchParams.getAll('place'),
-    status: searchParams.getAll('status'),
-  };
-  const q = searchParams.get('q') || '';
-  const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
-  const requestedPay = searchParams.get('pay');
-  const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
-  const eligibility = searchParams.get('eligibility') || '';
-  const query = new URLSearchParams({ queue });
-  if (eligibility) query.set('eligibility', eligibility);
-  if (q) query.set('q', q);
-  if (pay) query.set('pay', pay);
-  if (days) query.set('days', days);
-  for (const [name, values] of Object.entries(filters)) {
-    values.forEach((value) => query.append(name, value));
-  }
-  const filtersQuery = query.toString();
-  const jobsQuery = `${filtersQuery}&sort=${sort}`;
+  const { searchParams, filters, q, sort, pay, days, eligibility, filtersQuery, jobsQuery } =
+    useJobFilters(queue);
   const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
-  const [selection, setSelection] = useState<{
-    viewKey: string;
-    id: string;
-    cardId?: string;
-  } | null>(null);
+  const [selection, setSelection] = useState<JobSelection>(null);
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
@@ -154,14 +105,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     searchField.current?.focus();
   }, [searchParams]);
 
-  const queryClient = useQueryClient();
-  const refreshJobs = useCallback(
-    (...keys: string[][]) => {
-      void invalidateJobs(queryClient);
-      for (const queryKey of keys) void refreshQueries(queryClient, queryKey);
-    },
-    [queryClient],
-  );
   const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
   const summaryQuery = useQuery({
     ...runSummaryQueryFor(runView === 'review'),
@@ -204,6 +147,24 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     }
   }, [firstId, selectedId, viewKey]);
 
+  const {
+    action,
+    application,
+    busy,
+    cancelRun,
+    clearError,
+    clearNotice,
+    companyAction,
+    decide,
+    dismissFirstSearch,
+    error,
+    notice,
+    pendingAction,
+    refreshJobs,
+    review,
+    search,
+    undo,
+  } = useJobActions({ queue, viewKey, browseQueryKey, jobs, setSelection });
   const summaryLoaded = !!runSummary;
   const listingRevision = listing?.inbox_revision;
   const lastRevision = useRef<bigint | undefined>(undefined);
@@ -216,304 +177,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     if (advanced || staleListing) refreshJobs(['job']);
     lastRevision.current = revision;
   }, [inboxRevision, listingRevision, refreshJobs]);
-
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState<{
-    message: keyof typeof jobMessages;
-    values?: MessageValues;
-    jobId?: string;
-    autoDismiss?: boolean;
-    recoverFocus?: boolean;
-    undo?:
-      | { kind: 'decision'; id: string; version: string; eventId: number }
-      | { kind: 'application'; id: string; eventId: number };
-  } | null>(null);
-  const clearNotice = useCallback(() => setNotice(null), []);
-
-  const clearError = () => setError('');
-  const refreshJob = (id: string) => refreshJobs(['job', id]);
-  const {
-    mutate: runAction,
-    isPending: busy,
-    variables: action,
-  } = useMutation({
-    mutationFn: ({
-      perform,
-    }: {
-      target: string;
-      jobAction?: JobAction;
-      workspaceAction?: 'search' | 'first-search' | 'cancel' | 'undo' | 'dismiss-setup';
-      perform: () => Promise<void>;
-    }) => perform(),
-    onMutate: () => {
-      clearError();
-      setNotice((current) => (current?.undo ? current : null));
-    },
-    onError: (error) => setError(error.message),
-  });
-  const pendingAction = busy ? action?.workspaceAction : undefined;
-
-  const search = (source: 'search' | 'first-search') =>
-    runAction({
-      target: 'workspace',
-      workspaceAction: source,
-      perform: async () => {
-        await startSearch(queryClient);
-      },
-    });
-
-  const cancelRun = (id: string) =>
-    runAction({
-      target: 'workspace',
-      workspaceAction: 'cancel',
-      perform: () =>
-        changeSearchRun(queryClient, id, 'cancel', () => {
-          setNotice({ message: 'Run cancelled.' });
-        }),
-    });
-
-  async function updateBrowseJobs(update: (jobs: JobRow[]) => JobRow[]) {
-    await queryClient.cancelQueries({ queryKey: browseQueryKey, exact: true });
-    queryClient.setQueryData<JobBrowse>(
-      browseQueryKey,
-      (current) => current && { ...current, jobs: update(current.jobs) },
-    );
-  }
-
-  async function updateApplication(
-    id: string,
-    status: ApplicationStatus,
-    eventId?: number | null,
-    closedAtStage?: ApplicationStage | null,
-  ) {
-    const jobKey = ['job', id];
-    await queryClient.cancelQueries({ queryKey: jobKey });
-    const update = {
-      status,
-      ...(closedAtStage !== undefined && { closed_at_stage: closedAtStage }),
-    };
-    queryClient.setQueryData<JobDetail>(
-      jobKey,
-      (job) =>
-        job && {
-          ...job,
-          ...update,
-          ...(status === NOT_APPLIED &&
-            job.status !== NOT_APPLIED && {
-              posting_clicked_at: null,
-              application_prompt_dismissed: false,
-            }),
-          ...(eventId !== undefined && { application_event_id: eventId }),
-        },
-    );
-    const changesQueue = queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
-    await updateBrowseJobs((jobs) =>
-      jobs.flatMap((job) => (job.id !== id ? [job] : changesQueue ? [] : [{ ...job, ...update }])),
-    );
-  }
-
-  const review = (job: JobDetail, decision: ReviewDecision) =>
-    runAction({
-      target: job.id,
-      jobAction: decision,
-      perform: async () => {
-        const jobKey = ['job', job.id];
-        try {
-          await send(`jobs/${job.id}/review`, 'POST', {
-            decision,
-            version: job.version,
-          });
-          const answered = decision !== 'accept';
-          if (answered) {
-            await queryClient.cancelQueries({ queryKey: jobKey });
-            queryClient.setQueryData<JobDetail>(
-              jobKey,
-              (current) => current && { ...current, profile_question: null },
-            );
-          }
-          setNotice({
-            message: answered ? 'Profile updated' : 'Job kept',
-            jobId: job.id,
-            recoverFocus: answered,
-          });
-          if (answered) await queryClient.invalidateQueries({ queryKey: ['profile'] });
-        } finally {
-          refreshJobs(['run-latest']);
-          await refreshQueries(queryClient, jobKey);
-        }
-      },
-    });
-
-  const application = (
-    job: JobDetail,
-    status: ApplicationStatus,
-    closedAtStage?: ApplicationStage | null,
-  ) =>
-    runAction({
-      target: job.id,
-      jobAction: 'application',
-      perform: async () => {
-        const recoverFocus = document.activeElement?.matches(':focus-visible');
-        try {
-          const update = {
-            status,
-            expected_status: job.status,
-            closed_at_stage: closedAtStage,
-            expected_event_id: job.application_event_id,
-          };
-          const { event_id } = await send<{ event_id?: number | null }>(
-            `jobs/${job.id}/application`,
-            'PATCH',
-            update,
-          );
-          await updateApplication(job.id, status, event_id, closedAtStage);
-          setNotice({
-            jobId: job.id,
-            message:
-              status === SUBMITTED ? 'Application marked submitted' : 'Application status updated',
-            recoverFocus,
-            undo:
-              event_id != null && status === SUBMITTED && job.status === NOT_APPLIED
-                ? { kind: 'application', id: job.id, eventId: event_id }
-                : undefined,
-          });
-        } finally {
-          refreshJob(job.id);
-        }
-      },
-    });
-
-  const companyAction = (job: JobDetail, action: CompanyAction) =>
-    runAction({
-      target: job.id,
-      jobAction: action,
-      perform: async () => {
-        if (action === 'watch') {
-          const result = await send<
-            { mode: 'board' } | { mode: 'discovery'; criteria: SearchPreferencesData }
-          >(`jobs/${job.id}/watch-company`, 'POST', {});
-          if (result.mode === 'discovery') {
-            await queryClient.cancelQueries({ queryKey: ['criteria'] });
-            queryClient.setQueryData(['criteria'], result.criteria);
-          }
-          void queryClient.invalidateQueries({ queryKey: ['companies'] });
-          setNotice({
-            jobId: job.id,
-            message:
-              result.mode === 'board'
-                ? 'Watching {company}.'
-                : 'Added {company} to preferred employers.',
-            values: { company: job.company },
-          });
-          return;
-        }
-        const recoverFocus = document.activeElement?.matches(':focus-visible');
-        await send('companies/block', 'PUT', { name: job.company, blocked: true });
-        const hidesJobs = inInbox || queue === 'screened_out';
-        if (hidesJobs) {
-          const employer = job.company.trim().toLowerCase();
-          const matches = (row: JobRow) => row.company.trim().toLowerCase() === employer;
-          await updateBrowseJobs((jobs) => jobs.filter((row) => !matches(row)));
-          setSelection((current) =>
-            current?.viewKey === viewKey &&
-            jobs?.some((row) => row.id === (current.cardId ?? current.id) && matches(row))
-              ? null
-              : current,
-          );
-        }
-        refreshJobs(['companies']);
-        setNotice({
-          jobId: hidesJobs ? undefined : job.id,
-          recoverFocus,
-          message: 'Jobs from {company} are now hidden from the Job inbox and Screened out.',
-          values: { company: job.company },
-        });
-      },
-    });
-
-  const decide = (
-    action: 'skip' | 'restore',
-    reason: string,
-    id: string,
-    version: string,
-    expected_status: ApplicationStatus,
-  ) =>
-    runAction({
-      target: id,
-      jobAction: action,
-      perform: async () => {
-        const recoverFocus = document.activeElement?.matches(':focus-visible');
-        try {
-          const { decision_id } = await send<{ decision_id?: number }>(
-            `jobs/${id}/${action}`,
-            'POST',
-            { version, reason, expected_status },
-          );
-          await updateBrowseJobs((jobs) => jobs.filter((job) => job.id !== id));
-          refreshJobs(['job', id], ['screening-feedback']);
-          setSelection((current) =>
-            current?.viewKey === viewKey && current.id === id ? null : current,
-          );
-          setNotice({
-            message: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
-            recoverFocus,
-            autoDismiss: action === 'skip',
-            undo: decision_id ? { kind: 'decision', id, version, eventId: decision_id } : undefined,
-          });
-        } catch (error) {
-          refreshJob(id);
-          throw error;
-        }
-      },
-    });
-
-  const undo = () => {
-    if (!notice?.undo) return;
-    const undo = notice.undo;
-    const recoverFocus = document.activeElement?.matches(':focus-visible');
-    runAction({
-      target: 'workspace',
-      workspaceAction: 'undo',
-      perform: async () => {
-        try {
-          if (undo.kind === 'decision') {
-            await send(`jobs/${undo.id}/undo`, 'POST', {
-              version: undo.version,
-              decision_id: undo.eventId,
-            });
-          } else {
-            const { event_id } = await send<{ event_id?: number | null }>(
-              `jobs/${undo.id}/application`,
-              'PATCH',
-              {
-                status: NOT_APPLIED,
-                expected_status: SUBMITTED,
-                expected_event_id: undo.eventId,
-              },
-            );
-            await updateApplication(undo.id, NOT_APPLIED, event_id);
-          }
-          setNotice({
-            message: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.',
-            jobId: undo.kind === 'application' ? undo.id : undefined,
-            recoverFocus,
-          });
-        } finally {
-          refreshJobs(['job', undo.id], ['screening-feedback']);
-        }
-      },
-    });
-  };
-
-  const dismissFirstSearch = () =>
-    runAction({
-      target: 'workspace',
-      workspaceAction: 'dismiss-setup',
-      perform: async () => {
-        await send('onboarding/dismiss', 'POST', {});
-        await queryClient.invalidateQueries({ queryKey: ['run-latest'] });
-      },
-    });
 
   const visibleQueries = [browseQuery, metadataQuery, ...(runView ? [summaryQuery] : [])];
   const queryError = visibleQueries.find((query) => query.error)?.error?.message;
