@@ -13,7 +13,6 @@ from .posting_facts import EmploymentType, PostingLanguage, RoleLevel, WorkArran
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
-BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
 # Preserve the shape of saved assessment versions and recorded model requests.
 LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 # The order of fields determines their order in the serialized model payload.
@@ -131,11 +130,6 @@ def criteria_from(profile: dict) -> dict:
 def stage_brief(criteria: dict, stage: str) -> dict:
     """Project normalized criteria and any supplied profile settings in payload order."""
     return {field: criteria[field] for field in STAGE_FIELDS[stage] if field in criteria}
-
-
-def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:
-    return (maximum is not None and minimum is not None and maximum < minimum
-            and any(character.isdecimal() for character in quote or ""))
 
 
 def search_setup_error(criteria: dict) -> str | None:

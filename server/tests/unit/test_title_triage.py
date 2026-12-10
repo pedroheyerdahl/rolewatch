@@ -21,7 +21,7 @@ BRIEF = {"titles": ["Data Engineer"], "skills": [], "avoid": []}
 
 
 def test_title_triage_keeps_decisions_from_batches_around_a_failure(monkeypatch):
-    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2, raising=False)
+    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
     source = {"title_triage": None}
 
     def triage(batch, brief):
@@ -48,6 +48,31 @@ def test_invalid_reply_passes_titles_through_and_reports_tokens(monkeypatch):
     assert worker.board_title_filter(source, BRIEF)(["Data Engineer"]) == set()
     assert source["title_triage"] is None
     assert source["title_triage_usage"] == {**usage, "failed_batches": 1}
+
+
+@pytest.mark.parametrize("failure", ["refusal", "length"])
+def test_a_refused_or_cut_reply_passes_titles_through_and_reports_tokens(monkeypatch, failure):
+    tokens = {"input_tokens": 20, "output_tokens": 2, "total_tokens": 22}
+
+    def invoke(*_args, **_kwargs):
+        if failure == "refusal":
+            raise graph.ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=tokens))
+        completion = SimpleNamespace(usage=SimpleNamespace(prompt_tokens=20, completion_tokens=2, total_tokens=22,
+                                                           prompt_tokens_details=None))
+        raise graph.LengthFinishReasonError(completion=completion)
+
+    monkeypatch.setattr(graph, "invoke_screening", invoke)
+    assert graph.triage_titles(["Data Engineer"], BRIEF) == (
+        None, {"model_calls": 1, "input_tokens": 20, "output_tokens": 2})
+
+
+def test_a_refusal_the_model_returns_raises_like_any_failed_call(monkeypatch):
+    refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
+    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(graph, "invoke_openai", lambda *args, **kwargs: {
+        "raw": refusal.raw_message, "parsed": None, "parsing_error": refusal})
+    with pytest.raises(graph.ModelRefusalError):
+        graph.invoke_screening(graph.TitleTriage, "prompt", {}, step="screening_fit", model=graph.FIT_MODEL)
 
 
 def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):

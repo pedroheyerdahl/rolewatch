@@ -4,8 +4,8 @@ from decimal import Decimal
 
 from .auth import local_workspace_id
 from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
-from .screening_runs import finish_rescreen, mark_inbox_changed
-from .store import POLICY, allow_workspace_email, bind_workspace, db, enqueue_run, migrate, profile_data, version_posting
+from .screening_runs import mark_inbox_changed, rescreen_postings
+from .store import POLICY, allow_workspace_email, bind_workspace, db, migrate, profile_data
 
 # Open jobs that automatic screening, under an earlier policy, showed in the inbox or excluded on a rule that has since
 # changed: on location, by the old route or the funnel, on what employer research read, or on a skill the user lacks,
@@ -39,12 +39,9 @@ def rescreen_old_policy(apply):
             jobs = conn.execute(f"SELECT j.posting {OLD_RESULTS} ORDER BY j.id", {"policy": POLICY}).fetchall()
             count = len(jobs)
             if jobs and apply:
-                profile = profile_data(conn, lock=True)
-                run_id = enqueue_run(conn, "rescreen")
-                conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
                 # A new assessment under the current policy, with the saved result in effect until it finishes.
-                count = sum(version_posting(conn, job["posting"], profile, run_id, reuse=False) for job in jobs)
-                finish_rescreen(conn, run_id, len(jobs))
+                count = rescreen_postings(conn, profile_data(conn, lock=True), [job["posting"] for job in jobs],
+                                          reuse=False)
                 mark_inbox_changed(conn)
         if jobs:
             print(f"{workspace}: {count} jobs" + (" queued" if apply else ""))

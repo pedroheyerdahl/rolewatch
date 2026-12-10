@@ -151,6 +151,11 @@ replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
 `--replay` can restore provider settings when run without a baseline.
 
+A change to a step's prompt, schema, model or other digested constant fails the
+build until the committed digests match. From `server/`, run
+`python -m rolewatch.ai_steps --write` to regenerate
+`tests/fixtures/ai_step_digests.json`.
+
 From `server/`, run `python -m rolewatch.evals --affected` to compare the
 committed step digests with each recording and see its re-recording command.
 If replay completes every case with the same recorded calls, run

@@ -24,10 +24,9 @@ from .ai_steps import digests
 from .boards.application import Form, read_form
 from .config import OPENAI_MODEL
 from .countries import COUNTRIES
-from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from,
-                       stage_brief)
-from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, applying_pay, check
-from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completion_usage, invoke_openai, structured_model
+from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from, stage_brief
+from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
+from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, completion_usage, invoke_openai, structured_model
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
 from .resume import experience_fact_id, profile_facts
@@ -47,17 +46,16 @@ class TitleTriage(BaseModel):
     excluded: list[int]
 
 
-def invoke_screening(schema, prompt, data, *, step, model=None):
-    """One model call of a screening or title triage step, reserved against the workspace's screening allowance."""
-    model = structured_model(model or {"title_triage": TITLE_TRIAGE_MODEL, "screening_fit": FIT_MODEL}.get(
-        step, CONFIRMATION_MODEL), schema, prompt, timeout=40, include_raw=True)
+def invoke_screening(schema, prompt, data, *, step, model):
+    """One model call of a screening or title triage step, reserved against the workspace's screening allowance. A
+    refusal raises like any other failed call."""
+    structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)
     reserve_screening_call()
     with stage("model_call", provider="model", step=step):
-        try:
-            response = invoke_openai(model, prompt, data, step=step)
-        except ModelRefusalError as error:
-            response = {"parsed": None, "parsing_error": error, "raw": error.raw_message}
-    return response
+        reply = invoke_openai(structured, prompt, data, step=step)
+    if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
+        raise error
+    return reply
 
 
 def reserve_screening_call():
@@ -66,19 +64,22 @@ def reserve_screening_call():
 
 
 def triage_titles(titles, brief):
+    """The titles the step excludes, or None when it gives no usable reply, so every title passes."""
     titles_by_id = dict(enumerate(titles))
+    parsed = None
     try:
-        reply = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
-                                 {"search_brief": brief, "titles": titles_by_id}, step="title_triage")
+        reply = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT, {"search_brief": brief, "titles": titles_by_id},
+                                 step="title_triage", model=TITLE_TRIAGE_MODEL)
+        parsed, tokens = reply["parsed"], getattr(reply["raw"], "usage_metadata", None)
+    except ModelRefusalError as error:
+        tokens = getattr(error.raw_message, "usage_metadata", None)
     except LengthFinishReasonError as error:
-        tokens = _completion_usage(error.completion) or {}
-        return None, {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
-                      "output_tokens": tokens.get("output_tokens", 0)}
-    tokens = getattr(reply["raw"], "usage_metadata", None) or {}
+        tokens = completion_usage(error.completion)
+    tokens = tokens or {}
     usage = {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
              "output_tokens": tokens.get("output_tokens", 0)}
     try:
-        excluded = TitleTriage.model_validate(reply["parsed"]).excluded
+        excluded = TitleTriage.model_validate(parsed).excluded
     except ValueError:
         return None, usage
     if any(title_id not in titles_by_id for title_id in excluded):
@@ -124,7 +125,8 @@ STAGES = {
     "research_facts": Stage(("employer_hq_country", "work_options"), rules=("residence", "employer_locations")),
 }
 STAGE_ORDER = tuple(STAGES)
-# The fit step reads the role level and pay that ranking and the card show, so description facts run before it.
+# Description facts run before the fit step so that exclusions waiting on the description settle first, and the card
+# and ranking have the role level and pay. The fit step itself reads the description, not these facts.
 FIT_INPUT_STAGE = "description_facts"
 # The rules that read a fact the description also states, each with the first such fact. Their exclusions wait for it.
 DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_INPUT_STAGE].fields)
@@ -137,7 +139,7 @@ EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
     "excluded_posting_languages": "The posting is primarily in a language you chose to exclude.",
     "employment_types": "The opening rules out your selected employment types.",
-    "salary_minimum": BELOW_MINIMUM_REASON,
+    "salary_minimum": "The published comparable annual maximum is below your minimum.",
     "work_arrangements": "The posting rules out your selected work arrangements.",
     "residence": "The posting rules out work from your country of residence.",
     "authorized": "The opening hires only in countries where you are not authorized to work.",
@@ -212,9 +214,13 @@ def check_node(state: State) -> Command[Literal["application_facts", "descriptio
     return Command(update={"check": result}, goto=next_stage(state, result))
 
 
+def attempt_of(runtime) -> ScreeningAttempt:
+    return runtime.context or ScreeningAttempt()
+
+
 def read_stage(state, runtime, name, read, *, parts=None):
     """Read the stage's fact groups independently so a final failure preserves the groups already read."""
-    context = runtime.context or ScreeningAttempt()
+    context = attempt_of(runtime)
     records, calls, issues = [], 0, []
     for step, fields in parts or ((name, STAGES[name].fields),):
         try:
@@ -243,21 +249,21 @@ def read_stage(state, runtime, name, read, *, parts=None):
 def saved_read(runtime, step, read_digest, read):
     """The facts the step saved for this input, or a new read that is saved for every workspace. Returns the facts
     and the number of model calls made."""
-    store = runtime.context.saved_facts if runtime.context is not None else None
+    store = attempt_of(runtime).saved_facts
     step_digest = digests([step])[step]
     if not store:
         reserve_screening_call()
-        return read(), 1, []
+        return read(), 1
     if (saved := store.load(step_digest, read_digest)) is not None:
-        return saved, 0, []
+        return saved, 0
     with store.claim(step_digest, read_digest):
         # Another assessment may have saved this read while this one waited.
         if (saved := store.load(step_digest, read_digest)) is not None:
-            return saved, 0, []
+            return saved, 0
         reserve_screening_call()
         facts = read()
         store.save(step_digest, read_digest, facts)
-    return facts, 1, []
+    return facts, 1
 
 
 def board_stage(state: State) -> Command[Literal["check"]]:
@@ -275,14 +281,13 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
 
     def read(_step):
-        reader = runtime.context.read_form if runtime.context is not None else read_form
-        form = reader(posting.get("application_url") or posting["url"])
+        form = attempt_of(runtime).read_form(posting.get("application_url") or posting["url"])
         if form.state != "read" or not form.questions:
             # A form that failed to load is an outage on the run. A board with no reader and an empty form are not.
             return application_facts.application_facts(form), 0, ["application_facts_unavailable"] * (
                 form.state == "read_failed")
-        return saved_read(runtime, application_facts.STEP, application_facts.read_key(form),
-                          lambda: application_facts.application_facts(form))
+        return *saved_read(runtime, application_facts.STEP, application_facts.read_key(form),
+                           lambda: application_facts.application_facts(form)), []
 
     return read_stage(state, runtime, "application_facts", read)
 
@@ -290,8 +295,8 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
     key = description_facts.read_key(posting)
-    return read_stage(state, runtime, "description_facts", lambda step: saved_read(
-        runtime, step, key, lambda: description_facts.extract(posting, step)),
+    return read_stage(state, runtime, "description_facts", lambda step: (*saved_read(
+        runtime, step, key, lambda: description_facts.extract(posting, step)), []),
         parts=tuple(description_facts.STEP_FIELDS.items()))
 
 
@@ -301,17 +306,16 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     wanted = {fact for rule in STAGES["research_facts"].rules for fact in needs.get(rule, ())}
 
     def read(_step):
-        retrieve = runtime.context.research if runtime.context is not None else employer.research
-        sources, problem = retrieve(posting, need_employer="employer_hq_country" in wanted,
-                                    need_hiring_area="work_options" in wanted)
+        sources, problem = attempt_of(runtime).research(posting, need_employer="employer_hq_country" in wanted,
+                                                        need_hiring_area="work_options" in wanted)
         if sources is None:
             return unread("research_facts", "no_reader"), 0, []
         issues = [problem] if problem else []
         if not sources:
             # A search that found no first-party page leaves the facts unstated, or unread when it failed.
             return (unread("research_facts", "read_failed") if problem else PostingFacts()), 0, issues
-        facts, calls, _ = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
-                                     lambda: employer.research_facts(posting, sources))
+        facts, calls = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
+                                  lambda: employer.research_facts(posting, sources))
         if problem:
             # One search failed, so a needed fact the other search's pages leave unstated stays unread with that cause.
             facts = facts.model_copy(update={name: Fact(unread_cause="read_failed") for name in wanted
@@ -401,20 +405,27 @@ def result(outcome, reason, evidence=None, uncertainties=None):
     return dict(outcome=outcome, reason=reason, evidence=evidence or [], uncertainties=uncertainties or [])
 
 
-def apply_primary_work(card, classification, quote, description):
-    duty = matching_posting_quote(quote, description)
+def exclusion_card(reason, criterion, evidence, *, basis="criteria", **fields):
+    """An excluded card: why, the quoted evidence, and the saved setting or profile fact it rests on."""
+    return {**result("excluded", reason, evidence), "exclusion_basis": basis, "screening_criterion": criterion,
+            **fields}
+
+
+def apply_primary_work(card, classification, quote, posting):
+    duty = matching_posting_quote(quote, posting["description"])
     if classification != "unclear" and not duty:
         classification = "unclear"
         card = {**card, "uncertainties": [*card["uncertainties"], "The assessment could not verify the quoted main responsibility."]}
     elif classification == "other":
-        card = {**result("excluded", "The primary responsibility is outside the work the search criteria target.",
-                         [dict(quote=duty, fact_ids=[])]), "exclusion_basis": "criteria", "screening_criterion": "skills"}
+        card = exclusion_card("The primary responsibility is outside the work the search criteria target.", "skills",
+                              [dict(quote=duty, fact_ids=[], source_url=posting["url"])])
     return {**card, "primary_work": classification, "central_duty": duty}
 
 
-def grounded_fit(assessment: FitAssessment, description: str, facts: list[dict]) -> dict:
+def grounded_fit(assessment: FitAssessment, posting: dict, facts: list[dict]) -> dict:
     """The fit card. Work outside the brief is excluded. Any other opening is shown as strong or plausible: needs
     review is kept for one experience question only the candidate can answer. Where the role hires is `check`'s."""
+    description = posting["description"]
     known_fact_ids = {fact["id"] for fact in facts}
     evidence = []
     for item in assessment.evidence:
@@ -423,7 +434,7 @@ def grounded_fit(assessment: FitAssessment, description: str, facts: list[dict])
         if quote := matching_posting_quote(item.quote, description):
             evidence.append(dict(quote=quote, fact_ids=item.fact_ids))
     card = apply_primary_work(result(assessment.outcome, assessment.reason, evidence, assessment.uncertainties),
-                              assessment.primary_work, assessment.central_duty, description)
+                              assessment.primary_work, assessment.central_duty, posting)
     primary_work, central_duty = card["primary_work"], card["central_duty"]
     has_profile_evidence = any(e["fact_ids"] for e in card["evidence"])
     if card["outcome"] == "excluded" and primary_work != "other":
@@ -515,10 +526,9 @@ def preference_exclusion(finding, posting, profile, criteria):
     quote = matching_posting_quote(finding.quote, posting["description"])
     if not preference or not quote:
         return None
-    return {**result("excluded", f"The opening requires a duty you chose to rule out: {preference}.",
-                     [dict(quote=quote, fact_ids=[], source_url=posting["url"])]),
-            "exclusion_basis": "criteria", "screening_criterion": "avoid_required_duties",
-            "preference_conflict": {"kind": finding.kind, "preference": preference, "quote": quote}}
+    return exclusion_card(f"The opening requires a duty you chose to rule out: {preference}.", "avoid_required_duties",
+                          [dict(quote=quote, fact_ids=[], source_url=posting["url"])],
+                          preference_conflict={"kind": finding.kind, "preference": preference, "quote": quote})
 
 
 def fit_brief(profile):
@@ -536,21 +546,18 @@ def exclusion_proposals(card, assessment, posting, profile, facts):
                  if (candidate := preference_exclusion(finding, posting, profile, criteria))]
     language = assessment.language_conflict
     if languages and language and (quote := matching_posting_quote(language.quote, description)):
-        proposals.append(Exclusion({
-            **result("excluded", "The opening requires a language proficiency your profile rules out.",
-                     [dict(quote=quote, fact_ids=[], source_url=url)]),
-            "requirements_fit": "conflict", "exclusion_basis": "profile", "screening_criterion": "languages"},
-            language))
+        proposals.append(Exclusion(exclusion_card(
+            "The opening requires a language proficiency your profile rules out.", "languages",
+            [dict(quote=quote, fact_ids=[], source_url=url)], basis="profile", requirements_fit="conflict"), language))
     if qualification := assessment.qualification_conflict:
         quote = matching_posting_quote(qualification.quote, description)
         cited = {proposal.card["evidence"][0]["quote"] for proposal in proposals}
         if (quote and qualification.fact_ids and {fact["id"] for fact in facts}.issuperset(qualification.fact_ids)
                 and quote not in cited):
-            proposals.append(Exclusion({
-                **result("excluded", "A mandatory qualification conflicts with your saved experience.",
-                         [{"quote": quote, "fact_ids": qualification.fact_ids, "source_url": url}]),
-                "requirements_fit": "conflict", "exclusion_basis": "profile", "screening_criterion": "qualification"},
-                qualification))
+            proposals.append(Exclusion(exclusion_card(
+                "A mandatory qualification conflicts with your saved experience.", "qualification",
+                [{"quote": quote, "fact_ids": qualification.fact_ids, "source_url": url}], basis="profile",
+                requirements_fit="conflict"), qualification))
     return proposals
 
 
@@ -570,9 +577,7 @@ def confirm_conflict(proposal, posting, profile, facts):
         step, prompt = "requirement_confirmation", REQUIREMENT_CONFLICT_PROMPT
         evidence = {"description": description, "quote": candidate["evidence"][0]["quote"],
                     "candidate_languages": profile.get("languages", []), "rule": LANGUAGE_CONFLICT_RULE}
-    reply = invoke_screening(ConflictConfirmation, prompt, evidence, step=step)
-    if isinstance(reply.get("parsing_error"), ModelRefusalError):
-        raise reply["parsing_error"]
+    reply = invoke_screening(ConflictConfirmation, prompt, evidence, step=step, model=CONFIRMATION_MODEL)
     return ConflictConfirmation.model_validate(reply["parsed"]).confirmed
 
 
@@ -607,20 +612,17 @@ def assess_fit(envelope, facts):
             "certifications": profile.get("certifications", [])}
     if envelope.get("review_fingerprint"):
         data["compare_posting"] = True
-    reply = invoke_screening(FitAssessment, FIT_PROMPT, data, step="screening_fit")
-    if isinstance(reply.get("parsing_error"), ModelRefusalError):
-        raise reply["parsing_error"]
+    reply = invoke_screening(FitAssessment, FIT_PROMPT, data, step="screening_fit", model=FIT_MODEL)
     assessment = FitAssessment.model_validate(reply["parsed"])
-    return grounded_fit(assessment, posting["description"], facts), assessment, 1
+    return grounded_fit(assessment, posting, facts), assessment, 1
 
 
 def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["publish"]]:
     envelope = state["input"]
     posting, profile = envelope["posting"], envelope["profile"]
-    facts = profile_facts(profile)
-    if runtime.context is not None:
-        # Shown, with the facts read so far, if the fit step cannot finish.
-        runtime.context.draft_result = card(state, result("needs_review", "The fit step did not finish."))
+    facts, attempt = profile_facts(profile), attempt_of(runtime)
+    # Shown, with the facts read so far, if the fit step cannot finish.
+    attempt.draft_result = card(state, result("needs_review", "The fit step did not finish."))
     if saved := saved_preference_exclusion(envelope):
         # A conflict a person has not reviewed stays excluded, with no new model call.
         work, assessment, calls = saved, None, 0
@@ -630,8 +632,7 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["pu
         # Flagged before the draft, so a card shown when a confirmation cannot finish keeps the flag.
         work = flag_missing_skills(work, assessment, posting, profile)
     proposals = exclusion_proposals(work, assessment, posting, profile, facts) if assessment else []
-    if runtime.context is not None:
-        runtime.context.draft_result = card(state, {**work, "screening_model": FIT_MODEL})
+    attempt.draft_result = card(state, {**work, "screening_model": FIT_MODEL})
     for proposal in proposals:
         calls += 1
         if confirm_conflict(proposal, posting, profile, facts):
@@ -684,19 +685,6 @@ def work_location(claims, rules: Settings, posting):
     return {"arrangement": claim.value.mode, "places": places, "evidence": cited([claim], posting)[0]}
 
 
-def pay_fit(facts: PostingFacts, rules: Settings, excluded):
-    if excluded == "salary_minimum":
-        return "below_minimum"
-    if not rules.pay_currency:
-        return "unknown"
-    caps = [cap for _, cap in applying_pay(facts, rules)[1]]
-    if not caps:
-        return "unknown"
-    if not rules.salary_minimum:
-        return "preferred_currency"
-    return "at_or_above_minimum" if max(caps) >= rules.salary_minimum else "unknown"
-
-
 def card(state, work) -> dict:
     """The decision: the exclusion `check` made, or the fit step's card, with the facts the inbox shows."""
     envelope, result_of_check = state["input"], state["check"]
@@ -705,10 +693,9 @@ def card(state, work) -> dict:
     stages = state.get("stages", {})
     if work is None:
         evidence = cited(result_of_check.evidence, posting)
-        decision = {**result("excluded", EXCLUSION_REASONS[criterion], evidence), "exclusion_basis": "criteria",
-                    "screening_criterion": criterion,
-                    "screening_stage": SOURCE_STAGES[result_of_check.evidence[0].source] if result_of_check.evidence
-                    else [*stages][-1]}
+        decision = exclusion_card(EXCLUSION_REASONS[criterion], criterion, evidence,
+                            screening_stage=SOURCE_STAGES[result_of_check.evidence[0].source]
+                            if result_of_check.evidence else [*stages][-1])
     else:
         decision = {**work, "screening_stage": "fit"}
     # An exclusion on another setting ends `check` before every location rule has run.

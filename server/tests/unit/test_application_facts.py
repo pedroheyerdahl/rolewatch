@@ -184,3 +184,12 @@ def test_the_target_refuses_a_sample_that_another_reader_produced(monkeypatch, t
     (tmp_path / "sample.json").write_text(json.dumps({"version": sample.SAMPLE_VERSION, "cases": []}))
     with pytest.raises(ValueError, match="read by None"):
         list(target.sample_cases(tmp_path))
+
+
+def test_forms_with_the_same_questions_share_one_read_wherever_they_are_posted():
+    """The saved read is keyed by the questions alone, so every workspace and posting reuses it."""
+    question = ("Are you authorized to work in the US?", True, ["Yes", "No"])
+    first = form(question)
+    elsewhere = first.model_copy(update={"url": "https://other.example.test/apply"})
+    assert facts.read_key(elsewhere) == facts.read_key(first)
+    assert facts.read_key(form(("Are you authorized to work in Canada?", True, ["Yes", "No"]))) != facts.read_key(first)

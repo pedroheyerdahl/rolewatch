@@ -13,9 +13,7 @@ from pydantic import BaseModel, Field
 
 from .boards.facts import PLACE_PIECE, located
 from .countries import COUNTRIES, country_code, folded, subdivision_country
-from .criteria import (
-    NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries, quoted_pay_below_minimum,
-)
+from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
@@ -171,7 +169,7 @@ def salary_minimum(facts, settings):
     if not pay.claims:
         return [], [gap("salary_minimum", "pay", pay)]
     applying, caps = applying_pay(facts, settings)
-    below = [claim for claim, cap in caps if quoted_pay_below_minimum(cap, floor, claim.quote)]
+    below = [claim for claim, cap in caps if cap < floor and any(character.isdecimal() for character in claim.quote)]
     # A range from a source that is not read yet, or whose quote failed, may apply and reach the minimum.
     if applying and len(below) == len(applying) and not pay.unread_cause:
         return below, []
@@ -179,6 +177,18 @@ def salary_minimum(facts, settings):
         return CLEAR
     # Another market, another currency or period, or an open range: shown, and unverified.
     return [], [inconclusive("salary_minimum", "pay", pay, pay.claims)]
+
+
+def pay_fit(facts, settings, excluded_on):
+    """The card's pay label, from the same yearly caps and saved yearly floor as `salary_minimum`."""
+    if excluded_on == "salary_minimum":
+        return "below_minimum"
+    caps = [cap for _, cap in applying_pay(facts, settings)[1]] if settings.pay_currency else []
+    if not caps:
+        return "unknown"
+    if not settings.salary_minimum:
+        return "preferred_currency"
+    return "at_or_above_minimum" if max(caps) >= settings.salary_minimum else "unknown"
 
 
 def allowed_modes(settings):
