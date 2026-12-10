@@ -699,12 +699,14 @@ def test_a_workday_403_with_the_closed_posting_code_is_a_closed_posting_and_any_
 def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_known(monkeypatch):
     board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
     rows = [{"externalPath": "/job/Remote/Known_JR1", "title": "Janitor"},
-            {"externalPath": "/job/Remote/New_JR2", "title": "Janitor"}]
-    monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 2, "jobPostings": rows})
-    known = {ADAPTERS["workday"].posting_key("workday", board, "jr1")}
+            {"externalPath": "/job/Remote/New_JR2", "title": "Janitor"},
+            # A saved identity keeps a dashed requisition exact, while routing cuts it to jr26.
+            {"externalPath": "/job/Remote/Replacement_JR26-51933", "title": "Janitor"}]
+    monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 3, "jobPostings": rows})
+    known = {ADAPTERS["workday"].posting_key("workday", board, req) for req in ("jr1", "jr26-51933")}
     targets = workday._workday_targets({"url": board}, (), exact_only=False,
                                        skip_titles=lambda titles: set(titles), known_keys=known)
-    assert targets == ["/job/Remote/Known_JR1"]
+    assert targets == ["/job/Remote/Known_JR1", "/job/Remote/Replacement_JR26-51933"]
 
 
 def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
