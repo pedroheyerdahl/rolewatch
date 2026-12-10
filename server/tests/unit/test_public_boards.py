@@ -1327,6 +1327,11 @@ def test_jsonld_site_with_no_robots_txt_is_open_and_one_that_cannot_answer_is_tr
     jsonld_site.pages[f"{CAREERS}/robots.txt"] = 429
     with pytest.raises(source_http.RobotsUnavailable):
         jsonld._robots(host)
+    # Discovery keeps that temporary failure when the other host has no sitemap, so the harvest tries again.
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 404
+    jsonld_site.pages["https://www.werkenbij.vanderzee.nl/sitemap.xml"] = 404
+    with pytest.raises(source_http.RobotsUnavailable):
+        jsonld.discover(host)
 
 
 def test_a_sitemap_listing_more_urls_than_the_protocol_allows_is_invalid(monkeypatch):

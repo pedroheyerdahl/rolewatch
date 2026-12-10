@@ -279,9 +279,11 @@ def discover(domain):
             raise
         except (OSError, ValueError) as exc:
             errors.append(exc)
+    # A robots.txt that could not answer is temporary, so the harvest tries the site again whatever the other host said.
+    unavailable = [exc for exc in errors if isinstance(exc, source_http.RobotsUnavailable)]
     answered = [exc for exc in errors if isinstance(exc, ValueError)
                 or (isinstance(exc, HTTPError) and 300 <= exc.code < 500)]
-    raise (answered or errors)[0]
+    raise (unavailable or answered or errors)[0]
 
 
 ADAPTER = Adapter(
