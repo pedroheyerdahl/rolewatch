@@ -142,14 +142,12 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             known_postings = known_postings or {}
             unread, untried = [], 0
             limit = adapter.new_detail_limit
-            # A page several listings name is one page, so each one is read at most once.
-            listed = set()
-            for target in targets:
-                key = posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
-                if key not in listed:
-                    listed.add(key)
-                    keys[target] = key
-            targets = list(keys)
+            # A page several listings name, such as two child sitemaps, is read at most once. Only the same target is
+            # merged: two Workday pages can share a requisition and still be two postings.
+            targets = list(dict.fromkeys(targets))
+            keys = {target: posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
+                    for target in targets}
+            listed = set(keys.values())
             # The pages to retry that waited longest get their share of the budget, so every one of them gets its
             # turn, and untried pages get the rest.
             retrying = [key for key in retry_pages if key in listed]

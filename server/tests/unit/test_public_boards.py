@@ -653,6 +653,24 @@ def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(mo
         collector.collect(board, exact_urls=[urls[1]])
 
 
+def test_workday_pages_sharing_a_shortened_requisition_are_two_postings(monkeypatch):
+    board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
+    paths = ["/job/Engineer_JR1", "/job/Remote/Engineer_JR1-2"]
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": 2, "jobPostings": [{"externalPath": path, "title": "Engineer"} for path in paths]}
+        return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[1], "title": "Engineer", "canApply": True,
+                                   "jobDescription": "Build systems."}}
+
+    monkeypatch.setattr(workday, "fetch_json", fetch)
+    first = collector.collect(board)
+    assert len(first) == 2
+    # A reread that refreshes both keeps both, though their pages shorten to the same requisition.
+    assert collector.collect(board, known_postings={posting["key"]: posting for posting in first},
+                             refresh=lambda _key: True, outcomes={}) == first
+
+
 def test_oracle_listing_skips_deleted_requisitions_and_fails_on_a_repeated_page(monkeypatch):
     from rolewatch.boards import oracle
 
