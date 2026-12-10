@@ -170,8 +170,12 @@ def worker_draining():
     return _worker_draining.is_set()
 
 
+def worker_stopping():
+    return (stopping := _worker_stopping.get()) is not None and stopping.is_set()
+
+
 def check_worker_stopping():
-    if (stopping := _worker_stopping.get()) is not None and stopping.is_set():
+    if worker_stopping():
         raise CancelledError
 
 

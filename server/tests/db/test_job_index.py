@@ -1959,13 +1959,18 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
     assert row["summary"]["description_facts"]["unread"] == 1
     select = index_crawl.unread_backlogs
+    # A selection looks only at the newest `limit` unread versions, so a restart rescans a window, not the index.
+    step = index_crawl.ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
+    with store.db(control=True) as conn:
+        assert sum(map(len, select(conn, step, 0))) == 0
+        assert sum(map(len, select(conn, step, 1))) == 1
     monkeypatch.setattr(index_crawl, "unread_backlogs", lambda *_: pytest.fail("Selected without room for a read"))
     # A budget below the output cap's cost alone cannot buy a read.
     short = index_facts_batch.minimum_cost() - Decimal("0.000001")
     assert not index_crawl.poll_index_facts(short, select=True)
     # A read another process saves after the unlocked selection is not submitted again.
-    def select_then_read_elsewhere(conn, step_digest):
-        backlogs = select(conn, step_digest)
+    def select_then_read_elsewhere(conn, step_digest, limit):
+        backlogs = select(conn, step_digest, limit)
         for key in chain.from_iterable(backlogs):
             store.save_posting_facts(step_digest, key, PostingFacts())
         return backlogs
