@@ -172,7 +172,7 @@ def ground_suggestions(text, suggestions):
                 # A record without its title or name is left out with everything it holds.
                 proposed_duties = sum(bool(entry.source.strip()) for entry in duties)
                 grounding.proposed += proposed_duties
-                grounding.rejected["untitled_record_count"] += sum(map(bool, row.values())) + proposed_duties
+                grounding.rejected["untitled_record_field_count"] += sum(map(bool, row.values())) + proposed_duties
                 continue
             row["id"] = resume_record_id(section, row)
             if section == "work_history":
