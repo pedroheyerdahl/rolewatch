@@ -204,7 +204,9 @@ def _embed_page(page, model, check_cancelled):
                 INSERT INTO rolewatch_index.embeddings (text_digest, model, embedding)
                 VALUES (%s, %s, %s::halfvec)
                 ON CONFLICT DO NOTHING
-            """, [(key, model, vector_text(vector)) for key, vector in zip(keys[offset:end], vectors, strict=True)])
+            """, [(key, model, vector_text(vector))
+                  # Pages that share a text insert the same keys, so insert in key order to never deadlock.
+                  for key, vector in sorted(zip(keys[offset:end], vectors, strict=True), key=lambda pair: pair[0])])
         offset = end
     return offset, None
 
