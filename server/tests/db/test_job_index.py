@@ -1503,6 +1503,24 @@ def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_
     assert len(checks) == 2
 
 
+def test_a_stopping_worker_releases_the_workday_file_for_the_next_worker(boards, monkeypatch):
+    from rolewatch import workday_feed
+
+    file = {"published": "2026-12-09T00:00:00Z", "url": "https://example.test/jobs.parquet", "sha256": "abc"}
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
+    monkeypatch.setattr(workday_feed, "latest_file", lambda: file)
+    monkeypatch.setattr(workday_feed, "download", lambda *_: (_ for _ in ()).throw(CancelledError()))
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    with pytest.raises(CancelledError):
+        workday_feed.feed_tick()
+    imported = []
+    monkeypatch.setattr(workday_feed, "download", lambda *_: "path")
+    monkeypatch.setattr(workday_feed, "import_file", lambda *_: imported.append(1) or {"snapshot_at": None})
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    workday_feed.feed_tick()
+    assert imported == [1]
+
+
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(boards, monkeypatch):
     from rolewatch import api
 

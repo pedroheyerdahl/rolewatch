@@ -13,7 +13,7 @@ import hashlib
 import json
 import tempfile
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -227,6 +227,13 @@ def feed_tick(*, now=None):
     try:
         with tempfile.TemporaryDirectory() as directory:
             summary = import_file(download(file, directory), file)
+    except CancelledError:
+        # A stopping worker (a deploy, say) releases its claim so the next worker imports the file at once. Saving it
+        # again only sights the postings already saved.
+        with db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.feed_files SET started_at='-infinity' WHERE id=%s", (claimed["id"],))
+        event("workday_feed_released", reason="worker_stopping")
+        raise
     except Exception as exc:
         event("workday_feed_failed", level="error", reason=failure_reason(exc))
         return None
