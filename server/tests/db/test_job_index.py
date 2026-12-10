@@ -624,7 +624,7 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
                      (location, description_facts.read_key(posting), Jsonb(PostingFacts().model_dump(mode="json"))))
 
-    assert store.migrate() == store.MIGRATIONS[-1][0] - 34
+    assert store.migrate() == sum(number > 34 for number, _ in store.MIGRATIONS)
     assert all(row["read_digest"] == description_facts.read_key(row["posting"])
                for row in index_rows("SELECT posting,read_digest FROM rolewatch_index.posting_versions"))
     # The Workday file migration leaves the postings saved before it to our reads.
