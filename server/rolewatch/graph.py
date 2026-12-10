@@ -261,8 +261,13 @@ def saved_read(runtime, step, read_digest, read):
 
 
 def board_stage(state: State) -> Command[Literal["check"]]:
-    """The board's own fields and the description's language, read when the posting was versioned."""
-    facts = PostingFacts.model_validate(state["input"]["posting"]["board_facts"])
+    """The board's own fields, saved with the posting when it was collected, and the language code detects."""
+    posting = state["input"]["posting"]
+    facts = PostingFacts.model_validate(posting["board_facts"])
+    description = posting["description"]
+    if not facts.language.claims and (language := description_facts.posting_language(description)):
+        facts.language = Fact(claims=[Claim(value=language, source="description", ref="description",
+                                            quote=description[:500].strip())])
     return Command(update={"stages": {"board_facts": facts}, "model_calls": 0}, goto="check")
 
 

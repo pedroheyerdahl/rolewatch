@@ -739,3 +739,10 @@ def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area(pay)
         option("remote", "Type: Remote", hiring_area=["Brazil"], area_quote=passage)]})
     claim = description_facts.ground(reading, f"Type: Remote\n{passage}")[0].work_options.claims[0]
     assert claim.value.hiring_area == ["BR"] and passage in claim.quote
+
+
+def test_code_detects_the_language_of_a_long_enough_description():
+    portuguese = ("Procuramos uma pessoa engenheira de dados para construir e manter os pipelines da empresa, com foco "
+                  "em qualidade, confiabilidade e documentação das informações usadas por todos os times.")
+    assert description_facts.posting_language(portuguese) == "pt"
+    assert description_facts.posting_language("Remote data role.") is None

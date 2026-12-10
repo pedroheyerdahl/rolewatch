@@ -14,6 +14,8 @@ from hashlib import sha256
 from typing import Annotated, Any, Literal, NamedTuple
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from langdetect import DetectorFactory, LangDetectException
+from langdetect.detector_factory import PROFILES_DIRECTORY
 from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from . import countries as country_data
@@ -934,3 +936,25 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
     return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)
                            for name, items in found.items()}), dropped
+
+
+@lru_cache(maxsize=1)
+def language_detector():
+    factory = DetectorFactory()
+    factory.set_seed(0)
+    factory.load_profile(PROFILES_DIRECTORY)
+    return factory
+
+
+def posting_language(description):
+    """The language a description is written in, when code can tell it for certain."""
+    sample = description[:4000].strip()
+    if len(sample.split()) < 20:
+        return None
+    detector = language_detector().create()
+    detector.append(sample)
+    try:
+        best = next(iter(detector.get_probabilities()), None)
+    except LangDetectException:
+        return None
+    return best.lang.casefold() if best and best.prob >= 0.90 else None

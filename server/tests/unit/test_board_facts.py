@@ -570,7 +570,7 @@ def test_every_board_claim_on_a_saved_feed_quotes_the_fields_it_cites(monkeypatc
         facts = board_facts(case["kind"], posting["raw"], posting)
         for name, fact in facts:
             for item in fact.claims:
-                if item.ref in ("company", "description"):
+                if item.ref == "company":
                     continue
                 assert quotes_cited_fields(item.model_dump(), lambda ref: text_at(posting["raw"], ref)), (name, item)
 
@@ -655,13 +655,3 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
     [option] = board_facts(kind, raw, {}).work_options.claims
     assert option.value.worksite_countries == countries
 
-
-def test_a_board_that_states_no_language_gets_the_one_its_description_is_written_in():
-    portuguese = ("Procuramos uma pessoa engenheira de dados para construir e manter os pipelines da empresa, com foco "
-                  "em qualidade, confiabilidade e documentação das informações usadas por todos os times.")
-    [detected] = board_facts("greenhouse", {}, {"description": portuguese}).language.claims
-    assert (detected.value, detected.source, detected.ref) == ("pt", "description", "description")
-    # A language the board states wins, and a description too short to detect states none.
-    assert summary(board_facts("smartrecruiters", {"language": {"code": "en"}}, {"description": portuguese}))[
-        "language"] == ["en"]
-    assert board_facts("greenhouse", {}, {"description": "Remote data role."}).language.state == "unstated"

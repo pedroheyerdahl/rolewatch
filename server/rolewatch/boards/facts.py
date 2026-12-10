@@ -3,16 +3,12 @@
 Every kind in MAPPINGS has one mapping, with the shape of the fields it reads, and any other kind reads as a labelled
 page. A mapping reads the saved payload only, so facts are computed when they are needed and no stored posting
 changes. When fields in one payload disagree, the mapping decides and emits one claim, and its ref names the field that
-won. A posting whose board states no language gets the one code detects in its description.
+won.
 """
 import json
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
-
-from langdetect import DetectorFactory, LangDetectException
-from langdetect.detector_factory import PROFILES_DIRECTORY
 
 from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, country_named, folded, subdivision_country
 from .. import countries as country_data, posting_facts
@@ -557,27 +553,6 @@ def pay(low, high, currency, period=None, market=None, *, scale=1):
                   [(ref, value if isinstance(value, str) else json.dumps(value)) for ref, value in used])]
 
 
-@lru_cache(maxsize=1)
-def language_detector():
-    factory = DetectorFactory()
-    factory.set_seed(0)
-    factory.load_profile(PROFILES_DIRECTORY)
-    return factory
-
-
-def posting_language(description):
-    sample = description[:4000].strip()
-    if len(sample.split()) < 20:
-        return None
-    detector = language_detector().create()
-    detector.append(sample)
-    try:
-        best = next(iter(detector.get_probabilities()), None)
-    except LangDetectException:
-        return None
-    return best.lang.casefold() if best and best.prob >= 0.90 else None
-
-
 def language(ref, value):
     tag = value.strip().casefold() if isinstance(value, str) else ""
     return [claim(tag, [(ref, value)])] if re.fullmatch(r"[a-z]{2}(?:-[a-z]{2})?", tag) else []
@@ -1114,12 +1089,6 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {"unread_cause": "read_failed"}
         except Unattributed:
             facts[name] = {}
-    language = facts.setdefault("language", {})
-    if not language.get("claims") and (description := posting.get("description") or "") and (
-            detected := posting_language(description)):
-        # A board that states no language leaves it to the description's own, detected by code.
-        language["claims"] = [{"value": detected, "source": "description", "ref": "description",
-                               "quote": description[:500].strip()}]
     # A board read that failed may list the residence, so a title never stands in for it.
     options = facts.setdefault("work_options", {})
     if "unread_cause" not in options:
