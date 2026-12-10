@@ -1,7 +1,7 @@
 """Automatic stops: record every one in the stops table and email the admin about it.
 
 A stop is a listed operational event, a provider billing failure, or an expectation the watchdog finds unmet. Stops of
-Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo lists every stop since the last one."""
+Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo counts the other stops since the last one."""
 import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, time
@@ -213,7 +213,9 @@ def deliver_alerts(admin_subject, *, now=None):
                 WHERE {condition} ORDER BY s.first_at,s.id""", params).fetchall()
 
         urgent = due("s.alerted_at IS NULL AND s.urgent")
-        daily = due("s.digested_at IS NULL AND s.first_at<%s", digest_after) if now >= digest_after else []
+        # Urgent stops go only by the urgent email, which retries them, so the summary never repeats one.
+        daily = due("s.digested_at IS NULL AND NOT s.urgent AND s.first_at<%s",
+                    digest_after) if now >= digest_after else []
     for column, stops in (("alerted_at", urgent), ("digested_at", daily)):
         if column in _unsent:
             stops = [stop for stop in stops if stop["id"] in _unsent[column]]
@@ -223,7 +225,7 @@ def deliver_alerts(admin_subject, *, now=None):
         ids = [stop["id"] for stop in stops]
         subject = (f"Rolewatch stopped: {_title(stops[0])}" if column == "alerted_at"
                    else f"Rolewatch stops summary: {len(stops)} since the last one")
-        text = "\n".join(_line(stop) for stop in stops)
+        text = "\n".join(_line(stop) for stop in stops) if column == "alerted_at" else _summary(stops)
         if not send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
             _unsent[column] = set(ids)
             _next_send = monotonic() + RETRY_SECONDS
@@ -241,3 +243,22 @@ def _line(stop):
     when = stop["first_at"].astimezone(ZONE).strftime("%d %b %H:%M")
     detail = ", ".join(part for part in (stop["reason"], stop["email"] and f"account {stop['email']}") if part)
     return f"- {when} São Paulo time: {_title(stop)}" + (f" ({detail})" if detail else "")
+
+
+def _summary(stops):
+    """One line per kind and reason: how often it happened, since when, and for which accounts."""
+    groups = {}
+    for stop in stops:
+        groups.setdefault((stop["kind"], stop["reason"]), []).append(stop)
+    lines = []
+    for (kind, reason), group in groups.items():
+        first, last = (group[0]["first_at"], group[-1]["first_at"])
+        accounts = sorted({stop["email"] for stop in group if stop["email"]})
+        detail = ", ".join(part for part in (reason, accounts and f"{len(accounts)} accounts: " + ", ".join(accounts[:3])
+                                             + (" ..." if len(accounts) > 3 else "")) if part)
+        span = first.astimezone(ZONE).strftime("%d %b %H:%M")
+        if last != first:
+            span += " to " + last.astimezone(ZONE).strftime("%d %b %H:%M")
+        lines.append(f"- {_title(group[0])}" + (f" ({detail})" if detail else "")
+                     + f": {len(group)}x, {span} São Paulo time")
+    return "\n".join(lines)
