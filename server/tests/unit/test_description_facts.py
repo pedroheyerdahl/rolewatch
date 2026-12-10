@@ -46,7 +46,7 @@ def empty_reading(**groups):
 
 
 def option(mode, quote, hiring_area=None, **fields):
-    return {"mode": mode, "hiring_area": hiring_area, "worksites": [],
+    return {"mode": mode, "area_quote": None, "hiring_area": hiring_area, "worksites": [],
             "attendance": None, "zone_words": None, "quote": quote} | fields
 
 
@@ -457,9 +457,11 @@ def scripted_reading(case):
                 continue
             if field == "work_options":
                 area = value["hiring_area"]
-                names = places(area, quote) if isinstance(area, list) else []
+                quote, _, area_quote = quote.partition("\n…\n")
+                names = places(area, area_quote or quote) if isinstance(area, list) else []
                 reading[field].append(option(
                     value["mode"], quote, hiring_area=[anywhere(quote)] if area == "anywhere" else names,
+                    area_quote=area_quote or None,
                     worksites=value["worksites"], attendance=value["attendance"],
                     zone_words=quote[:40].rsplit(" ", 1)[0] if value["located_utc_range"] else None))
             elif field == "application_requirements":
@@ -686,3 +688,23 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
         assert found == [("remote", description_facts.countries([area], parts=True) if area else None, True)]
     else:
         assert found == ([(*expected, False)] if expected else [])
+
+
+@pytest.mark.parametrize("mode, area_quote, hiring_area", [
+    ("remote", "This role is currently open to candidates based in Brazil, Mexico, or Canada.", ["BR", "MX", "CA"]),
+    # A passage that says nothing about who can apply from where gives no area, and only a remote option takes one.
+    ("remote", "Our headquarters are in Austin, United States.", None),
+    ("hybrid", "This role is currently open to candidates based in Brazil, Mexico, or Canada.", None),
+])
+def test_a_remote_option_takes_its_hiring_area_from_a_separate_passage_that_says_who_can_apply(mode, area_quote,
+                                                                                               hiring_area):
+    description = ("Type: Remote\nType: Hybrid\nYou will run our Kubernetes platform.\n"
+                   "Our headquarters are in Austin, United States.\n"
+                   "This role is currently open to candidates based in Brazil, Mexico, or Canada.")
+    places = ["United States"] if "Austin" in area_quote else ["Brazil", "Mexico", "Canada"]
+    reading = description_facts.LocationReading.model_validate({"work_options": [
+        {"quote": f"Type: {mode.title()}", "mode": mode, "area_quote": area_quote, "hiring_area": places,
+         "worksites": [], "zone_words": None, "attendance": None}]})
+    claim = description_facts.ground(reading, description)[0].work_options.claims[0]
+    assert claim.value.hiring_area == hiring_area
+    assert (area_quote in claim.quote) == bool(hiring_area)

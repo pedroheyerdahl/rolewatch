@@ -58,6 +58,8 @@ REQUIREMENT_WORDS = {
     "relocation": ("relocate", "relocation", "move to"),
     "onsite_attendance": criteria.MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
 }
+# A separate passage gives a remote option's hiring area only when it says who can apply from where.
+AREA_WORDS = REQUIREMENT_WORDS["residency"] + ("candidates", "applicants", "open to", "hiring", "hire", "work from")
 EMPLOYMENT_WORDS = {
     "full-time": ("full-time", "full time", "fulltime", "tempo integral"),
     "part-time": ("part-time", "part time", "meio período"),
@@ -138,11 +140,16 @@ class EvidenceFirst(BaseModel):
         "Work arrangement of this hire, or actual operating practice adopted for all hires (e.g. We operate on a "
         "hybrid work model), regardless of heading. Company options, policies, branding, other teams, pay and scope "
         "of responsibilities do not state how this job is worked. Hybrid days in the office and remotely are one mode."))
+    area_quote: Quote | None = Field(description=(
+        "Usually null. Only when the quote states the remote mode but names no place this hire can live or work "
+        "remotely from, and a separate passage elsewhere does, such as \"This role is open to candidates based in "
+        "Brazil, Mexico, or Canada.\", copy that passage verbatim."))
     hiring_area: Places = Field(description=(
         "Use null unless the passage states where this hire can live or work remotely. "
         "A country describing a hybrid or onsite office belongs only to worksites. Only a separate residence or "
         "hiring condition can restrict that option's hiring area. A country in a remote job location label gives the "
-        "remote hiring area. Copy the place or exact worldwide phrase. Respect which option each place applies to."))
+        "remote hiring area. Copy the place or exact worldwide phrase from the quote, or from area_quote when it is set. "
+        "Respect which option each place applies to."))
     worksites: list[str] = Field(max_length=20, description=(
         "Names of actual offices/cities this mode is tied to. Copy only from the evidence."))
     zone_words: str | None = Field(max_length=60, description=(
@@ -599,9 +606,25 @@ def zone_range(words, quote):
         return west, east
 
 
+def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
+    """The separate passage a remote option's hiring area may come from, as the description writes it, when it says
+    who can apply from where."""
+    if reading.mode != "remote" or not (passage := matching_posting_quote(getattr(reading, "area_quote", None),
+                                                                           description)):
+        return None
+    return passage if states(AREA_WORDS, passage) and not under_pay_heading(passage, description,
+                                                                          description.find(passage)) else None
+
+
+def hiring_area(reading, kept, description):
+    """The places the quote holds, else those its separate area passage holds."""
+    return written(reading.hiring_area, kept) or written(reading.hiring_area, area_passage(reading, description) or "")
+
+
 def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
     """The option when its quote, outside pay labels, states the mode in the mode table's words. Its hiring area,
-    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise. A mode stated
+    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise, except that a
+    remote option's hiring area may come from a separate passage that says who can apply from where. A mode stated
     only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
     it fits, never exclude one."""
     # The quote can appear more than once, as a pay tier and as a statement, so each line it is on is read, and the
@@ -618,7 +641,7 @@ def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
         if under_pay_heading(quote, description, base):
             kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
         if states(words, kept):
-            return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, kept), parts=True),
+            return WorkOption(mode=reading.mode, hiring_area=countries(hiring_area(reading, kept, description), parts=True),
                               worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
                               attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
                               located_utc_range=zone_range(reading.zone_words, kept))
@@ -626,7 +649,7 @@ def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
             uncertain = mixed
     if uncertain is None:
         return None
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, uncertain), parts=True),
+    return WorkOption(mode=reading.mode, hiring_area=countries(hiring_area(reading, uncertain, description), parts=True),
                       uncertain=True)
 
 
@@ -803,6 +826,9 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
             continue
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
+        if name == "work_options" and value and value.hiring_area and not written(item.hiring_area, quote):
+            # The claim cites the passage its hiring area came from too.
+            quote = f"{quote}\n…\n{area_passage(item, description)}"
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.

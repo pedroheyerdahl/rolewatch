@@ -267,6 +267,12 @@ def area(piece):
     return criteria.REGIONS.get(piece.casefold()) or ([found] if (found := code(piece)) else None)
 
 
+def outside_region(name, countries):
+    """Whether `name` is a world region that holds none of `countries`, as `Latin America` holds no US."""
+    region = criteria.REGIONS.get(name.strip().casefold())
+    return bool(region and countries and not set(countries) & set(region))
+
+
 def located(where, country):
     """What a place says: its hiring area when it is country-level, else its worksite and the countries that
     worksite is in. A label that is only the board's own country, even as a code, is the country, and a label that
@@ -299,6 +305,9 @@ def located(where, country):
     # A spaced dash narrows a place as a comma does, but never lists one: `LATAM - Argentina` is in Argentina.
     pieces = [piece.strip() for piece in _PLACE_PIECE.split(where)]
     reached = [country] if country else place_country(pieces)
+    # A place whose parts disagree, such as `Austin, Latin America, US`, is in no known country.
+    if any(outside_region(piece, reached) for piece in pieces):
+        reached = []
     return [], where if not country or country in {code(piece) for piece in pieces} else f"{where}, {country}", reached, \
         bool(country)
 
@@ -797,8 +806,10 @@ def oracle(raw):
             "employment_types": lambda: employment("requisition.JobSchedule", job().get("JobSchedule"))}
 
 
-def job_posting(raw):
-    """Schema.org JobPosting markup, as career.schema_posting saves it."""
+def job_posting(raw, requirements=True):
+    """Schema.org JobPosting markup, as career.schema_posting saves it. `requirements` is False for a board that fills
+    applicantLocationRequirements with the employer's own country instead of the job's, as Teamtailor does on every
+    remote job: a Polish agency's Romania-only job states Poland there."""
     job = lambda: child(raw, "jobPosting")
 
     def applicants(details):
@@ -842,7 +853,8 @@ def job_posting(raw):
         cited = []
         for path, _, address in addresses(details):
             country = country_of(address) if isinstance(address, dict) else None
-            if not isinstance(country, str) or not code(country):
+            if not isinstance(country, str) or not code(country) or outside_region(text(address, "addressRegion"),
+                                                                                    [code(country)]):
                 return None
             cited.append((f"jobPosting.{path}.address.addressCountry", country))
         return (cited, [code(country) for _, country in cited]) if cited else None
@@ -853,7 +865,7 @@ def job_posting(raw):
         remote = [Mode("remote", "jobPosting.jobLocationType", "TELECOMMUTE")] if telecommute else []
         # The worksite country states the hiring area only when no applicant requirement exists. A requirement
         # the code cannot resolve to countries, even one with no name, states none.
-        hiring = applicants(details)
+        hiring = applicants(details) if requirements else None
         if hiring is None and telecommute:
             hiring = worksite_countries(details)
         return work_options(locations(details), remote, hiring)
@@ -908,7 +920,7 @@ def forem_(raw):
 MAPPINGS = {
     "ashby": ashby, "lever": lever, "greenhouse": greenhouse, "workable": workable, "workday": workday_,
     "breezy": breezy, "codelitt": labels, "smartrecruiters": smartrecruiters, "strider": job_posting,
-    "teamtailor": job_posting, "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
+    "teamtailor": lambda raw: job_posting(raw, requirements=False), "agileengine": job_posting, "howdy": job_posting, "recruitee": recruitee_,
     "personio": personio, "pinpoint": pinpoint_, "bamboohr": bamboohr_, "rippling": rippling_, "icims": job_posting,
     "oracle": oracle, "taleo": labels, "successfactors": lambda raw: {}, "jsonld": job_posting,
     "jobtech": jobtech_, "forem": forem_,

@@ -70,7 +70,8 @@ def board_text(posting, ref):
 def quoted_in_source(posting, item):
     if item["source"] == "board_field":
         return quotes_cited_fields(item, lambda ref: board_text(posting, ref))
-    return item["quote"] in source_text(posting, item)
+    # A remote option whose hiring area comes from a separate passage cites both, joined by an ellipsis line.
+    return all(part in source_text(posting, item) for part in item["quote"].split("\n…\n"))
 
 
 def source_text(posting, item):
