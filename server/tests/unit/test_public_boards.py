@@ -1253,7 +1253,10 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
 
     # The longest waiting pages to retry get a reserved share of the budget, and untried pages the rest, so neither
     # pages that keep failing nor a batch of newer pages keeps the others unread.
-    monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2))
+    # Pages listed twice, as in two child sitemaps, are still one read each.
+    listed = ADAPTERS["jsonld"].detail_targets
+    monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2,
+                                                    detail_targets=lambda *args, **kwargs: listed(*args, **kwargs) * 2))
     retry = [posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("vervuld", "teamleider")]
     reads.clear()
     collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
