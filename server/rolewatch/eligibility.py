@@ -203,9 +203,10 @@ def described_options(facts):
     options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
     # A location whose mode no source states is a worksite of the posting's one stated office mode, as the board's
     # `Campinas` is beside the description's "Presencial • Campinas/SP". Beside a remote option it may say where that
-    # option hires, which `locations` decides. An uncertain option may be no option at all, so it gives no mode.
+    # option hires, which `locations` decides, also when the option is uncertain, as a placeless `Analyst (Remote)`
+    # title takes the board's places. An uncertain option may be no option at all, so it gives no mode.
     stated = {claim.value.mode for claim in options if claim.value.mode and not claim.value.uncertain}
-    if len(stated) == 1 and "remote" not in stated:
+    if len(stated) == 1 and not any(claim.value.mode == "remote" for claim in options):
         options = [claim if claim.value.mode else claim.model_copy(
             update={"value": claim.value.model_copy(update={"mode": next(iter(stated))})}) for claim in options]
     return options, attendance

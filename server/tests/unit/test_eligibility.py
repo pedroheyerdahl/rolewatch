@@ -262,6 +262,9 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     ([option(None, worksites=["Austin, TX"])], "continue"),
     # Beside the posting's one stated office mode, it is that option's worksite.
     ([option(None, hiring_area=["SG"]), option("onsite", "description")], "excluded"),
+    # Not beside a remote option, even an uncertain one, as a placeless `Analyst (Remote)` title takes those places.
+    ([option(None, hiring_area=["SG"]), option("onsite", "description"), option("remote", uncertain=True)],
+     "excluded"),
     # A board that lists the posting only at places in known countries places a remote option no source places,
     # whether the description or a bare Remote beside them states it. A site no country places leaves it open.
     ([option(None, hiring_area=["SG"]), option("remote", "description")], "excluded"),

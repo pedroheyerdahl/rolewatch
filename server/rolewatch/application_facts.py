@@ -62,7 +62,8 @@ text. A plain No or a refusal is not an alternative. Empty when the question has
 alternative.
 - stated: true when the question text names this requirement as a condition or asks whether the applicant meets \
 it. False when the text only asks for information from which a requirement might be guessed.
-- {ATTENDANCE_CADENCE}"""
+- cadence: only for onsite_attendance, {ATTENDANCE_CADENCE} A question whether the applicant can work at the job's \
+location, or relocate to it, asks every applicant to work there, so its attendance is regular."""
 
 
 class FormRequirement(BaseModel):

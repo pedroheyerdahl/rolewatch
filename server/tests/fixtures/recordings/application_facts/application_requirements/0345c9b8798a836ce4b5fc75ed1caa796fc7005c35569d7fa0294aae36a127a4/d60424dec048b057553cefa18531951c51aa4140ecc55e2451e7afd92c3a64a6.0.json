@@ -1,0 +1,1 @@
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[{"kind":"work_authorization","countries":["US"],"elsewhere":false,"visas":[],"alternatives":[],"stated":true,"cadence":null}]}]},"input_tokens":1105,"output_tokens":135,"dollars":7.882e-05,"latency_ms":1706.8562229999316,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

@@ -266,7 +266,8 @@ even one day a week. A role offered only on-site is a work option instead. A com
 culture, occasional travel, team gatherings, and quarterly visits are not onsite_attendance. Your quote must state the
 requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from
 your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that applies only
-to hires in some places, and a benefit are not requirements. """ + ATTENDANCE_CADENCE,
+to hires in some places, and a benefit are not requirements. Report every statement that asks this role for \
+in-person attendance, wherever it appears, and for onsite_attendance """ + ATTENDANCE_CADENCE,
                                       list[RequirementReading],
                                       ("application_requirements",)),
     "employment": Group("""employment_types: each employment type this role offers: full-time, part-time,
@@ -638,8 +639,18 @@ def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
         return None
     base = description.find(passage)
     kept, _ = without_pay(passage, description, base, pay_words=True)
-    return (passage, kept) if states(AREA_WORDS, kept) and not re.search(PREFERRED_WORDS, kept, re.I) \
+    return (passage, kept) if states(AREA_WORDS, kept) and not preferred_area(passage, description, base) \
         and not under_pay_heading(passage, description, base) else None
+
+
+def preferred_area(passage, description, base):
+    """Whether each clause of the passage that says who can apply states a preference, read to the end of its sentence
+    since a quote may stop before "are preferred". A preference in another clause, as in "Candidates based in Brazil
+    are eligible; SQL experience is preferred", leaves the area."""
+    end = base + len(passage)
+    tail = re.match(r"[^.;!?\n]*", description[end:]).group()
+    clauses = [clause for clause in re.split(r"[.;!?\n]", passage + tail) if states(AREA_WORDS, clause)]
+    return bool(clauses) and all(re.search(PREFERRED_WORDS, clause, re.I) for clause in clauses)
 
 
 def hiring_area(reading, kept, description):
