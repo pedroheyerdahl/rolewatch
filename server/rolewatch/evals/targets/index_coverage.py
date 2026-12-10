@@ -4,16 +4,18 @@ The scoring lives in rolewatch.index_coverage, which the worker runs after every
 hand and scores it the same way, and `--gate` prints whether the latest stored scorecard meets the bar."""
 import argparse
 import json
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from ... import store
-from ...index_coverage import (AUDIT_ENGINES, audit_engines, audit_references, gate, lookup_all, reference, scorecard,
-                               scored, user_finds_references)
-
-
+from ... import index_harvest, store
+from ...boards import ats_lead, career, jsonld
+from ...index_coverage import (AUDIT_ENGINES, UNKNOWN, audit_engines, audit_references, gate, lookup_all, reference,
+                               scorecard, scored, user_finds_references)
 from ...paid_usage import provider_observer
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path, write_json
 from ..scorecard import completed
@@ -22,6 +24,15 @@ HAS_IMPACT_GATE = False
 SAMPLES = ("user_finds", "licensed", "audit")
 LICENSED_DAYS = 7
 LICENSED_ROOT = PRIVATE_EVALS / "licensed"
+# Sample build notes the scorecard reports beside recall, and how many unscored hosts its Markdown lists.
+SAMPLE_NOTES = ("unmeasured_countries", "unscored_links")
+UNSCORED_SHOWN = 15
+# Employers' own careers hosts, checked by hand, for employers whose licensed records name a division or clinic and
+# carry another company domain. Add one only after opening the site and confirming the employer runs it.
+EMPLOYER_CAREERS_HOSTS = ("recrutement.lapostegroupe.com", "jobs.hirslanden.ch")
+# Where a sample keeps which employer links its pages showed to be one posting, so a rebuild fetches each page once.
+POSTING_CHECKS = Path("checked") / "postings.json"
+PAGE_CHECK_WORKERS = 16
 MISSES_ROOT = PRIVATE_EVALS / "index-misses"
 AUDIT_MAX_USD = Decimal("25")
 
@@ -45,10 +56,16 @@ def cases(args):
                 raise ValueError(f"Unknown sample {ref['sample']!r} in {path}.")
             yield {"id": f"{ref['sample']}:{store.digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
                    "split": "test", "input": ref, "expected": {}, "steps": (), "providers": ()}
+        # What the sample could not score reaches the scorecard as one notes case, so the report names it.
+        if notes := {key: data[key] for key in SAMPLE_NOTES if data.get(key)}:
+            yield {"id": f"{data['sample']}:notes", "group": f"notes:{data['sample']}", "split": "test",
+                   "input": {"sample": data["sample"], "notes": notes}, "expected": {}, "steps": (), "providers": ()}
 
 
 def run(case):
     ref = case["input"]
+    if "notes" in ref:
+        return {"notes": ref["notes"]}
     with store.db(control=True) as conn:
         found = lookup_all(conn, [ref])[0]
     if not found["found"]:
@@ -57,6 +74,8 @@ def run(case):
 
 
 def score(case, output):
+    if "notes" in case["input"]:
+        return {**output, "sample": case["input"]["sample"]}
     return scored(case["input"], output)
 
 
@@ -64,8 +83,9 @@ def summary(rows):
     valid = [row for row in rows if completed(row)]
     with store.db(control=True) as conn:
         card = scorecard(conn, valid)
-    return {"primary_errors": sum(not row["found"] for row in valid), "secondary_errors": 0,
-            "primary_denominator": len(valid), "secondary_denominator": 0, **card}
+    references = [row for row in valid if "notes" not in row]
+    return {"primary_errors": sum(not row["found"] for row in references), "secondary_errors": 0,
+            "primary_denominator": len(references), "secondary_denominator": 0, **card}
 
 
 def markdown_details(report, _amount, _whole):
@@ -74,7 +94,16 @@ def markdown_details(report, _amount, _whole):
              "| Breakdown | Value | Found | References | Recall |", "| --- | --- | ---: | ---: | ---: |"]
     for field, groups in quality["recall_by"].items():
         for value, cell in groups.items():
-            lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {cell['recall']:.1%} |")
+            recall = "unmeasured" if cell["recall"] is None else f"{cell['recall']:.1%}"
+            if cell.get("unmeasured"):
+                recall += " (" + ", ".join(f"{sample} unmeasured: {n} records"
+                                          for sample, n in cell["unmeasured"].items()) + ")"
+            lines.append(f"| {field} | {value} | {cell['found']} | {cell['references']} | {recall} |")
+    for sample, hosts in quality.get("unscored_links", {}).items():
+        lines.extend(["", f"Unscored {sample} links: {sum(hosts.values())} (recall covers ATS requisitions and open "
+                      "employer pages with JobPosting markup only; these are other links)", "",
+                      "| Host | Records |", "| --- | ---: |"])
+        lines.extend(f"| {host} | {count} |" for host, count in list(hosts.items())[:UNSCORED_SHOWN])
     paths = quality["workday_paths"]
     lines.extend(["", f"Workday by read path, of {paths['references']} references", "",
                   "| Path | Found | Recall |", "| --- | ---: | ---: |"])
@@ -91,8 +120,71 @@ def markdown_details(report, _amount, _whole):
     return lines
 
 
+def _host_on(host, domains):
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _host(url):
+    """A link's host, or "" for a link too malformed to parse (vendor data)."""
+    try:
+        return (urlsplit(url).hostname or "").casefold().removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def _requisition(url):
+    return bool((lead := ats_lead(url)) and lead[1])
+
+
+def _employer_link(url, employer_domain):
+    """Whether a link is on the employer's own site: an ATS, the employer's domain, or a careers host in
+    EMPLOYER_CAREERS_HOSTS. Anything else (a job board, a government job bank, a recruiter) reposts the opening."""
+    if not (host := _host(url)):
+        return False
+    domain = [employer_domain.casefold().removeprefix("www.")] if employer_domain else []
+    return bool(ats_lead(url)) or _host_on(host, [*index_harvest.harvest_domains(), *EMPLOYER_CAREERS_HOSTS, *domain])
+
+
+def _page_posting(url):
+    """The page's one schema.org JobPosting, kept as its deadline ({"validThrough": ...}), or False when the page
+    carries none, several, or is gone (404/410). An unreachable page raises OSError (or ValueError for a link urllib
+    can't send), so the caller can leave it unscored. A page without the markup is not read any other way, so the
+    licensed sample measures ATS postings and structured-data postings only."""
+    postings = career.page_job_postings(url) or []
+    return len(postings) == 1 and {"validThrough": postings[0].get("validThrough")}
+
+
+def _posting_checks(urls, root):
+    """{url: posting deadline or False} for employer links without an ATS requisition, from the sample's cache,
+    fetching each unchecked page once. A page that could not be read is left out, and is not cached, so the next
+    build retries it. The deadline is cached rather than an open/closed answer, so a later build sees it pass."""
+    path = root / POSTING_CHECKS
+    checks = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    unchecked = sorted(set(urls) - checks.keys())
+
+    def check(url):
+        try:
+            return url, _page_posting(url)
+        except (OSError, ValueError):
+            return url, None
+
+    with ThreadPoolExecutor(PAGE_CHECK_WORKERS) as pool:
+        fetched = {url: named for url, named in pool.map(check, unchecked) if named is not None}
+    if fetched:
+        checks |= fetched
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, dict(sorted(checks.items())))
+    return checks
+
+
 def licensed_references(root=LICENSED_ROOT):
-    """TheirStack job records first seen within LICENSED_DAYS of the newest record in the purchase."""
+    """Open TheirStack records first seen within LICENSED_DAYS of the newest one, that link to the employer's posting:
+    an ATS requisition, or a page on the employer's site that carries one schema.org JobPosting whose validThrough
+    has not passed (the index's own expiry rule).
+
+    Other links (job boards, careers home pages, signup pages, expired, gone or unreachable pages, and employer pages
+    without JobPosting markup) are not scored; the notes count them by host, so a large unscored host is visible. A country with
+    open records but no reference is unmeasured, not covered: buy a sample for that country (idx-2b)."""
     jobs = []
     for path in sorted(root.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -101,14 +193,29 @@ def licensed_references(root=LICENSED_ROOT):
         raise ValueError(f"Place the licensed sample's JSON pages under {root}.")
     seen = [datetime.fromisoformat(job["discovered_at"]) for job in jobs]
     cutoff = max(seen) - timedelta(days=LICENSED_DAYS)
-    references = {}
+    rows = []
     for job, discovered in zip(jobs, seen):
-        url = job.get("final_url") or job.get("url")
-        if discovered < cutoff or not url or not job.get("company") or not job.get("job_title"):
+        if discovered < cutoff or job.get("closed_at") or not job.get("company") or not job.get("job_title"):
+            continue
+        url = job.get("final_url") or job.get("url") or ""
+        domain = job.get("company_domain") or (job.get("company_object") or {}).get("domain")
+        rows.append((job, url, _employer_link(url, domain)))
+    checks = _posting_checks([url for _, url, own in rows if own and not _requisition(url)], root)
+    references, unscored, records = {}, Counter(), Counter()
+    for job, url, own in rows:
+        country = job.get("country_code") or UNKNOWN
+        records[country] += 1
+        posting = checks.get(url)
+        if not (own and (_requisition(url) or (posting and not jsonld.expired(posting)))):
+            unscored[_host(url) or "no link"] += 1
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],
-                                             job.get("location") or "", country=job.get("country_code")))
-    return list(references.values())
+                                             job.get("location") or "", country=country))
+    covered = Counter(ref["country"] for ref in references.values())
+    return list(references.values()), {
+        "unscored_links": dict(unscored.most_common()),
+        "references_by_country": dict(sorted(covered.items())),
+        "unmeasured_countries": {country: count for country, count in sorted(records.items()) if not covered[country]}}
 
 
 def build(sample):
@@ -117,7 +224,7 @@ def build(sample):
         with store.db(control=True) as conn:
             return user_finds_references(conn), {}
     if sample == "licensed":
-        return licensed_references(), {}
+        return licensed_references()
     if not (engines := audit_engines()):
         raise ValueError("Set SERPAPI_API_KEY, or ADZUNA_APP_ID and ADZUNA_APP_KEY.")
     return audit_references(engines)
