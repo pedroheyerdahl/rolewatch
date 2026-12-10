@@ -10,7 +10,6 @@ from . import source_http
 from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, ats_lead, career, posting_key,
                      posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
-from .boards.facts import board_facts
 
 
 class PartialBoardRead(Exception):
@@ -283,13 +282,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = adapter.description(raw)
-    if kind == "workday":
-        raw = workday.posting_fields(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    if kind == "greenhouse" and not workplace:
-        # Greenhouse states the mode in a custom metadata field.
-        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
-                          if claim.value.mode), None)
     salary, cap = adapter.salary(raw)
     if cap and salary == "Not disclosed":
         salary = f"{cap[0]} {cap[1]:,.2f}".removesuffix(".00") + " maximum per year"

@@ -433,8 +433,11 @@ Board facts on existing versions stay unread until the crawler reads each postin
 in full. Reused details and failed reads keep the last verified state. The location
 backlog runs under the existing daily index facts budget.
 
-The index version uses the publisher fields declared in `boards/fact_inputs.py`.
-The API and worker activate the reader revision at startup. The worker refreshes
+The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
+and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
+revision hashes the files in `index_version._FACT_READER_FILES`, so any edit to them,
+comments included, starts a full refresh. The API and worker activate the reader
+revision at startup. The worker refreshes
 older verified facts in background batches from saved posting payloads, starting
 with the current versions of open postings. Stale facts stay unread until the
 batch refreshes them. This uses no source requests or paid reads.

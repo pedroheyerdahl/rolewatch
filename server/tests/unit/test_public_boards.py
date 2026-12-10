@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rolewatch import collector, source_http, telemetry
+from rolewatch import collector, paid_usage, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, application, ats_lead,
                               canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
@@ -720,6 +720,8 @@ def test_read_form_keeps_every_visible_question_with_its_options(monkeypatch, ho
                 {"fieldEntries": [
                     {"field": {"path": "authorized", "title": AUTHORIZATION_QUESTION}, "isRequired": True},
                     {"field": {"title": "Are you a US citizen?"}, "isRequired": True, "isHidden": True},
+                    {"field": {"title": "Internal referral notes", "isPrivate": True}, "isRequired": True},
+                    {"field": {"title": "Retired question", "isDeactivated": True}, "isRequired": True},
                 ]},
                 {"isHidden": True, "fieldEntries": [
                     {"field": {"title": "What is your citizenship?"}, "isRequired": True},
@@ -758,6 +760,31 @@ def test_read_form_logs_why_it_read_no_form(monkeypatch, capsys, url, cause, lev
     logged = json.loads(capsys.readouterr().out)
     assert (logged["message"], logged["level"], logged["host"], logged["cause"]) == (
         "application_form_unread", level, urlsplit(url).hostname, cause)
+
+
+@pytest.mark.parametrize("url, state", [
+    # The board answers for another posting.
+    ("https://job-boards.greenhouse.io/mismatch/jobs/126", "read_failed"),
+    # A requisition that is not a form ID names no form.
+    ("https://jobs.lever.co/example/data-engineer", "no_reader"),
+])
+def test_a_form_for_another_posting_or_without_a_form_id_is_not_read(monkeypatch, url, state):
+    monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kwargs: {"id": 127, "questions": []})
+    assert application.read_form(url).state == state
+
+
+def test_an_observed_form_read_is_recorded_as_a_free_call_and_replays_offline(monkeypatch, record_provider_replies):
+    url = f"https://jobs.lever.co/observed/{FORM_JOB_ID}"
+    html = _LEVER_STANDARD_FORM.format("")
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
+    with record_provider_replies() as (replies, replay):
+        form = application.read_form(url)
+    [(provider, step, request)] = replies
+    assert (provider, step, json.loads(request)) == ("ats_form", "application_requirements", {
+        "host": "jobs.lever.co", "board": "observed", "job": FORM_JOB_ID, "format": "form_questions"})
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: pytest.fail("replay read the form"))
+    with paid_usage.replay_provider_calls(replay, providers={"ats_form"}):
+        assert application.read_form(url) == form
 
 
 def test_a_required_question_without_text_is_a_cached_failed_read(monkeypatch):

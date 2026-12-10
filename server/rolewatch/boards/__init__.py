@@ -6,6 +6,7 @@ from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, employment_terms, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
+from .facts import board_facts
 
 ADAPTERS = {
     **feeds.ADAPTERS,
@@ -93,14 +94,6 @@ def ats_identity_key(key: str) -> str:
     return "ats:" + key.casefold()
 
 
-def _detail_board_lead(parts, path):
-    for kind, adapter in ADAPTERS.items():
-        if lead := match_opening(adapter, parts, path):
-            name, endpoint, requisition = lead
-            return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
-    return None
-
-
 def ats_lead(url: str):
     """Derive a board and exact requisition from a supported public job URL."""
     parts = url_parts(url)
@@ -111,18 +104,14 @@ def ats_lead(url: str):
     path = opening_path(parts)
     if lead := feeds.turing_lead(parts, path):
         return lead
-    if parts.hostname not in feeds.PUBLIC_FEEDS:
-        return _detail_board_lead(parts, path)
-    kind, endpoint, pattern = feeds.PUBLIC_FEEDS[parts.hostname]
-    match = re.fullmatch(pattern, path)
-    if not match:
-        return None
-    slug, requisition = match.groups()
-    try:
-        board_url = validate_source(kind, endpoint.format(slug))
-    except ValueError:
-        return None
-    return {"name": slug, "kind": kind, "url": board_url}, requisition.lower()
+    for kind, adapter in ADAPTERS.items():
+        if lead := match_opening(adapter, parts, path):
+            name, endpoint, requisition = lead
+            try:
+                return {"kind": kind, "name": name, "url": validate_source(kind, endpoint)}, requisition
+            except ValueError:
+                return None
+    return None
 
 
 def url_identity_key(url: str):
@@ -157,7 +146,7 @@ def _board_index(url):
             return kind, validate_source(kind, endpoint.format(path[1:]))
         if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{SITE_SLUG}", path):
             return "smartrecruiters", validate_source(
-                "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
+                "smartrecruiters", smartrecruiters.ADAPTER.opening[1].format(name=path[1:]))
         for kind in (kind for kind in ADAPTERS if kind not in UNWATCHABLE_KINDS):
             try:
                 return kind, validate_source(kind, url)
@@ -203,6 +192,10 @@ def posting_location(kind, raw):
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
+    if kind == "greenhouse" and not workplace:
+        # Greenhouse states the mode in a custom metadata field.
+        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
+                          if claim.value.mode), None)
     screening = raw.get("screening_locations") or labels
     if adapter and adapter.screening:
         screening = adapter.screening(raw, screening)

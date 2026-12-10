@@ -182,6 +182,39 @@ def test_research_keeps_a_headquarters_only_where_a_page_states_a_home_base(monk
     assert [claim.value for claim in facts.employer_hq_country.claims] == ([expected] if expected else [])
 
 
+REMOTE_PAGE = "Northstar hires engineers remotely from anywhere in Portugal."
+
+
+@pytest.mark.parametrize(("quote", "source", "areas"), [
+    ("hires engineers remotely from anywhere in Portugal", 0, [["PT"]]),
+    # A quote its page does not hold, or a page index out of range, states nothing.
+    ("hires engineers remotely from anywhere in Spain", 0, []),
+    ("hires engineers remotely from anywhere in Portugal", 1, []),
+])
+def test_research_keeps_a_work_option_only_where_its_own_page_holds_the_quote(monkeypatch, quote, source, areas):
+    reading = employer.ResearchReading(headquarters=None, work_options=[{
+        "mode": "remote", "hiring_area": ["Portugal"], "worksites": [], "attendance": None, "zone_words": None,
+        "quote": quote, "source": source}])
+    monkeypatch.setattr(employer, "structured_model", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(employer, "invoke_openai", lambda *_args, **_kwargs: reading)
+    posting = {"title": "Engineer", "company": "Northstar", "description": ""}
+    facts = employer.research_facts(posting, [{"url": "https://northstar.example/careers", "text": REMOTE_PAGE}])
+    assert [claim.value.hiring_area for claim in facts.work_options.claims] == areas
+
+
+@pytest.mark.parametrize(("text", "kept"), [
+    ("Apply at https://jobs.lever.co/acmerobotics/abc-123.", True),
+    # A shorter brand's site counts only when it links the posting's own board.
+    ("Apply at https://jobs.lever.co/acmeco/abc-123.", False),
+])
+def test_research_keeps_a_shorter_brand_site_only_when_it_links_the_board(monkeypatch, text, kept):
+    monkeypatch.setattr(exa_client, "post", lambda *_args, **_kwargs: {
+        "results": [{"url": "https://acme.com/about", "text": text}]})
+    sources = employer._research.__wrapped__("Acme Robotics careers", None,
+                                             "https://api.lever.co/v0/postings/acmerobotics", "Acme Robotics", 0)
+    assert [source["url"] for source in sources] == (["https://acme.com/about"] if kept else [])
+
+
 def test_a_saved_headquarters_search_serves_every_posting_of_the_company(monkeypatch):
     url = "https://jobs.ashbyhq.com/research-fixture/{}"
     posting = {"key": "ashby:api.ashbyhq.com:research-fixture:{}", "company": "Research Fixture", "title": "Engineer"}

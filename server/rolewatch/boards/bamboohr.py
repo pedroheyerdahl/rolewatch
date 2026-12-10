@@ -4,9 +4,9 @@ from urllib.parse import urlsplit
 
 from .. import source_http
 from .common import Adapter, TENANT, plain
+from .facts import BAMBOOHR_WORKPLACES, bamboohr_location
 
 _HOST = re.compile(rf"({TENANT})\.bamboohr\.com")
-WORKPLACES = {"0": "OnSite", "1": "Remote", "2": "Hybrid"}
 
 
 def _targets(source, exact, *, exact_only):
@@ -15,15 +15,6 @@ def _targets(source, exact, *, exact_only):
     if not isinstance(rows, list) or not all(isinstance(row, dict) and str(row.get("id", "")).isdecimal() for row in rows):
         raise ValueError("Invalid BambooHR listing response")
     return [row for row in rows if not exact_only or str(row["id"]) in exact]
-
-
-def location(raw):
-    """Prefer the structured ATS address and fall back to the legacy city and state."""
-    ats = raw.get("atsLocation") if isinstance(raw.get("atsLocation"), dict) else {}
-    legacy = raw.get("location") if isinstance(raw.get("location"), dict) else {}
-    source = ats if any(ats.get(key) for key in ("city", "state", "province", "country")) else legacy
-    path = "atsLocation" if source is ats else "location"
-    return path, source.get("city"), source.get("state") or source.get("province"), source.get("country") or source.get("addressCountry")
 
 
 def _detail(source, row):
@@ -41,10 +32,10 @@ def _detail(source, row):
     if not job.get("jobOpeningName") or not plain(job.get("description")):
         raise ValueError("Invalid BambooHR opening details")
     raw = {**row, **job, "id": req}
-    _, city, region, country = location(raw)
+    _, city, region, country = bamboohr_location(raw)
     return {**raw, "title": job["jobOpeningName"], "url": f"https://{host}/careers/{req}",
             "place_labels": [", ".join(filter(None, (city, region, country)))],
-            "workplaceType": "Remote" if job.get("isRemote") is True else WORKPLACES.get(str(job.get("locationType"))),
+            "workplaceType": "Remote" if job.get("isRemote") is True else BAMBOOHR_WORKPLACES.get(str(job.get("locationType"))),
             "employmentType": job.get("employmentStatusLabel"), "first_published": job.get("datePosted")}
 
 

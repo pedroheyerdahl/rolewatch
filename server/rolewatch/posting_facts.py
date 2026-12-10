@@ -3,21 +3,37 @@
 The record describes the posting only. It holds nothing about a user, so one record serves every workspace.
 """
 from decimal import Decimal
+import re
 from typing import Annotated, Any, Generic, Literal, TypeVar, get_args
 
-from pydantic import AfterValidator, BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, computed_field, field_validator
 
-from .countries import COUNTRIES
-from .criteria import EmploymentType, PostingLanguage, RoleLevel, WorkArrangement
+from .countries import Country
 
-
-def known_country(code: str) -> str:
-    if code not in COUNTRIES["names"]:
-        raise ValueError("Use a two-letter country code")
-    return code
-
-
-Country = Annotated[str, AfterValidator(known_country)]
+EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
+WorkArrangement = Literal["remote", "hybrid", "onsite"]
+WORK_ARRANGEMENTS = get_args(WorkArrangement)
+# The words that state each work mode, in a description or in a board's location label.
+MODE_WORDS = {
+    "remote": ("remote", "remotely", "fully remote", "remoto", "remota", "teletrabajo", "teletrabalho", "télétravail",
+               "teletravail", "à distance", "a distancia", "home office", "homeoffice", "home-office", "home-based",
+               "home based", "homeworking", "work from home", "work-from-home", "work from anywhere", "wfh",
+               "telecommute", "telework"),
+    "hybrid": ("hybrid", "híbrido", "híbrida", "hibrido", "hibrida"),
+    "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
+               "presencial", "at our office", "from the office"),
+}
+RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
+PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
+# ISO 4217 codes of the currencies in use. Pay is kept only in one of these.
+CURRENCY_CODES = frozenset((
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
+    "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
+    "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
+    "MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
+    "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX "
+    "USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL"
+).split())
 FactState = Literal["stated", "unstated", "unread"]
 UnreadCause = Literal["not_run", "deferred", "read_failed", "no_reader"]
 # A cause a later stage can still clear outranks a final one when sources differ.
@@ -76,6 +92,20 @@ class ApplicationRequirement(BaseModel):
 PASSAGE_MARK = "\n…\n"
 
 
+def matching_posting_quote(quote: str | None, text: str) -> str | None:
+    """The quote as the text writes it, ignoring case, whitespace and hyphens between words, or None when the text
+    lacks it."""
+    quote = (quote or "").strip()
+    if not quote:
+        return None
+    if quote in text:
+        return quote
+    # A model may copy a hyphen as a space, as `fully remote` for `fully-remote`.
+    pattern = r"[\s\-‐–]+".join(re.escape(word) for word in re.split(r"[\s\-‐–]+", quote) if word)
+    match = re.search(pattern, text, re.IGNORECASE)
+    return match[0] if match else None
+
+
 def own_quote(quote):
     """The part of a quote that states the claim itself, without the separate passages it also cites."""
     return quote.split(PASSAGE_MARK)[0]
@@ -116,6 +146,15 @@ class PostingFacts(BaseModel):
     required_skills: Fact[Statement] = Fact()
     preferred_skills: Fact[Statement] = Fact()
     primary_work: Fact[Statement] = Fact()
+
+
+# The facts a board's own fields can state.
+BOARD_FIELDS = ("employer", "language", "employment_types", "pay", "work_options")
+
+
+def unread_facts(fields, cause: UnreadCause) -> PostingFacts:
+    """A record where each of these facts is unread for the same cause."""
+    return PostingFacts(**{field: Fact(unread_cause=cause) for field in fields})
 
 
 def merge(*records: PostingFacts) -> PostingFacts:

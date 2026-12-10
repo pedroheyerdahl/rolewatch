@@ -242,7 +242,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     places = ["United States", "Canada", "some countries in South America"]
     assert description_facts.countries(places, parts=True) == [
-        "US", "CA", *description_facts.criteria.REGIONS["south america"]]
+        "US", "CA", *description_facts.country_data.REGIONS["south america"]]
     # A pay range for part of a region may not cover the candidate's country, so the market stays unknown, even
     # when the market copied from the quote is the region alone.
     assert description_facts.countries(places) is None
@@ -320,7 +320,7 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     # A region with a leading "the", or a name for a group of regions, maps to its countries.
     (option("remote", "We hire remotely throughout the Americas and Latin America.",
             hiring_area=["the Americas", "Latin America"]),
-     ("remote", list(dict.fromkeys(description_facts.criteria.REGIONS["americas"] + description_facts.criteria.REGIONS["latin america"])))),
+     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["americas"] + description_facts.country_data.REGIONS["latin america"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
@@ -596,6 +596,15 @@ def test_code_decides_the_duty_and_skill_bucket_from_the_marker_words_and_keeps_
                                      "times a quarter."]
     assert facts.role_level.claims[0].value == "staff_principal"
     assert not dropped
+
+
+@pytest.mark.parametrize("quote, sentence", [
+    ("fluent German is required", "You hold a U.S. degree and fluent German is required."),
+    ("mentor the team", "Sr. engineers mentor the team (a few\nhours a week)."),
+])
+def test_a_quote_widens_to_its_whole_sentence_across_initials_and_wrapped_lines(quote, sentence):
+    description = "You hold a U.S. degree and fluent German is required.\nSr. engineers mentor the team (a few\nhours a week)."
+    assert description_facts.whole_sentence(quote, description) == sentence
 
 
 @pytest.mark.parametrize("kind, quote, marker, description, field", [

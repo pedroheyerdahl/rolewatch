@@ -115,10 +115,7 @@ def posting(source, row, requisition):
     info = {"jobReqId": requisition, "title": row["title"], "jobDescription": row["description"],
             "location": labels[0] if labels else None, "additionalLocations": labels[1:],
             "remoteType": raw.get("remoteType"), "timeType": raw.get("timeType"), "startDate": raw.get("startDate")}
-    detail = {"jobPostingInfo": {key: value for key, value in info.items() if value not in (None, [])},
-              "id": requisition, "title": row["title"], "url": row["url"], "applyUrl": row["url"] + "/apply",
-              "description": row["description"], "first_published": raw.get("startDate"),
-              "timeType": raw.get("timeType")}
+    detail = workday.detail_row({key: value for key, value in info.items() if value not in (None, [])}, row["url"])
     return _normalize({**source, "company": source["name"]}, detail)
 
 

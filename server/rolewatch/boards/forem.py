@@ -11,9 +11,9 @@ import re
 from datetime import datetime, timezone
 
 from .. import source_http
-from ..countries import folded
 from ..telemetry import event
 from .common import Adapter, format_description
+from .facts import forem_places
 
 FEED = "https://www.odwb.be/api/explore/v2.1/catalog/datasets/offres-d-emploi-forem/exports/json"
 # The portal builds the export as it sends it, which takes over a minute.
@@ -43,21 +43,6 @@ def _read_board(source):
     return offers
 
 
-def localities(raw):
-    """Each place of work once. The feed repeats a town in other cases and accents."""
-    towns = {}
-    for town in raw.get("lieuxtravaillocalite") or []:
-        if isinstance(town, str) and town.strip():
-            towns.setdefault(folded(town.strip()), town.strip())
-    return list(towns.values())
-
-
-def places(raw):
-    """The towns, or the regions when the offer names no town."""
-    regions = [region for region in raw.get("lieuxtravailregion") or [] if isinstance(region, str) and region]
-    return localities(raw) or ([", ".join(regions)] if regions else [])
-
-
 def _joined(value):
     return ", ".join(item for item in value if isinstance(item, str)) if isinstance(value, list) else value
 
@@ -73,5 +58,5 @@ def description(raw):
 
 ADAPTER = Adapter(
     (("www.odwb.be",), re.compile(r"/api/explore/v2\.1/catalog/datasets/(offres-d-emploi-forem)/exports/json"), ""),
-    feed=(FEED, "Le Forem"), read_board=_read_board, places=places, description=description,
+    feed=(FEED, "Le Forem"), read_board=_read_board, places=forem_places, description=description,
 )

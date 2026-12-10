@@ -10,13 +10,12 @@ from pathlib import Path
 from openai import OpenAIError
 from psycopg import sql
 
-from . import description_facts, index_store
+from . import description_facts, index_store, index_version
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID
 from .criteria import stage_brief
 from .eligibility import check, location_keys, search_keys
-from .index_version import (BOARD_FACTS_REVISION, EMBEDDING_INPUT_BYTES as EMBEDDING_INPUT_BYTES, EMBEDDING_TEXT_CHARS,
-                            POSTING_TEXT as POSTING_TEXT, embedding_input, posting_text as opening_text)
+from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
 from .store import bind_workspace, db
@@ -84,7 +83,7 @@ RANK_POOL = sql.SQL("""
 
 
 def embedding_model():
-    return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{EMBEDDING_TEXT_CHARS}"
+    return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
 
 
 def query_vectors(brief, engine):
@@ -159,7 +158,7 @@ def embed_openings(check_cancelled):
                 return total
             rows = {row["embedding_key"]: row["posting"] for row in page}
             keys = list(rows)
-            texts = [opening_text(posting, EMBEDDING_TEXT_CHARS) for posting in rows.values()]
+            texts = [opening_text(posting, index_version.EMBEDDING_TEXT_CHARS) for posting in rows.values()]
             offset = 0
             for batch in _embedding_batches(texts):
                 check_cancelled()
@@ -233,8 +232,8 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
 
 
 def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
-    return {"model": embedding_model(), "ids": opening_ids, "chars": EMBEDDING_TEXT_CHARS, "excluded": list(excluded),
-            "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
+    return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
+            "excluded": list(excluded), "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
@@ -256,8 +255,8 @@ def index_facts(board, saved, location, detail):
     """The facts the check reads: board claims stay provisional until the description group that can contradict
     them has run."""
     unread = {field: Fact(unread_cause="deferred")
-              for step, groups in ((location, description_facts.LOCATION_GROUPS), (detail, description_facts.DETAIL_GROUPS))
-              if step not in saved for group in groups for field in description_facts.GROUPS[group].fields}
+              for step, digest in ((description_facts.LOCATION_STEP, location), (description_facts.STEP, detail))
+              if digest not in saved for field in description_facts.STEP_FIELDS[step]}
     if unread:
         board = board.model_copy(update=unread)
     return merge(board, *(saved[step] for step in (location, detail) if step in saved))

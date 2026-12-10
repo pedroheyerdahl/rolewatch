@@ -14,7 +14,7 @@ from .config import OPENAI_MODEL, model_configured
 from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS, CANONICAL_JOB
 from .resume import contains_text, profile_facts
-from .screening_facts import matching_posting_quote
+from .posting_facts import matching_posting_quote
 from .store import APPLICATION_STAGES, UNKNOWN_APPLICATION_STAGE, current_workspace_id, database_url, digest, profile_data
 
 Days = Literal["30", "90", "all"]

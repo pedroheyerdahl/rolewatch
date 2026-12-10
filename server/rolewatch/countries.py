@@ -1,7 +1,10 @@
-"""Country names and regions shared by search, screening, and board readers."""
+"""Country names and regions shared by search settings, screening, and the posting readers."""
 import json
 import unicodedata
 from pathlib import Path
+from typing import Annotated
+
+from pydantic import AfterValidator
 
 
 def folded(value):
@@ -23,6 +26,40 @@ COUNTRY_CODES_BY_NAME = {spelling.casefold(): code
                          for name, code in [*((name, code) for code, name in COUNTRIES["names"].items()),
                                             *COUNTRIES["aliases"].items()]
                          for spelling in spellings(name)}
+
+
+def known_country(code: str) -> str:
+    if code not in COUNTRIES["names"]:
+        raise ValueError("Use a two-letter country code")
+    return code
+
+
+Country = Annotated[str, AfterValidator(known_country)]
+EMPLOYER_REGIONS = {
+    "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
+    "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",
+}
+# Membership in countries.json follows Unicode CLDR's geographic subregions.
+EMPLOYER_SUBREGIONS = {
+    "AUSTRALIA_NZ": "Australia and New Zealand", "CARIBBEAN": "Caribbean",
+    "CENTRAL_AMERICA": "Central America", "CENTRAL_ASIA": "Central Asia",
+    "EASTERN_AFRICA": "Eastern Africa", "EASTERN_ASIA": "Eastern Asia", "EASTERN_EUROPE": "Eastern Europe",
+    "MELANESIA": "Melanesia", "MICRONESIA": "Micronesia", "MIDDLE_AFRICA": "Middle Africa",
+    "NORTHERN_AFRICA": "Northern Africa", "NORTHERN_AMERICA": "Northern America",
+    "NORTHERN_EUROPE": "Northern Europe", "POLYNESIA": "Polynesia", "SOUTH_AMERICA": "South America",
+    "SOUTHEASTERN_ASIA": "South-Eastern Asia", "SOUTHERN_AFRICA": "Southern Africa",
+    "SOUTHERN_ASIA": "Southern Asia", "SOUTHERN_EUROPE": "Southern Europe",
+    "WESTERN_AFRICA": "Western Africa", "WESTERN_ASIA": "Western Asia", "WESTERN_EUROPE": "Western Europe",
+}
+# The countries of each region, by the names postings use, including groups of the regions above.
+REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "latam": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+                 "namer": ("NORTHERN_AMERICA",), "emea": ("EUROPE", "AFRICA", "WESTERN_ASIA"),
+                 "apac": ("ASIA", "OCEANIA")}
+REGIONS = {name.casefold(): COUNTRIES["regions"][key]
+           for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
+    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
 COUNTRY_CODES_BY_FOLDED_NAME = {folded(name): code for name, code in COUNTRY_CODES_BY_NAME.items()}
 # US states and Canadian provinces by name, in any case and with or without accents, and by code, in capitals as boards write them, so the `de` of
 # `Rio de Janeiro` is no Delaware. Boards write them after a city without the country.
