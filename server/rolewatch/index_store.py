@@ -1002,8 +1002,9 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                                RETURNING 1""", {"started": started, "id": source["id"],
                                                  "revision": extractor_revision}).fetchone():
             step = {"state": "complete", **empty}
-            _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
-                         round((monotonic() - write_started) * 1000))
+            if not stopped:
+                _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
+                             round((monotonic() - write_started) * 1000))
             return {**step, "held_for_review": False}
         extracted_source = source.get("kind") == "extracted"
         if extracted_source:
