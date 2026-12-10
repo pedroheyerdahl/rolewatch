@@ -426,10 +426,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 7 since the last one"
-    assert "(account_exa, account alice@example.test)" in summary["text"]
-    assert "(workday rate_limited)" in summary["text"]
-    assert "(workday_reads_idle proxy 1)" in summary["text"]
+    assert summary["subject"] == "Rolewatch stops summary: 4 since the last one"
+    assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
+    assert "(workday rate_limited): 1x" in summary["text"]
+    # What an urgent email already reported is not listed again.
+    assert "workday_reads_idle" not in summary["text"] and "exa_billing" not in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
