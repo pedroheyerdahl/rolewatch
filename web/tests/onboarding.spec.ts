@@ -79,6 +79,8 @@ test(
             titles: [],
             skills: [],
             avoid: [],
+            avoid_required_duties: [],
+            target_levels: [],
             preferred_employers: [],
             residence: null,
             authorized: [],
