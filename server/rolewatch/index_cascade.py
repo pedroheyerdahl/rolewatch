@@ -102,12 +102,6 @@ def live_run(run, title_filter):
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
                     raise ProfileChanged
                 links, seen, queued = [], 0, 0
-                # A job this run already read (a watched board) is newer than the index's copy, whichever of the
-                # opening's postings represents it: link it and keep its aliases, never its text.
-                read_now = {key: row["id"] for row in conn.execute("""
-                    SELECT j.id, array_append(j.identity_keys, 'posting:' || (j.posting->>'key')) AS keys
-                    FROM run_postings r JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
-                    WHERE r.run_id=%s AND j.duplicate_of IS NULL""", (run["id"],)) for key in row["keys"] if key}
                 for row in batch:
                     posting = row["posting"]
                     aliases = set(row["identity_keys"])
@@ -118,8 +112,18 @@ def live_run(run, title_filter):
                         store.record_run_posting(conn, run["id"], known["job_id"], "reused")
                         seen += 1
                         continue
-                    if (job_id := next((read_now[key] for key in (f"posting:{posting['key']}", *sorted(aliases))
-                                        if key in read_now), None)) is not None:
+                    # A job this run already read (a watched board) is newer than the index's copy, whichever of the
+                    # opening's postings represents it: link it and keep its aliases, never its text. A job another
+                    # open opening owns, after a split, is not this opening's.
+                    if (read_now := conn.execute(f"""
+                            SELECT j.id FROM run_postings r JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
+                            WHERE r.run_id=%(run)s AND j.duplicate_of IS NULL
+                              AND (j.posting->>'key'=%(key)s OR j.identity_keys && %(keys)s)
+                              AND NOT ({store.INDEX_IDENTITY_CONFLICT})
+                            ORDER BY j.posting->>'key'=%(key)s DESC, j.id LIMIT 1""",
+                            {"run": run["id"], "key": posting["key"], "keys": sorted(aliases),
+                             "opening": row["id"]}).fetchone()) is not None:
+                        job_id = read_now["id"]
                         store.remember_identities(conn, job_id, sorted(aliases))
                         links.append((job_id, row["id"]))
                         seen += 1

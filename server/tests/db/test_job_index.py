@@ -2722,6 +2722,23 @@ def test_a_watched_refresh_keeps_its_newer_text_when_the_same_run_matches_the_op
                          WHERE j.title='Engineer 1'""") == [{"kept": True}]
 
 
+def test_a_watched_refresh_keeps_no_opening_a_split_took_from_it(match_search, monkeypatch):
+    run, profile, _ = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    posting, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")
+    split, = index_rows("SELECT id, identity_keys FROM rolewatch_index.openings WHERE title='Engineer 2'")
+
+    def refresh(claimed, **_):  # The board's job still holds an alias of the opening a reversed merge split off.
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            job_id = store.ingest_posting(conn, posting["posting"], profile, claimed["id"])[0]
+            store.remember_identities(conn, job_id, split["identity_keys"])
+
+    monkeypatch.setattr(worker, "source_run", refresh)
+    run()
+    assert index_rows("""SELECT j.title FROM index_job_openings x JOIN jobs j ON j.id=x.job_id
+                         WHERE x.opening_id=%s""", split["id"]) == [{"title": "Engineer 2"}]
+
+
 def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch):
     run, _, _ = match_search
 
