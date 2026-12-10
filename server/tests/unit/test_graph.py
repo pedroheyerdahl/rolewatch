@@ -98,8 +98,8 @@ ENGLISH = ("We are looking for a data engineer to build ingestion pipelines and 
     ("pt", "Engenheiro de dados.", True),
     # A bilingual posting has no language of its text, so the board's label stands.
     ("en", PORTUGUESE * 8 + "\n" + ENGLISH * 8, False),
-    # Sections follow the words, so a posting with no line breaks is judged the same way.
-    ("en", PORTUGUESE * 8 + " " + ENGLISH * 8, False),
+    # A few sections of another language, such as an English closing statement, do not change it.
+    ("en", PORTUGUESE * 8 + "\n" + ENGLISH * 2, True),
 ])
 def test_the_text_decides_the_posting_language_only_when_its_sections_agree(model, reads, label, text, excluded):
     posting = {"key": "smartrecruiters:example:1", "title": "Engenheiro de Dados", "company": "Northstar AI",
