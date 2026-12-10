@@ -455,7 +455,7 @@ def anywhere(quote):
 
 def places(codes, quote):
     """Each country as the quote writes it. A country the quote does not name is left out, as a model would."""
-    words = [(code, [description_facts.COUNTRIES["names"][code], code, "U.S.", "Brasil"]) for code in codes or []]
+    words = [(code, [description_facts.country_data.COUNTRIES["names"][code], code, "U.S.", "Brasil"]) for code in codes or []]
     found = [next((word for word in options if description_facts.in_quote(word, quote)
                    and description_facts.country(word) == code), None) for code, options in words]
     return [word for word in found if word]
