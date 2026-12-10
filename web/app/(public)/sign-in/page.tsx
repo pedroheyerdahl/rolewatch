@@ -1,6 +1,6 @@
 import { translator } from '../../../lib/locale';
 import { getLocale } from '../../../lib/server-locale';
-import { publicMessages } from '../public-messages';
+import { publicMessages, type PublicMessage } from '../public-messages';
 import { randomInt } from 'node:crypto';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -60,15 +60,22 @@ type EntryPageProps = {
   >;
 };
 
+type EntryView = 'sign-in' | 'request-invite' | 'signup' | 'verify';
+
+const entryText = {
+  'sign-in': { title: 'Sign in', heading: 'Sign in to Rolewatch' },
+  'request-invite': { title: 'Request a beta invite', heading: 'Request a beta invite' },
+  signup: { title: 'Sign up', heading: 'Sign up for Rolewatch' },
+  verify: { title: 'Verify your email', heading: 'Verify your email' },
+} as const satisfies Record<EntryView, Record<'title' | 'heading', PublicMessage>>;
+
+function entryView({ mode, verify, request }: Awaited<EntryPageProps['searchParams']>): EntryView {
+  if (signupMode(mode)) return verify === '1' ? 'verify' : 'signup';
+  return request === 'invite' && !openSignupEnabled() ? 'request-invite' : 'sign-in';
+}
+
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
-  const { mode, verify, request } = await searchParams;
-  const title = signupMode(mode)
-    ? verify === '1'
-      ? 'Verify your email'
-      : 'Sign up'
-    : request === 'invite' && !openSignupEnabled()
-      ? 'Request a beta invite'
-      : 'Sign in';
+  const title = entryText[entryView(await searchParams)].title;
   const locale = await getLocale();
   return {
     title: `${translator(locale, publicMessages)(title)} | Rolewatch`,
@@ -84,13 +91,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const campaign = campaignQuery(query);
   const registrationPath = signupEntryPath(campaign);
   const signInPath = campaignPath('/sign-in', campaign);
-  const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
+  const { problem, request, mode, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
   if (!signup && open && request === 'invite') redirect(registrationPath);
-  const verifying = signup && verify === '1';
+  const view = entryView(query);
+  const verifying = view === 'verify' && signup;
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
-  const requesting = !signup && !open && request === 'invite';
+  const requesting = view === 'request-invite';
   const websiteId = process.env.UMAMI_WEBSITE_ID;
   const recordingSignup = signup === 'register' && !verifying;
   const candidate = recordingSignup ? parseGuideSignupEntry(entry) : undefined;
@@ -98,13 +106,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const explicitEntry = entry === 'landing' || Boolean(guideVisit);
   const trackEntry =
     recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));
-  const heading = requesting
-    ? t('Request a beta invite')
-    : verifying
-      ? t('Verify your email')
-      : signup
-        ? t('Sign up for Rolewatch')
-        : t('Sign in to Rolewatch');
+  const heading = t(entryText[view].heading);
   const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
   const providerQuery = signup ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
@@ -115,20 +117,20 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
       <a href={campaignPath(inviteRequestPath, campaign)}>{t('Request an invite')}</a>
     </div>
   );
+  const problemMessages = {
+    invite: open
+      ? t('Use an account with a verified email address.')
+      : t('Use the email address that received your Rolewatch invitation.'),
+    full: t(
+      'The pilot is full. If you already joined, sign in with the email address you used to sign up.',
+    ),
+    blocked: t('This workspace is blocked. Contact the pilot owner if you need help.'),
+    session: t('We couldn’t sign you in. Please try again.'),
+  };
   const error =
-    problem === 'invite'
-      ? open
-        ? t('Use an account with a verified email address.')
-        : t('Use the email address that received your Rolewatch invitation.')
-      : problem === 'full'
-        ? t(
-            'The pilot is full. If you already joined, sign in with the email address you used to sign up.',
-          )
-        : problem === 'blocked'
-          ? t('This workspace is blocked. Contact the pilot owner if you need help.')
-          : problem === 'session'
-            ? t('We couldn’t sign you in. Please try again.')
-            : null;
+    typeof problem === 'string' && Object.hasOwn(problemMessages, problem)
+      ? problemMessages[problem as keyof typeof problemMessages]
+      : null;
   return (
     <div className="sign-in-shell">
       {trackEntry && websiteId && (
