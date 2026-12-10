@@ -101,7 +101,9 @@ FULL = {
     }, {
         "work_options": [("onsite", ["ES"], ["Madrid, Spain"])], "employment_types": ["part-time"], "language": ["es"],
     }),
-    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "teamtailor", "agileengine", "howdy", "icims", "jsonld")},
+    **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "agileengine", "howdy", "icims", "jsonld")},
+    # Teamtailor fills the applicant requirement with the employer's own country, so the worksites state the area.
+    "teamtailor": (SCHEMA_JOB, {**SCHEMA_FACTS, "work_options": [("remote", ["BR", "GB"], ["São Paulo, BR", "London, UK"])]}),
     # The employment services' labels are Swedish and French, so only their places are board facts.
     "jobtech": ({"workplace_address": {"municipality": "Järfälla", "region": "Stockholms län", "country": "Sverige"},
                  "working_hours_type": {"label": "Heltid"}},
@@ -444,7 +446,7 @@ TUCSON = {"jobLocationType": "TELECOMMUTE",
      [("remote", None, ["Tucson, AZ, US", "Moon Base"])]),
 ])
 def test_remote_job_posting_markup_falls_back_to_the_worksite_country_as_its_hiring_area(job, options):
-    assert summary(board_facts("teamtailor", schema_job(**job), {}))["work_options"] == options
+    assert summary(board_facts("jsonld", schema_job(**job), {}))["work_options"] == options
 
 
 def test_the_claim_builder_refuses_a_claim_with_no_citation():
@@ -487,7 +489,7 @@ def test_junk_in_any_published_field_never_aborts_the_read_or_yields_an_uncited_
 
 def test_an_applicant_requirement_known_only_by_id_is_cited_by_it():
     job = schema_job(**{**TUCSON, "applicantLocationRequirements": {"@id": "https://www.wikidata.org/wiki/Q16"}})
-    claim = board_facts("teamtailor", job, {}).work_options.claims[0]
+    claim = board_facts("jsonld", job, {}).work_options.claims[0]
     assert "jobPosting.applicantLocationRequirements.@id" in claim.ref
     assert "https://www.wikidata.org/wiki/Q16" in claim.quote
 
