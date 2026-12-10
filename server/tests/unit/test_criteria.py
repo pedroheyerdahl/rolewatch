@@ -47,6 +47,15 @@ def test_search_target_lists_allow_25_items(field):
     assert criteria_from({"criteria": {field: items}})[field] == items
 
 
-def test_search_brief_rejects_an_invalid_target_level():
+@pytest.mark.parametrize("criteria", [
+    {"target_levels": ["invented"]}, {"residence": "XX"}, {"residence": "br"}, {"authorized": ["US", "XX"]},
+    {"employer_locations": ["ATLANTIS"]},
+])
+def test_search_brief_rejects_an_unknown_country_region_or_level(criteria):
     with pytest.raises(ValueError):
-        SearchCriteria(target_levels=["invented"])
+        SearchCriteria(**criteria)
+
+
+def test_search_brief_keeps_each_location_once_and_reads_a_zero_minimum_as_unset():
+    criteria = SearchCriteria(employer_locations=["EUROPE", "BR", "EUROPE"], salary_minimum=0)
+    assert (criteria.employer_locations, criteria.salary_minimum) == (["EUROPE", "BR"], None)

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from ... import graph
 from ...eligibility import check
+from . import screening
 from .screening import FIT_STEPS, decision_evidence, fixture_panel, fixture_score
 
 DEFAULT_DATASET = "tests/fixtures/screening_eval.json"
@@ -20,10 +21,7 @@ def fit_case(expected):
 
 
 def cases(args):
-    if args.workspace is not None or args.current_brief:
-        raise ValueError("The fit step uses the panel's profiles. Omit --workspace and --current-brief.")
-    path = Path(args.dataset)
-    panel, rows = fixture_panel(path)
+    panel, rows = fixture_panel(Path(args.dataset))
     for row in rows:
         if fit_case(row["expected"]):
             expected = {field: row["expected"][field] for field in FIT_FIELDS if field in row["expected"]}
@@ -44,11 +42,6 @@ def score(case, card):
     return {**scored, "failed_checks": fixture_score({**scored, "expected": case["expected"]}) or {}}
 
 
-def summary(rows):
-    done = [row for row in rows if row.get("status") == "ok"]
-    false_drops = sorted(row["id"] for row in done if row["failed_checks"].get("outcome") == "excluded")
-    missed = sorted(row["id"] for row in done if row["failed_checks"].get("outcome") == "visible")
-    return {"false_drops": false_drops, "missed_conflicts": missed,
-            "failures": {row["id"]: row["failed_checks"] for row in done if row["failed_checks"]},
-            "primary_errors": len(false_drops), "primary_denominator": len(done),
-            "secondary_errors": len(missed), "secondary_denominator": len(done)}
+# Fit rows meet the screening panel's contract, so screening scores them.
+summary = screening.summary
+markdown_details = screening.markdown_details

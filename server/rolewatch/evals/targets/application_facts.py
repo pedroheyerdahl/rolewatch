@@ -1,11 +1,10 @@
 """Evaluate the requirement facts read from application forms.
 
-The incident set's forms are the committed panel. The private posting facts sample, whose builder reads each form
-once into the same shape, is the frozen sample:
+The incident set's forms are the committed panel. The private posting-facts sample, whose builder reads each form
+once into the same shape (`python -m rolewatch.evals.posting_facts_sample`), is the frozen sample:
 
-    python -m rolewatch.evals application_facts --dataset ../data/evals/posting-facts-v2-6b
+    python -m rolewatch.evals application_facts --dataset ../data/evals/posting-facts-v2
 """
-import csv
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -14,26 +13,14 @@ from typing import get_args
 from ... import application_facts as step
 from ...boards.application import Form
 from ...posting_facts import AUTHORIZATION_KINDS
-from ...store import digest
-from ..posting_facts_sample import FORM_READER, SAMPLE_VERSION
-from ..recordings import private_path
+from ..posting_facts_sample import confirmed_rows, load_sample, stored_form
 from ..scorecard import completed
+from ._panel import case_input, read_panel
 
-STEP = "application_requirements"
+STEP = step.STEP
 DEFAULT_DATASET = "tests/fixtures/posting_facts_eval.json"
 STATES = get_args(Form.model_fields["state"].annotation)
 CHECKS = ("missed_requirement", "invented_requirement", "wrong_country", "wrong_state")
-
-
-def stored_form(application):
-    """A form saved in the incident set's shape, which the posting facts sample shares."""
-    if application["state"] != "read":
-        return Form(state=application["cause"])
-    # The incident set cites a question by its position, so that position is its ID.
-    return Form(state="read", questions=[
-        {"id": f"questions[{index}]", "label": question["text"], "required": question["required"],
-         "options": question["options"]}
-        for index, question in enumerate(application["questions"])])
 
 
 def incident_expected(case):
@@ -47,33 +34,17 @@ def incident_expected(case):
 
 
 def panel_cases(path):
-    data = json.loads(path.read_text(encoding="utf-8"))
-    panel = {"version": data["version"], "digest": digest(data)}
+    data, panel = read_panel(path)
     for case in data["cases"]:
-        yield {"id": case["id"], "group": case["group"], "split": case["split"], "panel": panel,
-               "input": {"form": stored_form(case["posting"]["application"]).model_dump(mode="json")},
-               "expected": incident_expected(case), "steps": (STEP,), "providers": ("openai",),
-               "report_fields": {"board_kind": case["posting"]["board"]["kind"]}}
-
-
-def confirmed_countries(directory):
-    """Authorization countries from the sample's review rows the owner marked confirmed."""
-    review = private_path(directory / "review.csv")
-    if not review.exists():
-        return {}
-    with review.open(encoding="utf-8", newline="") as file:
-        return {row["case_id"]: row["authorization_country"].strip().upper() for row in csv.DictReader(file)
-                if row.get("confirmed", "").strip().casefold() in ("yes", "y", "true", "1", "x")}
+        yield case_input(case, panel, STEP, {"form": stored_form(case["posting"]["application"]).model_dump(mode="json")},
+                         incident_expected(case), report_fields={"board_kind": case["posting"]["board"]["kind"]})
 
 
 def sample_cases(directory):
-    data = json.loads(private_path(directory / "sample.json").read_text(encoding="utf-8"))
-    if (data["version"], data.get("reader")) != (SAMPLE_VERSION, FORM_READER):
-        raise ValueError(f"The sample is {data['version']} read by {data.get('reader')}. Build a {SAMPLE_VERSION} sample "
-                         f"read by {FORM_READER} in a new directory.")
-    confirmed = confirmed_countries(directory)
-    for case in data["cases"]:
-        # A row the owner has not confirmed has no reference.
+    cases = load_sample(directory, forms=True)
+    # A row the owner has not confirmed has no reference.
+    confirmed = {row["case_id"]: row["authorization_country"].strip().upper() for row in confirmed_rows(directory)}
+    for case in cases.values():
         expected = {"authorization_country": confirmed[case["id"]]} if case["id"] in confirmed else {}
         yield {"id": case["id"], "group": case["employer"], "split": "sample", "workspace": case["workspace"],
                "traffic": True, "input": {"form": stored_form(case["form"]).model_dump(mode="json")},
@@ -82,8 +53,6 @@ def sample_cases(directory):
 
 
 def cases(args):
-    if args.workspace is not None or args.current_brief:
-        raise ValueError("Application forms are frozen inputs. Omit --workspace and --current-brief.")
     path = Path(args.dataset)
     return sample_cases(path) if path.is_dir() else panel_cases(path)
 
@@ -134,7 +103,7 @@ def summary(rows):
     forms = defaultdict(Counter)
     runs = defaultdict(set)
     for row in done:
-        if row.get("repeat", 1) == 1:
+        if row["repeat"] == 1:
             forms[row["board_kind"]][row["form_state"]] += 1
         runs[row["id"].split("#")[0]].add(json.dumps([row["state"], row["cause"], row["requirements"]]))
     unstable = sorted(case_id for case_id, answers in runs.items() if len(answers) > 1)

@@ -3,28 +3,26 @@ by posting embeddings."""
 from hashlib import sha256
 from pathlib import Path
 
-from .boards.fact_inputs import POSTING_VERSION_FIELDS, board_inputs
-from .boards.facts import MAPPINGS, board_facts
 from pydantic import ValidationError
 
-from .posting_facts import Fact, PostingFacts
+from .boards.facts import board_facts, board_inputs
+from .posting_facts import BOARD_FIELDS, PostingFacts, unread_facts
 
 EMBEDDING_TEXT_CHARS = 2000
 EMBEDDING_INPUT_BYTES = 8000
 POSTING_TEXT = "{title}\n{description}"
 INDEX_BOARD_VERSION = "index_board_version"
-# Changes to the reader, its inputs or its country data invalidate cached interpretations immediately.
-_FACT_READER_FILES = ("boards/facts.py", "boards/fact_inputs.py", "boards/common.py", "boards/bamboohr.py",
-                      "boards/feeds.py", "boards/forem.py", "boards/pinpoint.py", "boards/workday.py",
-                      "posting_facts.py", "criteria.py", "countries.py", "countries.json", "city_countries.json")
+# Publisher fields that define an index version, beside the raw fields the board-facts mapping reads.
+POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "description")
+# The board-facts reader and everything it reads. Any edit to these files, comments included, changes the revision,
+# and the worker then re-derives the board facts of every open opening (free, but it takes hours).
+_FACT_READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
+                      "city_countries.json")
 BOARD_FACTS_REVISION = sha256(b"".join(sha256((Path(__file__).parent / path).read_bytes()).digest()
                                       for path in _FACT_READER_FILES)).hexdigest()
 CURRENT_BOARD_REVISION = "v.board_facts_revision=%(board_revision)s"
 CURRENT_BOARD_FACTS = f"CASE WHEN {CURRENT_BOARD_REVISION} THEN v.board_facts END"
-UNREAD_BOARD_FACTS = PostingFacts(**{
-    field: Fact(unread_cause="deferred")
-    for field in ("employer", "language", "employment_types", "pay", "work_options")
-})
+UNREAD_BOARD_FACTS = unread_facts(BOARD_FIELDS, "deferred")
 
 
 def posting_text(posting, chars):
@@ -56,5 +54,5 @@ def saved_facts(value):
 
 
 def read_board_facts(kind, posting):
-    facts = board_facts(kind if kind in MAPPINGS else "web", board_inputs(kind, posting.get("raw")), posting)
+    facts = board_facts(kind, board_inputs(kind, posting.get("raw")), posting)
     return facts.model_dump(mode="json", exclude_defaults=True, exclude_computed_fields=True)

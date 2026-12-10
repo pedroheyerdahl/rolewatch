@@ -1,6 +1,6 @@
 import pytest
 
-from rolewatch.criteria import REGIONS
+from rolewatch.countries import REGIONS
 from rolewatch.eligibility import Settings, check
 from rolewatch.posting_facts import Fact, PostingFacts, merge
 

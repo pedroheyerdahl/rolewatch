@@ -8,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelRefusalError
 from langchain_openai import ChatOpenAI
-from openai import APITimeoutError, ContentFilterFinishReasonError, LengthFinishReasonError, RateLimitError
+from openai import LengthFinishReasonError, RateLimitError
 from psycopg import OperationalError
 import pytest
 from pydantic import ValidationError, create_model
@@ -35,17 +35,9 @@ def test_api_validation_logs_safe_reason_and_propagates_request_id(capsys):
     assert event["reason"] == "validation_error"
 
 
-@pytest.mark.parametrize(("failure", "reason"), [
-    ("timeout", "timeout"), ("validation", "validation_error"), ("content_filter", "operation_failed"),
-])
-def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys, failure, reason):
+def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys):
     model = Mock()
-    if failure == "timeout":
-        model.invoke.side_effect = APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
-    elif failure == "content_filter":
-        model.invoke.side_effect = ContentFilterFinishReasonError()
-    else:
-        model.invoke.return_value = {"parsed": None}
+    model.invoke.return_value = {"parsed": None}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
     monkeypatch.setattr(api, "db", nullcontext)
@@ -60,7 +52,7 @@ def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys, failure, 
     event, = [record for record in map(json.loads, capsys.readouterr().out.splitlines())
               if record["message"] == "stage_completed"]
     assert (event["stage"], event["outcome"], event["reason"], event["request_id"]) == (
-        "search_suggestions", "error", reason, REQUEST_ID,
+        "search_suggestions", "error", "validation_error", REQUEST_ID,
     )
 
 

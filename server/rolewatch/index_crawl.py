@@ -1,6 +1,9 @@
 """Read every active index source at the crawl slots with the existing board adapters, or a chosen subset on demand."""
 import argparse
 import json
+import math
+import sys
+import traceback
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
@@ -17,13 +20,12 @@ from uuid import uuid4
 
 from openai import OpenAI
 
-from . import (ai_steps, description_facts, extracted, index_dedup, index_facts_batch, index_match, index_store,
-               index_version, paid_usage, source_http, store)
+from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
+               index_store, index_version, paid_usage, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
 from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
-from .evals.targets import index_coverage
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -332,21 +334,24 @@ def read_changes(run, source):
                                           duration_ms=round((monotonic() - started) * 1000))
 
 
-def unread_backlogs(conn, step_digest):
-    """The open index's unread versions by read key, newest first, the ones whose board leaves the mode or hiring area
-    undetermined first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields."""
-    # One flat tuple per read key: undetermined ranks ahead of board-tagged, then the newest version.
-    found = {}
+SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
+
+
+def unread_backlogs(conn, step_digest, limit):
+    """The newest `limit` unread versions by read key, the ones whose board leaves the mode or hiring area undetermined
+    first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields.
+
+    Reads drop a version out of the unread set as they save, so the next selection continues where this one stopped,
+    and a restart costs one window's scan, not the whole index's."""
+    undetermined, board_tagged = {}, {}
     for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
+        if number >= limit:
+            break
         if number % 500 == 0:
             store.check_worker_stopping()
-        candidate = (board is None or index_store.needs_description_facts(board), row["seen_at"], row["opening_id"],
-                     row["version"])
-        if row["read_digest"] not in found or candidate[:3] > found[row["read_digest"]][:3]:
-            found[row["read_digest"]] = candidate
-    ranked = sorted(found, key=found.__getitem__, reverse=True)
-    return ({key: found[key][2:] for key in ranked if found[key][0]},
-            {key: found[key][2:] for key in ranked if not found[key][0]})
+        target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
+        target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+    return undetermined, {key: candidate for key, candidate in board_tagged.items() if key not in undetermined}
 
 
 def coverage_counts(conn, step_digest):
@@ -455,7 +460,10 @@ def run_index_facts(budget, *, announce=None, select=False):
         backlogs = ({}, {})
         if submit or announce:
             with db(control=True) as conn:
-                backlogs = unread_backlogs(conn, step_digest)
+                # Batches in flight still count as unread, so the window reaches past them to the next reads.
+                # The backlog report counts them all.
+                backlogs = unread_backlogs(conn, step_digest, math.inf if announce else
+                                           SCAN_WINDOW + sum(len(job["items"]) for job, done in zip(jobs, settled, strict=True) if not done))
         if submit and any(backlogs):
             submit_reads(client, step_digest, backlogs, announce)
         with db(control=True) as conn:
@@ -516,7 +524,10 @@ def poll_index_facts(budget, *, select):
     try:
         run_index_facts(budget, select=select)
     except CancelledError:
-        event("index_facts_idle", level="warn", reason="cancelled")  # A lost lease, or the worker stopping.
+        # A lost lease, or the worker stopping. The traceback's last frame names which one.
+        frame = traceback.extract_tb(sys.exc_info()[2])[-1]
+        event("index_facts_idle", level="warn", reason="cancelled",
+              stopping=store.worker_stopping(), at=f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}:{frame.lineno}")
         return True
     except Exception as exc:
         event("index_facts_failed", level="warn", reason=failure_reason(exc))

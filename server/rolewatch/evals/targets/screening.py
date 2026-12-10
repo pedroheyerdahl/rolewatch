@@ -1,4 +1,6 @@
 """Evaluate the screening graph on synthetic cases or saved decisions."""
+# The only target that reads a live workspace: its frozen sample and its history replay.
+ACCEPTS_WORKSPACE = True
 import argparse
 import json
 import re
@@ -6,21 +8,19 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from psycopg import sql
-
-from ... import graph
+from ... import application_facts, description_facts, employer, graph
 from ...boards.application import Form
 from ...config import exa_configured
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
-from ...queues import CANONICAL_JOB, SCREENING_INPUT
+from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
-from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, digest, posting_board_facts,
-                      profile_data, replay_workspace_id, with_board_facts)
+from ...store import (POLICY, bind_workspace, db, digest, posting_board_facts, profile_data, replay_workspace_id,
+                      with_board_facts)
 from ..decision_set import LOCATION_REASONS, decision_rows
-from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, review_digest
+from ..posting_facts_sample import stored_form
+from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, measured
 from ..screening_sample import sample_rows, write_sample
-from .application_facts import stored_form
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
@@ -36,10 +36,8 @@ LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_l
 # The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
 # judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
 SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
-APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
-DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
-                        WHEN j.status='Decided not to apply' THEN 'skip' END"""
+DECISION_CASE = f"CASE WHEN {SKIPPED} THEN 'skip' WHEN {APPLICATIONS} THEN 'consider' END"
 
 # One comparison per opening, using the posting saved with the assessment.
 # Use the last saved automatic screening from a run started by the first recorded decision,
@@ -48,7 +46,7 @@ REPLAY_ROWS = f"""
 WITH decisions AS (
  SELECT j.id, {DECISION_CASE} AS label,
         (SELECT min(e.recorded_at) FROM application_events e WHERE e.job_id=j.id
-         AND e.status IN ({APPLIED_STATUS_SQL},'Decided not to apply')) AS decided_at
+         AND e.status<>'Not applied yet') AS decided_at
  FROM jobs j WHERE {CANONICAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
 )
 SELECT d.label, screening.stratum, screening.version, screening.input, screening.result AS original_result
@@ -182,7 +180,8 @@ def fixture_panel(path):
             rows.append({"version": row["id"], "label": "consider" if row["expected"]["outcome"] == "visible" else "skip",
                          "expected": row["expected"], "stratum": None,
                          "input": {"posting": posting, "profile": row["profile"]},
-                         "group": case.get("group"), "split": case.get("split")})
+                         "group": case.get("group"), "split": case.get("split"),
+                         "expected_facts": case.get("expected_facts")})
     return {"version": data["version"], "digest": digest(data)}, rows
 
 
@@ -222,7 +221,7 @@ def fixture_score(item):
 
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
-FACT_STEPS = ("application_requirements", "description_location", "description_facts", "research_facts")
+FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, employer.STEP)
 SEARCH_STEPS = ("eligibility_research",)
 
 
@@ -285,7 +284,8 @@ def cases(args):  # noqa: C901
         with bind_workspace(workspace), db() as conn:
             rows = conn.execute(REPLAY_ROWS).fetchall()
             profile = profile_data(conn) if args.current_brief else None
-        rows = rows_with_board_facts(workspace, rows)
+        # Saved decisions are workspace data, so the runner keeps the reports under data/evals/.
+        rows = [{**row, "private": True} for row in rows_with_board_facts(workspace, rows)]
         if not rows and not args.baseline:
             raise ValueError("No labeled decisions have a comparable screening.")
         panel = None
@@ -396,9 +396,7 @@ def summary(rows):
     usable = [row for row in rows if row["current"] != "unavailable"]
     failures = {}
     for row in usable:
-        # Older Model regression reports have the result and expectations but no scored checks.
-        checks = row["failed_checks"] if "failed_checks" in row else fixture_score(row)
-        if checks:
+        if checks := row["failed_checks"]:
             failures[row.get("id") or row["version"]] = checks
     false_drops = sorted(case for case, checks in failures.items() if checks.get("outcome") == "excluded")
     missed_conflicts = sorted(case for case, checks in failures.items() if checks.get("outcome") == "visible")
@@ -424,31 +422,12 @@ def preserved_unknowns(row):
     return scalar + len(listed) - len(missing_unknowns(listed, result.get("unknowns")))
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build a private screening traffic sample.")
-    parser.add_argument("--build", type=Path, required=True, metavar="DIR")
-    parser.add_argument("--workspace", type=UUID)
-    parser.add_argument("--size", type=int, default=300)
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--window-end", type=datetime.fromisoformat)
-    parser.add_argument("--reviewed", type=Path, help="Earlier reviewed screening cases to exclude by opening family.")
-    args = parser.parse_args(argv)
-    if args.size < 1:
-        parser.error("--size must be positive.")
-    try:
-        build(args)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     lines = []
+    if "quality_cases" in quality:
+        lines.extend(["", f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed across "
+                      f"{quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}"])
     if "comparable_consider" in quality:
         kept = quality["comparable_consider"] - quality["current_screened_out"]
         removed = quality["comparable_skip"] - quality["current_unwanted_in_inbox"]
@@ -478,6 +457,9 @@ def markdown_details(report, _amount, _whole):
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])
+    if issues := [row for row in report["items"] if row.get("screening_issues") and row["status"] != "ok"]:
+        lines.extend(["", "| Incomplete screening | Issues |", "| --- | --- |"])
+        lines.extend(f"| `{row['id']}` | {', '.join(row['screening_issues'])} |" for row in issues)
     return lines
 
 
@@ -486,6 +468,39 @@ def configure(args, recorded):
         args.max_calls = 120
     if args.mode == "replay" and "providers" not in recorded and not (args.dataset and args.dataset.is_file()):
         raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
+
+
+def review_digest(header, rows, workspace):
+    """What the owner reviewed on a traffic sample. Cached replies reproduce it though elapsed time and spend change."""
+    return digest({
+        "workspace": str(workspace),
+        "settings": {key: header.get(key) for key in
+                     ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
+        "items": [{key: row.get(key) for key in
+                   ("id", "quality", "status", "current", "result", "screening_features", "screening_issues", "error", "path",
+                    "cost_usd", "latency_ms")} for row in rows],
+    })
+
+
+PROMOTION_QUALITY = ("case_count", "primary_before", "primary_after", "secondary_before", "secondary_after")
+FEATURE_LOSSES = ("lost_warranted_questions", "lost_supported_recommendations")
+
+
+def promotion_verdict(evidence, thresholds, challenge_failure):
+    """Promote on the owner's adjudicated traffic cohort, with fresh traffic cost and live p95 in place of the
+    fixture's. Missing review or measures leave the verdict inconclusive before quality can reject it."""
+    quality = evidence["adjudicated_quality"]
+    if (evidence.get("feature_review_complete") is not True or evidence.get("challenge_complete") is not True
+            or any(not isinstance(evidence.get(key), list) for key in FEATURE_LOSSES)):
+        return "inconclusive"
+    arms = [{"primary_errors": quality[f"primary_{arm}"], "secondary_errors": quality[f"secondary_{arm}"],
+             "cost": evidence.get(f"traffic_cost_{arm}"), "p95": evidence.get(f"live_p95_{arm}"),
+             "retained_p95": evidence.get(f"live_retained_p95_{arm}")} for arm in ("before", "after")]
+    if not measured(*(arm[key] for arm in arms for key in ("cost", "p95", "retained_p95"))):
+        return "inconclusive"
+    rejected = (challenge_failure or bool(evidence.get("new_challenge_failures"))
+                or any(evidence[key] for key in FEATURE_LOSSES))
+    return impact_verdict(*arms, thresholds, case_count=quality["case_count"], new_challenge_failure=rejected)
 
 
 def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
@@ -497,9 +512,8 @@ def gate_verdict(component, *, saved, report, baseline, evidence, before, after,
     if evidence is not None:
         # The adjudicated cohort is a separate denominator from the fixture panel.
         quality = evidence.get("adjudicated_quality", {})
-        quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
-        if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
-                                            for field in quality_fields)):
+        if isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
+                                             for field in PROMOTION_QUALITY):
             if review_workspace is not None:
                 before_digest = review_digest(previous_header, baseline.values(), review_workspace)
                 digests = {"baseline_review_digest": before_digest,
@@ -509,15 +523,32 @@ def gate_verdict(component, *, saved, report, baseline, evidence, before, after,
                         or quality["case_count"] != summary["candidate"]["quality_completed"]):
                     return {"verdict": "inconclusive", "component_verdict": component,
                             "reason": "promotion_evidence_mismatch"}
-            verdict = impact_verdict(
-                {"primary_errors": quality["primary_before"], "secondary_errors": quality["secondary_before"]},
-                {"primary_errors": quality["primary_after"], "secondary_errors": quality["secondary_after"]},
-                header["thresholds"], case_count=quality["case_count"],
-                new_challenge_failure=challenge_failure or bool(evidence.get("new_challenge_failures")),
-                promotion=evidence,
-            )
+            verdict = promotion_verdict(evidence, header["thresholds"], challenge_failure)
             if verdict != "inconclusive" and all(
                 "primary_errors" in arm and "secondary_errors" in arm for arm in (before, after)
             ) and exceeds_quality_allowance(before, after, case_count):
                 verdict = "reject"
     return {"verdict": verdict, "component_verdict": component}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Build a private screening traffic sample.")
+    parser.add_argument("--build", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--workspace", type=UUID)
+    parser.add_argument("--size", type=int, default=300)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--window-end", type=datetime.fromisoformat)
+    parser.add_argument("--reviewed", type=Path, help="Earlier reviewed screening cases to exclude by opening family.")
+    args = parser.parse_args(argv)
+    if args.size < 1:
+        parser.error("--size must be positive.")
+    try:
+        build(args)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

@@ -1,10 +1,12 @@
 """User schedule validation and calculation of due search slots."""
-from datetime import datetime, UTC
+from datetime import datetime, time, timedelta, UTC
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+# A slot the worker missed (a deploy, a restart, a stuck tick) still runs this long after it, then it counts as dropped.
+CATCH_UP = timedelta(hours=12)
 Weekday = Literal[0, 1, 2, 3, 4, 5, 6]
 
 
@@ -70,14 +72,28 @@ def public_schedule(rule):
     return {key: value for key, value in rule.items() if key not in ("anchor", "source")}
 
 
-def due_slot(now, rule):
-    """Return the configured slot only during its first local minute."""
-    local_now = now.astimezone(schedule_zone(rule))
-    if local_now.fold or local_now.strftime("%H:%M") not in rule["times"]:
-        return None
-    if rule["mode"] == "weekly" and local_now.weekday() not in rule["weekdays"]:
-        return None
-    slot = local_now.replace(second=0, microsecond=0).astimezone(UTC)
-    if rule.get("anchor") and slot < datetime.fromisoformat(rule["anchor"]):
-        return None
-    return slot
+def slots(now, rule, *, within=CATCH_UP):
+    """Yield the configured slots that began at or before now, no more than `within` ago, newest first."""
+    zone, earliest = schedule_zone(rule), now - within
+    anchor = datetime.fromisoformat(rule["anchor"]) if rule.get("anchor") else None
+    local_now = now.astimezone(zone)
+    for days_back in range(within.days + 2):
+        day = local_now.date() - timedelta(days=days_back)
+        if rule["mode"] == "weekly" and day.weekday() not in rule["weekdays"]:
+            continue
+        for clock in sorted(rule["times"], reverse=True):
+            local = datetime.combine(day, time.fromisoformat(clock), zone)
+            slot = local.astimezone(UTC)
+            # A wall time the clock skips, or repeats, has no slot in that second hour.
+            if slot.astimezone(zone).replace(tzinfo=None) != local.replace(tzinfo=None):
+                continue
+            if earliest <= slot <= now and (anchor is None or slot >= anchor):
+                yield slot
+
+
+def latest_slot(now, rule):
+    """Return the newest slot still in the catch-up window.
+
+    A slot stays due for the whole window, not just its first minute, so a worker that was busy or down when it began
+    still queues it. The slot's unique run keeps that to one run."""
+    return next(slots(now, rule), None)

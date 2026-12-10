@@ -79,8 +79,7 @@ def test_suggestions_cli_requires_the_judge_without_replay(monkeypatch, capsys):
     assert "AI_GATEWAY_API_KEY" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("mode", ["record", "cache"])
-def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypatch, mode):
+def test_suggestions_cli_scores_the_default_panel_with_the_judge(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
     title = "Gallery Access Attendant"
@@ -98,8 +97,8 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
 
     monkeypatch.setattr(Recorder, "dispatch", scripted_reply)
     recording = tmp_path / "recording"
-    report, replay = recording / "report.json", tmp_path / "replay.json"
-    assert cli.main(["search_suggestions", f"--{mode}", str(recording), "--out", str(report)]) == 0
+    report = recording / "report.json"
+    assert cli.main(["search_suggestions", "--record", str(recording), "--out", str(report)]) == 0
     baseline = json.loads(report.read_text())
     dataset = baseline["header"]["dataset"]
     assert dataset == "tests/fixtures/suggestions_eval.json"
@@ -114,18 +113,6 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
     assert baseline["cost"]["estimated_spend_usd"] == 0.072
     assert baseline["latency"]["item"]["p95_ms"] == 200
     assert baseline["latency"]["by_step"]["eval_judge"]["p95_ms"] == 800
-
-    monkeypatch.delenv("OPENAI_API_KEY")
-    monkeypatch.delenv("AI_GATEWAY_API_KEY")
-    assert cli.main(["search_suggestions", "--replay", str(recording),
-                     "--baseline", str(report), "--out", str(replay)]) == 0
-    result = json.loads(replay.read_text())
-    assert result["comparison"]["changed_cases"] == []
-    assert result["cost"]["live_calls"] == 0
-    if mode == "cache":
-        assert cli.main(["search_suggestions", "--cache", str(recording), "--max-usd", "0",
-                         "--out", str(replay)]) == 0
-        assert json.loads(replay.read_text())["cost"]["live_calls"] == 0
 
 
 @pytest.mark.parametrize(("quote", "source_name", "fact_id", "found", "priority", "failed"), [

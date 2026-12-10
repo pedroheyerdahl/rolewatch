@@ -14,10 +14,9 @@ from pydantic import BaseModel, Field
 from .boards.facts import PLACE_PIECE, located
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import (
-    NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
-    quoted_pay_below_minimum,
+    NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries, quoted_pay_below_minimum,
 )
-from .posting_facts import AUTHORIZATION_KINDS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
+from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
 from .text import text_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.

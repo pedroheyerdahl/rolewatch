@@ -3,6 +3,7 @@ import re
 
 from .. import source_http
 from .common import Adapter, TENANT, format_description, https_parts, range_pay
+from .facts import pinpoint_pay
 
 _HOST = re.compile(rf"({TENANT})\.pinpointhq\.com")
 _OPENING = r"/(?:[a-z]{2}(?:-[A-Za-z]{2})?/)?postings/(?P<req>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
@@ -33,15 +34,8 @@ def places(raw):
     return [location.get("name")]
 
 
-def pay(raw):
-    if raw.get("compensation_visible") is not True:
-        return None
-    return {key: raw[key] for key in ("compensation", "compensation_minimum", "compensation_maximum",
-                                      "compensation_currency", "compensation_frequency") if raw.get(key) not in (None, "")}
-
-
 def _salary(raw):
-    terms = pay(raw) or {}
+    terms = pinpoint_pay(raw) or {}
     return range_pay(terms.get("compensation_minimum"), terms.get("compensation_maximum"),
                      terms.get("compensation_currency"), terms.get("compensation_frequency"))
 

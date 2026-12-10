@@ -1280,15 +1280,16 @@ def match_facts(conn, opening_ids, step_digests):
 
 
 def unread_versions(conn, step_digest):
-    """Stream the open index's current versions with no saved read at the step, with the board facts that order the
-    reads. Each version stores its read key, so this never loads posting text. The caller orders what it keeps."""
+    """Stream the open index's current versions with no saved read at the step, newest first, with the board facts
+    that order the reads. Each version stores its read key, so this never loads posting text."""
     with conn.cursor("unread_versions") as cursor:
         cursor.execute(f"""
-            SELECT v.opening_id,v.version,v.read_digest,v.seen_at,{index_version.CURRENT_BOARD_FACTS} AS board_facts
+            SELECT v.opening_id,v.version,v.read_digest,{index_version.CURRENT_BOARD_FACTS} AS board_facts
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
                                                  WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
+            ORDER BY v.seen_at DESC,v.opening_id DESC
         """, {"step": step_digest, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None

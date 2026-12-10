@@ -3,66 +3,24 @@ from collections import defaultdict
 
 from ... import resume
 from ..scorecard import completed
-from ._profile_panel import case_input, parsed_outputs, read_panel
+from ._panel import case_input, read_panel
 from ...text import text_key
 
 STEP = "resume_extraction"
 DEFAULT_DATASET = "tests/fixtures/resume_eval.json"
-RECORDS = {"work_history": "title", "education": "name", "certifications": "name"}
+RECORDS = resume.RECORD_ANCHORS
 KINDS = (*RECORDS, "responsibilities", "skills", "languages")
 
 
 def cases(args):
-    data, panel = read_panel(args)
+    data, panel = read_panel(args.dataset)
     for row in data["cases"]:
         yield case_input(row, panel, STEP, {"text": row["text"]}, row["expected"])
 
 
 def run(case):
-    with parsed_outputs(STEP) as raw:
-        sections, _, skills, languages = resume.model_suggestions(case["input"]["text"])
-    return sections | {"skills": skills, "languages": languages}, resume.ResumeSuggestions.model_validate(raw[0])
-
-
-def grounding_and_sources(text, raw):
-    """Count rejected literals and recover original sources for displayed responsibility rewrites."""
-    # The production result omits rejected values and deduplicates sources for rewrites.
-    text = " ".join(text.split())
-    counts = {"rejected": 0, "proposed": 0}
-
-    def grounded(value, *, minimum=1, maximum):
-        value = " ".join(value.split())
-        return value if minimum <= len(value) <= maximum and resume.contains_text(text, value) else ""
-
-    def count(proposed, accepted):
-        counts["proposed"] += bool(proposed.strip())
-        counts["rejected"] += bool(proposed.strip()) and not accepted
-
-    sources = {}
-    for section, anchor in RECORDS.items():
-        for item in getattr(raw, section)[:40]:
-            fields = item.model_dump(exclude={"responsibilities"})
-            row = {name: grounded(value, maximum=100 if name == "period" else 200)
-                   for name, value in fields.items()}
-            eligible = bool(row[anchor])
-            for name, value in fields.items():
-                count(value, eligible and row[name])
-            if section != "work_history":
-                continue
-            duties = []
-            for entry in item.responsibilities[:40]:
-                value = resume.BULLET.sub("", " ".join(entry.source.split()))
-                source = grounded(value, minimum=5, maximum=2000) if eligible else ""
-                count(entry.source, source)
-                if source:
-                    duties.append(source)
-            if eligible:
-                sources[resume.resume_record_id(section, row)] = duties
-    for skill in raw.skills[:80]:
-        count(skill, grounded(skill, maximum=100))
-    for entry in raw.languages[:20]:
-        count(entry, grounded(resume._resume_language_name(entry), maximum=resume.MAX_LANGUAGE_LENGTH))
-    return counts, sources
+    text = case["input"]["text"]
+    return resume.ground_suggestions(text, resume.read_suggestions(text))
 
 
 def matched_rows(section, expected, actual):
@@ -83,10 +41,9 @@ def matched_rows(section, expected, actual):
         yield {}, {}, item
 
 
-def score(case, output):
-    actual, raw = output
+def score(case, grounding):
+    actual = grounding.sections | {"skills": grounding.skills, "languages": grounding.languages}
     expected = case["expected"]
-    grounding, sources = grounding_and_sources(case["input"]["text"], raw)
     recall = {kind: {"found": 0, "expected": 0} for kind in KINDS}
     ownership = defaultdict(set)
     for index, role in enumerate(expected.get("work_history", [])):
@@ -101,7 +58,7 @@ def score(case, output):
                                             for field, value in values.items())
             if section == "work_history":
                 wanted = {text_key(value) for value in reference.get("responsibilities", [])}
-                source_keys = [text_key(value) for value in sources.get(found.get("id"), [])]
+                source_keys = [text_key(value) for value in grounding.sources.get(found.get("id"), [])]
                 display_keys = [text_key(value) for value in found.get("responsibilities", [])]
                 recall["responsibilities"]["expected"] += len(wanted)
                 recall["responsibilities"]["found"] += len(wanted.intersection(source_keys))
@@ -116,7 +73,8 @@ def score(case, output):
     missed = sum(value["expected"] - value["found"] for value in recall.values())
     failed = [check for check, count in (("missed_fields", missed),
                                          ("misattributed_responsibilities", wrong_role)) if count]
-    return {"recall": recall, "grounding": grounding, "missed_fields": missed,
+    return {"recall": recall, "grounding": {"rejected": sum(grounding.rejected.values()), "proposed": grounding.proposed},
+            "missed_fields": missed,
             "misattributed_responsibilities": wrong_role, "failed_checks": failed}
 
 

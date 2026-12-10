@@ -1,20 +1,17 @@
 """Score the openings a generated extractor reads from a frozen employer site."""
-import json
-from pathlib import Path
 from urllib.error import HTTPError
 
 from ... import extracted
-from ...store import digest
 from ..scorecard import completed
+from ._panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/extractor_writer_eval.json"
 HAS_IMPACT_GATE = False  # The no-extractor baseline reads zero openings at these sites.
 
 
 def cases(args):
-    panel = json.loads((args.dataset or Path(DEFAULT_DATASET)).read_text(encoding="utf-8"))
-    meta = {"version": panel["version"], "digest": digest(panel)}
-    for case in panel["cases"]:
+    data, meta = read_panel(args.dataset)
+    for case in data["cases"]:
         yield {**case, "panel": meta, "steps": ("extractor_writer",), "providers": ("openai",)}
 
 

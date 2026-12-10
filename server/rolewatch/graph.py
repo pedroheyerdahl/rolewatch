@@ -28,9 +28,9 @@ from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RU
                        stage_brief)
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, applying_pay, check
 from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, _completion_usage, invoke_openai, structured_model
-from .posting_facts import Claim, Fact, PostingFacts, UnreadCause, merge
+from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
+                            unread_facts)
 from .resume import experience_fact_id, profile_facts
-from .screening_facts import matching_posting_quote, posting_language
 from .store import digest
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
@@ -117,9 +117,9 @@ class Stage(NamedTuple):
 
 
 STAGES = {
-    "board_facts": Stage(("employer", "language", "employment_types", "pay", "work_options")),
+    "board_facts": Stage(BOARD_FIELDS),
     "application_facts": Stage(("application_requirements",)),
-    "description_facts": Stage(tuple(name for group in description_facts.GROUPS.values() for name in group.fields)),
+    "description_facts": Stage(tuple(field for fields in description_facts.STEP_FIELDS.values() for field in fields)),
     # Research looks for what the posting leaves unstated about where the role hires and where the employer is.
     "research_facts": Stage(("employer_hq_country", "work_options"), rules=("residence", "employer_locations")),
 }
@@ -163,7 +163,7 @@ def settings(envelope) -> Settings:
 
 
 def unread(name, cause: UnreadCause) -> PostingFacts:
-    return PostingFacts(**{fact: Fact(unread_cause=cause) for fact in STAGES[name].fields})
+    return unread_facts(STAGES[name].fields, cause)
 
 
 def facts_of(state) -> PostingFacts:
@@ -222,12 +222,12 @@ def read_stage(state, runtime, name, read, *, parts=None):
         except PaidUsageLimit as error:
             if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not context.final):
                 raise
-            facts, count, problems = PostingFacts(**{field: Fact(unread_cause="deferred") for field in fields}), 0, [error.reason]
+            facts, count, problems = unread_facts(fields, "deferred"), 0, [error.reason]
         except READ_ERRORS as error:
             if failure_reason(error) == OPENAI_QUOTA_ERROR or not context.final and name != "research_facts":
                 raise
             event("fact_stage_unavailable", level="warn", step=step, reason=failure_reason(error))
-            facts = PostingFacts(**{field: Fact(unread_cause="read_failed") for field in fields})
+            facts = unread_facts(fields, "read_failed")
             count, problems = 0, [f"{step}_unavailable"]
         records.append(facts)
         calls += count
@@ -265,7 +265,7 @@ def board_stage(state: State) -> Command[Literal["check"]]:
     posting = state["input"]["posting"]
     facts = PostingFacts.model_validate(posting["board_facts"])
     description = posting["description"]
-    if not facts.language.claims and (language := posting_language(description)):
+    if not facts.language.claims and (language := description_facts.posting_language(description)):
         facts.language = Fact(claims=[Claim(value=language, source="description", ref="description",
                                             quote=description[:500].strip())])
     return Command(update={"stages": {"board_facts": facts}, "model_calls": 0}, goto="check")
@@ -290,13 +290,9 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
     key = description_facts.read_key(posting)
-    parts = (
-        (description_facts.LOCATION_STEP, ("work_options",)),
-        (description_facts.STEP, tuple(field for name in description_facts.DETAIL_GROUPS
-                                      for field in description_facts.GROUPS[name].fields)),
-    )
     return read_stage(state, runtime, "description_facts", lambda step: saved_read(
-        runtime, step, key, lambda: description_facts.extract(posting, step)), parts=parts)
+        runtime, step, key, lambda: description_facts.extract(posting, step)),
+        parts=tuple(description_facts.STEP_FIELDS.items()))
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):

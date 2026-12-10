@@ -15,6 +15,7 @@ from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
+from rolewatch.schedule import CATCH_UP
 from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
 from datetime import UTC
 
@@ -155,6 +156,8 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.execute("SHOW tcp_user_timeout").fetchone() == {'tcp_user_timeout': '60000'}
             assert conn.execute("SHOW max_parallel_workers_per_gather").fetchone() == {
                 'max_parallel_workers_per_gather': '0'}
+            # The server probes an idle session every 10 s after 60 s, so one whose container died drops in ~90 s.
+            assert conn.execute("SHOW tcp_keepalives_idle").fetchone() == {'tcp_keepalives_idle': '60'}
             assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
             assert conn.execute("SELECT current_setting('rolewatch.workspace_id', true) AS scope").fetchone()['scope'] == ''
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
@@ -548,7 +551,8 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
     scheduler = new_workspace("user_scheduler")
-    slot = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
+    # Long enough ago that the real clock, when maintenance runs again, no longer catches this slot up.
+    slot = datetime.now(UTC).replace(second=0, microsecond=0) - CATCH_UP - timedelta(minutes=2)
     rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({

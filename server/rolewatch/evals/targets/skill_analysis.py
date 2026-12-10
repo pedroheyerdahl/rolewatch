@@ -1,9 +1,9 @@
 """Evaluate skill extraction and supported fit claims on application batches."""
 from ... import application_stats as stats
-from ...screening_facts import matching_posting_quote
+from ...posting_facts import matching_posting_quote
 from ...resume import contains_text
 from ..scorecard import completed
-from ._profile_panel import case_input, parsed_outputs, read_panel
+from ._panel import case_input, parsed_outputs, read_panel
 
 STEP = "skill_analysis"
 DEFAULT_DATASET = "tests/fixtures/skill_analysis_eval.json"
@@ -12,7 +12,7 @@ SKILL_METRICS = ("expected", "found", "priority_supported")
 
 
 def cases(args):
-    data, panel = read_panel(args)
+    data, panel = read_panel(args.dataset)
     for row in data["cases"]:
         postings = [{key: item[key] for key in ("id", "title", "description")} for item in row["postings"]]
         expected = {item["id"]: item["skills"] for item in row["postings"]}
