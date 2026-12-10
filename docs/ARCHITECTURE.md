@@ -48,9 +48,11 @@ before they count as closed. Only our own reads close a posting.
 ### Index matching in shadow
 
 The worker can compare a completed full search with candidates drawn from the
-shared job index. It ranks open postings against the Search Brief, applies
-eligibility to ranked pages of board and saved description facts, and stops at
-the candidate limit. Board claims the description can contradict stay provisional until the
+shared job index. It first leaves out postings whose saved location keys rule
+out the search's work modes and residence, ranks the rest against the Search
+Brief, applies eligibility to ranked pages of board and saved description
+facts, and stops at the candidate limit. The index's facts scan saves those
+keys once per posting version by running the location rules over its facts. Board claims the description can contradict stay provisional until the
 relevant description read completes. A posting with missing facts can
 continue.
 

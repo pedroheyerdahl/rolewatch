@@ -5,13 +5,14 @@ order, so the deciding criterion is the first one that applies.
 """
 import json
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from .boards.facts import PLACE_PIECE, located
-from .countries import country_code, folded, subdivision_country
+from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import (
     NON_FUNNEL_OWNERS, SETTING_FACTS, WORK_ARRANGEMENTS, SearchCriteria, employer_countries,
     quoted_pay_below_minimum,
@@ -432,3 +433,57 @@ def employer_locations(facts, settings):
 
 RULES = (blocked_employers, excluded_posting_languages, employment_types, salary_minimum, work_arrangements,
          residence, authorized, exclude_local_payroll, employer_locations)
+
+
+# Settings the location keys are computed against: every set of allowed work modes. A residence names a country.
+MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
+                  for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
+NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
+LOCATION_RULES = (work_arrangements.__name__, residence.__name__)
+
+
+def _key(modes, residence):
+    return f"{'+'.join(sorted(modes))}:{residence}"
+
+
+def search_keys(settings):
+    """The location keys a search matches: its allowed modes with its residence, or with any country a posting's
+    facts never name."""
+    modes = allowed_modes(settings)
+    if not settings.residence:
+        return [_key(modes, NO_RESIDENCE)]
+    return [_key(modes, settings.residence), _key(modes, OTHER_RESIDENCE)]
+
+
+def location_keys(facts: PostingFacts) -> list[str] | None:
+    """The searches the location rules keep a posting for, by running `check` for every set of allowed modes and
+    every residence that can decide differently. None when it is kept for every search.
+
+    The rules compare a residence only with the countries the facts name and with stated UTC ranges, so one country
+    the facts never name and no range holds decides for every such country. Other settings never turn a location
+    exclusion into a pass, so keys that leave out a search are evidence `check` excludes it too."""
+    options = facts.work_options.claims
+    named = {country for claim in options for country in (
+        *(claim.value.hiring_area if isinstance(claim.value.hiring_area, list) else ()),
+        *(claim.value.worksite_countries or ()))}
+    named |= {claim.value.country for claim in facts.application_requirements.claims if claim.value.country}
+    if ranges := [claim.value.located_utc_range for claim in options if claim.value.located_utc_range]:
+        named |= {country for country in COUNTRIES["names"]
+                  if country not in UTC_OFFSETS or any(inside(country, utc_range) for utc_range in ranges)}
+    other = next((country for country in COUNTRIES["names"] if country not in named), None)
+
+    def kept(modes, residence):
+        result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
+        return result.outcome == "continue" or result.criterion not in LOCATION_RULES
+
+    keys, everywhere = [], True
+    for modes in MODE_SETS:
+        anywhere = kept(modes, None)
+        if other is not None and kept(modes, other):
+            # A search from any country the facts never name matches this key, so the named ones need none.
+            countries = [OTHER_RESIDENCE]
+        else:
+            countries = [country for country in sorted(named) if kept(modes, country)]
+        everywhere &= anywhere and (countries == [OTHER_RESIDENCE] or other is None and len(countries) == len(named))
+        keys += [_key(modes, place) for place in [NO_RESIDENCE] * anywhere + countries]
+    return None if everywhere else keys
