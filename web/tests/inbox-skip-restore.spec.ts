@@ -183,6 +183,30 @@ test('restores a screened job in one click and shows its original evidence', asy
   await expect(detail.getByText(evidence[0].quote, { exact: true })).toBeVisible();
 });
 
+test('a job restored from Skipped says its availability and assessment are unknown', async ({
+  page,
+}) => {
+  const restored = {
+    ...pollingJob,
+    has_live_source: false,
+    has_current_assessment: false,
+    restored_screening: { restored_from: 'skipped' },
+  };
+  await page.route('**/api/jobs/browse?*', (route) =>
+    route.fulfill({ json: browseResponse([restored]) }),
+  );
+  await page.route(`**/api/jobs/${restored.id}`, (route) => route.fulfill({ json: restored }));
+  await page.goto('/inbox');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(
+    detail.getByText(
+      'Restored from your history. The current availability of this posting is unconfirmed.',
+    ),
+  ).toBeVisible();
+  await expect(detail.getByText('This posting has no saved assessment.')).toBeVisible();
+  await expect(detail.getByText('Original screening before restore')).toHaveCount(0);
+});
+
 test('screening feedback displays the reason and evidence', async ({ page }) => {
   const evidence = {
     reason: 'The posting requires local attendance.',

@@ -99,3 +99,23 @@ test('loads a saved weekly schedule with the standard frequency options', async 
     'Weekly',
   ]);
 });
+
+test('saves a weekly schedule with one time and needs a weekday', async ({ page }) => {
+  const saved: unknown[] = [];
+  await page.route('**/api/schedule', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({
+        json: { mode: 'weekly', weekdays: [0], times: ['09:00'], timezone: 'UTC' },
+      });
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({ json: saved[0] });
+  });
+  await page.goto('/settings/schedule');
+  const save = page.getByRole('button', { name: 'Save schedule' });
+  await page.getByLabel('Monday').uncheck();
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Wednesday').check();
+  await save.click();
+  await expect(page.getByText('Schedule saved.')).toBeVisible();
+  expect(saved).toEqual([{ mode: 'weekly', times: ['09:00'], weekdays: [2], timezone: 'UTC' }]);
+});

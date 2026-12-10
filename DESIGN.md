@@ -12,6 +12,9 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Job inbox](web/components/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
 | [Search runs](web/components/search-runs.tsx) | Show queued, collecting, screening, and paused runs under Active, followed by finished runs under Recent runs. Use compact rows with a state icon, neutral status label, run type, and time. Show provider billing issues in the row summary. Active rows start open so controls are visible. Expanded rows show screening outcomes, collection steps, and source issues grouped by category. |
 | [First search](web/components/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work and residence in guided Search preferences. Let users set pay preferences there if they want. Show progress in the inbox and let users retry an incomplete search. |
+| [Applications, Skipped and Screened out](web/components/job-workspace.tsx) | Reuse the inbox queue and detail layout. Show each queue's own actions: Skip or Restore, and status changes for applications. A restored job keeps its original screening notes in a collapsed section. |
+| [Stats & Trends](web/components/stats-trends.tsx) | Offer an Applications tab and a Skills tab with a period choice. Say when applications are undated or have no saved description instead of hiding them. |
+| [Companies](web/components/company-settings.tsx) | Keep watched and avoided employers in two lists with the same row layout and an add field above each. |
 | [Settings](web/components/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
 | [Account](web/components/account-menu.tsx) | Open account controls from the avatar on desktop. On phones, show the avatar and account controls at the bottom of the navigation drawer. Keep the theme choice per browser and follow the system by default. |
 
@@ -72,6 +75,16 @@ for single-choice dropdowns. Show the selected option with a green tint and
 keep the field name, selected value, and keyboard focus accessible. Show active
 filter counts and preserve sort when clearing filters. Use brief motion and
 honor reduced-motion preferences.
+
+## Localization
+
+Every page is available in English, Portuguese and Spanish, and the build fails
+on a missing translation. Write the English text as the key and give a
+`[pt-BR, es]` pair in the area's message catalog in `web/lib`, then read it with
+`useT`. Put terms that several screens share in
+[domain-messages.ts](web/lib/domain-messages.ts) and spread them into each
+catalog. Show server text with `ApiErrorText` or `ErrorAlert`, which translate
+known API messages. The language choice lives in the locale cookie.
 
 ## Admin
 
