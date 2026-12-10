@@ -181,7 +181,10 @@ def load_sample(directory, *, forms=False):
     if data.get("version") != SAMPLE_VERSION or forms and data.get("reader") != FORM_READER:
         raise ValueError(f"{directory} holds {data.get('version')} read by {data.get('reader')}. Build a {SAMPLE_VERSION} "
                          f"sample read by {FORM_READER} in a new directory.")
-    return {case["id"]: case for case in data["cases"]}
+    cases = {case["id"]: case for case in data["cases"]}
+    if len(cases) < len(data["cases"]):
+        raise ValueError(f"{directory} repeats a case ID. Build the sample again in a new directory.")
+    return cases
 
 
 def confirmed_rows(directory):

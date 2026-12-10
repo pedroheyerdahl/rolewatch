@@ -388,9 +388,11 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     structured, fingerprints = _merge_resume_sections(profile, requested)
     facts = {fact["id"]: fact for fact in profile_facts(profile)}
     if requested.skills is not None or requested.dismissed_skills:
-        dismissed = {skill_fact(skill)["id"] for skill in requested.dismissed_skills}
-        for key in list(facts):
-            if key.startswith("skill-resume-") and (requested.skills is not None or key in dismissed):
+        # Match the saved name, which a profile edit can change without changing the ID.
+        dismissed = {skill_name(skill_fact(skill)).casefold() for skill in requested.dismissed_skills}
+        for key, fact in list(facts.items()):
+            if key.startswith("skill-resume-") and (requested.skills is not None
+                                                     or skill_name(fact).casefold() in dismissed):
                 del facts[key]
         seen = {skill_name(fact).casefold() for fact in facts.values() if fact["id"].startswith("skill-")}
         for skill in requested.skills or ():

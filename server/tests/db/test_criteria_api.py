@@ -251,6 +251,12 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     saved = api_client.get("/api/profile").json()
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
 
+    # A renamed import keeps its ID and is dismissed by the name it now shows.
+    renamed = [{**fact, "text": "Skill: Go"} if fact["text"] == "Skill: SQL" else fact for fact in saved["facts"]]
+    assert api_client.put("/api/profile", json={"facts": renamed, "languages": []}).status_code == 200
+    assert api_client.put(path, json={"dismissed_skills": ["go"]}).status_code == 200
+    assert {fact["text"] for fact in api_client.get("/api/profile").json()["facts"]} == {"Skill: Rust"}
+
 
 def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
     before = api_client.get("/api/profile").json()
