@@ -63,8 +63,7 @@ export function AdminFeedbackInbox() {
       if (new_count > 0) void queryClient.invalidateQueries({ queryKey, exact: true });
     },
   });
-  const newestUnseen =
-    !before && isSuccess && data.new_count > 0 ? entries[0]?.id : undefined;
+  const newestUnseen = !before && isSuccess && data.new_count > 0 ? entries[0]?.id : undefined;
 
   useEffect(() => {
     if (newestUnseen !== undefined) markSeen(newestUnseen);

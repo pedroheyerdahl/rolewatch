@@ -5,16 +5,16 @@ import { settingsMessages } from '../lib/settings-messages';
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import Link from 'next/link';
 import { Chip, TagInput } from './input-controls';
 import { ErrorAlert, RetryAlert, SavedNotice } from './workflow-feedback';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { Fact, Profile } from '../lib/types';
-import { ResumeImport, type ResumeAction, type ResumeReview } from './resume-import';
+import { profileWriteKey, ResumeImport, type ResumeReview } from './resume-import';
 
-type ProfileAction = 'profile' | 'skills' | 'missing' | ResumeAction;
+type ProfileAction = 'profile' | 'skills' | 'missing';
 
 const editableFact = (fact: Fact) =>
   !fact.id.startsWith('work-') && !fact.id.startsWith('credential-');
@@ -110,11 +110,11 @@ export function ProfileEditor({
   const {
     mutate: runAction,
     reset: resetAction,
-    isPending: busy,
     error: actionError,
     variables: action,
     isSuccess,
   } = useMutation({
+    mutationKey: profileWriteKey,
     mutationFn: ({
       perform,
     }: {
@@ -129,6 +129,8 @@ export function ProfileEditor({
   const sectionError = (section: ProfileAction) =>
     (inputError?.section === section ? t(inputError.text) : undefined) ||
     (action?.section === section && actionError ? apiText(actionError.message) : undefined);
+  // Every profile write, including the résumé import, locks the others while it runs.
+  const busy = useIsMutating({ mutationKey: profileWriteKey }) > 0;
   const profileError = profileQuery.error?.message;
   const savedSection = isSuccess && action?.section;
   const addingSection = busy && action?.clearSkillInput && action.section;
@@ -195,10 +197,6 @@ export function ProfileEditor({
       {t('Review search preferences')}
     </Link>
   );
-  const resumeAction =
-    action?.section === 'resume-save' || action?.section === 'resume-preview'
-      ? action.section
-      : undefined;
   const skills = profile.facts
     .filter((fact) => fact.id.startsWith('skill-'))
     .map(({ id, text }) => ({ id, name: text.slice('Skill: '.length) }));
@@ -228,17 +226,11 @@ export function ProfileEditor({
         profile={profile}
         preview={preview}
         onPreviewChange={setPreview}
-        busy={busy}
         dirty={dirty}
         guidedSetup={guidedSetup}
-        action={resumeAction}
-        error={resumeAction ? actionError?.message : undefined}
-        imported={savedSection === 'resume-save'}
         continueSetup={
           savedSection === 'skills' || savedSection === 'profile' ? null : continueSetup
         }
-        resetAction={resetAction}
-        runAction={runAction}
         onImported={applySaved}
       />
       <div hidden={preview !== null}>
