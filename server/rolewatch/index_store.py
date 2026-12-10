@@ -30,6 +30,11 @@ DEADLOCK_ATTEMPTS = 3
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_REFRESH_LOCK = 111943
 CRAWL_SLOTS = ("05:00", "17:00")
+# Each slot queues a run per scope. Boards run to their end, so the index settles and is scored every slot. Sites that
+# read every posting's page, often minutes to half an hour each, roll in a run of their own that hands over to the next
+# slot's, and so does Workday, which paces its reads per egress IP.
+CRAWL_SCOPES = ("boards", "slow", "workday")
+SLOW_KINDS = ("icims", "oracle", "taleo", "jsonld", "teamtailor", "breezy")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
 # A rejected board or site is not read again for this long, whichever crawl or search names it. A JobPosting site found
@@ -318,8 +323,8 @@ def claim_extractor_generation(conn, source_id, revision):
 
 def crawl_sources(conn, run, *, generate_extractors=False):
     """The run's active sources it has not finished, the least recently read in full first. A scheduled run reads its
-    scope's kinds: Workday alone, or every other board. A source is on a platform host when that host lists at least
-    PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""
+    scope's kinds: Workday, the slow sites or every other board. A source is on a platform host when that host lists
+    at least PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""
     return conn.execute("""
         WITH active AS (
             SELECT s.*, count(*) OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)')) AS host_sources
@@ -329,7 +334,9 @@ def crawl_sources(conn, run, *, generate_extractors=False):
                a.host_sources>=%(platform)s AS platform
         FROM active a LEFT JOIN rolewatch_index.extractors x ON x.source_id=a.id
         WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
-          AND CASE WHEN %(ids)s::bigint[] IS NULL THEN (a.kind='workday')=(%(scope)s='workday')
+          AND CASE WHEN %(ids)s::bigint[] IS NULL
+                   THEN CASE WHEN a.kind='workday' THEN 'workday' WHEN a.kind=ANY(%(slow)s) THEN 'slow' ELSE 'boards'
+                        END=%(scope)s
                    ELSE a.id=ANY(%(ids)s) END
           AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
         ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
@@ -337,7 +344,8 @@ def crawl_sources(conn, run, *, generate_extractors=False):
                  coalesce(a.feed_read_at>now()-%(covered)s,false),
                  a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
-          "scope": run["scope"], "run": run["id"], "covered": FEED_COVERS}).fetchall()
+          "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
+          "covered": FEED_COVERS}).fetchall()
 
 
 def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=None):
@@ -971,8 +979,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     a read that began before the read this board last saved is not saved: it would replace newer postings with
     older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
-    found no posting on, and fetched the keys of the postings whose details it fetched. A stopped read ended with its
-    run, so it counts as no failure of its source."""
+    found no posting on, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
+    run stopped, so it records no step and counts as no failure of its source."""
     keys = [posting["key"] for posting in postings]
     write_started = monotonic()
 
@@ -1025,8 +1033,12 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             _completed(conn, source["id"], datetime.now(timezone.utc), seen)
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
+        if stopped:
+            # No step, so a run the worker's drain stopped reads the source again, reusing the details saved here.
+            check_crawl_claim(conn, run, lock=True)
+            return {**step, "held_for_review": held}
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                     count_failure=not (extractor_drift or extractor_terminal or stopped))
+                     count_failure=not (extractor_drift or extractor_terminal))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
 
     step, write_ms = _write(save)

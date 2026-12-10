@@ -1,6 +1,7 @@
 """Dispatch scheduled searches, collection, and assessment across workspaces."""
 import logging
 import os
+import signal
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -35,20 +36,24 @@ from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest,
+                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
                     save_employer_pages, save_posting_facts, saved_criteria, saved_employer_pages, saved_posting_facts,
-                    search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
+                    search_rule, stop_worker_work_on_exit, version_posting, worker_draining, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, both crawls, the Workday file, the harvest, source discovery, and the two facts jobs.
-BACKGROUND_TASKS = 9
-# Workspace runs and assessments, plus the boards and Workday crawls' writers and known-posting reads (index_crawl),
+# Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, and the two facts
+# jobs.
+BACKGROUND_TASKS = 7 + len(index_store.CRAWL_SCOPES)
+# Workspace runs and assessments, plus the boards and slow sites crawls' writers and known-posting reads (index_crawl),
 # plus the Workday file's writers, the board facts refresh and one connection per assessment that holds its fact-read
 # claim.
-WORKER_POOL_SIZE = 25 + index_crawl.INDEX_WRITERS + screening_runs.CONCURRENT_ASSESSMENTS
+WORKER_POOL_SIZE = 25 + 2 * index_crawl.INDEX_WRITERS + screening_runs.CONCURRENT_ASSESSMENTS
+# How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
+# platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
+DRAIN_SECONDS = 90
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
 READS_SELECTION_SECONDS = 3600
@@ -634,11 +639,21 @@ def deliver_emails(admin):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = crawl = workday_crawl = workday_file = harvest = discovery = final_attempt = None
+    maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None
+    crawls = dict.fromkeys(index_store.CRAWL_SCOPES)
     facts = board_facts_refresh = shadow = None
     retry_reads = False
     last_tick = last_facts_poll = last_reads_selection = None
     while True:
+        if worker_draining():
+            # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
+            draining_since = draining_since or time.monotonic()
+            saved = all(crawl is None or crawl.done() for crawl in crawls.values())
+            if saved or time.monotonic() - draining_since >= DRAIN_SECONDS:
+                event("worker_drained", outcome="saved" if saved else "timed_out")
+                return
+            time.sleep(1)
+            continue
         for active in (active_runs, active_assessments):
             for future in tuple(active):
                 if future.done():
@@ -659,15 +674,12 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
                 if board_facts_refresh is not None and (refreshed := board_facts_refresh.result()):
                     event("index_board_facts_refreshed", seen=refreshed)
                 board_facts_refresh = runs.submit(copy_context().run, index_store.refresh_board_facts)
-            if crawl is None or crawl.done():
-                if crawl is not None:
-                    crawl.result()
-                crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, "boards")
-            # Workday reads at its own pace in a run of its own, so it never holds up the other boards.
-            if workday_crawl is None or workday_crawl.done():
-                if workday_crawl is not None:
-                    workday_crawl.result()
-                workday_crawl = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, "workday")
+            # Each scope reads in a run of its own, so slow sites and Workday never hold up the other boards.
+            for scope, crawl in crawls.items():
+                if crawl is None or crawl.done():
+                    if crawl is not None:
+                        crawl.result()
+                    crawls[scope] = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, scope)
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
             # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
             # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
@@ -758,4 +770,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # A deploy sends SIGTERM, then SIGKILL once the draining time passes, so the worker saves what it can first.
+    signal.signal(signal.SIGTERM, drain_worker)
     main()

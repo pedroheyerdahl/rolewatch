@@ -81,11 +81,15 @@ class HostSlots:
         with self._changed:
             # Another request can extend the backoff or narrow the cap while this one waits.
             while True:
+                source_http.check_stopped(url)
                 state = self._hosts.setdefault(host, {"limit": cap, "in_flight": 0, "ready_at": 0.0, "successes": 0})
                 full, wait = state["in_flight"] >= state["limit"], state["ready_at"] - monotonic()
                 if not full and wait <= 0:
                     break
-                self._changed.wait(None if full else wait)
+                timeout = None if full else wait
+                if source_http.stop_reads.get():
+                    timeout = 1 if timeout is None else min(timeout, 1)  # So a stop ends the wait within a second.
+                self._changed.wait(timeout)
             state["in_flight"] += 1
         try:
             yield
@@ -216,10 +220,11 @@ def lanes(sources):
     return groups
 
 
-def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None):
+def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None, rolling=False):
     """Read every board source in its lane, yielding results as they finish.
 
-    Once stop_when() is true, lanes start no new reads, and Workday reads in flight end as partial reads."""
+    Once stop_when() is true, lanes start no new reads, and reads in flight end as partial reads. A rolling run's
+    Workday reads wait out a resting lane, since its end stops the wait."""
     groups = lanes(sources)
     # Bounded, so lanes never read far ahead of the writers, and a deploy rereads only a few finished reads.
     results, stopped = Queue(maxsize=2 * len(groups)), Event()
@@ -240,13 +245,12 @@ def read_lanes(sources, crawl_slot, outcomes, check_cancelled, *, stop_when=None
     def produce(sources, concurrency):
         checks = ((source, {"crawl_slot": crawl_slot, "outcomes": outcomes[source["id"]]}) for source in sources)
         if stop_when:
-            workday.stop_when(stop_when)
+            source_http.stop_reads.set(stop_when)
             checks = takewhile(lambda _: not stop_when(), checks)
         try:
-            # A rolling Workday run waits out a resting lane, since its end stops the wait. Other runs keep the
-            # bounded wait and second pass, so a subset never holds off the scheduled crawl.
+            # Other runs keep the bounded wait and second pass, so a subset never holds off the scheduled crawl.
             for result in collect_boards(checks, read_source, check_cancelled=cancelled, concurrency=concurrency,
-                                         workday_wait=None if stop_when else workday.INLINE_WAIT):
+                                         workday_wait=None if rolling else workday.INLINE_WAIT):
                 put(result)
             put(None)
         except BaseException as error:  # The consumer raises it and stops every lane.
@@ -276,8 +280,8 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     generation = pages.get("generation_attempt", False)
     drift = isinstance(failure, extracted.Drift) and not generation
     terminal = isinstance(failure, extracted.Unsupported)
-    # A Workday read the run's end cut short keeps what it fetched, and is no failure of its source.
-    stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, workday.WorkdayStopped)
+    # A read the run's stop cut short keeps what it fetched, and is no failure of its source.
+    stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, source_http.ReadStopped)
     revision = pages.get("extractor_revision")
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
@@ -486,14 +490,19 @@ def run_crawl(run):
     """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
 
     Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save.
-    A scheduled Workday run reads the sites least recently read in full first, until the next slot comes. It then
-    ends with what it saved, and the next run starts with the sites it left."""
+    A scheduled run of slow sites or of Workday reads the sites least recently read in full first, until the next
+    slot comes. It then ends with what it saved, and the next run starts with the sites it left.
+    When the worker drains for a deploy, reads in flight end and save what they fetched, and the run stops without
+    ending, so the next worker resumes it and rereads those sites, reusing the details they saved."""
     full = run["source_ids"] is None
-    rolling = full and run["scope"] == "workday"
+    rolling = full and run["scope"] != "boards"
     checked = [0.0]
 
     def handed_over():
         return index_store.due_slot(datetime.now(timezone.utc)) > run["slot"]
+
+    def stopped():
+        return store.worker_draining() or (rolling and handed_over())
 
     def check_cancelled():
         store.check_worker_stopping()
@@ -510,8 +519,9 @@ def run_crawl(run):
             index_store.check_crawl_claim(conn, run, lock=True)
             index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("user_finds", "audit")))
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
-    if rolling:
-        totals_checks = check_closure_candidates(check_cancelled, handed_over, due=True)
+    closure_checks = rolling and run["scope"] == "workday"
+    if closure_checks:
+        totals_checks = check_closure_candidates(check_cancelled, stopped, due=True)
     feeds, boards = [], []
     for source in sources:
         adapter = ADAPTERS.get(source["kind"])
@@ -526,8 +536,8 @@ def run_crawl(run):
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
             writing = set()
             for source, duration_ms, postings, failure in read_lanes(boards, run["slot"], outcomes, check_cancelled,
-                                                                     stop_when=handed_over if rolling else None):
-                if isinstance(failure, workday.WorkdayStopped):
+                                                                     stop_when=stopped, rolling=rolling):
+                if isinstance(failure, source_http.ReadStopped):
                     continue  # Stopped before it fetched anything, so the next run reads it first.
                 if len(writing) >= INDEX_WRITERS:
                     # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
@@ -538,12 +548,15 @@ def run_crawl(run):
                                            outcomes.pop(source["id"])))
             if rolling:
                 totals["left_unread"] = len(outcomes)
+            if closure_checks:
                 totals.update(totals_checks)
-                if not outcomes and not handed_over():
-                    for field, count in check_closure_candidates(check_cancelled, handed_over, due=False).items():
+                if not outcomes and not stopped():
+                    for field, count in check_closure_candidates(check_cancelled, stopped, due=False).items():
                         totals[field] += count
             for future in writing:
                 _add_step(totals, future.result())
+        if store.worker_draining():
+            raise CancelledError  # Its reads are saved, and the next worker resumes the run.
         for source in feeds:
             check_cancelled()
             _add_step(totals, read_changes(run, source))
@@ -588,7 +601,7 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
                 live[row["posting_key"]] = _normalize_board_rows(source, [page])[0]
         return index_store.record_closure_checks(source, live, gone) if live or gone else {}
 
-    workday.stop_when(stop_when)
+    source_http.stop_reads.set(stop_when)
     with ThreadPoolExecutor(max_workers=WORKDAY_LANE_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
         context = workday.request_context(check_cancelled, max_wait=None)
         for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
@@ -618,7 +631,7 @@ def _add_step(totals, step):
 
 
 def crawl_tick(worker_id, scope, *, now=None):
-    """Queue the latest slot's crawl of the scope ('boards' or 'workday') and run any one this worker can claim."""
+    """Queue the latest slot's crawl of the scope (one of CRAWL_SCOPES) and run any one this worker can claim."""
     now = now or datetime.now(timezone.utc)
     with db(control=True) as conn:
         index_store.queue_crawl(conn, index_store.due_slot(now), scope)

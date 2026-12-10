@@ -20,6 +20,17 @@ ROBOTS_AGENT = "rolewatch"
 USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app)"
 # The index crawl sets a per-host request slot. Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
+# The index crawl sets when its reads stop: as its rolling run hands over, or as the worker drains for a deploy.
+stop_reads = ContextVar("stop_reads", default=None)
+
+
+class ReadStopped(OSError):
+    """The crawl stopped its reads, so a read keeps what it fetched as a partial read and its source fails nothing."""
+
+
+def check_stopped(url):
+    if (stopped := stop_reads.get()) and stopped():
+        raise ReadStopped(f"Reads stopped before {url}")
 
 
 class ResponseTooLarge(ValueError):
@@ -146,6 +157,7 @@ def open_response(request, timeout):
     rather than failing its whole source read."""
     slot = request_slot.get()
     for retry in ((True, False) if slot else (False,)):
+        check_stopped(request.full_url)
         opened = False
         try:
             with (slot(request.full_url) if slot else nullcontext(),

@@ -258,6 +258,25 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             running.result(timeout=5)
 
 
+def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeypatch, token, hosted_worker_email, profile):
+    from tests.db.test_workspace_isolation import new_workspace
+    from tests.search_fixtures import POSTING
+
+    workspace = new_workspace("user_drained")
+    with store.bind_workspace(workspace), store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, POSTING, profile, run_id)
+        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+    monkeypatch.setattr(store, "_worker_draining", Event())
+    monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
+    store.drain_worker()
+    with ThreadPoolExecutor(max_workers=1) as process:
+        assert process.submit(worker.main).result(timeout=10) is None
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
+
+
 def test_the_worker_searches_a_companys_headquarters_once_for_every_workspace(workspace_database, monkeypatch, exa_transport):
     from rolewatch import employer
 

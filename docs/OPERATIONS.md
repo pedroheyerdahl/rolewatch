@@ -522,27 +522,39 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
-The worker crawls every active index source at 05:00 and 17:00 UTC, in two runs per slot (`crawl_runs.scope`, migration 33).
-The boards run reads every source but Workday's in lanes: each platform host (a host with at least 20 active
+The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
+migrations 33 and 39): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
+often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
+Breezy). The boards run reads every other source, ends in a few hours, then deduplicates, embeds and stores the
+coverage scorecard. It reads in lanes: each platform host (a host with at least 20 active
 sources, such as Greenhouse's API, read eight requests at a time), employer sites with extractors, and one shared
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
 five days old (`posting_presence.detail_read_at`), however often its site is read. Change feeds read after the boards.
 
-The Workday run reads Workday sites alone, the least recently read in full first, in one lane per egress proxy IP.
+The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
+slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends
+(`summary->'left_unread'` counts the sites it did not reach). The next run starts with those.
+
+A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
+starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
+step, and the run stays running. Within 90 seconds the worker logs `worker_drained` (`outcome` saved or timed_out)
+and exits. The next worker takes the run over once its lease expires and reads those sites again, reusing the details
+they saved. The worker service needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
+killed at once and long site reads start over on every deploy.
+
+The Workday run reads in one lane per egress proxy IP.
 Workday throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue,
 up to 30 minutes, or the capped Retry-After) and halves its request rate, and each success raises the rate a little.
 A resting IP sends nothing, and the run waits it out rather than failing the read. A 503 fails only its own request.
-When the next slot comes, the run starts no new sites, reads in flight save what they fetched as partial reads, and
-the run ends (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. On slow
-IPs a site can wait more than one slot. Workspace runs share the IPs: they wait out a rest of up to 15 seconds, and a
+On slow IPs a site can wait more than one slot. Workspace runs share the IPs: they wait out a rest of up to 15 seconds, and a
 board that meets a longer one gets a second pass, which waits out rests for up to 60 seconds in all. The worker logs `workday_pace` per IP every five minutes
 with its successes, 429s, request interval and rest; this shows the rate each IP settled at:
 
 ```sh
 ops/prod-sql.sh --csv "SELECT id, slot, state, summary->'sources' AS read, summary->'left_unread' AS left_unread
-  FROM rolewatch_index.crawl_runs WHERE scope='workday' ORDER BY slot DESC LIMIT 4"
+  FROM rolewatch_index.crawl_runs WHERE scope<>'boards' ORDER BY slot DESC LIMIT 6"
 ```
 
 Each `crawl_steps` row records the read time (`duration_ms`, including waits
