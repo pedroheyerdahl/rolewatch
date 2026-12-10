@@ -1419,6 +1419,43 @@ def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_
     assert index_state(index_conn, survivor)["state"] == "open"
 
 
+def test_a_feed_link_lookup_holds_the_employer_opening_a_merge_moves_mid_lookup(boards):
+    from threading import Thread
+
+    with store.db(control=True) as conn:
+        for url in (BOARD, OTHER_BOARD):
+            index_store.register_source(conn, "greenhouse", url, "Acme", "workspace")
+        survivor = list_posting(conn, BOARD, index_posting(1))
+        employer = list_posting(conn, OTHER_BOARD, index_posting(2))
+
+    def merge_employer():
+        with store.db(control=True) as conn:
+            index_store.merge_openings(conn, employer, survivor, "model", {})
+
+    merge = Thread(target=merge_employer)
+
+    class MergesAfterEachStatement:
+        """A feed ad's connection, on which deduplication tries to merge the employer's opening after each statement."""
+
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, *args):
+            result = self.conn.execute(*args)
+            if merge.ident is None:
+                merge.start()
+            merge.join(0.5)
+            return result
+
+    page = index_store._page_keys(index_posting(2), index_posting(2)["url"])
+    with store.db(control=True) as conn:
+        # The lookup finds and locks the employer's opening, so the merge waits for the ad to save there.
+        assert index_store._linked_opening(MergesAfterEachStatement(conn), page, feed=True)["id"] == employer
+        assert merge.is_alive()
+    merge.join()
+    assert index_rows("SELECT state FROM rolewatch_index.openings WHERE id=%s", employer) == [{"state": "merged"}]
+
+
 WVU_SITES = [f"https://wvu.wd1.myworkdayjobs.com/wday/cxs/wvu/{site}/jobs" for site in ("WVUH", "Careers")]
 
 
