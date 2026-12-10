@@ -187,6 +187,12 @@ def test_an_empty_payload_states_nothing_and_a_missing_one_leaves_the_board_fact
                                                           **dict.fromkeys(FULL[kind][1], "read_failed")}
 
 
+def test_a_smartrecruiters_hybrid_flag_wins_over_an_employer_home_field():
+    raw = {"location": {"city": "São Paulo", "country": "br", "remote": False, "hybrid": True, "fullLocation": "São Paulo, Brazil"},
+           "customField": [{"fieldLabel": "Role Type", "valueLabel": "Home"}]}
+    assert [mode for mode, *_ in summary(board_facts("smartrecruiters", raw, POSTING))["work_options"]] == ["hybrid"]
+
+
 def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
     raw = {"locations": [{"name": "Remote", "is_remote": True},
                          {"name": "Toronto", "country": {"name": "Canada", "id": "CA"}, "is_remote": True}]}

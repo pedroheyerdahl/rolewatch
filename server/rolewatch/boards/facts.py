@@ -723,14 +723,17 @@ def labels(raw, skip=0):
 
 def smartrecruiters(raw):
     def modes():
+        location = child(raw, "location")
+        # A role the board flags hybrid stays hybrid beside an employer-entered field that says `Home`. Otherwise
+        # that field wins over the generic remote flag.
+        if found := flagged(location, "hybrid", "hybrid", "location."):
+            return [found]
         for path, item in records(raw, "customField"):
             if plain(item.get("fieldLabel")).casefold() in MODE_FIELDS:
                 if found := mode(f"{path}.valueLabel", item.get("valueLabel")):
-                    # An employer-entered field wins over the generic flags.
                     return [found]
-        location = child(raw, "location")
         # As the adapter reads them: a location that is neither hybrid nor remote is on-site.
-        return [flagged(location, "hybrid", "hybrid", "location.") or flagged(location, "remote", "remote", "location.")
+        return [flagged(location, "remote", "remote", "location.")
                 or (Mode("onsite", "location.remote", "false") if location.get("remote") is False else None)]
 
     def location():

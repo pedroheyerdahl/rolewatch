@@ -271,7 +271,9 @@ def board_stage(state: State) -> Command[Literal["check"]]:
     posting = state["input"]["posting"]
     facts = PostingFacts.model_validate(posting["board_facts"])
     description = posting["description"]
-    if not facts.language.claims and (language := description_facts.posting_language(description)):
+    # The text decides when code can tell its language: a board's label can be a form setting, as on a Portuguese
+    # posting labelled English.
+    if language := description_facts.posting_language(description):
         facts.language = Fact(claims=[Claim(value=language, source="description", ref="description",
                                             quote=description[:500].strip())])
     return Command(update={"stages": {"board_facts": facts}, "model_calls": 0}, goto="check")

@@ -85,6 +85,16 @@ def test_a_board_conflict_on_a_fact_no_other_source_reads_excludes_with_no_model
     assert result["location_scope"] == "unknown"
 
 
+def test_the_text_decides_the_posting_language_when_the_board_label_disagrees(model, reads):
+    text = ("Estamos em busca de uma pessoa engenheira de dados para construir pipelines de ingestão e "
+            "disponibilização de dados em larga escala, com foco em confiabilidade e governança.")
+    posting = {"key": "smartrecruiters:example:1", "title": "Engenheiro de Dados", "company": "Northstar AI",
+               "url": "https://example.test/jobs/1", "description": text}
+    posting["board_facts"] = posting_board_facts("smartrecruiters", {"language": {"code": "en"}}, posting)
+    result = screen(posting, {**REMOTE, "criteria": {**REMOTE["criteria"], "excluded_posting_languages": ["pt"]}})["result"]
+    assert (result["outcome"], result["screening_criterion"]) == ("excluded", "excluded_posting_languages")
+
+
 @pytest.mark.parametrize(("brazil_range", "outcome"), [(False, "excluded"), (True, "strong")])
 def test_a_board_pay_conflict_stands_only_when_the_description_sets_no_range_for_the_candidate(model, reads,
                                                                                               brazil_range, outcome):
