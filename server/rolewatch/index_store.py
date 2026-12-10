@@ -10,13 +10,14 @@ from urllib.parse import urlsplit
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
 
-from .boards import FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, is_jobgether_repost_board, validate_source
+from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_name, is_jobgether_repost_board,
+                     validate_source)
 from .boards.common import host_of, public_url
 from . import description_facts, index_version
 from .posting_facts import PostingFacts
 from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, SKIPPED
 from .screening_runs import LEASE_DURATION
-from .store import MAX_POSTING_DESCRIPTION_CHARS, check_worker_stopping, db, identity_keys
+from .store import MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
 from .text import text_key
 from .telemetry import event
 
@@ -70,28 +71,38 @@ def register_feeds(conn):
         register_source(conn, kind, url, publisher, "feed")
 
 
-def register_workspace_board(conn, kind, url, employer):
-    """Register a board a user watches, inside that workspace's transaction."""
+def watch_board(conn, name, kind, url, link):
+    """Watch a board under the name the workspace gave it, and register it in the shared index. link is the job or
+    board link the user gave."""
+    board = add_source(conn, name, kind, url)
+    register_workspace_board(conn, kind, url, link)
+    return board
+
+
+def register_workspace_board(conn, kind, url, link=None):
+    """Register a board a workspace watches or found, inside that workspace's transaction.
+
+    The index is shared, so the board is labeled with the name its URL carries, never a name a workspace typed."""
     if is_jobgether_repost_board(url):
         return
     # The workspace role can only read the index. Both role changes end with the transaction.
     conn.execute("SET LOCAL ROLE NONE")
-    register_source(conn, kind, url, employer, "workspace")
+    register_source(conn, kind, url, board_name(kind, url, link), "workspace")
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
 
 
 def seed_from_workspaces(conn):
     """Register every board any workspace watches or found, reading only board URLs."""
     boards = conn.execute("""
-        SELECT kind, url, name FROM sources
-        UNION SELECT board->>'kind', board->>'url', board->>'name' FROM discovery_leads
+        SELECT kind, url FROM sources
+        UNION SELECT board->>'kind', board->>'url' FROM discovery_leads
         WHERE board->>'kind' IS NOT NULL AND board->>'url' IS NOT NULL
     """).fetchall()
     for board in boards:
         if is_jobgether_repost_board(board["url"]):
             continue
         try:
-            register_source(conn, board["kind"], board["url"], board["name"] or board["url"], "workspace")
+            register_source(conn, board["kind"], board["url"], board_name(board["kind"], board["url"]), "workspace")
         except ValueError:
             pass  # An invalid saved board stays out of the index.
 

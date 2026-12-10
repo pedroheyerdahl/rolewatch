@@ -326,8 +326,12 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
 def test_company_watch_block_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     watched = pilot_client.post('/api/companies/watch', headers=alice,
-                          json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
+                          json={'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example'}).json()
     assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    # The index is shared, so it labels the board with the name its URL carries, never the name a workspace typed.
+    with store.db(control=True) as conn:
+        assert conn.execute('SELECT employer FROM rolewatch_index.sources WHERE url=%s',
+                            (watched['url'],)).fetchone()['employer'] == 'example'
     assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
     assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200

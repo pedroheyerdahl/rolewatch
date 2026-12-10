@@ -335,19 +335,18 @@ def read_changes(run, source):
 def unread_backlogs(conn, step_digest):
     """The open index's unread versions by read key, newest first, the ones whose board leaves the mode or hiring area
     undetermined first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields."""
-    undetermined, board_tagged = {}, {}
+    # One flat tuple per read key: undetermined ranks ahead of board-tagged, then the newest version.
+    found = {}
     for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
         if number % 500 == 0:
             store.check_worker_stopping()
-        target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
-        if row["read_digest"] not in target or (row["seen_at"], row["opening_id"]) > target[row["read_digest"]][0]:
-            target[row["read_digest"]] = (row["seen_at"], row["opening_id"]), (row["opening_id"], row["version"])
-
-    def newest_first(found):
-        return {key: candidate for key, (_, candidate) in sorted(found.items(), key=lambda item: item[1][0], reverse=True)}
-
-    board_tagged = {key: found for key, found in board_tagged.items() if key not in undetermined}
-    return newest_first(undetermined), newest_first(board_tagged)
+        candidate = (board is None or index_store.needs_description_facts(board), row["seen_at"], row["opening_id"],
+                     row["version"])
+        if row["read_digest"] not in found or candidate[:3] > found[row["read_digest"]][:3]:
+            found[row["read_digest"]] = candidate
+    ranked = sorted(found, key=found.__getitem__, reverse=True)
+    return ({key: found[key][2:] for key in ranked if found[key][0]},
+            {key: found[key][2:] for key in ranked if not found[key][0]})
 
 
 def coverage_counts(conn, step_digest):
