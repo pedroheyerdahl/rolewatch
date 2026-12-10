@@ -58,8 +58,10 @@ REQUIREMENT_WORDS = {
     "relocation": ("relocate", "relocation", "move to"),
     "onsite_attendance": criteria.MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
 }
-# A separate passage gives a remote option's hiring area only when it says who can apply from where.
-AREA_WORDS = REQUIREMENT_WORDS["residency"] + ("candidates", "applicants", "open to", "hiring", "hire", "work from")
+# A separate passage gives a remote option's hiring area only when it says who can apply from where. "Based in" alone
+# also describes an employer ("Our company is based in the United States"), so the words address the hire.
+AREA_WORDS = ("reside", "resident", "residents", "residing", "live in", "living in", "candidate", "candidates",
+              "applicant", "applicants", "you", "eligible", "open to", "hiring", "hire", "work from")
 EMPLOYMENT_WORDS = {
     "full-time": ("full-time", "full time", "fulltime", "tempo integral"),
     "part-time": ("part-time", "part time", "meio período"),
@@ -607,18 +609,21 @@ def zone_range(words, quote):
 
 
 def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
-    """The separate passage a remote option's hiring area may come from, as the description writes it, when it says
-    who can apply from where."""
+    """The separate passage a remote option's hiring area may come from, as the description writes it, and its text
+    outside pay statements, when that text says who can apply from where. A pay tier such as "For candidates based in
+    the United States, the salary is USD 100,000" states a pay market, not a hiring area."""
     if reading.mode != "remote" or not (passage := matching_posting_quote(getattr(reading, "area_quote", None),
                                                                            description)):
         return None
-    return passage if states(AREA_WORDS, passage) and not under_pay_heading(passage, description,
-                                                                          description.find(passage)) else None
+    base = description.find(passage)
+    kept, _ = without_pay(passage, description, base)
+    return (passage, kept) if states(AREA_WORDS, kept) and not under_pay_heading(passage, description, base) else None
 
 
 def hiring_area(reading, kept, description):
-    """The places the quote holds, else those its separate area passage holds."""
-    return written(reading.hiring_area, kept) or written(reading.hiring_area, area_passage(reading, description) or "")
+    """The places the quote holds, else those its separate area passage holds outside pay statements."""
+    return written(reading.hiring_area, kept) or (
+        written(reading.hiring_area, found[1]) if (found := area_passage(reading, description)) else None)
 
 
 def work_option(reading: WorkOptionReading | EvidenceFirst, quote, description):
@@ -828,7 +833,7 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
         value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
         if name == "work_options" and value and value.hiring_area and not written(item.hiring_area, quote):
             # The claim cites the passage its hiring area came from too.
-            quote = f"{quote}\n…\n{area_passage(item, description)}"
+            quote = f"{quote}\n…\n{area_passage(item, description)[0]}"
         if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
