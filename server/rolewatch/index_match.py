@@ -8,9 +8,8 @@ from hashlib import sha256
 from itertools import batched
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from time import sleep
 
-from openai import OpenAIError, RateLimitError
+from openai import OpenAIError
 from psycopg import sql
 
 from . import description_facts, index_store, index_version
@@ -29,7 +28,6 @@ EMBEDDING_DIMENSIONS = 512
 EMBEDDING_BATCH = 128
 # Pages embedded at once. One request at a time embedded about 1,000 openings a minute.
 EMBEDDING_CONCURRENCY = 8
-EMBEDDING_ATTEMPTS = 4
 # UTF-8 byte limits bound tokens for a single input and a provider request.
 EMBEDDING_REQUEST_BYTES = 280_000
 BRIEF_TEXT = "{title}\n{skills}"
@@ -195,18 +193,10 @@ def _embed_page(page, model, check_cancelled):
     offset = 0
     for batch in _embedding_batches(texts):
         check_cancelled()
-        for attempt in range(EMBEDDING_ATTEMPTS):
-            try:
-                vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
-                                              step=EMBEDDING_STEP)
-                break
-            except RateLimitError as exc:
-                # Several requests at once can brush the provider's rate limit. A failed attempt costs nothing.
-                if attempt == EMBEDDING_ATTEMPTS - 1:
-                    return offset, exc
-                sleep(2 ** attempt)
-            except (PaidUsageLimit, OpenAIError) as exc:
-                return offset, exc
+        try:
+            vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=EMBEDDING_STEP)
+        except (PaidUsageLimit, OpenAIError) as exc:
+            return offset, exc
         check_cancelled()
         end = offset + len(batch)
         with db(control=True) as conn, conn.cursor() as cur:
