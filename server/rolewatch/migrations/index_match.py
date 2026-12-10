@@ -12,3 +12,45 @@ def migrate(conn, _version):
         );
         GRANT SELECT ON rolewatch_index.embeddings TO rolewatch_workspace;
     """)
+
+
+def location_keys(conn, _version):
+    conn.execute("""
+        -- The transaction that last saved each read, so matching can find the reads a facts scan may not have seen.
+        ALTER TABLE rolewatch_index.saved_facts ADD COLUMN saved_xid xid8 NOT NULL DEFAULT pg_current_xact_id();
+        CREATE INDEX saved_facts_saved_xid ON rolewatch_index.saved_facts (saved_xid);
+        -- Every write stamps its transaction, also from a worker that started before this migration.
+        CREATE FUNCTION rolewatch_index.stamp_saved_xid() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            NEW.saved_xid := pg_current_xact_id();
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER saved_facts_saved_xid BEFORE UPDATE ON rolewatch_index.saved_facts
+            FOR EACH ROW EXECUTE FUNCTION rolewatch_index.stamp_saved_xid();
+
+        -- The searches a posting version's location facts leave it in, computed once by the index's facts scan.
+        CREATE TABLE rolewatch_index.location_keys (
+            opening_id bigint NOT NULL,
+            version text NOT NULL,
+            revision text NOT NULL,
+            board_read boolean NOT NULL,
+            -- The posting text's read digests (full and capped), and when each location and detail read under them
+            -- that the keys were computed from was saved, so the next scan recomputes keys whose reads changed.
+            read_digests text[] NOT NULL,
+            reads_saved timestamptz[] NOT NULL,
+            -- NULL when every search keeps the version.
+            keys text[],
+            PRIMARY KEY (opening_id, version)
+        );
+        CREATE INDEX location_keys_read_digests ON rolewatch_index.location_keys USING gin (read_digests);
+        GRANT SELECT ON rolewatch_index.location_keys TO rolewatch_workspace;
+
+        -- The last scan to start, which alone may publish, and the snapshot horizon of the last scan that published:
+        -- every read saved by an older transaction is in the keys.
+        CREATE TABLE rolewatch_index.location_keys_scan (
+            id boolean PRIMARY KEY DEFAULT true CHECK (id),
+            scan_id uuid NOT NULL,
+            snapshot_xmin xid8 NOT NULL
+        );
+        GRANT SELECT ON rolewatch_index.location_keys_scan TO rolewatch_workspace;
+    """)
