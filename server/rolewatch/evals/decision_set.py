@@ -11,7 +11,7 @@ import argparse
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from uuid import UUID
 
@@ -123,7 +123,7 @@ def refresh(path, workspace):
         for case, form in zip(cases, forms):
             case["application"] = form
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
-            "built_at": datetime.now(timezone.utc).isoformat(), "missing_text": missing_text,
+            "built_at": datetime.now(UTC).isoformat(), "missing_text": missing_text,
             "profile": screening_profile(profile), "cases": cases}
     Recorder.save(saved, data, replace=True)
     return data

@@ -2,7 +2,7 @@
 import json
 import random
 from collections import Counter
-from datetime import timedelta, timezone
+from datetime import timedelta, UTC
 
 from ..queues import SCREENING_INPUT
 from ..store import identity_keys
@@ -103,7 +103,7 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
         raise ValueError("The workspace has no runs to sample.")
     if end.utcoffset() is None:
         raise ValueError("--window-end needs a time zone.")
-    end = end.astimezone(timezone.utc)
+    end = end.astimezone(UTC)
     start = end - timedelta(days=30)
     rows = list(conn.execute(HISTORY, {"end": end}))
     reviewed = reviewed_families(rows, prior_cases)

@@ -90,7 +90,7 @@ def expectations():
 
 
 def test_spec_field_list_matches_posting_facts():
-    assert SPEC_FIELDS == PostingFacts.model_fields.keys()
+    assert PostingFacts.model_fields.keys() == SPEC_FIELDS
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])

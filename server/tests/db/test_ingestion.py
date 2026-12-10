@@ -218,7 +218,7 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
     ("mixed_workday", True, False),
     ("unlinked_workday", True, True),
 ])
-def test_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,
+def test_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,  # noqa: C901
                                                           outcome, previously_seen, watched):
     from rolewatch import collector
     from rolewatch.store import add_source

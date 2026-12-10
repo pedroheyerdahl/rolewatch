@@ -1,7 +1,8 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
+import contextlib
 from collections import Counter
 from concurrent.futures import CancelledError
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, UTC
 from time import monotonic
 from typing import NamedTuple
 from uuid import UUID, uuid4
@@ -101,10 +102,8 @@ def seed_from_workspaces(conn):
     for board in boards:
         if is_jobgether_repost_board(board["url"]):
             continue
-        try:
+        with contextlib.suppress(ValueError):  # An invalid saved board stays out of the index.
             register_source(conn, board["kind"], board["url"], board_name(board["kind"], board["url"]), "workspace")
-        except ValueError:
-            pass  # An invalid saved board stays out of the index.
 
 
 def claim_harvest(conn, crawl):
@@ -154,7 +153,7 @@ def finish_harvest(conn, crawl, report):
 
 def due_slot(now):
     """Return the latest crawl slot at or before now."""
-    slots = [datetime.combine(now.date() - timedelta(days=days), time.fromisoformat(slot), timezone.utc)
+    slots = [datetime.combine(now.date() - timedelta(days=days), time.fromisoformat(slot), UTC)
              for days in (0, 1) for slot in CRAWL_SLOTS]
     return max(slot for slot in slots if slot <= now)
 
@@ -419,7 +418,7 @@ def _published_at(raw):
         published = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return None
-    return published if published.tzinfo else published.replace(tzinfo=timezone.utc)
+    return published if published.tzinfo else published.replace(tzinfo=UTC)
 
 
 def _page_keys(posting, url):
@@ -1044,7 +1043,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped, keys)
         if complete:
-            _completed(conn, source["id"], datetime.now(timezone.utc), seen)
+            _completed(conn, source["id"], datetime.now(UTC), seen)
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         if stopped:
