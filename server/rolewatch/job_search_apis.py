@@ -4,10 +4,9 @@ import os
 from decimal import Decimal
 from time import monotonic
 from urllib.parse import urlencode
-from urllib.request import Request
 
 from .paid_usage import observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
-from .source_http import read_response
+from .source_http import build_request, read_response
 
 # https://serpapi.com/pricing: the Developer plan's per-search price, the highest of the self-serve plans.
 SERPAPI_SEARCH_COST = Decimal("0.015")
@@ -34,8 +33,7 @@ def _get(provider, step, url, request, maximum_cost, secrets):
         call = reserve_call(provider, maximum_cost)
         started = monotonic()
         try:
-            body = read_response(Request(f"{url}?{urlencode({**request, **secrets})}",
-                                         headers={"Accept": "application/json", "User-Agent": "rolewatch"}),
+            body = read_response(build_request(f"{url}?{urlencode({**request, **secrets})}", "application/json"),
                                  timeout=30, max_bytes=4_000_000)
             result = json.loads(body)
         except (OSError, ValueError) as error:

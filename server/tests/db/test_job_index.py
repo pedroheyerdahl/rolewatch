@@ -419,7 +419,7 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
     boards.rows[BOARD] = [listing(1)]
     fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
 
-    def read(source, *, crawl_slot=None, outcomes=None):
+    def read(source, *, outcomes):
         outcomes.setdefault("started", datetime.now(UTC))
         reads.append(source["url"])
         if sum(url in sites for url in reads) == hand_over_after[0]:
