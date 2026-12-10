@@ -275,15 +275,18 @@ def discover(domain):
     for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
         try:
             return _discover_host(host)
-        except SiteBlocked:
-            raise
         except (OSError, ValueError) as exc:
+            if isinstance(exc, SiteBlocked) and not errors:
+                raise  # The main host refuses the crawler, so the site is blocked.
             errors.append(exc)
-    # A robots.txt that could not answer is temporary, so the harvest tries the site again whatever the other host said.
-    unavailable = [exc for exc in errors if isinstance(exc, source_http.RobotsUnavailable)]
+    # Which failure the harvest sees decides whether it tries the site again: a robots.txt that could not answer is
+    # temporary, so it outranks every answer the other host gave, a refusal included.
+    for kind in (source_http.RobotsUnavailable, SiteBlocked):
+        if found := next((exc for exc in errors if isinstance(exc, kind)), None):
+            raise found
     answered = [exc for exc in errors if isinstance(exc, ValueError)
                 or (isinstance(exc, HTTPError) and 300 <= exc.code < 500)]
-    raise (unavailable or answered or errors)[0]
+    raise (answered or errors)[0]
 
 
 ADAPTER = Adapter(
