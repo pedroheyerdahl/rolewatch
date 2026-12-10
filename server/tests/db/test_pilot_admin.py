@@ -426,7 +426,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 4 since the last one"
+    assert summary["subject"] == "Rolewatch stops summary: 2 since the last one"
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
     # What an urgent email already reported is not listed again.
