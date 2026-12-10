@@ -468,7 +468,7 @@ def run_index_facts(budget, *, announce=None, select=False):
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
                 # The backlog report counts them all.
                 backlogs = unread_backlogs(conn, step_digest, math.inf if announce else
-                                           SCAN_WINDOW + sum(len(job["items"]) for job in jobs))
+                                           SCAN_WINDOW + sum(len(job["items"]) for job, done in zip(jobs, settled, strict=True) if not done))
         if submit and any(backlogs):
             submit_reads(client, step_digest, backlogs, announce)
         with db(control=True) as conn:

@@ -2004,6 +2004,20 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(facts_boards
     assert row["summary"]["description_facts"]["unread"] == 1
 
 
+def test_index_facts_poll_reads_one_window_at_a_time(facts_boards, location_batch, monkeypatch):
+    monkeypatch.setattr(index_crawl, "SCAN_WINDOW", 1)
+    facts_boards.rows[BOARD] = [listing(number, title=f"Role {number}", content=f"Remote role {number}")
+                                for number in range(1, 4)]
+    crawl_with_facts()
+    first, = (item["custom_id"] for item in location_batch.requests)
+    # The batch in flight still counts as unread, so the next window reaches past it once the batch settles.
+    location_batch.terminal = True
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
+    second, = (item["custom_id"] for item in location_batch.requests)
+    assert second != first
+    assert index_rows("SELECT count(*) AS saved FROM rolewatch_index.saved_facts") == [{"saved": 1}]
+
+
 def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
     facts_boards.rows[BOARD] = [listing(number) for number in range(1, 65)]
