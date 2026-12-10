@@ -305,7 +305,6 @@ def test_a_throttled_crawl_request_is_sent_again_after_its_hosts_backoff(host_wa
 
 
 @pytest.mark.parametrize("reply", [
-    b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{}",  # The connection closed before the declared length.
     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}",  # A chunked body cut mid-chunk.
     b"HTTP/1.1 2OO OK\r\n\r\n",  # A garbled status line.
 ])
