@@ -427,10 +427,10 @@ MARKET_NAME = re.compile(
 
 # Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
 PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|residents?|employees?|workers?|"
-                    r"talent|staff|only|located|living|residing|resident|of|in|for|within|anywhere)\b")
-# Words that name part of a place: "some countries in South America". A hiring area reads the part as the whole
+                    r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
+# Words that name part of a place: "some countries in South America", "anywhere in the US", "within Germany". A hiring area reads the part as the whole
 # region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
-PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|countries|country|nations)\b"
+PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|anywhere|within|countries|country|nations)\b"
 # A quote that limits its place to a part, such as "some countries in South America", names no whole pay market, even
 # when the market copied from it is the region alone.
 PARTIAL_PLACE = re.compile(r"\b(?:some|certain|select|several|most)\s+(?:of\s+)?(?:the\s+)?"
