@@ -60,6 +60,15 @@ REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEA
 REGIONS = {name.casefold(): COUNTRIES["regions"][key]
            for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
     name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
+
+
+def region(name):
+    """The countries of a world region, also when named by its adjective, as `Eastern European` names Eastern
+    Europe and `Latin American` Latin America."""
+    key = " ".join(name.casefold().split())
+    return REGIONS.get(key) or (key.endswith("n") and (REGIONS.get(key[:-1]) or REGIONS.get(key[:-2]))) or None
+
+
 COUNTRY_CODES_BY_FOLDED_NAME = {folded(name): code for name, code in COUNTRY_CODES_BY_NAME.items()}
 # US states and Canadian provinces by name, in any case and with or without accents, and by code, in capitals as boards write them, so the `de` of
 # `Rio de Janeiro` is no Delaware. Boards write them after a city without the country.

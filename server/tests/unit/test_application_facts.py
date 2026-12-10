@@ -12,9 +12,10 @@ def form(*questions):
         for index, (label, required, options) in enumerate(questions)])
 
 
-def requirement(kind, *countries, elsewhere=False, visas=(), alternatives=(), stated=True):
+def requirement(kind, *countries, elsewhere=False, visas=(), alternatives=(), stated=True, cadence=None):
+    cadence = cadence or ("regular" if kind == "onsite_attendance" else None)
     return {"kind": kind, "countries": list(countries), "elsewhere": elsewhere, "visas": list(visas),
-            "alternatives": list(alternatives), "stated": stated}
+            "alternatives": list(alternatives), "stated": stated, "cadence": cadence}
 
 
 @pytest.fixture
@@ -59,6 +60,10 @@ def test_the_step_sees_only_the_questions_and_claims_cite_the_question(reply):
     (["Yes", "No"], requirement("residency", "DE"), True),
     (["Berlin office", "Remote"], requirement("onsite_attendance", alternatives=["Remote"]), False),
     (["Berlin", "London"], requirement("onsite_attendance", stated=False), False),
+    # Only attendance on a regular schedule is a requirement of the role.
+    (["Yes", "No"], requirement("onsite_attendance", cadence="occasional"), False),
+    (["Yes", "No"], requirement("onsite_attendance", cadence="conditional"), False),
+    (["Yes", "No"], requirement("onsite_attendance", cadence="informational"), False),
     ([], requirement("relocation", stated=True), True),
     ([], requirement("residency", stated=False), False),
 ])

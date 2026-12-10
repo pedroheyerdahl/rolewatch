@@ -297,7 +297,7 @@ REMOVED_OPTIONS = {
         ("greenhouse", label("Remote, Brazil"),
          "This is a hybrid role in São Paulo, Brazil. You must work from the office three days a week.",
          [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", [],
-         [{"kind": "onsite_attendance", "country": None,
+         [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "You must work from the office three days a week."}]),
         ("continue", ("hybrid", ["Brazil"]), "fit")),
     # An uncertain option that fits keeps the posting, and a failed details read still leaves the form to read.
@@ -313,12 +313,12 @@ REMOVED_OPTIONS = {
          "and salary is $150,000.",
          [hybrid("This is a hybrid role in Brazil, all employees must work from our office three days a week",
                  "Brazil")], "BR", ["remote"],
-         [{"kind": "onsite_attendance", "country": None,
+         [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "all employees must work from our office three days a week"}]),
         ("excluded", None, "publish")),
     "attendance-removes-only-option": (
         ("greenhouse", label("Remote"), "You must work from our office three days a week.", [], "BR",
-         ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None,
+         ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
                                 "quote": "You must work from our office three days a week."}]),
         ("continue", None, "fit")),
     # The card shows the option open to the residence, not another the residence rules out.

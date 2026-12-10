@@ -1,0 +1,1 @@
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[{"kind":"onsite_attendance","countries":[],"elsewhere":false,"visas":[],"alternatives":[],"stated":true,"cadence":"regular"}]}]},"input_tokens":1075,"output_tokens":188,"dollars":0.00010502,"latency_ms":2386.042521000036,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

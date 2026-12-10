@@ -244,8 +244,10 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
      {"application_requirements": fact(requirement("onsite_attendance"))}, "excluded", []),
     (["hybrid", "onsite"], [option(None, worksites=["Austin, TX"])], {}, "continue", []),
     (["hybrid"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
-    # Beside a stated incompatible mode, the location may still be worked in an allowed one.
-    (["hybrid"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "continue", ["work_arrangements"]),
+    # Beside the posting's one stated office mode, the location is worked that way.
+    (["hybrid"], [option(None, worksites=["Austin, TX"]), option("onsite")], {}, "excluded", []),
+    (["hybrid"], [option(None, worksites=["Austin, TX"]), option("onsite"), option("remote")], {}, "continue",
+     ["work_arrangements"]),
 ])
 def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangements, claims, extra, outcome,
                                                                                   unknown):
@@ -258,6 +260,8 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     ([option(None, hiring_area=["SG"])], "excluded"),
     ([option(None, hiring_area=["BR"])], "continue"),
     ([option(None, worksites=["Austin, TX"])], "continue"),
+    # Beside the posting's one stated office mode, it is that option's worksite.
+    ([option(None, hiring_area=["SG"]), option("onsite", "description")], "excluded"),
     # A board that lists the posting only at places in known countries places a remote option no source places,
     # whether the description or a bare Remote beside them states it. A site no country places leaves it open.
     ([option(None, hiring_area=["SG"]), option("remote", "description")], "excluded"),

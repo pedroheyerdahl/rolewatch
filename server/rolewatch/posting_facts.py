@@ -70,6 +70,15 @@ class WorkOption(BaseModel):
 
 # Asking about any of these for a country shows where the role hires.
 AUTHORIZATION_KINDS = ("work_authorization", "citizenship", "sponsorship_declined")
+# How an onsite_attendance requirement applies, as the form and description readers report it. Only "regular" is
+# kept, since only in-person work on a schedule removes a remote option: the rest is no requirement of the role.
+AttendanceCadence = Literal["regular", "occasional", "conditional", "informational"]
+ATTENDANCE_CADENCE = """For onsite_attendance, give cadence, checking in this order: informational when it is \
+asked only to collect information, such as for other positions; conditional when it applies only to some applicants, \
+such as those who live near an office or choose an office, or when it is optional or preferred; occasional for \
+periodic events, such as work weeks or gatherings a few times a quarter or a month, onboarding, an interview, travel, \
+or client visits; otherwise regular, when everyone in this role works in person on a recurring schedule of at least \
+one day a week. Give null for every other kind."""
 
 
 class ApplicationRequirement(BaseModel):

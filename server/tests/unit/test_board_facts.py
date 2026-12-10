@@ -203,6 +203,11 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
     ("ashby", {"workplaceType": "Remote", "location": "US, Canada, & Latin America"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "United States, Canada, & Brazil"}, "US"),
+    # `or`, `+` and `within` list places too, and a region may be named by its adjective.
+    ("ashby", {"workplaceType": "Remote", "location": "Remote - US or Brazil"}, "US"),
+    ("ashby", {"workplaceType": "Remote", "location": "US + Brazil"}, "US"),
+    ("ashby", {"workplaceType": "Remote", "location": "Remote (within Latin America)"}, "AR"),
+    ("ashby", {"workplaceType": "Remote", "location": "Latin American"}, "AR"),
     # Lever's one country field, inside the region its label names, agrees with it.
     ("lever", {"workplaceType": "remote", "country": "AR", "categories": {"location": "Latam"}}, "AR"),
 ])
@@ -231,12 +236,14 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
     # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
     ("Senior Software Engineer (Backend) - AI/ML", None),
     ("Remote Sensing Engineer - Brazil", None),
+    # A mode with no place is an option with no area of its own.
+    ("Data Analyst (Remoto)", "unplaced"),
 ])
 def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(title, area):
     raw = {"workplaceType": "remote", "country": "CL", "categories": {"location": "Valparaíso, Chile"}}
     [board, *titled] = board_facts("lever", raw, {"title": title}).work_options.claims
     assert board.value.hiring_area == ["CL"]
-    assert [(item.ref, item.value.mode, area in item.value.hiring_area) for item in titled] == (
+    assert [(item.ref, item.value.mode, area in (item.value.hiring_area or ["unplaced"])) for item in titled] == (
         [("title", "remote", True)] if area else [])
     assert area != "AR" or titled[0].value.hiring_area == ["AR"]
 
@@ -272,6 +279,9 @@ def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, 
      "Data Engineer - Remote, US", "excluded"),
     # A title option never hides a job on its own.
     ({"workplaceType": "remote", "categories": {"location": "Remote"}}, "Data Engineer - Remote, US", "continue"),
+    # One with no place takes the board's places, as an unplaced remote option does.
+    ({"country": "BR", "categories": {"location": "São Paulo"}}, "Data Analyst (Remoto)", "continue"),
+    ({"country": "US", "categories": {"location": "Austin, TX"}}, "Data Analyst (Remote)", "excluded"),
 ])
 def test_a_title_option_can_keep_a_job_but_never_hides_one(raw, title, outcome):
     result = check(board_facts("lever", raw, {"title": title}), Settings(residence="BR", work_arrangements=["remote"]))

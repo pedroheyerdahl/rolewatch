@@ -41,7 +41,8 @@ STEPS = {
         "description_facts.LOCATION_ENDPOINT", "description_facts.LOCATION_CACHE_OPTIONS",
         "posting_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
         "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
-        "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
+        "description_facts.PLACE_QUALIFIERS", "description_facts.PART_QUALIFIERS", "description_facts.PREFERRED_WORDS",
+        "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "description_facts": (
         "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
