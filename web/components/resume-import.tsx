@@ -56,7 +56,10 @@ export function ResumeImport({
     null,
   );
   const [draggingResume, setDraggingResume] = useState(false);
-  const [fileError, setFileError] = useState<'Choose one PDF, DOCX, or TXT file.'>();
+  const [fileError, setFileError] = useState<
+    | 'Choose one PDF, DOCX, or TXT file.'
+    | 'No profile details were found. Try a different file or add your experience manually.'
+  >();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
@@ -94,10 +97,12 @@ export function ResumeImport({
         result.education,
         result.certifications,
       ].some((values) => values?.length)
-    )
-      throw new Error(
+    ) {
+      setFileError(
         'No profile details were found. Try a different file or add your experience manually.',
       );
+      return;
+    }
     onPreviewChange({ ...result, suggestedSkills: result.skills });
   }
   async function saveImport(result: ResumeReview) {
@@ -272,7 +277,7 @@ export function ResumeImport({
           {profile.resume && (
             <div className="resume-last-import">
               <span className="resume-filename">
-                {t('Last imported · {date}', { date: profile.resume.filename })}
+                {t('Last imported · {filename}', { filename: profile.resume.filename })}
               </span>
               {!guidedSetup && (
                 <Link href="/settings/search-preferences">{t('Review search preferences')}</Link>

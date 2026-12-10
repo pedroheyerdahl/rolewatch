@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import index_crawl, index_store, source_http
-from .boards import ADAPTERS, ats_lead, jsonld, validate_source, watchable_board, workday
+from .boards import ADAPTERS, ats_lead, board_name, jsonld, validate_source, watchable_board, workday
 from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .store import check_worker_stopping, db
@@ -56,17 +56,15 @@ def _read(url, parse, *, headers=(), stream=False):
         request = Request(url, headers={"User-Agent": source_http.USER_AGENT, **dict(headers)})
         try:
             if stream:
-                with source_http.OPENER.open(request, timeout=INDEX_TIMEOUT_SECONDS) as response:
+                with source_http.open_response(request, INDEX_TIMEOUT_SECONDS) as response:
                     result = parse(response)
-                    # A connection that closes early ends the stream without an error.
-                    if response.length:
-                        raise ValueError("Index file ended before its declared length")
+                    source_http.check_complete(response)
                     return result
             return parse(source_http.read_response(request, INDEX_TIMEOUT_SECONDS))
         except HTTPError as error:
             if error.code not in (429, 500, 502, 503, 504) or retry is None:
                 raise
-        except (OSError, ValueError, EOFError, zlib.error):
+        except (OSError, ValueError, EOFError, zlib.error):  # gzip raises the last two on a cut or garbled file.
             if retry is None:
                 raise
         sleep(retry)
@@ -123,7 +121,7 @@ def candidate_board(url):
     except ValueError:
         return None
     lead = ats_lead(url)
-    return {"kind": kind, "url": board_url, "name": lead[0]["name"] if lead else urlsplit(url).path.strip("/")}
+    return {"kind": kind, "url": board_url, "name": lead[0]["name"] if lead else board_name(kind, board_url)}
 
 
 def wdc_domains(release):
