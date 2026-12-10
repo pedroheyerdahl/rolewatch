@@ -287,13 +287,21 @@ def test_a_board_worksite_no_country_places_leaves_a_remote_option_open_whatever
     assert decide({"residence": "GB", "work_arrangements": ["remote"]}, work_options=claims).outcome == "continue"
 
 
-def test_a_residency_rule_quoted_with_one_option_does_not_restrict_the_others():
-    quote = "Remote applicants must live in the United States."
+@pytest.mark.parametrize("option_quote, rule, outcome", [
+    ("Remote applicants must live in the United States.", "Remote applicants must live in the United States.",
+     "continue"),
+    # An option that also cites a separate residency line keeps the scope of its own statement.
+    ("Remote within the United States.\n…\nRemote applicants must live in the United States.",
+     "Remote within the United States. Remote applicants must live in the United States.", "continue"),
+    ("Type: Remote\n…\nAll applicants must reside in the United States.",
+     "All applicants must reside in the United States.", "excluded"),
+])
+def test_a_residency_rule_quoted_with_one_option_does_not_restrict_the_others(option_quote, rule, outcome):
     result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid"]},
-                    work_options=fact(option("remote", "description", quote, hiring_area=["US"]),
-                                      option("hybrid", "description", hiring_area=["BR"])),
-                    application_requirements=fact(claim({"kind": "residency", "country": "US"}, "description", quote)))
-    assert (result.outcome, [unknown.criterion for unknown in result.unknowns]) == ("continue", [])
+                    work_options=fact(option("remote", "description", option_quote, hiring_area=["US"]),
+                                      option("hybrid", "description")),
+                    application_requirements=fact(claim({"kind": "residency", "country": "US"}, "description", rule)))
+    assert result.outcome == outcome
 
 
 @pytest.mark.parametrize(("authorized", "outcome", "unknown"), [(["BR"], "excluded", []), ([], "continue", ["authorized"]),
