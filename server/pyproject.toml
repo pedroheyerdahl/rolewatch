@@ -75,8 +75,6 @@ name = "The API and worker never load eval code"
 type = "forbidden"
 source_modules = ["rolewatch.api", "rolewatch.worker"]
 forbidden_modules = ["rolewatch.evals"]
-# Cleanup phase P5 moves the weekly coverage audit into rolewatch.index_coverage.
-ignore_imports = ["rolewatch.index_crawl -> rolewatch.evals.targets.index_coverage"]
 
 [[tool.importlinter.contracts]]
 name = "Migrations import only constants and SQL helpers, never runtime writers"

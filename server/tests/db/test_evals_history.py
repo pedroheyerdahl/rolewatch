@@ -33,15 +33,14 @@ def test_replay_selects_the_latest_retained_screening_before_each_decision(conn)
     }
 
 
-def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatch, capsys):
+def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatch, capsys, tmp_path):
     import json
     from contextlib import nullcontext
     from contextvars import Context
-    from io import StringIO
 
     from psycopg.types.json import Jsonb
     from rolewatch import description_facts, graph, store
-    from rolewatch.evals import __main__ as cli
+    from rolewatch.evals import __main__ as cli, recordings
     from rolewatch.posting_facts import PostingFacts
     from rolewatch.evals.targets import screening
     from rolewatch.collector import _normalize
@@ -77,11 +76,13 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
-    monkeypatch.setattr("sys.argv", ["evals", "screening"])
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    run = ["evals", "screening", "--max-usd", "1"]
+    baseline_path, candidate_path = tmp_path / "baseline.json", tmp_path / "candidate.json"
+    monkeypatch.setattr("sys.argv", [*run, "--out", str(baseline_path)])
     Context().run(cli.main)
-    baseline = capsys.readouterr()
-    item, = json.loads(baseline.out)["items"]
-    assert "synthetic telemetry" in baseline.err
+    assert "synthetic telemetry" in capsys.readouterr().err
+    item, = json.loads(baseline_path.read_text())["items"]
     assert item["original_result"] == saved
     assert item["current"] == "needs_review"
 
@@ -90,11 +91,10 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     added_id = store.posting_id(added)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(saved), added_id))
     store.record_status(conn, added_id, "Submitted")
-    monkeypatch.setattr("sys.argv", ["evals", "screening", "--baseline", "-"])
-    monkeypatch.setattr("sys.stdin", StringIO(baseline.out))
+    monkeypatch.setattr("sys.argv", [*run, "--baseline", str(baseline_path), "--out", str(candidate_path)])
     Context().run(cli.main)
 
-    candidate = json.loads(capsys.readouterr().out)
+    candidate = json.loads(candidate_path.read_text())
     assert seen == [(workspace, POSTING["description"])] * 2
     assert candidate["comparison"]["summary"]["by_status"] == {"candidate_unavailable": 1, "baseline_missing": 1}
     pair = next(row for row in candidate["comparison"]["items"] if row["version"] == item["version"])
@@ -247,3 +247,41 @@ def test_decision_set_reads_the_latest_skip_of_a_job(conn):
     latest = conn.execute("SELECT max(id) FROM decision_feedback WHERE job_id='reskipped'").fetchone()["max"]
     query = decision_set.REASONS.replace("%(workspace)s", f"'{store.current_workspace_id()}'")
     assert [row["decision"] for row in conn.execute(query) if row["id"] == "reskipped"] == [latest]
+
+
+def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+    from rolewatch.evals import decision_set
+
+    # The build reads production as a role that sees every workspace and the job index.
+    conn.execute("RESET ROLE")
+
+    def job(job_id, status, description, keys=(), restore=None):
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,identity_keys,
+                                         restore_override)
+                        VALUES (%s,'Job','Acme','','v',%s,%s,%s,%s)""",
+                     (job_id, Jsonb({"description": description}), status, list(keys), restore and Jsonb(restore)))
+
+    job("applied", "Submitted", "Build pipelines.")
+    job("stage-unknown", "Stage unknown", "Build pipelines.")
+    job("restored", "Not applied yet", "Build pipelines.", restore={"restored_from": "skipped"})
+    job("waiting", "Not applied yet", "Build pipelines.")
+    job("tracked", "Decided not to apply", "", keys=["url:acme.example/1"])
+    source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                             VALUES ('greenhouse','https://acme.example/jobs','Acme','workspace') RETURNING id""").fetchone()["id"]
+    opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                              VALUES ('{url:acme.example/1}','Job','Acme','1') RETURNING id""").fetchone()["id"]
+    conn.execute("""INSERT INTO rolewatch_index.posting_versions
+                        (opening_id,version,posting,source_id,seen_at,embedding_key,read_digest)
+                    VALUES (%s,'1',%s,%s,now(),'','')""", (opening, Jsonb({"description": "Indexed text."}), source))
+
+    def rows(query):
+        return conn.execute(query.replace("%(workspace)s", f"'{store.current_workspace_id()}'")).fetchall()
+
+    assert [row["id"] for row in rows(decision_set.JOBS)] == ["applied", "restored", "stage-unknown", "tracked"]
+    assert {row["id"]: row["scope"] for row in rows(decision_set.SCOPES)} == dict.fromkeys(
+        ("applied", "restored", "stage-unknown", "tracked"), "unknown")
+    assert [(row["id"], row["posting"]["description"]) for row in rows(decision_set.INDEXED)] == [
+        ("tracked", "Indexed text.")]
+    assert len(rows(decision_set.PROFILE)) == 1

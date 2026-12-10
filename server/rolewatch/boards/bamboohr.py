@@ -45,7 +45,7 @@ def _salary(raw):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(r"/careers/(list)/?"), ""),
+    (_HOST, re.compile(r"/careers/(list)/?")),
     opening=(r"/careers/(?P<req>\d+)(?:/detail)?", "https://{host}/careers/list", None),
     detail_targets=_targets, fetch_detail=_detail, salary=_salary,
     search_domains=("bamboohr.com",),

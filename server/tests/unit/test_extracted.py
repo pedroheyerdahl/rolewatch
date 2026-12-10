@@ -66,6 +66,14 @@ def test_public_reads_recheck_the_policy_after_a_redirect(monkeypatch, target, e
     assert requests == [HOST + "/robots.txt", LISTING]
 
 
+@pytest.mark.parametrize(("status", "error"), [(403, extracted.Unsupported), (500, extracted.Unavailable)])
+def test_a_robots_txt_the_site_refuses_or_cannot_answer_stops_the_read(monkeypatch, status, error):
+    site = extracted.PublicSite(HOST + "/")
+    monkeypatch.setattr(site, "_fetch", lambda _url: (status, {}, b""))
+    with pytest.raises(error, match="robots.txt"):
+        site.read(LISTING)
+
+
 def test_incomplete_http_body_cannot_be_used_as_a_listing(monkeypatch):
     wire = BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n<main></main>")
     response = HTTPResponse(SimpleNamespace(makefile=lambda _mode: wire))

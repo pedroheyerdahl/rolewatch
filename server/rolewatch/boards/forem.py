@@ -57,6 +57,6 @@ def description(raw):
 
 
 ADAPTER = Adapter(
-    (("www.odwb.be",), re.compile(r"/api/explore/v2\.1/catalog/datasets/(offres-d-emploi-forem)/exports/json"), ""),
+    (("www.odwb.be",), re.compile(r"/api/explore/v2\.1/catalog/datasets/(offres-d-emploi-forem)/exports/json")),
     feed=(FEED, "Le Forem"), read_board=_read_board, places=forem_places, description=description,
 )

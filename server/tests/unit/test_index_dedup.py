@@ -130,3 +130,12 @@ def test_a_crawl_stops_asking_the_model_once_its_calls_are_spent(model, monkeypa
     with pytest.raises(index_dedup.ModelCallsSpent):
         index_dedup.decide(*pair, totals=totals)
     assert (len(calls), totals["dedup_model_calls"]) == (1, 1)
+
+
+def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkeypatch):
+    monkeypatch.setattr(index_dedup, "DEDUP_CANDIDATE_LIMIT", 2)
+    older = [posting(title="Senior Backend Engineer II", description=OTHER_TEAM, sources=(2,)),
+             posting(title="Senior Backend Engineer", description=OTHER_TEAM, sources=(3,)),
+             posting(sources=(4,))]
+    ranked = index_dedup.ranked_candidates(posting(), older)
+    assert [candidate["sources"] for _, candidate in ranked] == [[4], [3]]

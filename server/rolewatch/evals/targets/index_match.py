@@ -17,13 +17,13 @@ from ... import eligibility, index_cascade, index_match, index_store, index_vers
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...posting_facts import PostingFacts
-from ...queues import CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
+from ...queues import APPLICATIONS, CANONICAL_JOB, DECIDED, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...paid_usage import replay_provider_calls
 from ...source_http import retry_after_seconds
 from ..decision_set import BAD, DECISIONS_VERSION, GOOD
 from ..recordings import CaseCalls, Recorder, RecordingMissing, private_path, write_json
 from ..scorecard import completed, percentiles
-from ._profile_panel import read_panel
+from ._panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
 DEPTHS = (5, 10, 50, *index_match.RANK_DEPTHS)
@@ -39,7 +39,7 @@ BOARD_ELIGIBILITY_RULES = (eligibility.work_arrangements, eligibility.residence,
 
 
 def cases(args):
-    data, panel = read_panel(args)
+    data, panel = read_panel(args.dataset)
     if data.get("private"):
         private_path(Path(args.dataset))
     for row in data["cases"]:
@@ -145,7 +145,7 @@ def score(case, output):
                        "excluded_by_rule": filtered["excluded_by_rule"],
                        "excluded_positives": filtered["excluded_positives"]}
     return {"engines": engines, "query_latency_ms": latency, "pool_in": len(case["postings"]),
-            "after_check": after_check, "after_cut": None, "after_screening": None, "failed_checks": []}
+            "after_check": after_check, "failed_checks": []}
 
 
 def summary(rows):
@@ -256,7 +256,7 @@ def build(workspace, *, filtered=False):
         labels = conn.execute(f"""
             WITH workspace_jobs AS (
                 SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
-                    CASE WHEN j.status = ANY(%s) THEN 'applied'
+                    CASE WHEN {APPLICATIONS} THEN 'applied'
                          WHEN {SKIPPED} THEN 'negative'
                          WHEN {TO_REVIEW} AND {INBOX_ASSESSMENT} THEN 'visible' END AS label
                 {JOBS}
@@ -271,7 +271,7 @@ def build(workspace, *, filtered=False):
             JOIN rolewatch_index.openings o ON o.id=m.opening_id
             WHERE l.label IS NOT NULL AND o.state = 'open'
             GROUP BY o.id ORDER BY o.id
-        """, (list(store.APPLIED_STATUSES) + [store.UNKNOWN_APPLICATION_STAGE],)).fetchall()
+        """).fetchall()
         row = {
             "id": "owner", "group": str(workspace), "split": "private", "brief": brief,
             "positives": [row["id"] for row in labels if row["applied"] or (row["visible"] and not row["dismissed"])],
@@ -373,7 +373,7 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
     with store.db(control=True, read_snapshot=True) as conn:
         workspaces = {str(row["workspace_id"]) for row in conn.execute(f"""
             SELECT DISTINCT j.workspace_id FROM jobs j WHERE {CANONICAL_JOB}
-              AND (j.status<>'Not applied yet' OR j.restore_override IS NOT NULL)
+              AND ({DECIDED} OR j.restore_override IS NOT NULL)
         """)}
         has_embeddings = conn.execute(f"""SELECT EXISTS (
             SELECT FROM ({index_match.OPEN_POSTINGS}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key

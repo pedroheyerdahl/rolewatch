@@ -60,6 +60,6 @@ def _read_board(source):
 
 
 ADAPTER = Adapter(
-    (_HOST, re.compile(rf"/career\?company=({_COMPANY})"), ""),
+    (_HOST, re.compile(rf"/career\?company=({_COMPANY})")),
     lead=_lead, read_board=_read_board, search_domains=_DOMAINS, query_route=True,
 )

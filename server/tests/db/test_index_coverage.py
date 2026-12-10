@@ -4,11 +4,11 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import description_facts, index_crawl, index_dedup, index_store, index_version, job_search_apis, paid_usage, source_http, store
+from rolewatch import description_facts, index_coverage, index_crawl, index_dedup, index_store, index_version, job_search_apis, paid_usage, source_http, store
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals import location_bench
-from rolewatch.evals.targets import index_coverage
+from rolewatch.evals.targets import index_coverage as coverage_target
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 JOBS = "https://job-boards.greenhouse.io/acme/jobs"
@@ -36,7 +36,7 @@ def write_sample(directory, sample, references):
 
 def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposable_database, monkeypatch, tmp_path):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1), listing(2), listing(5)]})
-    monkeypatch.setattr(index_coverage, "MISSES_ROOT", tmp_path / "misses")
+    monkeypatch.setattr(coverage_target, "MISSES_ROOT", tmp_path / "misses")
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
@@ -95,7 +95,7 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
         assert lookup(first_seen + timedelta(hours=2)) == {"found": False, "reason": "not_open_when_found"}
 
     # The employer reposts the job under a new requisition that dedup has not merged. The find counts against the repost.
-    monkeypatch.setattr(index_dedup, "DEDUP_MERGES", False)
+    monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: {})
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(2), "title": "Engineer 1"}]})
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC) + timedelta(hours=12))
     with store.db(control=True) as conn:
@@ -330,7 +330,7 @@ def test_workday_recall_splits_by_the_read_path_that_saw_each_find_in_time(dispo
                      (found_at + timedelta(days=2),))
         refs = [index_coverage.reference("user_finds", posting(requisition)["url"], "Acme", requisition,
                                          found_at=found_at) for requisition in ("R1", "R2", "R3", "R4")]
-        rows = [index_coverage.score({"input": ref}, result)
+        rows = [index_coverage.scored(ref, result)
                 for ref, result in zip(refs, index_coverage.lookup_all(conn, refs))]
 
     assert [row.get("paths") for row in rows] == [["file"], [], ["file", "reads"], None]

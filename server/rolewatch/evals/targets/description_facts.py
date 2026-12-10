@@ -1,19 +1,19 @@
 """Score the facts the description step reads, per fact, with agreement across repeated runs.
 
-The incident set states the expected description claims for the fields each case lists. The private fact
-sample from block 5b has confirmed references for three fields only: the modes offered, the remote option's
-hiring area, and the authorization country.
+The incident set states the expected description claims for the fields each case lists. The private posting-facts
+sample (`python -m rolewatch.evals.posting_facts_sample`) has confirmed references for three fields only: the modes
+offered, the remote option's hiring area, and the authorization country.
 """
-import csv
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from ... import description_facts
-from ...posting_facts import merge
-from ..posting_facts_sample import SAMPLE_VERSION
+from ...posting_facts import AUTHORIZATION_KINDS, merge
+from ..posting_facts_sample import confirmed_rows, load_sample
 from ..scorecard import completed
-from ._profile_panel import case_input, read_panel, text_key
+from ._panel import case_input, read_panel
+from ...text import text_key
 
 STEP = description_facts.STEP
 STEPS = (description_facts.LOCATION_STEP, STEP)
@@ -23,23 +23,14 @@ FIELDS = tuple(field for fields in GROUP_FIELDS.values() for field in fields)
 STATEMENTS = {"mandatory_duties", "required_skills", "preferred_skills", "primary_work"}
 SAMPLE_FIELDS = ("modes", "remote_hiring_area", "authorization_country")
 SAMPLE_GROUPS = {"work_options": ("modes", "remote_hiring_area"), "application_requirements": ("authorization_country",)}
-AUTHORIZATION_KINDS = {"work_authorization", "citizenship", "sponsorship_declined"}
-CONFIRMED = {"yes", "y", "x", "true", "1", "confirmed"}
-
-
-def configure(args, recorded):
-    """Refuse repeats over a shared reply cache, which serves every run of a case the same reply."""
-    shared = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
-    if args.repeat > 1 and shared:
-        raise ValueError("Run agreement needs one reply per run. Repeat with --record or a live run, not a reply cache.")
 
 
 def cases(args):
     path = Path(args.dataset)
     if path.is_dir():
-        yield from sample_cases(args, path)
+        yield from sample_cases(path)
         return
-    data, panel = read_panel(args)
+    data, panel = read_panel(args.dataset)
     for row in data["cases"]:
         posting = row["posting"]
         expected = {field: [claim["value"] for claim in fact.get("claims", []) if claim["source"] == "description"]
@@ -67,17 +58,10 @@ def places(text):
     return sorted(codes)
 
 
-def sample_cases(args, directory):
+def sample_cases(directory):
     """Confirmed review rows of the private fact sample. Unconfirmed rows are not references."""
-    if args.workspace is not None or args.current_brief:
-        raise ValueError("The fact sample is frozen. Omit --workspace and --current-brief.")
-    sample = json.loads((directory / "sample.json").read_text(encoding="utf-8"))
-    if sample.get("version") != SAMPLE_VERSION:
-        raise ValueError(f"{directory} holds {sample.get('version')}. Build a {SAMPLE_VERSION} sample.")
-    postings = {case["id"]: case for case in sample["cases"]}
-    with (directory / "review.csv").open(encoding="utf-8", newline="") as file:
-        rows = [row for row in csv.DictReader(file) if row["confirmed"].strip().casefold() in CONFIRMED]
-    for row in rows:
+    postings = load_sample(directory)
+    for row in confirmed_rows(directory):
         case = postings[row["case_id"]]
         expected = {
             "modes": sorted({mode.strip() for mode in row["modes_offered"].split("|") if mode.strip()}),

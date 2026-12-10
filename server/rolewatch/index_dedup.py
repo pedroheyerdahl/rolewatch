@@ -16,12 +16,11 @@ from pydantic import BaseModel
 from . import index_store
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
-from .store import bind_workspace, db, text_key
+from .store import bind_workspace, db
+from .text import text_key
 from .telemetry import event, failure_reason
 
 DEDUP_MODEL = OPENAI_MODEL
-# Rollback: False stops every similarity and model merge. New openings stay unchecked until it is True again.
-DEDUP_MERGES = True
 # Model calls one crawl's dedup makes at most. The openings left wait for the next crawl.
 DEDUP_MODEL_CALLS_PER_CRAWL = 400
 # A pair with matching normalized titles, places, and descriptions merges. One word can carry the shift or level, and
@@ -62,15 +61,16 @@ class DedupVerdict(BaseModel):
     verdict: Literal["same", "different", "unclear"]
 
 
-def _places(location, *, every_part=False):
+def places(location, *, every_part=False):
     """A posting's places, each a comma-separated location whose first part is the most specific. A posting that
     names no place has none, so it can match any place."""
     return {text_key(part) for listed in (location or "").split("|")
             for part in (listed.split(",") if every_part else listed.split(",")[:1])} - {"", "not disclosed"}
 
 
-# A long description's shingles take hundreds of KB, so the cache holds a few hundred and is cleared per employer.
-@lru_cache(maxsize=256)
+# A description keeps up to 60,000 characters, so its shingles can take several MB. The cache keeps the postings of the
+# last few comparisons, bounding it to tens of MB, and is cleared per employer.
+@lru_cache(maxsize=16)
 def _shingles(text):
     text = text_key(text)
     return {text[index:index + SHINGLE_CHARS] for index in range(max(1, len(text) - SHINGLE_CHARS + 1))} - {""}
@@ -94,7 +94,7 @@ def may_repeat(first, second):
 def candidate(first, second):
     """Whether a pair can be one opening: may_repeat, a shared place when both name one, and no conflict between the
     work modes (remote, hybrid, onsite) both boards state."""
-    first_places, second_places = _places(first.get("location")), _places(second.get("location"))
+    first_places, second_places = places(first.get("location")), places(second.get("location"))
     modes = {"remote", "hybrid", "onsite"}
     first_mode, second_mode = first.get("workplace"), second.get("workplace")
     return (not (first_mode in modes and second_mode in modes and first_mode != second_mode)
@@ -113,8 +113,8 @@ def similarity(first, second):
     return {"title": title_similarity(first["title"], second["title"]),
             "same_title": text_key(first["title"]) == text_key(second["title"]),
             # Every part counts here, so Remote, Austria and Remote, Switzerland differ.
-            "same_places": _places(first.get("location"), every_part=True)
-            == _places(second.get("location"), every_part=True),
+            "same_places": places(first.get("location"), every_part=True)
+            == places(second.get("location"), every_part=True),
             "same_text": bool(text_key(first.get("description"))) and text_key(first.get("description"))
             == text_key(second.get("description")),
             "overlap": shared / len(first_text | second_text) if first_text | second_text else 0.0,
@@ -236,8 +236,6 @@ def _dedup_employer(employer, check_claim, totals):
 def dedup_new_openings(check_claim):
     """Compare each new opening with its employer's older openings and merge repeats. Returns crawl totals."""
     totals = Counter(dedup_checked=0, dedup_merged=0, dedup_model_calls=0)
-    if not DEDUP_MERGES:
-        return dict(totals)
     with db(control=True) as conn:
         employers = index_store.dedup_pending_employers(conn)
     with bind_workspace(INDEX_WORKSPACE_ID):

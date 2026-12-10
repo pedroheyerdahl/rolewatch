@@ -1367,8 +1367,7 @@ def block_company(company: BlockCompanyRequest):
 
 
 def update_skill_gaps(profile: dict, gaps: list[str] | None):
-    known = {fact["text"].removeprefix("Skill: ").casefold() for fact in profile["facts"]
-             if fact["id"].startswith("skill-")}
+    known = {resume.skill_name(fact).casefold() for fact in profile["facts"] if fact["id"].startswith("skill-")}
     missing = {}
     for skill in gaps if gaps is not None else profile.get("missing_skills", []):
         key = skill.casefold()
@@ -1385,7 +1384,7 @@ def experience_notes(facts):
 
 
 def public_profile(data):
-    profile = {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
+    profile = {key: item for key, item in data.items() if key != "criteria"}
     if "resume" in profile:
         profile["resume"] = {key: value for key, value in profile["resume"].items() if key != "imported_work"}
     return {**profile, "revision": digest(profile)}

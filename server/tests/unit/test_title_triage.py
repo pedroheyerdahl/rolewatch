@@ -113,7 +113,7 @@ def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeyp
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     titles = [{"id": index, "title": f"Title {index:03d}"} for index in range(120)]
-    case = {"id": "board", "group": "board", "split": "private",
+    case = {"id": "board", "group": "board", "split": "challenge",
             "input": {"brief": BRIEF, "unseen_titles": titles}, "expected": {"labels": {}}}
     dataset = tmp_path / "cases.json"
     dataset.write_text(json.dumps({"cases": [case]}))
@@ -212,7 +212,20 @@ def test_title_triage_rejects_invalid_batch_cap(monkeypatch, value):
         worker.board_title_filter({"title_triage": None}, BRIEF)
 
 
-def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_path):
+def test_a_private_title_triage_panel_keeps_its_report_under_data_evals(monkeypatch, tmp_path, capsys):
+    from rolewatch.evals import __main__ as runner, recordings
+
+    panel = tmp_path / "cases.json"
+    saved = title_triage.read(FIXTURES / "title_triage_eval.json")
+    panel.write_text(json.dumps({"cases": [{**case, "split": "private"} for case in saved["cases"]]}))
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path / "data" / "evals")
+    with pytest.raises(SystemExit, match="2"):
+        runner.main(["title_triage", "--dataset", str(panel), "--replay", str(FIXTURES / "recordings/title_triage"),
+                     "--out", str(tmp_path / "report.json")])
+    assert "under the repository's data/evals/" in capsys.readouterr().err
+
+
+def test_title_triage_panel_scores_the_default_panel(monkeypatch, tmp_path):
     from rolewatch.evals import __main__ as runner
 
     def invoke(_model, _messages, **_config):
@@ -220,19 +233,12 @@ def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_pat
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
-    panel = ["title_triage"]
-    recording = tmp_path / "recording"
     report = tmp_path / "report.json"
-    assert runner.main([*panel, "--record", str(recording), "--max-usd", "2", "--out", str(report)]) == 0
-
-    monkeypatch.delenv("OPENAI_API_KEY")
-    monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", lambda *_args, **_kwargs: pytest.fail("Live call in replay"))
-    replay = tmp_path / "replay.json"
-    assert runner.main([*panel, "--replay", str(recording), "--baseline", str(report), "--out", str(replay)]) == 0
-    saved = json.loads(replay.read_text())
+    assert runner.main(["title_triage", "--record", str(tmp_path / "recording"), "--out", str(report)]) == 0
+    saved = json.loads(report.read_text())
     assert saved["header"]["dataset"] == "tests/fixtures/title_triage_eval.json"
     cases = title_triage.read(FIXTURES / "title_triage_eval.json")["cases"]
     titles = sum(len(case["input"]["unseen_titles"]) for case in cases)
-    assert saved["quality"]["labeled_titles"] == titles
-    assert saved["coverage"]["comparable"] == len(cases)
+    assert saved["quality"]["case_count"] == titles
+    assert saved["coverage"]["completed"] == len(cases)
     assert saved["downstream"]["forwarded"] == titles
