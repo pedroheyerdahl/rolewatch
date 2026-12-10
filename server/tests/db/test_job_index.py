@@ -2189,9 +2189,23 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
-    # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
     brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
                    quote=text)
+    # Replacing the location read itself keeps the opening, in ranking and in the unranked tail, until a scan reads the
+    # new facts. That scan keeps it for Brazil, and restoring the US-only read hides it again after the next scan.
+    monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 3, raising=False)
+    for claim_, kept in ((brazil, True), (quoted, False)):
+        with store.db(control=True) as conn:
+            store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
+                                     PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
+            assert excluded_id in index_match.unranked(conn, settings, [])
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            # The page check, which reads the facts directly, decides it.
+            assert (excluded_id in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)) == kept
+        with store.db(control=True) as conn:
+            index_store.save_location_keys(conn, settled_scan(conn), revision)
+            assert (excluded_id in index_match.unranked(conn, settings, [])) == kept
+    # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys")
     with store.db(control=True) as screening:
