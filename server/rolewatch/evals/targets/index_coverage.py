@@ -406,7 +406,7 @@ def licensed_references(root=LICENSED_ROOT):
     references = {}
     for job, discovered in zip(jobs, seen):
         url = job.get("final_url")
-        if (discovered < cutoff or job.get("is_closed") or not url or not job.get("company")
+        if (discovered < cutoff or job.get("closed_at") or not url or not job.get("company")
                 or not job.get("job_title")):
             continue
         references.setdefault(url, reference("licensed", url, job["company"], job["job_title"],

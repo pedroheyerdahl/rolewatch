@@ -104,5 +104,5 @@ def test_licensed_references_keep_open_records_with_an_employer_link(tmp_path):
     (tmp_path / "page.json").write_text(json.dumps({"data": [
         {**record, "final_url": "https://acme.example/jobs/1"},
         {**record, "url": "https://www.linkedin.com/jobs/view/2"},
-        {**record, "final_url": "https://acme.example/jobs/3", "is_closed": True}]}))
+        {**record, "final_url": "https://acme.example/jobs/3", "closed_at": "2026-12-09T12:00:00"}]}))
     assert [ref["url"] for ref in index_coverage.licensed_references(tmp_path)] == ["https://acme.example/jobs/1"]
