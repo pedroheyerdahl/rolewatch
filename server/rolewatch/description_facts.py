@@ -965,15 +965,27 @@ def language_detector():
     return factory
 
 
-def posting_language(description):
-    """The language a description is written in, when code can tell it for certain."""
-    sample = description[:4000].strip()
-    if len(sample.split()) < 20:
+LANGUAGE_SECTION_WORDS = 150
+
+
+def section_language(section):
+    """The language one section is written in, when code can tell it for certain."""
+    if len(section.split()) < 20:
         return None
     detector = language_detector().create()
-    detector.append(sample)
+    detector.append(section)
     try:
         best = next(iter(detector.get_probabilities()), None)
     except LangDetectException:
         return None
     return best.lang.casefold() if best and best.prob >= 0.90 else None
+
+
+def posting_language(description):
+    """The language a description is written in, when code can tell it for certain: every section it can tell agrees.
+    A bilingual posting, or one that quotes another language, has none."""
+    words = description.split()
+    sections = (" ".join(words[start:start + LANGUAGE_SECTION_WORDS])
+                for start in range(0, len(words), LANGUAGE_SECTION_WORDS))
+    languages = {section_language(section) for section in sections} - {None}
+    return languages.pop() if len(languages) == 1 else None
