@@ -145,8 +145,9 @@ def code(country):
 
 
 def country_named(name):
-    """A country given by its name. A name that is also a US state, such as Georgia, names no country for certain."""
-    return None if name.strip().casefold() in STATE_NAMES else nation(name)
+    """A country given by its name, or by its three-letter code as a whole place, in capitals as in `CZE - Remote`. A
+    name that is also a US state, such as Georgia, names no country for certain."""
+    return None if name.strip().casefold() in STATE_NAMES else nation(name) or COUNTRIES["alpha3"].get(name.strip())
 
 
 def nation(name):
