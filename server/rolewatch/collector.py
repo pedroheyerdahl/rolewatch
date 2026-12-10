@@ -140,11 +140,12 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         reused, keys = {}, {}
         if known_postings or adapter.new_detail_limit is not None:
             known_postings = known_postings or {}
-            unread, new = [], 0
+            unread, untried = [], 0
             limit = adapter.new_detail_limit
             keys = {target: posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
                     for target in targets}
-            # The pages to retry that waited longest get this read's share, so every one of them gets its turn.
+            # The pages to retry that waited longest get their share of the budget, so every one of them gets its
+            # turn, and untried pages get the rest.
             listed = set(keys.values())
             retrying = [key for key in retry_pages if key in listed]
             retrying = set(retrying if limit is None else retrying[:max(1, limit // RETRY_SHARE)])
@@ -158,11 +159,12 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                         continue
                 elif limit is not None:
                     # The rest are new to the index, so leaving them for the next crawl closes nothing.
-                    if new == limit or (retry and key not in retrying):
+                    no_room = key not in retrying if retry else untried == limit - len(retrying)
+                    if no_room:
                         if outcomes is not None:
                             outcomes["unread_details"] = True
                         continue
-                    new += 1
+                    untried += not retry
                 unread.append(target)
             targets = unread
         rows, error = [], None
