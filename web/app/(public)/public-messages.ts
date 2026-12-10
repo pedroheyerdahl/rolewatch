@@ -76,7 +76,7 @@ export const publicMessages = {
   'Continue with {provider}': ['Continuar com {provider}', 'Continuar con {provider}'],
   'Continue with email': ['Continuar com email', 'Continuar con correo'],
   'Already have an account?': ['Já tem uma conta?', '¿Ya tienes una cuenta?'],
-  'Sign in': ['Entrar', 'Iniciar sesión'],
+  'Sign in': ['Entrar', 'Entrar'],
   'New to Rolewatch?': ['Ainda não conhece o Rolewatch?', '¿Eres nuevo en Rolewatch?'],
   'Sign up': ['Criar conta', 'Crear cuenta'],
   'Back to sign in': ['Voltar para entrar', 'Volver a iniciar sesión'],
