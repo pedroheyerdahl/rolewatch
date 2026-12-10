@@ -577,7 +577,8 @@ With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
 `rolewatch_index.feed_files`, and downloads and imports it in a process of its own (inside the worker it would share one CPU core with
 the crawl and screening). The claim is a lease the worker renews each minute; a worker killed outright, or unable to
-reach the database to release it, lets it lapse after 10 minutes. A deploy stops that process and releases the claim. The next worker resumes after the last
+reach the database to release it, lets it lapse after 10 minutes. A worker renews, releases and finishes the file only while
+its lease is still the current one, and stops its import when another worker has taken the lease over. A deploy stops that process and releases the claim. The next worker resumes after the last
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
 `workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
 reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own

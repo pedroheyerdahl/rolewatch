@@ -42,8 +42,24 @@ CHECK_EVERY = timedelta(hours=1)
 HELD_RETRY = timedelta(minutes=1)
 # A claim is a lease the importing worker renews every RENEW_SECONDS while its import runs. One that lapses, from a
 # worker killed outright or unable to reach the database to release it, is free to the next check after LEASE.
+# feed_files.started_at, set at each claim and renewal, is the lease's token: a worker renews, releases and finishes
+# the file only while the token is still the one it last wrote, so a worker whose lease was taken over can't clear or
+# finish the new holder's.
 LEASE = timedelta(minutes=10)
 RENEW_SECONDS = 60
+
+
+class ClaimLost(Exception):
+    """Another worker took over the file after this worker's lease lapsed."""
+
+
+def _held(conn, claim, sql, *args):
+    """Run an UPDATE of the claimed file while the claim is still this worker's, keeping its token current."""
+    row = conn.execute(f"UPDATE rolewatch_index.feed_files SET {sql} WHERE id=%s AND started_at=%s RETURNING started_at",
+                       (*args, claim["id"], claim["started_at"])).fetchone()
+    if row is None:
+        raise ClaimLost
+    claim["started_at"] = row["started_at"]
 STALE_AFTER = timedelta(hours=48)
 FEED_LOCK = 111941
 _checked_at = None  # When this worker last checked the manifest.
@@ -217,12 +233,12 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 
-def _import_apart(file_id, summary_path):
+def _import_apart(claim, summary_path):
     """Download and import the claimed file in a process of its own. The import is CPU-bound Python: inside the
     worker it shared one interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a
     minute against ~8,000 alone. A stopping worker stops it in either phase, so a stalled download never outlives the
-    worker's drain with the file still claimed."""
-    child = subprocess.Popen([sys.executable, "-m", __name__, "--file-id", str(file_id), "--summary", str(summary_path)],
+    worker's drain with the file still claimed, and a worker that loses its lease stops it."""
+    child = subprocess.Popen([sys.executable, "-m", __name__, "--file-id", str(claim["id"]), "--summary", str(summary_path)],
                              cwd=Path(__file__).parent.parent)
     renewed = time.monotonic()
     try:
@@ -231,7 +247,7 @@ def _import_apart(file_id, summary_path):
             if time.monotonic() - renewed >= RENEW_SECONDS:
                 # A renewal the database refuses is retried at the next poll; the lease outlasts several.
                 with contextlib.suppress(psycopg.Error), db(control=True) as conn:
-                    conn.execute("UPDATE rolewatch_index.feed_files SET started_at=now() WHERE id=%s", (file_id,))
+                    _held(conn, claim, "started_at=clock_timestamp()")
                     renewed = time.monotonic()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 child.wait(timeout=5)
@@ -265,7 +281,7 @@ def feed_tick(*, now=None):
             INSERT INTO rolewatch_index.feed_files (dataset,published,url,sha256) VALUES (%s,%s,%s,%s)
             ON CONFLICT (dataset,sha256) DO UPDATE SET started_at=now(),url=EXCLUDED.url
                 WHERE feed_files.finished_at IS NULL AND feed_files.started_at<now()-%s
-            RETURNING id""", (DATASET, file["published"], file["url"], file["sha256"], LEASE)).fetchone()
+            RETURNING id,started_at""", (DATASET, file["published"], file["url"], file["sha256"], LEASE)).fetchone()
         held = claimed is None and conn.execute("""
             SELECT EXISTS (SELECT FROM rolewatch_index.feed_files WHERE dataset=%s AND sha256=%s AND finished_at IS NULL)
             AS held""", (DATASET, file["sha256"])).fetchone()["held"]
@@ -277,7 +293,10 @@ def feed_tick(*, now=None):
         return None
     try:
         with tempfile.TemporaryDirectory() as directory:
-            summary = _import_apart(claimed["id"], Path(directory) / "summary.json")
+            summary = _import_apart(claimed, Path(directory) / "summary.json")
+    except ClaimLost:
+        event("workday_feed_lost", level="warn")
+        return None
     except Exception as exc:
         stopping = isinstance(exc, CancelledError)
         if not stopping:
@@ -285,16 +304,20 @@ def feed_tick(*, now=None):
         # An import that ends unfinished gives up its lease, so the next check resumes it after its last saved row
         # group: at once on the next worker when this one is stopping (a deploy, say), and within the hour after a
         # failure. A release the database refuses leaves the lease to lapse instead.
-        with contextlib.suppress(psycopg.Error), db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_index.feed_files SET started_at='epoch' WHERE id=%s", (claimed["id"],))
+        with contextlib.suppress(psycopg.Error, ClaimLost), db(control=True) as conn:
+            _held(conn, claimed, "started_at='epoch'")
             if stopping:
                 event("workday_feed_released", reason="worker_stopping")
         if stopping:
             raise
         return None
-    with db(control=True) as conn:
-        conn.execute("""UPDATE rolewatch_index.feed_files SET finished_at=now(),summary=%s,snapshot_at=%s
-                        WHERE id=%s""", (json.dumps(summary), summary["snapshot_at"], claimed["id"]))
+    try:
+        with db(control=True) as conn:
+            _held(conn, claimed, "finished_at=now(),summary=%s,snapshot_at=%s", json.dumps(summary),
+                  summary["snapshot_at"])
+    except ClaimLost:
+        event("workday_feed_lost", level="warn")
+        return None
     event("workday_feed_imported", **summary)
     return summary
 
