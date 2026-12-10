@@ -1717,8 +1717,8 @@ def location_batch(monkeypatch):
                 body = item["body"]
                 posting = json.loads(body.get("input", body.get("messages"))[1]["content"])
                 options = [] if posting["title"] in self.silent or "remote" not in posting["description"].lower() else [
-                    {"mode": "remote", "hiring_area": ["United States", "Brazil"], "worksites": [],
-                     "attendance": None, "zone_words": None, "quote": posting["description"]}]
+                    {"mode": "remote", "area_quote": None, "hiring_area": ["United States", "Brazil"],
+                     "worksites": [], "attendance": None, "zone_words": None, "quote": posting["description"]}]
                 text = json.dumps({"work_options": options})
                 completion = {"model": body["model"]}
                 if item["url"] == index_facts_batch.CHAT_ENDPOINT:
