@@ -29,7 +29,7 @@ from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
-from .index_store import activate_board_facts_reader, index_summary, register_workspace_board
+from .index_store import activate_board_facts_reader, index_summary, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
@@ -39,7 +39,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL
 from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
-                    add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
+                    allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria, search_rule,
@@ -328,6 +328,9 @@ WORK_LOCATION_JOIN = """
                      j.posting->>'location_evidence', j.posting->>'location') END AS evidence
     ) work_location
 """
+# The location quote a user sees on a screened job, and the one a skip or restore saves.
+SCREENING_LOCATION = "COALESCE(a.result#>>'{remote_evidence,quote}', work_location.evidence)"
+LOCATION_EXCLUDED_REASON = "Location did not match the search criteria."
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
 def review_ads(*, same_fingerprint=False):
     terms = "split_part(j.review_fingerprint,':',1)"
@@ -381,7 +384,7 @@ JOB_CARD_COLUMNS = f"""
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT},
             'pay', CASE WHEN {ASSESSED} THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
        COALESCE({ASSESSED_RESULT}->>'reason',
-                CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
+                CASE WHEN {LOCATION_SCOPE}='excluded' THEN '{LOCATION_EXCLUDED_REASON}' END, '') AS reason,
        COALESCE({REVIEW_PENDING}, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
@@ -573,7 +576,7 @@ def job_detail(conn, job_id):
                            HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
-                   work_location.evidence AS location_evidence,
+                   work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
                    {TARGET_LEVEL_MATCH} AS matches_target_level,
                    CASE WHEN {REVIEW_PENDING} THEN current_assessment.result->>'review_question'
                         ELSE a.result->>'review_question' END AS review_question,
@@ -595,8 +598,7 @@ def job_detail(conn, job_id):
                                ORDER BY ad.url, ad.id""",
                            {"terms": fingerprint.split(":", 1)[0], "id": job_id}).fetchall()
         job["alternate_postings"] = ads
-    screening_location = (result.get("remote_evidence") or {}).get("quote") or job["location_evidence"]
-    evidence = screening_evidence(result, job["location_scope"], screening_location)
+    evidence = screening_evidence(result, job["location_scope"], job.pop("screening_location"))
     matches_target = job.pop("matches_target_level")
     role_level = {**result["role_level"], "matches_target": matches_target} if matches_target is not None else None
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
@@ -617,8 +619,8 @@ def skip(job_id: str, request: DecisionRequest):
     with db() as conn:
         job = conn.execute(
             f"""SELECT j.current_version, j.status, a.result, {LOCATION_SCOPE} AS location_scope,
-                       COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location
-                {JOBS} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""",
+                       {SCREENING_LOCATION} AS location
+                {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""",
             {"id": job_id}).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
@@ -654,8 +656,8 @@ def restore(job_id: str, request: DecisionRequest):
             f"""SELECT j.current_version, j.status, j.restore_override, ({SCREENED_OUT}) AS eligible,
                        ({NOT_BLOCKED}) AS employer_allowed,
                        {LOCATION_SCOPE} AS location_scope,
-                       COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location, a.result
-                {JOBS} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""", params).fetchone()
+                       {SCREENING_LOCATION} AS location, a.result
+                {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""", params).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
         if job["current_version"] != request.version or (request.expected_status and job["status"] != request.expected_status):
@@ -667,7 +669,7 @@ def restore(job_id: str, request: DecisionRequest):
         geography = job["location_scope"] == "excluded"
         evidence = screening_evidence(result, job["location_scope"], job["location"])
         snapshot = {"version": request.version, "outcome": result.get("outcome") or "excluded",
-                    "reason": result.get("reason") or ("Location did not match the search criteria." if geography else ""),
+                    "reason": result.get("reason") or (LOCATION_EXCLUDED_REASON if geography else ""),
                     "evidence": evidence, "screening_stage": "geography" if geography else result.get("screening_stage")}
         previous = job["restore_override"]
         if job["status"] == "Decided not to apply":
@@ -1307,9 +1309,7 @@ def watch_company(company: WatchCompanyRequest):
             raise ValueError("Enter the company name.")
         with db() as conn:
             require_company_allowed_for_watch(conn, name)
-            board = add_source(conn, name, kind, url)
-            register_workspace_board(conn, kind, url, name)
-            return board
+            return watch_board(conn, name, kind, url, company.url.strip())
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1330,8 +1330,7 @@ def watch_job_company(job_id: str):
         except ValueError:
             pass
         else:
-            add_source(conn, name, kind, url)
-            register_workspace_board(conn, kind, url, name)
+            watch_board(conn, name, kind, url, job["url"])
             return {"mode": "board"}
 
         profile = profile_data(conn, lock=True)
