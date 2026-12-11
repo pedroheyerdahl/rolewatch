@@ -1,9 +1,5 @@
-import { notFound } from 'next/navigation';
 import { AdminMatchPasses } from '../../../../components/admin-pipeline';
-import { workspaceSession } from '../../session';
 
-export default async function AdminMatchPassesPage() {
-  if (!(await workspaceSession()).canAdmin) notFound();
-
+export default function AdminMatchPassesPage() {
   return <AdminMatchPasses />;
 }

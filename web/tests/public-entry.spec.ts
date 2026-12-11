@@ -306,8 +306,10 @@ test('uses responsive walkthroughs without a static match card', async ({ page }
   await expect(video).toHaveJSProperty('paused', false);
 });
 
-test('the admin page is unavailable without hosted sign-in', async ({ request }) => {
-  expect((await request.get('/admin', { maxRedirects: 0 })).status()).toBe(404);
+test('admin pages are unavailable without hosted sign-in', async ({ request }) => {
+  for (const path of ['/admin', '/admin/crawls', '/admin/matching', '/admin/feedback']) {
+    expect((await request.get(path, { maxRedirects: 0 })).status()).toBe(404);
+  }
 });
 
 for (const width of [320, 1280]) {
