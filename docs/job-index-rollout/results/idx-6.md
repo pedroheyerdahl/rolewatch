@@ -13,10 +13,10 @@ Figures from production read-only SQL, 2026-12-09 around 21:00 UTC.
 | Gate | Bar | Figure | State |
 |---|---|---|---|
 | idx-4f deployed | Migration 35 live | Production at migration 35 (checked by the owner, 21:24 UTC) | Holds |
-| Coverage | 95% of user finds since the index's first crawl, each scored at its latest find, per source kind with 50 or more (owner, 2026-12-09; no weekly streak) | 74% on the 2026-12-09 forensics of the same finds (Greenhouse 97%, Ashby 94%, Workday 31%). The original scoring, which counted every find from 30 days, gave 29.4% (796 of 2,707) | Open |
+| Coverage | 95% of user finds since the index's first crawl, each scored at its latest find, per source kind with 50 or more (owner, 2026-12-09; no weekly streak) | Rescore after the Workday import (2026-12-11 00:25 UTC): 558 of 584 (95.5%); without Workday 98.9%; Greenhouse, Ashby, Lever and SmartRecruiters 100%; Workday 23 of 43 (18 held only after the find) and web pages 16 of 22, both under 50 finds. Earlier: 74% on the 2026-12-09 forensics, 29.4% under the original 30-day scoring | Holds |
 | Matching: recall at the cut | 90% on 200 strong positives from 5 workspaces | Shadow on 23 accounts' last finished searches (2026-12-09 21:40 UTC): 31 of 89 strong positives (35%, Wilson 26-45%) at 1,000; 42% at 2,000; 63% at 5,000. 89 positives from 6 accounts, below the 200 sample bar. 55 of the 58 misses have embeddings, so the ranking places them low; embedding coverage (178k of 725k open openings) is not the main cause | Open, failing |
 | Matching: no wrong drops | Every dropped positive explained by a stated fact | Shadow: 0 of 89 strong positives dropped by the check (2 of 319 dismissed excluded) | Holds |
-| Matching speed | p95 at most 10 s | Shadow: p50 12.3 s, p95 15.4 s over 23 runs | Open, failing |
+| Matching speed | Not a gate: the owner accepted about 15 s per search (2026-12-11) | Shadow: p50 12.3 s, p95 15.4 s over 23 runs | Not gating |
 | End-to-end recall, inbox yield, title triage | Measured during the reversible live rollout | Not measured | Open |
 | Screening defaults on index traffic | Composed `screening` scorecard on a fresh sample of index candidates | Not run: needs index candidates and the work Mac's evaluation keys | Open |
 | Total spend | Index plus workspace spend at most today's discovery spend, or the owner accepts | See below | Owner's call |
