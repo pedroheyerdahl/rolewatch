@@ -803,7 +803,7 @@ RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object
         SELECT s.error,s.category
         UNION ALL SELECT NULL,s.triage_issue WHERE s.triage_issue IS NOT NULL
     ) issue(error,category)
-    WHERE s.run_id=r.id AND s.state IN ('error','partial')
+    WHERE s.workspace_id=r.workspace_id AND s.run_id=r.id AND s.state IN ('error','partial')
 ) failures)"""
 
 

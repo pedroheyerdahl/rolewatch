@@ -23,8 +23,12 @@ export function FirstSearch({
   const number = new Intl.NumberFormat(locale);
   const { onboarding, latest_pass: pass, index } = status;
   const step = !onboarding.has_evidence ? 0 : !onboarding.brief_saved ? 1 : 2;
-  // A first pass that ended without completing is retried at the next index refresh.
-  const delayed = !!pass?.finished_at && !matchingBusy(status);
+  // A first pass that ended early, or that waits on a limit or billing, carries on later.
+  const delayed = !matchingBusy(status) && (!!pass?.finished_at || !!status.checking.delay);
+  const retryAt =
+    status.checking.delay === 'limit' && status.checking.resumes_at
+      ? status.checking.resumes_at
+      : index?.next_refresh_after;
 
   return (
     <section
@@ -75,10 +79,10 @@ export function FirstSearch({
           <>
             <h3>{t('Your first matches are taking longer')}</h3>
             <p>
-              {index
+              {retryAt
                 ? t('Rolewatch tries again after {time}.', {
                     time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(
-                      new Date(index.next_refresh_after),
+                      new Date(retryAt),
                     ),
                   })
                 : t('Rolewatch tries again at the next check.')}

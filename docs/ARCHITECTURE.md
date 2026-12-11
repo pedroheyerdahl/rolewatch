@@ -14,7 +14,7 @@ Each full boards crawl of the index is a refresh. When one finishes, the
 worker queues one search for every active account, so new openings reach
 inboxes twice a day without a schedule. Saving changed search preferences, or
 the first preferences, queues a search at once. An account is active unless it
-paused new matches or has not signed in or saved anything for 14 days; it
+has not signed in or saved anything for 14 days; it
 matches again at the first refresh after it returns. A queued search that has
 not started covers any refresh that finishes while it waits. Refresh searches
 are ordered by the refresh time and have priority over other queued runs.

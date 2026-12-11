@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { MatchingStatus } from '../lib/types';
 import { chooseOption } from './choose-option';
 import {
   mockBrowse,
@@ -175,7 +176,7 @@ test(
 );
 
 test('a first search that ran out of time says when it tries again', async ({ page }) => {
-  const status = matchingStatus(false);
+  let status: MatchingStatus = matchingStatus(false);
   const nextRefresh = '2026-11-24T17:00:00Z';
   await mockMatching(page, () => ({
     ...status,
@@ -199,6 +200,15 @@ test('a first search that ran out of time says when it tries again', async ({ pa
   );
   await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
   await expect(page.locator('.matching-status')).toHaveCount(0);
+
+  // A first pass that billing holds has not finished, and still waits for the next refresh.
+  status = {
+    ...status,
+    checking: { count: 3, delay: 'billing', resumes_at: null },
+    latest_pass: { ...matchingStatus(false).latest_pass, finished_at: null },
+  };
+  await page.reload();
+  await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
 });
 
 test('clears an empty inbox and accepts a new search without a route request', async ({ page }) => {
