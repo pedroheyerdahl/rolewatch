@@ -538,7 +538,7 @@ def job_detail(conn, job_id):
                            -- The daily Workday dataset left out every live copy. It stays visible until a read of
                            -- our own checks it.
                            HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
-                   ({JOB_OPENINGS} SELECT max(closed_at) FROM lineage) AS posting_closed_at,
+                   ({JOB_OPENINGS} SELECT max(closed_at) FROM lineage WHERE state='closed') AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
