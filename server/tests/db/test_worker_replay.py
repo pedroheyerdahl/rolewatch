@@ -27,46 +27,39 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def test_pending_background_jobs_use_one_reserved_slot_each(workspace_database, monkeypatch):
+def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database, monkeypatch):
     owner = ContextVar("owner")
     owner.set("worker")
-    executor = SimpleNamespace(submit=Mock(return_value=Future()))
-    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
-    monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=[0, 1]))
-    sleep_until_stopped = Mock(side_effect=[None, CancelledError()])
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=sleep_until_stopped, monotonic=monotonic))
+    futures = {}
+    harvest = worker.index_harvest.harvest_tick
 
-    with pytest.raises(CancelledError):
-        worker.worker_loop(uuid4(), executor, executor, None, True, 0)
-
-    calls = executor.submit.call_args_list
-    assert len(calls) == worker.BACKGROUND_TASKS
-    scheduled = [call.args[1] for call in calls]
-    for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts, worker.workday_feed.feed_tick,
-                worker.index_harvest.harvest_tick, worker.closure_audit.audit_tick, worker.source_discovery.discovery_tick):
-        assert scheduled.count(job) == 1
-
-    for call in calls:
-        run_in_context, job, *_ = call.args
+    def submit(run_in_context, job, *args, **kwargs):
         assert run_in_context(owner.set, job).old_value == "worker"
-    assert owner.get() == "worker"
+        futures[job] = Future()
+        return futures[job]
 
+    def periods():
+        yield 0
+        yield 1  # All jobs are still running.
+        futures[harvest].set_result(None)
+        yield 2  # Only the completed harvest is eligible to run again.
+        futures[harvest].set_exception(RuntimeError("harvest failed"))
+        yield 3
 
-def test_completed_periodic_job_runs_again_and_surfaces_its_failure(workspace_database, monkeypatch):
-    completed, failed = Future(), Future()
-    completed.set_result(None)
-    failed.set_exception(RuntimeError("harvest failed"))
-    harvests = iter([completed, failed])
-
-    def submit(run, job, *args, **kwargs):
-        return next(harvests) if job is worker.index_harvest.harvest_tick else Future()
-
-    executor = SimpleNamespace(submit=submit)
-    monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=[0, 1, 2]))
+    executor = SimpleNamespace(submit=Mock(side_effect=submit))
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
+    monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
     monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(), monotonic=monotonic))
 
     with pytest.raises(RuntimeError, match="harvest failed"):
-        worker.worker_loop(uuid4(), executor, executor, None, False, 0)
+        worker.worker_loop(uuid4(), executor, executor, None, True, 0)
+
+    scheduled = [call.args[1] for call in executor.submit.call_args_list]
+    assert len(scheduled) == worker.BACKGROUND_TASKS + 1
+    assert scheduled.count(harvest) == 2
+    for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
+                worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.source_discovery.discovery_tick):
+        assert scheduled.count(job) == 1
 
 
 def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database, monkeypatch):
@@ -292,7 +285,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_assessment", assess)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick, monotonic=monotonic))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:
