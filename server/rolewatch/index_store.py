@@ -943,7 +943,8 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
     row, not its oldest, tells one file from the next.
 
     A left-out posting is a closure candidate, and the third file in a row to leave it out closes it, until a newer
-    file lists it again, with or without usable content. A posting our own reads closed stays closed, and one they saw
+    file lists it again, with usable content or, unless retention trimmed its saved text, without. A posting our own
+    reads closed stays closed, and one they saw
     after the snapshot is no candidate. A file that would leave out most of
     the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file the
     site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
@@ -963,10 +964,13 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
         (read_at, source_id)).fetchone()["counted"]
     if counted:
         return {"new_candidates": 0, "feed_closed": 0, "feed_reopened": 0}
+    # One whose saved text retention trimmed waits for a row with usable content, which restores it.
     reopening = [row["opening_id"] for row in conn.execute("""
-        UPDATE rolewatch_index.posting_presence SET present=true,last_seen=GREATEST(last_seen,%s),feed_missing_since=NULL,
-            feed_misses=0
-        WHERE source_id=%s AND NOT present AND feed_misses>0 AND posting_key=ANY(%s) RETURNING opening_id""",
+        UPDATE rolewatch_index.posting_presence p SET present=true,last_seen=GREATEST(last_seen,%s),
+            feed_missing_since=NULL,feed_misses=0
+        FROM rolewatch_index.posting_versions v
+        WHERE (v.opening_id,v.version)=(p.opening_id,p.version) AND NOT v.posting ? 'trimmed'
+          AND p.source_id=%s AND NOT p.present AND p.feed_misses>0 AND p.posting_key=ANY(%s) RETURNING p.opening_id""",
         (snapshot_at, source_id, list(listed)))]
     # A posting the file lists only by its URL, under another key, was seen: its misses are no longer in a row.
     conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=NULL,feed_misses=0,check_due_at=NULL
