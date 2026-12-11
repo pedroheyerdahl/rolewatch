@@ -1,5 +1,6 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
 import contextlib
+import os
 from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, UTC
@@ -38,6 +39,15 @@ CRAWL_SLOTS = ("05:00", "17:00")
 # read every posting's page, often minutes to half an hour each, roll in a run of their own that hands over to the next
 # slot's, and so does Workday, which paces its reads per egress IP.
 CRAWL_SCOPES = ("boards", "slow", "workday")
+
+
+def crawl_scopes():
+    """The scopes this worker crawls: all of them, or the comma-separated ROLEWATCH_CRAWL_SCOPES (to pause one)."""
+    scopes = tuple(scope.strip() for scope in os.getenv("ROLEWATCH_CRAWL_SCOPES", ",".join(CRAWL_SCOPES)).split(",")
+                   if scope.strip())
+    if not set(scopes) <= set(CRAWL_SCOPES):
+        raise RuntimeError(f"ROLEWATCH_CRAWL_SCOPES must list scopes from {', '.join(CRAWL_SCOPES)}")
+    return scopes
 SLOW_KINDS = ("icims", "oracle", "taleo", "jsonld", "teamtailor", "breezy")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
