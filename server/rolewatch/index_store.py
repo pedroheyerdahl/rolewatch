@@ -59,7 +59,9 @@ LISTED_LEAD_WINDOW = timedelta(days=7)
 # Leads unseen this long are deleted. Source discovery reads the current ones.
 LEAD_RETENTION = timedelta(days=30)
 # A daily dataset file covers a site it read for this long, so scheduled Workday runs read only the sites it left out.
-FEED_COVERS = timedelta(days=2)
+# A file is imported up to a day after its snapshot, so two days would hand every covered site back to our reads
+# whenever one import ran late. The feed's own watchdog reports a late file at 48 hours.
+FEED_COVERS = timedelta(days=3)
 # A listed page without a posting is checked again on its refresh turn. One unchecked this long is no longer listed.
 PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
