@@ -3,6 +3,8 @@ import argparse
 from decimal import Decimal
 
 from .auth import local_workspace_id
+from .index_store import _write_board_facts
+from .index_version import read_board_facts
 from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .screening_runs import mark_inbox_changed, rescreen_postings
 from .store import POLICY, allow_workspace_email, bind_workspace, db, migrate, profile_data
@@ -52,6 +54,37 @@ def rescreen_old_policy(apply):
           + ("" if apply else " Pass --apply to queue them."))
 
 
+def fill_board_facts(apply):
+    """Parse board facts from the saved posting of each open current version that has none: the versions the
+    idx-4f rekey (migration 35) left unread. Their saved postings are the full detail reads a fresh fetch would
+    give the same version (same raw fields as versions read since), so a parse settles them now instead of at their
+    next detail refresh. Without --apply, only counts them."""
+    # One scan finds them; each batch then reads its postings by key, so the run never rescans the versions table.
+    with db(control=True) as conn:
+        openings = [row["id"] for row in conn.execute("""
+            SELECT o.id FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            WHERE o.state='open' AND v.board_facts_revision IS NULL ORDER BY o.id""")]
+    if not apply:
+        print(f"Open versions without board facts: {len(openings)}. Nothing changed. Pass --apply to fill them.")
+        return
+    filled = 0
+    for start in range(0, len(openings), 1000):
+        with db(control=True) as conn:
+            rows = conn.execute("""
+                SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
+                FROM rolewatch_index.openings o
+                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                JOIN rolewatch_index.sources s ON s.id=v.source_id
+                WHERE o.id=ANY(%s) AND o.state='open' AND v.board_facts_revision IS NULL""",
+                (openings[start:start + 1000],)).fetchall()
+            if rows:
+                filled += len(_write_board_facts(conn, {
+                    (row["opening_id"], row["version"]): read_board_facts(row["kind"], row["posting"]) for row in rows
+                }, first_read=True))
+    print(f"Open versions without board facts: {len(openings)}. Filled: {filled}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -62,12 +95,17 @@ def main():
                                    help="Count, or with --apply queue, open jobs shown, or excluded on location, employer "
                                         "research, or a missing skill, under an earlier policy")
     rescreen.add_argument("--apply", action="store_true")
+    fill = commands.add_parser("fill-board-facts",
+                               help="Count, or with --apply fill, open versions' board facts from their saved postings")
+    fill.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
     if args.command == "migrate":
         print(f"Applied {migrate(provision_local=local_workspace_id() is not None)} database migrations")
     elif args.command == "rescreen-old-policy":
         rescreen_old_policy(args.apply)
+    elif args.command == "fill-board-facts":
+        fill_board_facts(args.apply)
     else:
         invitation = allow_workspace_email(args.email)
         print({
