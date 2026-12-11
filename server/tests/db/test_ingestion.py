@@ -445,6 +445,20 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, run_id)
 
 
+def test_a_registry_name_change_reuses_the_assessment_by_the_saved_employer_key(conn, profile):
+    posting = {**POSTING, "company": "artefactlinkedin", "employer_key": "artefactlinkedin"}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, run)
+    job_id = posting_id(posting)
+    saved = conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s RETURNING input",
+                         (job_id,)).fetchone()["input"]
+    assert saved["employer_key"] == "artefactlinkedin"
+    # The index matches a posting with its board's saved facts and the registry's name for the employer.
+    renamed = {**posting, "company": "LinkedIn Job Wrapping", "board_facts": saved["posting"]["board_facts"]}
+    assert not version_posting(conn, renamed, profile, run)
+    assert version_posting(conn, {**renamed, "company": "Other Co", "employer_key": "otherco"}, profile, run)
+
+
 def test_board_team_change_updates_review_group_without_rescreening(conn, profile):
     posting = {**repost_fixture(), "url": "https://jobs.lever.co/example/first",
                "raw": {"categories": {"team": "Platform"}}}
