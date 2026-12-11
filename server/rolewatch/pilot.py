@@ -3,12 +3,13 @@ import argparse
 from collections import Counter, defaultdict
 from decimal import Decimal
 
+from .api import INBOX_FILTER, REVIEW_AD_JOIN
 from .auth import local_workspace_id
 from .boards import ats_identity_key, posting_key, url_identity_key
 from .index_store import WORKSPACE_OPENINGS, _write_board_facts
 from .index_version import read_board_facts
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
-                     LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED, TO_REVIEW)
+                     LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED)
 from .screening_runs import mark_inbox_changed, rescreen_postings
 from .store import (APPLICATION_STAGES, APPLIED_STATUSES, POLICY, allow_workspace_email, bind_workspace, db,
                     migrate, profile_data, remember_identities)
@@ -100,8 +101,8 @@ def hand_over_postings(apply):
             jobs = conn.execute(f"""
                 WITH workspace_jobs AS (
                     SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key,
-                           ({TO_REVIEW}) AS shown
-                    {JOBS} WHERE {CANONICAL_JOB} AND ((NOT {INDEX_TRACKED} AND j.status=ANY(%(stages)s)) OR EXISTS (
+                           ({INBOX_FILTER}) AS shown
+                    {JOBS} {REVIEW_AD_JOIN} WHERE {CANONICAL_JOB} AND ((NOT {INDEX_TRACKED} AND j.status=ANY(%(stages)s)) OR EXISTS (
                         SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING}))
                 )
                 SELECT j.id, j.shown, m.opening_id, {INDEX_TRACKED} AS linked FROM workspace_jobs j

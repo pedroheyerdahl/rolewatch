@@ -2,6 +2,7 @@ from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -318,6 +319,32 @@ def test_partial_read_keeps_an_application_open_until_every_known_requisition_cl
     assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] is None
     assert record_requisition_absences(conn, source, {"jr1", "jr2"}) == 1
     assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
+
+
+def test_a_closed_workday_page_closes_the_application_saved_under_its_exact_requisition(search_stack, conn, profile):
+    from rolewatch.boards import workday
+    from rolewatch.store import add_source, record_requisition_absences
+
+    client, _ = search_stack
+    # JR26-51933 routes as jr26, which another requisition (JR26-55555) shares.
+    saved, sibling = [f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR26-{n}" for n in (51933, 55555)]
+    posting = {**repost_fixture(), "key": "workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr26-51933", "url": saved}
+    job_id, _, _ = ingest_posting(conn, posting, profile, enqueue_run(conn, "live"))
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    board, _ = ats_lead(saved)
+    source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    record_presence(conn, source["id"], [job_id])
+    paths = [urlsplit(url).path for url in (saved, sibling)]
+    exact = [("jr26", path) for path in paths]
+    closed = {workday._detail_path(path) for path in paths}
+
+    # A read that confirmed both pages gone, with another detail read failing, closes the saved one.
+    missing = workday.confirmed_closures(source, exact, closed, closed)
+    assert {"jr26", "jr26-51933", "jr26-55555"} <= missing
+    assert record_requisition_absences(conn, source, missing) == 1
+    assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
+    # A live page that routes the same way may be the same opening, so nothing it shares closes.
+    assert workday.confirmed_closures(source, exact, {workday._detail_path(paths[1])}, {workday._detail_path(paths[0])}) == set()
 
 
 def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(search_stack, conn, profile):
