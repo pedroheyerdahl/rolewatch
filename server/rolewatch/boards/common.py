@@ -325,7 +325,7 @@ def _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_s
             raise ValueError("Invalid paginated ATS response")
         keys = {identity(row) for row in rows}
         if total not in (None, reported) or keys & seen:
-            return read, False
+            return read + rows, False  # The page that shows the move still names rows worth a partial read.
         total = reported
         seen |= keys
         read += rows
