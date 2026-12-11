@@ -39,7 +39,7 @@ CRAWL_CONCURRENCY = 32
 PLATFORM_HOST_CONCURRENCY = 8
 # Workday reads per proxy IP at once. The IP's pacing sets how many requests it sends whatever the reads, so more reads
 # only interleave their pages: a site's listing then takes several times longer to read, long enough for the employer
-# to add or remove jobs midway, and a listing that keeps moving is read in vain.
+# to add or remove jobs midway, and a listing that keeps moving yields only a partial read.
 WORKDAY_LANE_CONCURRENCY = 1
 # Employer site reads and generation have their own bounded lane.
 EXTRACTOR_LANE_CONCURRENCY = 4

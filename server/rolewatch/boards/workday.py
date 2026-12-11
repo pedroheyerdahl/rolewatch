@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
-from .common import Adapter, SITE_SLUG, TENANT, https_parts, pages, plain
+from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, pages, plain
 from .facts import workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
@@ -215,15 +215,20 @@ def confirmed_closures(source, exact, targets, closed):
 
 
 def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=(), saved=()):
-    targets = {_detail_path(path) for _, path in exact}
+    targets, moving = {_detail_path(path) for _, path in exact}, None
     if not exact_only:
         board = source["url"]
         candidates, unlinked = {}, set()
-        # Workday reports the board total only on the first page.
-        for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
-                          "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
-                          lambda row: row.get("externalPath") or json.dumps(row, sort_keys=True),
-                          first_page_total=True, page_size=20):
+        try:
+            # Workday reports the board total only on the first page.
+            listing = pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
+                            "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
+                            lambda row: row.get("externalPath") or json.dumps(row, sort_keys=True),
+                            first_page_total=True, page_size=20)
+        except MovingListing as moved:
+            # A big employer's listing can change during every slow pass. Its rows still name pages worth reading.
+            listing, moving = moved.rows, moved
+        for row in listing:
             # Workday lists some requisitions with only their ID and no link.
             if "externalPath" not in row:
                 unlinked.update(_requisition(value) for value in row.get("bulletFields") or () if isinstance(value, str))
@@ -245,6 +250,9 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
             lead = _workday_lead(parts, f"/{site}{path}")
             if not lead or ADAPTER.posting_key("workday", board, lead[2]) in known_keys:
                 targets.add(path)
+    if moving:
+        moving.targets = sorted(targets)
+        raise moving
     return sorted(targets)
 
 

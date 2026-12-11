@@ -22,7 +22,7 @@ from rolewatch.boards import (ADAPTERS, INDEX_ONLY_KINDS, PUBLIC_JOB_DOMAINS, ap
                               canonical_ats_url, jobtech, jsonld, posting_employment, posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
-from rolewatch.boards.common import pages
+from rolewatch.boards.common import MovingListing, pages
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
 
@@ -240,6 +240,15 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert opening["location"] == "Hybrid, United States | Remote, Brazil"
     assert opening["location_evidence"] == "Hybrid, United States | Remote, Brazil"
     assert len(calls) == 1 and calls[0][1] is None and opening["url"] == public
+    # A listing whose total changes during every pass is still read for the pages it names, but only as a partial
+    # read, so nothing it may have skipped closes.
+    rows.append({"externalPath": "/job/NY/Agent-Engineer_JR9999"})
+    monkeypatch.setattr(workday, "fetch_json", lambda url, payload=None: (
+        {**fetch(url, payload), "total": len(rows) - 1} if payload is not None and payload["offset"] == 0
+        else fetch(url, payload)))
+    with pytest.raises(collector.PartialBoardRead) as partial:
+        collector.collect(board)
+    assert len(partial.value.postings) == len(requisitions) + 1 and not partial.value.closed_requisitions
 
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
@@ -442,8 +451,10 @@ def test_a_listing_that_changes_while_read_is_read_again(change, first_page_tota
         board.insert(0, f"N{offset}-{len(board)}")
         return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": len(board)}
 
-    with pytest.raises(ValueError, match="pagination"):
+    with pytest.raises(MovingListing, match="pagination") as moving:
         pages(busy, "content", "total", lambda row: row["id"], first_page_total=first_page_total, page_size=2)
+    # It keeps every row its passes read, for a read that closes nothing.
+    assert {row["id"] for row in moving.value.rows} <= set(board) and moving.value.rows
     # Nor does a pass read on without end past a total reported once.
     endless = lambda offset: {"content": [{"id": offset}, {"id": offset + 1}], "total": 4 if offset == 0 else 0}
     with pytest.raises(ValueError, match="pagination"):

@@ -286,22 +286,34 @@ def exact_routes(source, adapter, urls, *, strict):
 LISTING_PASSES = 3
 
 
+class MovingListing(ValueError):
+    """A listing that changed during every pass. rows holds every row the passes read, and targets, once a detail
+    board sets it, the pages those rows name: enough for a partial read that adds and refreshes but closes nothing."""
+
+    def __init__(self, rows):
+        super().__init__("ATS pagination stopped before the listing was complete")
+        self.rows, self.targets = rows, None
+
+
 def pages(fetch, rows_key, total_key, identity, *, first_page_total=False, page_size=None):
     """Every row of a paginated listing, from one pass over it that saw no change.
 
     A listing can change while it is read: a row added pushes others onto later pages, and a row removed pulls
     others onto pages already read, which a pass would miss and a crawl would then close. A pass that repeats a row,
-    sees the total change, or ends away from the total starts over, up to LISTING_PASSES times. A board that reports
-    its total only on the first page (first_page_total) is read on to a page shorter than page_size, since added
-    rows can push others past that total."""
+    sees the total change, or ends away from the total starts over, up to LISTING_PASSES times, and then the read
+    raises MovingListing. A board that reports its total only on the first page (first_page_total) is read on to a
+    page shorter than page_size, since added rows can push others past that total."""
+    read = {}
     for _ in range(LISTING_PASSES):
-        if (rows := _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size)) is not None:
+        rows, complete = _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size)
+        if complete:
             return rows
-    raise ValueError("ATS pagination stopped before the listing was complete")
+        read.update((identity(row), row) for row in rows)
+    raise MovingListing(list(read.values()))
 
 
 def _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size):
-    """The rows of one pass over a listing, or None if the listing changed during it."""
+    """The rows of one pass over a listing, and whether the listing stayed unchanged during it."""
     offset, seen, read, total = 0, set(), [], None
     while True:
         payload = fetch(offset)
@@ -313,11 +325,11 @@ def _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_s
             raise ValueError("Invalid paginated ATS response")
         keys = {identity(row) for row in rows}
         if total not in (None, reported) or keys & seen:
-            return None
+            return read, False
         total = reported
         seen |= keys
         read += rows
         offset += len(rows)
         # A pass past the total missed nothing it would close, but rows moved, so it starts over.
         if not rows or offset > total or offset == total and not (first_page_total and len(rows) == page_size):
-            return read if offset == total else None
+            return read, offset == total

@@ -556,8 +556,9 @@ killed at once and long site reads start over on every deploy.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one
-site at a time: the IP's pace sets its requests either way, and a site's listing read slowly enough changes midway and
-is read in vain.
+site at a time: the IP's pace sets its requests either way, and a listing read slowly changes midway. A listing that
+changes during all three passes still gets the pages it named read, as a partial read that closes nothing and leaves
+the site without a complete read.
 Workday throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue,
 up to 30 minutes, or the capped Retry-After) and halves its request rate, and each success raises the rate a little.
 A resting IP sends nothing, and the run waits it out rather than failing the read. A 503 fails only its own request.
