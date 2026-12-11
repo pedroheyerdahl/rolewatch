@@ -92,7 +92,19 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl; see [Continuous matching](#continuous-matching-schema-version-47).
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it).
+
+#### Index location backlog
+
+Run from the server environment against the target database to count location
+reads due, estimate their cost, and check how many earlier reads can be reused.
+With a zero budget, the command reports prospective reuse and skips provider
+calls. It still refreshes location keys and crawl coverage in the database, so
+use a restore when inspecting the backlog without changing production.
+
+```sh
+INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog
+```
 
 ### Pilot access and usage
 
@@ -449,12 +461,16 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
-To roll the cutover back, deploy a release built from main before this change
-with migration 46 added: the `ranking_evidence` function in
-`server/rolewatch/migrations/index_match.py` and its `(46, ...)` entry in
-`store.MIGRATIONS`. Migration 46 only adds the `location_keys.confirmed`
-column and the `read_demand` table, which that release ignores, but a release
-that knows only migration 45 refuses to start on the migrated database.
+For a rollback on schema 46, build the pre-cutover release with migration 46
+added. Copy `ranking_evidence` from `server/rolewatch/migrations/index_match.py`
+and its entry in `store.MIGRATIONS`. The migration adds
+`location_keys.confirmed` and `read_demand`, which the old code ignores.
+
+On a later schema, the API and worker refuse to start with that build. Before
+deploying a cutover rollback, verify that the rollback build starts both
+services and completes a search on a restore of the deployed schema. Keep
+`discovery_leads` until the owner releases the rollback requirement. Export the
+table before dropping it if the owner needs its history.
 
 ### Continuous matching (schema version 47)
 
@@ -651,7 +667,11 @@ page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
 the way. A pause for review, such as held closures, clears the failure count, so
-that source stays paused.
+that source stays paused. To suspend an adapter, pause its sources by kind and clear
+their consecutive failure counts so the weekly retry leaves them paused. To roll back
+a registry harvest, retire the affected sources with origin `harvest`.
+To stop new deduplication merges, deploy a worker that skips
+`index_dedup.dedup_new_openings`. Reverse affected merges with `index_store.unmerge_opening`.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends
@@ -691,6 +711,14 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
   GROUP BY 1 ORDER BY 3 DESC"
 ```
+
+The weekly index coverage audit uses SerpApi or Adzuna. Enable each on the worker
+with its credentials (`SERPAPI_API_KEY` or `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`)
+and its daily call limit (`ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT` or
+`ROLEWATCH_ADZUNA_DAILY_CALL_LIMIT`). A full audit needs 152 calls available
+per provider after accounting for calls already used that UTC day. The worker
+can save a partial scorecard if a provider reaches its limit. Removing a provider’s credentials skips
+that provider. With neither configured, the worker skips the audit.
 
 ### Closure audit
 
@@ -789,6 +817,9 @@ list WAL files.
 ```sh
 psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
 ```
+
+Schedule production volume resizes outside crawl windows. Railway restarted PostgreSQL
+when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026.
 
 Compare volume usage, WAL bytes, and the largest table sizes with last week.
 The report groups workspace tables by name and includes indexes, TOAST,
