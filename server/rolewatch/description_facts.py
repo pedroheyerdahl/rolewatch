@@ -403,11 +403,11 @@ def location_silent(posting):
     return MODE_TEXT.search(posting["description"]) is None
 
 
-def needs_detail_read(board: PostingFacts | None, description: str) -> bool:
+def needs_detail_read(board: PostingFacts, description: str) -> bool:
     """Whether the board offers remote work with no hiring area and the description, read for location only when it
     names a work mode, states who may apply from where, as in "must be authorized to work in the US". The detail read
     turns that line into an application requirement that limits where the role hires."""
-    remote = [claim.value for claim in board.work_options.claims if claim.value.mode == "remote"] if board else []
+    remote = [claim.value for claim in board.work_options.claims if claim.value.mode == "remote"]
     return bool(remote) and not any(option.hiring_area for option in remote) and \
         RESIDENCE_TEXT.search(description) is not None
 

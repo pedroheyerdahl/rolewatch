@@ -2179,7 +2179,11 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(facts_boa
         return PostingFacts(), {}
 
     monkeypatch.setattr(description_facts, "extract", extract)
-    crawl_with_facts()
+    crawl()
+    with store.db(control=True) as conn:  # A silent posting whose board facts are not read yet waits for them.
+        conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts_revision='stale'
+                        WHERE posting->>'title'='Engineer 1'""")
+    assert not index_crawl.poll_index_facts(Decimal(1), select=True)
     # The two postings that share a description take one request. The silent ones take none, and the board-remote one
     # that says who may apply takes the detail read that screening reuses.
     request, = (json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests)
@@ -2188,10 +2192,10 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(facts_boa
     assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail)) == 1
     location_batch.terminal = True
     summary = index_crawl.run_index_facts(Decimal(1))
-    assert summary["unread_share"] == 0
+    assert summary["unread_share"] == 0.25  # Engineer 1 still waits for its board facts.
     claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
         "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s ORDER BY facts::text", detail)]
-    assert sorted(map(len, claims)) == [0, 0, 1, 1]
+    assert sorted(map(len, claims)) == [0, 1, 1]
 
 
 def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
