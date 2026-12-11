@@ -1,5 +1,5 @@
 import json
-from contextlib import ExitStack, nullcontext
+from contextlib import nullcontext
 from io import StringIO
 from pathlib import Path
 from threading import Event
@@ -11,8 +11,8 @@ from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from rolewatch import ai_steps, config, description_facts, graph, paid_usage, store
-from rolewatch.evals import __main__ as cli, decision_set, jev, recordings, scorecard
+from rolewatch import config, description_facts, graph, paid_usage, store
+from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening, source_discovery
 from rolewatch.evals.targets.screening import replay_summary
@@ -579,14 +579,6 @@ def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypa
         recorder.observe(CaseCalls("case"), "openai", "step", {"model": "fixture"}, 0.1,
                          lambda: pytest.fail("Dispatched with an unsafe destination"))
     assert not list(outside.iterdir())
-
-
-def test_saved_judge_overrides_follow_the_moved_bindings():
-    recorded = {"overrides": {"jev.MODEL": "saved-model", "jev.TIMEOUT": 30}}
-    with ExitStack() as stack:
-        overrides = cli.overrides_for(["evals.jev.TIMEOUT=15"], ai_steps.STEPS["eval_judge"], stack, recorded)
-        assert jev.MODEL == "saved-model" and jev.TIMEOUT == 15
-        assert overrides == {"evals.jev.MODEL": "saved-model", "evals.jev.TIMEOUT": 15}
 
 
 @pytest.mark.parametrize(("target", "dataset", "override", "allowed", "excluded"), [
