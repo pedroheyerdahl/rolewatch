@@ -304,6 +304,12 @@ def work_options(places, modes=(), applicants=None):
     for entry in found:
         entry.unplaced = entry.unplaced or unread
     if not modes and not applicants:
+        # Beside a bare Remote and offices the labels name, as `Remote/Boston/San Francisco` with a secondary `San
+        # Francisco`, a place with no mode is another office, not where the remote option hires.
+        offices = list(dict.fromkeys(entry.mode for entry in found if entry.mode in ("hybrid", "onsite")))
+        if offices and any(entry.bare and entry.mode == "remote" for entry in found):
+            found = [replace(entry, mode=mode) for entry in found
+                     for mode in (offices if entry.mode is None and not entry.bare else [entry.mode])]
         return by_mode(found)
     remote_area = applicants is not None or any(entry.bare for entry in found)
     sited = [entry for entry in found if not entry.bare]
