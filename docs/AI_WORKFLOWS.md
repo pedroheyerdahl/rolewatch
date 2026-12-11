@@ -211,7 +211,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.2 The job index crawl
 
-**Contract.** One crawl reads every registered source into `rolewatch_index` for all workspaces. Boards are read in the two daily slots; slow sites and Workday read in rolling runs that stop at the next slot and continue with the sites they left unread. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read, or a read that would close most of a source's openings, closes nothing by absence. A detail page the source confirms gone still closes its opening. An application a workspace tracks through the index shows as closed when its opening closes.
+**Contract.** One crawl reads every registered source into `rolewatch_index` for all workspaces. Boards are read in the two daily slots; slow sites and Workday read in rolling runs that stop at the next slot and continue with the sites they left unread. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read, or a read that would close most of a source's openings, closes nothing by absence. A detail page the source confirms gone closes its opening once that source's read finishes; if another detail read fails, the closure waits for the next complete read. An application a workspace tracks through the index shows as closed when its opening closes.
 
 **Structure.** Code only, except dedup (5.10), the description location read (3.3), embeddings (5.11), and the extractor writer (5.13). Workday reads in a rolling run of its own. Each source has its adapter, and every adapter emits the same posting and board facts.
 
@@ -229,7 +229,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.4 Watched boards
 
-**Contract.** A board the user watches is read in full on every run, and its new openings go through title triage and screening. The user chose the board, so the `MATCH_CANDIDATES` cut on index matches does not apply to it. An application saved from a watched board is linked to that board, so a listing that disappears after a complete read shows as closed; the same requisition on another watched board does not link it. Other applications follow their index opening. A failed read keeps the last known state.
+**Contract.** A board the user watches is read in full on every run, and its new openings go through title triage and screening. The user chose the board, so the `MATCH_CANDIDATES` cut on index matches does not apply to it. An application saved from a watched board is linked to that board, so a listing that disappears after a complete read shows as closed unless its index opening is still open; the same requisition on another watched board does not link it. Other applications follow their index opening. A failed read keeps the last known state.
 
 **Structure.** Code only, with the same adapters as the crawl. Title triage (5.1) decides new titles before Workday detail reads.
 

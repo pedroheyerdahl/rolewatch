@@ -102,11 +102,6 @@ def live_run(run, title_filter):
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
                     raise ProfileChanged
                 links, seen, queued = [], 0, 0
-                # A posting this run already read (a watched board) is newer than the index's copy: link it only.
-                read_now = {row["key"]: row["id"] for row in conn.execute("""
-                    SELECT j.posting->>'key' AS key, j.id FROM run_postings r
-                    JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
-                    WHERE r.run_id=%s AND j.duplicate_of IS NULL""", (run["id"],))}
                 for row in batch:
                     posting = row["posting"]
                     aliases = set(row["identity_keys"])
@@ -117,7 +112,24 @@ def live_run(run, title_filter):
                         store.record_run_posting(conn, run["id"], known["job_id"], "reused")
                         seen += 1
                         continue
-                    if (job_id := read_now.get(posting["key"])) is not None:
+                    # A job a watched board showed during this run is newer than the index's copy, whichever of the
+                    # opening's postings represents it: link it and keep its aliases, never its text. A job this run
+                    # saved from the index before a resume is not, and a job another open opening owns after a split
+                    # is not this opening's.
+                    if (read_now := conn.execute(f"""
+                            SELECT j.id FROM run_postings r JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
+                            JOIN runs run ON (run.workspace_id,run.id)=(r.workspace_id,r.run_id)
+                            WHERE r.run_id=%(run)s AND j.duplicate_of IS NULL AND EXISTS (
+                                SELECT FROM job_sources s JOIN sources w ON (w.workspace_id,w.id)=(s.workspace_id,s.source_id)
+                                WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND w.watched
+                                  AND s.last_seen_at >= run.collection_started_at)
+                              AND (j.posting->>'key'=%(key)s OR j.identity_keys && %(keys)s)
+                              AND NOT ({store.INDEX_IDENTITY_CONFLICT})
+                            ORDER BY j.posting->>'key'=%(key)s DESC, j.id LIMIT 1""",
+                            {"run": run["id"], "key": posting["key"], "keys": sorted(aliases),
+                             "opening": row["id"]}).fetchone()) is not None:
+                        job_id = read_now["id"]
+                        store.remember_identities(conn, job_id, sorted(aliases))
                         links.append((job_id, row["id"]))
                         seen += 1
                         continue
