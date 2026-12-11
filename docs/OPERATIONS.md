@@ -439,7 +439,7 @@ python -m rolewatch.pilot hand-over-postings
 
 The report counts inbox jobs that stay open, jobs that leave the inbox because
 the index has their opening closed, jobs that leave because the index does not
-hold them under one opening, and applications the hand-over turns closed (not ones already shown closed), with examples. It
+hold them under one opening, and applications whose Closed label the hand-over adds or removes, with examples. It
 changes nothing. It first copies each application's requisitions that discovery
 verified into the job's identity keys, since discovery history is no longer read.
 With the owner's approval, run it again with `--apply` outside
@@ -451,10 +451,14 @@ application, and each job only those sightings kept open, that the index holds
 (by posting key, or as the one opening sharing its identity keys) is linked to
 that opening, and the untracked sightings stop counting as open. Applications
 are linked even when nothing sights them any more, because matching skips jobs
-the user already decided on. Rolling the release back does not
-undo the hand-over; the previous release then shows those jobs as closed, and an
-application whose cleared sighting was on a web page stays closed even when a
-later search finds the job again.
+the user already decided on. Checks that found a page gone are kept. Rolling
+the release back does not undo the hand-over, and rerunning `--apply` does not
+either. The previous release keeps an inbox job open only while its linked
+opening is open. It labels an application Closed only when a kept check found the
+page gone and no other source still shows it, and it ignores the index for that
+label, so an application the index closed shows no label there. An application
+whose cleared sighting was on a web page stays closed even when a later search
+finds the job again.
 
 ### Versioned index board facts
 

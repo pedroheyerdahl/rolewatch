@@ -90,8 +90,9 @@ def hand_over_postings(apply):
     # Blocked workspaces too: the command only corrects saved data, and their sightings would outlive an unblock.
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
-    totals = Counter(dict.fromkeys(("stay", "closed_in_index", "not_linked", "applications_closed"), 0))
-    examples = {reason: [] for reason in ("closed_in_index", "not_linked", "applications_closed")}
+    totals = Counter(dict.fromkeys(
+        ("stay", "closed_in_index", "not_linked", "applications_closed", "applications_reopened"), 0))
+    examples = {reason: [] for reason in totals if reason != "stay"}
     for workspace in workspaces:
         with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
             remember_replacement_requisitions(conn)
@@ -105,7 +106,7 @@ def hand_over_postings(apply):
                 SELECT j.id, j.shown, m.opening_id, {INDEX_TRACKED} AS linked FROM workspace_jobs j
                 LEFT JOIN ({WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""",
                 {"stages": list(APPLICATION_STAGES)}).fetchall()
-            # An application already shown as closed is not a closure the hand-over causes.
+            # The report counts applications whose Closed label the hand-over adds or removes.
             closed_before = {row["id"] for row in conn.execute(
                 f"SELECT j.id FROM jobs j WHERE j.id=ANY(%s) AND j.status=ANY(%s) AND {POSTING_CLOSED}",
                 ([job["id"] for job in jobs], list(APPLICATION_STAGES)))}
@@ -113,9 +114,10 @@ def hand_over_postings(apply):
                 "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                 # A job a run already linked keeps its link.
                 [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None and not job["linked"]])
-            # Nothing rereads a retired source, so its last check no longer says the page is there (or gone).
-            conn.execute(f"""UPDATE job_sources s SET on_board=false, last_check_present=NULL
-                             WHERE {RETIRED_SOURCE} AND (s.on_board OR s.last_check_present IS NOT NULL)""")
+            # Nothing rereads a retired source, so its last check no longer says the page is there. A check that found
+            # the page gone stays true, and keeps the label the previous release shows after a rollback.
+            conn.execute(f"""UPDATE job_sources s SET on_board=false, last_check_present=NULLIF(s.last_check_present,true)
+                             WHERE {RETIRED_SOURCE} AND (s.on_board OR s.last_check_present)""")
             shown = {job["id"] for job in jobs if job["shown"]}
             counts = Counter()
             for job in conn.execute(f"""
@@ -124,7 +126,9 @@ def hand_over_postings(apply):
                        {POSTING_CLOSED} AS closed
                 FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", (list(APPLICATION_STAGES), [job["id"] for job in jobs])):
                 if job["applied"]:
-                    reason = "applications_closed" if job["closed"] and job["id"] not in closed_before else None
+                    was_closed = job["id"] in closed_before
+                    reason = (None if job["closed"] == was_closed
+                              else "applications_closed" if job["closed"] else "applications_reopened")
                 elif job["awaiting"] and job["id"] in shown:
                     reason = "stay" if job["inbox"] else "closed_in_index" if job["tracked"] else "not_linked"
                 else:
@@ -141,7 +145,8 @@ def hand_over_postings(apply):
             totals.update(counts)
     print(f"Inbox jobs that stay: {totals['stay']}. Leave the inbox, closed in the index: "
           f"{totals['closed_in_index']}; not linked to one index opening: {totals['not_linked']}. "
-          f"Applications shown as closed: {totals['applications_closed']}.")
+          f"Applications shown as closed: {totals['applications_closed']}; no longer closed: "
+          f"{totals['applications_reopened']}.")
     for reason, titles in examples.items():
         if titles:
             print(f"Examples, {reason.replace('_', ' ')}: {'; '.join(titles)}")

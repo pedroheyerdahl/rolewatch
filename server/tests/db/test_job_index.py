@@ -2725,20 +2725,55 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     ]
 
 
-def test_a_watched_refresh_keeps_its_newer_text_when_the_same_run_matches_the_opening(match_search, monkeypatch):
+def read_in_run(conn, posting, profile, run_id, watched=True):
+    """Save a posting in a run as a watched board's read would, or as an earlier index batch of the run would."""
+    job_id = store.ingest_posting(conn, posting, profile, run_id)[0]
+    if watched:
+        store.record_presence(conn, store.add_source(conn, "Acme", "greenhouse", BOARD)["id"], [job_id])
+    return job_id
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_a_watched_refresh_keeps_its_newer_text_when_the_same_run_matches_the_opening(match_search, monkeypatch, watched):
     run, profile, _ = match_search
     posting, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")
     newer = {**posting["posting"], "description": "Read from the watched board after the last crawl."}
 
     def refresh(claimed, **_):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-            store.ingest_posting(conn, newer, profile, claimed["id"])
+            read_in_run(conn, newer, profile, claimed["id"], watched)
 
     monkeypatch.setattr(worker, "source_run", refresh)
+    with store.db(control=True) as conn:  # A merged-in replacement requisition the board posting doesn't name.
+        conn.execute("""UPDATE rolewatch_index.openings SET identity_keys=identity_keys || 'ats:replacement'::text
+                        WHERE title='Engineer 1'""")
     run()
     assert index_rows("""SELECT j.posting->>'description' AS description, x.opening_id IS NOT NULL AS linked
                          FROM jobs j LEFT JOIN index_job_openings x ON x.job_id=j.id
-                         WHERE j.title='Engineer 1'""") == [{"description": newer["description"], "linked": True}]
+                         WHERE j.title='Engineer 1'""") == [{
+        # Text a resumed run saved from the index earlier is refreshed from the index's current version.
+        "description": newer["description"] if watched else posting["posting"]["description"], "linked": True}]
+    # The link still saves the opening's aliases, so later reposts resolve to this job.
+    assert index_rows("""SELECT o.identity_keys <@ j.identity_keys AS kept FROM jobs j
+                         JOIN index_job_openings x ON x.job_id=j.id JOIN rolewatch_index.openings o ON o.id=x.opening_id
+                         WHERE j.title='Engineer 1'""") == [{"kept": True}]
+
+
+def test_a_watched_refresh_keeps_no_opening_a_split_took_from_it(match_search, monkeypatch):
+    run, profile, _ = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    posting, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")
+    split, = index_rows("SELECT id, identity_keys FROM rolewatch_index.openings WHERE title='Engineer 2'")
+
+    def refresh(claimed, **_):  # The board's job still holds an alias of the opening a reversed merge split off.
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            store.remember_identities(conn, read_in_run(conn, posting["posting"], profile, claimed["id"]),
+                                      split["identity_keys"])
+
+    monkeypatch.setattr(worker, "source_run", refresh)
+    run()
+    assert index_rows("""SELECT j.title FROM index_job_openings x JOIN jobs j ON j.id=x.job_id
+                         WHERE x.opening_id=%s""", split["id"]) == [{"title": "Engineer 2"}]
 
 
 def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch):
@@ -2839,6 +2874,8 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
         copied = store.ingest_posting(conn, web, profile, found)[0]
         gone = store.ingest_posting(conn, POSTING, profile, found)[0]
         store.record_presence(conn, "web", [copied, gone])
+        store.record_presence(conn, "old-page", [gone])
+        store.record_absences(conn, "old-page")
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
 
     pilot.hand_over_postings(apply=False)
@@ -2849,9 +2886,11 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     assert [posting_status(job)["open"] for job in (applied, copied, gone)] == [True, True, False]
     assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
         [applied, copied])
-    # A retired source's last check no longer counts for or against the page.
-    assert index_rows("SELECT DISTINCT on_board,last_check_present FROM job_sources") == [
-        {"on_board": False, "last_check_present": None}]
+    # A retired source's last check no longer says the page is there; one that found it gone stands.
+    assert index_rows("SELECT source_id,on_board,last_check_present FROM job_sources ORDER BY source_id,job_id") == [
+        {"source_id": "old-page", "on_board": False, "last_check_present": False},
+        {"source_id": "web", "on_board": False, "last_check_present": None},
+        {"source_id": "web", "on_board": False, "last_check_present": None}]
     replacements = [ats_identity_key(posting_key(board["kind"], board["url"], req)) for req in ("99", "98")]
     replacements.append(url_identity_key(WORKDAY_REPOST))
     assert index_rows("SELECT %s::text[] <@ identity_keys AS kept FROM jobs WHERE id=%s", replacements, applied) == [
