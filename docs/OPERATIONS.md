@@ -559,7 +559,9 @@ as a data migration. Keep every file that supplies reader behavior, including th
 location data, covered by the digest. Compare the reader and location-key revisions
 on both trees and replay the same fixtures to check saved board facts and posting
 version keys. For equivalent behavior, preserve the active revisions or provide a
-migration for existing facts and keys. When saved facts need to change, run the
+migration for existing facts and keys. When saved facts need to change, replay
+affected postings through `index_version.read_board_facts` and check that the
+resulting facts lead to the expected eligibility decisions. Run the
 `posting_facts_board` and `eligibility_check` benchmarks and plan for the refresh.
 
 Verify the migration on a restored backup before deploying. A release that expects
