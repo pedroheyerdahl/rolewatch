@@ -14,6 +14,7 @@ import psycopg
 from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
+from .paid_usage import SHARED_READS_BUDGET
 from .store import PENDING_INVITE_REQUEST, database_url, db, refresh_due_workspaces
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
@@ -78,7 +79,9 @@ def _stop(record):
 def _urgent(kind, reason, workspace):
     if workspace is not None or reason.endswith("rate_limited"):
         return False
-    return kind in URGENT or (kind == "paid_limit_reached" and reason.startswith("shared_"))
+    # A shared limit or the shared-reads budget holds every account's screening.
+    return kind in URGENT or (kind == "paid_limit_reached" and (reason.startswith("shared_")
+                                                                or reason == f"budget_{SHARED_READS_BUDGET}"))
 
 
 def record(kind, reason="", workspace_id=None, *, day=None):

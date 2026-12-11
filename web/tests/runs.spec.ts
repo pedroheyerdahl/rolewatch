@@ -367,7 +367,7 @@ test('runs explain partial results and report failed checks without employer det
             { name: 'F', category: 'temporarily_unavailable', error: 'Timed out' },
             { name: 'Exa page verification', category: 'exa_billing', error: null },
             { name: 'Board', category: 'account_screening', error: null },
-            { name: 'Screening follow-up', category: 'account_lifetime', error: null },
+            { name: 'Screening follow-up', category: 'account_monthly', error: null },
             ...[
               'model_refusal',
               'application_facts_unavailable',
@@ -438,7 +438,7 @@ test('runs explain partial results and report failed checks without employer det
   await expect(runSummaryRow.getByRole('status')).toHaveText(
     /OpenAI billing needs attention.*Exa billing needs attention.*Daily screening limit reached/,
   );
-  await expect(runSummaryRow.getByText(/Lifetime provider budget reached/)).toBeVisible();
+  await expect(runSummaryRow.getByText(/Monthly allowance used up/)).toBeVisible();
   await runSummaryRow.click();
 
   matches = 0;

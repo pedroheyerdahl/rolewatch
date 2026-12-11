@@ -4,7 +4,7 @@ import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, time, UTC
+from datetime import datetime, time, timedelta, UTC
 from decimal import Decimal
 from io import BytesIO
 from threading import Event
@@ -20,7 +20,8 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs, api, exa_client, resume, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
-from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, daily_budget, invoke_openai, record_usage, reserve_call
+from rolewatch.paid_usage import (MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
+                                  invoke_openai, record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
 from tests.search_fixtures import POSTING
 
@@ -667,7 +668,7 @@ def test_openai_honors_completion_limit_under_a_named_index_budget(disposable_da
         assert invoke_openai(SimpleNamespace(invoke=invoke), "Read facts.", "A posting", step="description_facts") == "facts"
 
 
-def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database, monkeypatch, exa_transport, capsys):
+def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database, monkeypatch, exa_transport, capsys):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     monkeypatch.delenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", raising=False)
     monkeypatch.delenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", raising=False)
@@ -777,23 +778,28 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
         assert row["exa_estimated_dollars"] == (0.005 if allowed[workspace_id] else None)
 
 
-def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, token, monkeypatch, exa_transport):
+def test_monthly_budget_counts_this_months_reported_and_unreported_calls(pilot_client, token, monkeypatch,
+                                                                          exa_transport):
     headers = token()
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=headers).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
+    month = datetime.now(UTC).date().replace(day=1)
+    since = max(month, MONTHLY_BUDGET_SINCE)
     with store.db(control=True) as conn:
+        # Spend before this month, or before the monthly budget began, does not count.
         conn.execute("""INSERT INTO rolewatch_control.provider_usage
             (workspace_id,day,provider,calls,estimated_dollars)
-            VALUES (%s,'2026-01-01','openai',1,%s), (%s,'2026-01-01','exa',1,0.20)""",
-                     (workspace, LIFETIME_PROVIDER_BUDGET - Decimal("0.25"), workspace))
+            VALUES (%s,%s,'openai',1,%s), (%s,%s,'exa',1,0.20), (%s,%s,'openai',1,5)""",
+                     (workspace, since, MONTHLY_PROVIDER_BUDGET - Decimal("0.25"), workspace, since,
+                      workspace, since - timedelta(days=1)))
 
     def attempt(provider):
         with store.bind_workspace(workspace):
             try:
                 return reserve_call(provider, Decimal("0.05"))
             except PaidUsageLimit as error:
-                assert error.reason == "account_lifetime_pending"
+                assert error.reason == "account_monthly_pending"
                 return None
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -806,7 +812,9 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
         exa_client.post("search", {"query": "Data roles", "numResults": 25}, step="source_discovery_search")  # Reserves the remaining $0.022, with no reported cost.
         with pytest.raises(PaidUsageLimit) as error:
             reserve_call("openai", Decimal("0.001"))
-        assert error.value.reason == "account_lifetime"
+        assert error.value.reason == "account_monthly"
+        # The account's screening waits for the next month instead of giving up.
+        assert error.value.retry_at == datetime.combine((month + timedelta(days=32)).replace(day=1), time(), UTC)
 
     profile = {"facts": [{"id": "known", "text": "Built data pipelines"}], "languages": []}
     assert pilot_client.put("/api/profile", headers=headers, json=profile).status_code == 200
@@ -817,8 +825,32 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     monkeypatch.setattr(resume, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=unexpected_model_call))
     response = pilot_client.post("/api/profile/work-suggestions", headers=headers, json={"prompt": "Data roles"})
     assert response.status_code == 429
-    assert f"${LIFETIME_PROVIDER_BUDGET} lifetime provider budget" in response.json()["detail"]
+    assert f"${MONTHLY_PROVIDER_BUDGET} monthly provider budget" in response.json()["detail"]
     assert pilot_client.get("/api/profile", headers=headers).json()["facts"] == profile["facts"]
+
+
+def test_a_shared_read_is_billed_to_the_index_under_its_daily_budget(pilot_client, token, monkeypatch):
+    """A posting read saved for every account spends the index's shared-reads budget, never the account's own."""
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    workspace = store.workspace_id_for_subject("user_alice")
+    monkeypatch.setenv("SHARED_READS_DAILY_USD", "0.10")
+    checked = []
+    with store.bind_workspace(workspace), bind_provider_claim_check(checked.append):
+        with shared_read():
+            record_usage(reserve_call("openai", Decimal("0.06")), estimated_dollars=Decimal("0.01"))
+        with shared_read(), pytest.raises(PaidUsageLimit) as spent:
+            reserve_call("openai", Decimal("0.10"))
+    # The account's claim is still checked before each read.
+    assert len(checked) == 2
+    assert (spent.value.reason, spent.value.work_deferred) == ("budget_shared_reads", True)
+    with store.db(control=True) as conn:
+        usage = conn.execute("""SELECT workspace_id, calls, estimated_dollars FROM rolewatch_control.provider_usage
+                                WHERE workspace_id IN (%s,%s)""", (workspace, INDEX_WORKSPACE_ID)).fetchall()
+        budget = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
+                                 WHERE workspace_id=%s AND budget='shared_reads'""", (INDEX_WORKSPACE_ID,)).fetchone()
+    assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 1, "estimated_dollars": Decimal("0.01")}]
+    assert budget == {"spent_dollars": Decimal("0.01")}
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
