@@ -1104,7 +1104,7 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   );
   await page.route('**/api/admin/workspaces/other/runs/pass-1/cancel', (route) => {
     cancelled++;
-    pass.state = 'cancelled';
+    Object.assign(pass, { state: 'cancelled', waiting: 0, resumes_at: null });
     return route.fulfill({ json: { cancelled: true } });
   });
   await signIn(page);
