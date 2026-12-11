@@ -31,6 +31,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
+    screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     screening_runs.settle_run(conn, run_id, collected=True)
     conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true")
 
