@@ -143,13 +143,3 @@ def migrate(conn, _version):
         SET LOCAL statement_timeout = '60s';
     """)
     print(f"Deleted {deleted['rows']:,} unreferenced duplicate index versions ({deleted['bytes']:,} posting bytes).")
-
-
-def narrow_revision_index(conn, _version):
-    """Index board-fact revisions alone. Only the refresh searches by revision, and the version beside each of its
-    64-character digests kept the index at 1 GB, where deduplicated revisions take a few megabytes."""
-    conn.execute("""
-        CREATE INDEX posting_versions_board_revision ON rolewatch_index.posting_versions (board_facts_revision)
-            WHERE board_facts_revision IS NOT NULL;
-        DROP INDEX rolewatch_index.posting_versions_read_board;
-    """)
