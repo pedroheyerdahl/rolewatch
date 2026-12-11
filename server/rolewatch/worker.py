@@ -43,8 +43,8 @@ from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, f
 
 CONCURRENT_RUNS = 6
 # Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
-# and the two facts jobs.
-BACKGROUND_TASKS = 8 + len(index_store.CRAWL_SCOPES)
+# the embedding pass and the two facts jobs.
+BACKGROUND_TASKS = 9 + len(index_store.CRAWL_SCOPES)
 # Each run and background task holds a connection, plus the lease heartbeat's and one spare. Each assessment holds its fact-read claim's
 # connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
 # known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the

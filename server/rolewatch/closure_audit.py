@@ -10,8 +10,9 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import index_store, store
-from .boards import ADAPTERS
+from . import index_store, source_http, store
+from .boards import ADAPTERS, url_identity_key, validate_source
+from .boards.common import exact_routes
 from .collector import collect, collect_boards
 from .queues import AWAITING_DECISION, CANONICAL_JOB, INBOX_ASSESSMENT, JOBS
 from .store import bind_connection_pool, connection_pool, db
@@ -27,7 +28,7 @@ PER_CELL = 50
 CLOSED_WITHIN = timedelta(days=3)
 FRESH_READ = timedelta(hours=36)
 LAG_DAYS = 7
-MISSES_KEPT = 200
+MISSES_KEPT = 100
 READ_CONCURRENCY = 8
 
 # Which read last confirmed a present posting: a full board read within FRESH_READ, an older one, none, or only the
@@ -87,11 +88,12 @@ def check(rows, check_cancelled):
     """Read each sampled posting's board again: a whole listing board, or a detail board's sampled pages alone.
 
     Returns each row with live set to True when the board lists it now, False when a complete read does not, and None
-    when the board could not be read in full."""
+    when the board could not be read in full or has no listing to read again."""
     by_source = defaultdict(list)
     for row in rows:
+        row["live"], row["moved"] = None, False
         by_source[row["source_id"]].append(row)
-    checks = []
+    checks, outcomes, asked = [], {}, {}
     for rows_of in by_source.values():
         first = rows_of[0]
         adapter = ADAPTERS.get(first["kind"])
@@ -99,17 +101,41 @@ def check(rows, check_cancelled):
             continue  # An extractor site or a change feed has no listing to read again, so its postings stay unknown.
         source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"],
                   "aggregator": first["aggregator"]}
-        exact = adapter.fetch_detail and tuple(row["url"] for row in rows_of if row["url"])
-        checks.append((source, {"exact_urls": exact} if exact else {}))
+        options = {"outcomes": outcomes.setdefault(source["id"], {})}
+        if adapter.fetch_detail:
+            # A detail board reads only the sampled pages. Pages whose link no longer routes to this board, and every
+            # page of a board whose links never route (JSON-LD sites), stay unknown rather than read as gone.
+            board = {**source, "url": validate_source(source["kind"], source["url"])}
+            routed = [row for row in rows_of if row["url"] and any(exact_routes(board, adapter, (row["url"],),
+                                                                                strict=False))]
+            if not routed:
+                continue
+            options["exact_urls"] = tuple(row["url"] for row in routed)
+            rows_of = routed
+        asked[source["id"]] = rows_of
+        checks.append((source, options))
     listed = {}
-    for source, _duration, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled,
-                                                               concurrency=READ_CONCURRENCY):
-        listed[source["id"]] = ({posting["key"]: posting["url"] for posting in postings}, failure is not None)
-    for row in rows:
-        urls, partial = listed.get(row["source_id"], ({}, True))
-        row["live"] = True if row["posting_key"] in urls else None if partial else False
-        # SmartRecruiters still answers a reposted ad's old ID, with the new ad's URL.
-        row["moved"] = bool(row["live"]) and urls[row["posting_key"]] != row["url"]
+    # The audit runs beside the crawl, so it caps its own requests per host the way a crawl does.
+    slots = source_http.request_slot.set(source_http.HostSlots())
+    try:
+        for source, _duration, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled,
+                                                                   concurrency=READ_CONCURRENCY):
+            # A detail board with a page budget may leave sampled pages unread, which is no answer either.
+            partial = failure is not None or bool(outcomes[source["id"]].get("unread_details"))
+            listed[source["id"]] = ({posting["key"] for posting in postings},
+                                    {url_identity_key(posting["url"]) for posting in postings} - {None}, partial)
+    finally:
+        source_http.request_slot.reset(slots)
+    for source_id, (keys, identities, partial) in listed.items():
+        for row in asked[source_id]:
+            identity = url_identity_key(row["url"]) if row["url"] else None
+            # A Workday file posting can carry a key its page does not, so its URL's identity also counts.
+            at_url = identity is not None and identity in identities
+            if row["posting_key"] in keys or at_url:
+                # SmartRecruiters still answers a reposted ad's old ID, with the new ad's URL.
+                row["live"], row["moved"] = True, not at_url and identity is not None
+            elif not partial:
+                row["live"] = False
     return rows
 
 
@@ -158,9 +184,13 @@ def index_state(conn):
 def scorecard(conn, rows):
     """The audit's scorecard: verdict counts per cell, the inbox's and the index's wrong shares, and the misses."""
     cells = _cells(rows)
-    misses = [{key: row[key] for key in ("sample", "kind", "bucket", "opening_id", "posting_key", "url")}
-              for row in rows if (row["live"] is False if row["held_open"] else row["live"] and not row["moved"])
-              ][:MISSES_KEPT]
+    misses, kept = [], defaultdict(int)
+    for row in rows:
+        wrong = row["live"] is False if row["held_open"] else row["live"] and not row["moved"]
+        # Each sample keeps its own misses, so a large one cannot crowd out the others.
+        if wrong and kept[row["sample"]] < MISSES_KEPT:
+            kept[row["sample"]] += 1
+            misses.append({key: row[key] for key in ("sample", "kind", "bucket", "opening_id", "posting_key", "url")})
     return {"cells": cells, "misses": misses, **index_state(conn)}
 
 

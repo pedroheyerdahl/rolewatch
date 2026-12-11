@@ -658,13 +658,15 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
 
 Weekly, the worker reads a random sample of postings again through the crawl's own readers and saves a scorecard
 (`coverage_scorecards`, sample `closures`). It reads a listing board whole, and only the sampled pages of a board that
-reads each posting's page. It samples up to 300 postings users see in an inbox, up to 50 open postings per source kind
+reads each posting's page (pages whose link does not route to their board, such as JSON-LD sites', stay `unknown`).
+It counts a posting live when the board lists its key or its URL's identity, since a Workday file posting can carry a
+key its page does not. It samples up to 300 postings users see in an inbox, up to 50 open postings per source kind
 and read bucket (`fresh`: the board's last full read is under 36 hours old, `stale`, `never`, or `file`: only the
 Workday daily file holds it), and up to 50 per kind of the postings closed in the last three days. Each cell counts
 postings the board lists now (`live`), postings a complete read no longer lists (`gone`) and postings on boards it
 could not read in full (`unknown`); `moved` counts live postings whose page now shows another URL, as SmartRecruiters
 does for a reposted ad's old ID. `wrong_share` is the gone share of the open samples, and the share of the closed
-sample live at its own URL (a moved one closed rightly: the repost is an opening of its own). `misses` lists the wrong ones; `present_by_read` counts present postings per kind and bucket (only
+sample live at its own URL (a moved one closed rightly: the repost is an opening of its own). `misses` lists up to 100 wrong ones per sample; `present_by_read` counts present postings per kind and bucket (only
 `fresh` boards close by their reads), and `closure_lag` gives the hours between the last sighting and the closure.
 The audit changes no posting. It runs again on a new worker when a deploy stops it. Stops: `closure_audit_failed`
 (urgent) when an audit fails, retried the next hour; `closure_audit_overdue` when the last scorecard is over eight days
