@@ -334,7 +334,7 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
      ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["americas"] + description_facts.country_data.REGIONS["latin america"])))),
     # The European Union names its member states.
     (option("remote", "Remote (EU, LATAM, or North America preferred)", hiring_area=["EU", "LATAM"]),
-     ("remote", list(dict.fromkeys(description_facts.country_data.EUROPEAN_UNION + description_facts.country_data.REGIONS["latam"])))),
+     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["eu"] + description_facts.country_data.REGIONS["latam"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
