@@ -127,6 +127,12 @@ def database_url() -> str:
                                       "-c tcp_keepalives_idle=60 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3".strip())
 
 
+def current_conninfo() -> str:
+    """The database the bound pool serves, else the configured one: for a session that cannot come from the pool."""
+    pool = _pool.get()
+    return pool.conninfo if pool is not None else database_url()
+
+
 def connection_pool(*, max_size=8, conninfo=None):
     return ConnectionPool(conninfo if conninfo is not None else database_url(), kwargs={"row_factory": dict_row},
                           min_size=1, max_size=max_size, timeout=5, open=False)

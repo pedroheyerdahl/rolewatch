@@ -23,7 +23,7 @@ from .eligibility import check, confirmed_keys, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
-from .store import bind_workspace, database_url, db
+from .store import bind_workspace, current_conninfo, db
 from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -112,10 +112,15 @@ NEAREST = """
         SELECT e.text_digest, e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims}) AS distance
         FROM rolewatch_index.embeddings e
         WHERE e.model = {model} AND EXISTS (SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest)
-        ORDER BY e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims})
+        ORDER BY (e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims})) {exact}
         LIMIT %(depth)s
     )
     SELECT p.id, n.text_digest, n.distance FROM nearest n JOIN ({eligible}) p ON p.embedding_key = n.text_digest
+"""
+# How many embedded texts the eligible pool holds, which a pass that ends short must have read.
+EMBEDDED_TEXTS = """
+    SELECT count(*) AS n FROM rolewatch_index.embeddings e
+    WHERE e.model = {model} AND EXISTS (SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest)
 """
 # The confirmed openings, best first by 1 minus the least distance to any query vector, ties by ID: the order
 # `ranked` yields. A search's confirmed openings are few beside the whole index, so one exact pass scores them all
@@ -136,8 +141,8 @@ CONFIRMED_BOOST = .07
 # DEEPEN times as far, while the check still needs candidates.
 FIRST_DEPTH = 2
 DEEPEN = 2
-# Iterative scans keep reading the graph past ef_search until the filtered pool fills the depth. A tuple cap or a
-# memory cap that ends the scan early would pass for an exhausted pool, so neither binds.
+# Iterative scans keep reading the graph past ef_search until the filtered pool fills the depth. The tuple cap does
+# not bind; pgvector's memory budget can still end a scan early, so `ranked` checks a short pass before trusting it.
 ANN_SEARCH = {"hnsw.ef_search": "400", "hnsw.iterative_scan": "strict_order", "hnsw.max_scan_tuples": "2000000000",
               "work_mem": "64MB"}
 
@@ -327,11 +332,11 @@ def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
-def nearest(conn, vector, params, depth):
+def nearest(conn, vector, params, depth, *, exact=False):
     """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
-    nearest the query vector, nearest first."""
+    nearest the query vector, nearest first. `exact` sorts every eligible text instead of scanning the graph."""
     query = sql.SQL(NEAREST).format(dims=sql.Literal(len(vector)), model=sql.Literal(embedding_model()),
-                                    eligible=ELIGIBLE)
+                                    eligible=ELIGIBLE, exact=sql.SQL("+ 0" if exact else ""))
     rows = conn.execute(query, params | {"vector": vector_text(vector), "depth": depth})
     return sorted(((row["id"], row["text_digest"], row["distance"]) for row in rows), key=lambda row: (row[2], row[0]))
 
@@ -345,12 +350,22 @@ def ranked(conn, vectors, params, depth):
     depth for every vector has read the whole embedded pool."""
     if not vectors:
         return
-    yielded = set()
+    yielded, texts = set(), None
     while True:
         best, exhausted = {}, True
         for vector in vectors:
             rows = nearest(conn, vector, params, depth)
-            exhausted &= len({digest for _, digest, _ in rows}) < depth
+            found = len({digest for _, digest, _ in rows})
+            if found < depth:
+                # A scan that hit pgvector's memory budget returns what it found, short like an exhausted pool. Only
+                # a pass holding every embedded text is one; any other is redone exactly.
+                if texts is None:
+                    texts = conn.execute(sql.SQL(EMBEDDED_TEXTS).format(model=sql.Literal(embedding_model()),
+                                                                        eligible=ELIGIBLE), params).fetchone()["n"]
+                if found < texts:
+                    rows = nearest(conn, vector, params, depth, exact=True)
+                    found = len({digest for _, digest, _ in rows})
+            exhausted &= found < depth
             for opening, _, distance in rows:
                 best[opening] = min(best.get(opening, distance), distance)
         order = sorted(best.items(), key=lambda item: (item[1], item[0]))
@@ -442,7 +457,7 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     """Build each missing search index, replacing one an interrupted build left invalid. Returns the names built.
     One process builds at a time; another finds the lock held and leaves the build to it."""
     built = []
-    with psycopg.connect(database_url(), autocommit=True) as conn:
+    with psycopg.connect(current_conninfo(), autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
             return built
         # A serial build keeps the graph in this session's memory: parallel builds need the host's small /dev/shm.

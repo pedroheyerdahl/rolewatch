@@ -300,7 +300,7 @@ def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(bo
     ]
 
 
-def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards):
+def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
     boards.rows[BOARD] = [listing(number) for number in range(1, 121)]
     crawl()
     model = index_match.embedding_model()
@@ -324,11 +324,19 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards):
         assert index_match.rank(conn, {}, vectors, Settings(), limit=1) == exact[:1]
         conn.execute("SET LOCAL enable_seqscan = off")
         plan = conn.execute(sql.SQL("EXPLAIN {}").format(sql.SQL(index_match.NEAREST).format(
-            dims=sql.Literal(2), model=sql.Literal(model), eligible=index_match.ELIGIBLE)),
+            dims=sql.Literal(2), model=sql.Literal(model), eligible=index_match.ELIGIBLE, exact=sql.SQL(""))),
             index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
         assert index_match.ann_index_name(model) in str(plan)
     with store.db(control=True) as conn:
         assert index_match.rank(conn, {}, vectors, Settings()) == exact
+    # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.
+    scan = index_match.nearest
+    monkeypatch.setattr(index_match, "nearest", lambda conn, vector, params, depth, exact=False: (
+        scan(conn, vector, params, depth, exact=exact) if exact else scan(conn, vector, params, depth)[:3]))
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, {}, vectors, Settings()) == exact
+    monkeypatch.setattr(index_match, "nearest", scan)
+    with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
         conn.execute("""INSERT INTO rolewatch_index.location_keys
