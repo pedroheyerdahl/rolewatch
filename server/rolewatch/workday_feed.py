@@ -194,7 +194,8 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
 
     def save(sites):
         counts = defaultdict(int)
-        for source, batch in sites.values():
+        for source, rows in sites.values():
+            batch = list(rows.values())
             for start in range(0, len(batch), BATCH):
                 part = batch[start:start + BATCH]
                 saved = index_store.save_feed_rows(source, [posting for posting, _ in part],
@@ -215,7 +216,10 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                 source = sources[board_identity("workday", board["url"])]
                 saved = posting(source, row, requisition)
                 tenant = by_tenant[saved["key"].rpartition(":")[0]]
-                tenant.setdefault(source["id"], (source, []))[1].append((saved, seen))
+                # A site can list a requisition twice, also under two spellings of its URL: the newest row wins.
+                site_rows = tenant.setdefault(source["id"], (source, {}))[1]
+                if saved["key"] not in site_rows or seen > site_rows[saved["key"]][1]:
+                    site_rows[saved["key"]] = saved, seen
             # A tenant's sites share its requisitions, so one writer saves them in turn. Writers on different tenants
             # never lock the same openings.
             for counts in writers.map(lambda sites: copy_context().run(save, sites), by_tenant.values()):

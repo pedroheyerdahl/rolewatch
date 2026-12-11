@@ -911,8 +911,12 @@ def save_feed_rows(source, postings, seen_at):
     posting changes nothing, and a closed posting stays closed: only our own reads close and reopen postings. A newer
     row also replaces the content of a posting our own reads saved, since scheduled reads leave the sites the dataset
     covers. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
-    closure our read commits meanwhile wins over an older sighting."""
+    closure our read commits meanwhile wins over an older sighting. A site retired meanwhile, as a case twin, saves
+    nothing: its board's other spelling gets the next file's rows."""
     def save(conn):
+        if not conn.execute("SELECT 1 FROM rolewatch_index.sources WHERE id=%s AND state<>'retired' FOR SHARE",
+                            (source["id"],)).fetchone():
+            return {"seen": 0, "skipped": len(postings), "new_openings": 0, "new_versions": 0, "new_sources": 0}
         held = {row["posting_key"]: row for row in conn.execute("""
             SELECT posting_key,present,last_seen FROM rolewatch_index.posting_presence
             WHERE source_id=%s AND posting_key=ANY(%s) ORDER BY posting_key FOR UPDATE""",
@@ -1069,7 +1073,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             _record_step(conn, run, source, step, error, duration_ms, 0, count_failure=False)
             return {**step, "held_for_review": False}
         if not conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
-                               WHERE id=%(id)s AND (kind<>'extracted' OR (
+                               WHERE id=%(id)s AND state<>'retired' AND (kind<>'extracted' OR (
                                  state='active' AND read_started_at IS NOT DISTINCT FROM %(revision)s))
                                  AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))

@@ -100,8 +100,14 @@ def merge_case_twins(conn, _version):
     """Merge boards registered twice in different letter case on a provider that ignores case ("SIXT" and "sixt"),
     which read every such board twice, and keep one source per board from now on.
 
-    The keeper is the twin the Workday file reads, else the one read in full last. A sighting only a twin has moves to
-    the keeper; one both have is already the keeper's. The twin keeps its versions and crawl history, retired."""
+    The keeper is an active twin over a paused one, then the twin the Workday file reads, else the one read in full
+    last, so a board keeps its scheduled reader. A sighting only a twin has moves to
+    the keeper; one both have is already the keeper's. The twin keeps its versions and crawl history, retired.
+
+    The twins retire first: their row locks hold every save to them until this commits, and the save then finds them
+    retired and drops itself, so no sighting lands on a retired twin after its sightings are cleared."""
+    from ..index_store import _refresh_openings
+
     kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
     # The worker keeps saving these boards during the deploy, so wait out a save's row locks, not only the usual 5 s.
     conn.execute("SET LOCAL lock_timeout = '45s'")
@@ -111,9 +117,12 @@ def merge_case_twins(conn, _version):
             SELECT id, first_value(id) OVER board AS keeper, row_number() OVER board AS rank
             FROM rolewatch_index.sources WHERE kind=ANY(%(kinds)s) AND state<>'retired'
             WINDOW board AS (PARTITION BY kind, lower(url)
-                             ORDER BY feed_read_at DESC NULLS LAST, last_complete_read DESC NULLS LAST, id)
+                             ORDER BY state='active' DESC, feed_read_at DESC NULLS LAST,
+                                      last_complete_read DESC NULLS LAST, id)
         ) ranked WHERE rank>1
     """, {"kinds": kinds})
+    conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',updated_at=now()
+                    FROM board_twins t WHERE s.id=t.id""")
     # Each statement runs under the deploy's statement timeout, so each stays its own.
     conn.execute("""
         UPDATE rolewatch_index.posting_presence p SET source_id=moved.keeper
@@ -124,11 +133,16 @@ def merge_case_twins(conn, _version):
               WHERE k.source_id IS NULL
               ORDER BY t.keeper, lower(p.posting_key), p.present DESC, p.last_seen DESC) moved
         WHERE (p.source_id,p.posting_key)=(moved.source_id,moved.posting_key)""")
+    # A live twin sighting the keeper's newer read found gone leaves with the twin, so its opening is settled again.
+    settled = [row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT p.opening_id FROM board_twins t
+        JOIN rolewatch_index.posting_presence p ON p.source_id=t.id AND p.present
+        JOIN rolewatch_index.posting_presence k
+          ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key) AND NOT k.present""")]
     for table in ("posting_presence", "pages_without_posting", "leads"):
         conn.execute(sql.SQL("DELETE FROM rolewatch_index.{} r USING board_twins t WHERE r.source_id=t.id").format(
             sql.Identifier(table)))
-    conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',updated_at=now()
-                    FROM board_twins t WHERE s.id=t.id""")
+    _refresh_openings(conn, sorted(set(settled)))
     conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
                             WHERE kind IN ({}) AND state<>'retired'""").format(
         sql.SQL(",").join(map(sql.Literal, kinds))))
