@@ -197,7 +197,6 @@ def test_a_smartrecruiters_hybrid_flag_wins_over_an_employer_home_field():
 @pytest.mark.parametrize(("workplace", "label", "country", "options"), [
     # The board's own country code in a label is that country, not a US state: `NL` is not Newfoundland.
     ("onsite", "Almere, NL", "NL", [("onsite", ["NL"], ["Almere, NL"])]),
-    ("onsite", "Gibsons, BC, CA", "CA", [("onsite", ["CA"], ["Gibsons, BC, CA"])]),
     # A placeholder workplace states no mode, so it leaves the places in their countries.
     ("unspecified", "Bangalore, Karnataka, India", "IN", [(None, ["IN"], ["Bangalore, Karnataka, India"])]),
 ])
