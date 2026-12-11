@@ -16,10 +16,7 @@ from rolewatch import api, screening_runs, stops, store, worker
 
 @pytest.fixture
 def slot():
-    """The next 08:00 UTC, so the slot a day earlier is always before a schedule the test saves now."""
-    now = datetime.now(UTC)
-    today = now.replace(hour=8, minute=0, second=0, microsecond=0)
-    return today if today > now else today + timedelta(days=1)
+    return datetime.now(UTC).replace(hour=8, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
 
 @pytest.fixture
@@ -171,6 +168,9 @@ def test_each_slot_past_the_catch_up_window_without_a_run_of_its_own_is_reported
         assert client.put("/api/criteria", json={"residence": "BR", "skills": ["Build pipelines"]}).status_code == 200
         assert client.put("/api/schedule", json={"mode": "daily", "times": ["08:00"], "timezone": "UTC"}).status_code == 200
     with store.db(control=True) as conn:
+        # Anchor the schedule between the slot and the one a day earlier, whatever time of day the test runs.
+        conn.execute("UPDATE profile SET data=jsonb_set(data,'{search_schedule,anchor}',to_jsonb(%s::text))",
+                     ((slot - timedelta(hours=12)).isoformat(),))
         late = slot + CATCH_UP + timedelta(minutes=1)
         assert [dropped for _, dropped in stops._dropped_search_slots(conn, late)] == [slot]
         assert not stops._dropped_search_slots(conn, slot + timedelta(hours=1))
