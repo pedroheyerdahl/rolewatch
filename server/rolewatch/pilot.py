@@ -200,7 +200,7 @@ def recheck_merges(apply):
             if not merge["merged"] or not merge["survivor"]:
                 totals["kept"] += 1
                 continue
-            merged, survivor = (index_dedup.comparable(side["posting"], side["board_facts"])
+            merged, survivor = (index_dedup.comparable(side["posting"], index_dedup.board_facts(side))
                                 for side in (merge["merged"], merge["survivor"]))
             if index_dedup.candidate(merged, survivor):
                 scores = index_dedup.similarity(merged, survivor)

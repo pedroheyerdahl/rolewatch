@@ -93,7 +93,8 @@ def title_role(title):
                 cities.add(text_key(where.split(",")[0]))
         else:
             role.append(piece)
-    words = re.findall(r"\w+", " ".join(role).casefold())
+    # `+` and `#` after a word name a language: C++ and C# are two roles.
+    words = re.findall(r"\w+[+#]*", " ".join(role).casefold())
     return " ".join(_ABBREVIATIONS.get(word, word) for word in words), cities, countries
 
 
@@ -254,7 +255,8 @@ def sign_openings(check_claim):
                                                           row["board_name"])
             employers.register(conn, [claim for claim in claims.values() if claim])
             index_store.sign_openings(conn, [
-                {"id": opening_id, "employer_key": claims[opening_id][0] if claims[opening_id] else None,
+                {"id": opening_id, "version": row["version"],
+                 "employer_key": claims[opening_id][0] if claims[opening_id] else None,
                  "role_key": role_key(row["posting"]["title"]),
                  **dict(zip(("cities", "countries"), place_keys(board_facts(row), row["posting"]["title"])))}
                 for opening_id, row in rows.items()])
@@ -272,14 +274,17 @@ def _decide_new(new, olders, postings, totals):
     return None, decisions
 
 
+def _postings(conn, ids):
+    """Each opening's current posting as dedup compares it."""
+    return {row["id"]: {**comparable(row["posting"], board_facts(row), row["sources"]), "opening_id": row["id"]}
+            for row in index_store.dedup_postings(conn, ids)} if ids else {}
+
+
 def _dedup_batch(pending, check_claim, totals):
     """Compare a batch of pending openings with the older openings of their employer and role whose places agree."""
     with db(control=True) as conn:
         pairs = index_store.dedup_pairs(conn, pending, timedelta(days=DEDUP_CLOSED_DAYS))
-        ids = sorted({opening_id for pair in pairs for opening_id in pair})
-        postings = {row["id"]: {**comparable(row["posting"], board_facts(row), row["sources"]),
-                                "opening_id": row["id"]}
-                    for row in index_store.dedup_postings(conn, ids)} if ids else {}
+        postings = _postings(conn, sorted({opening_id for pair in pairs for opening_id in pair}))
     olders = {}
     for new, old in pairs:
         olders.setdefault(new, []).append(old)
@@ -301,8 +306,9 @@ def _dedup_batch(pending, check_claim, totals):
             if into and index_store.merge_openings(conn, new, into, decisions[-1][2]["method"], decisions[-1][2]):
                 merged.add(new)
                 totals["dedup_merged"] += 1
-                # The survivor now carries the merged boards, so a later opening they list is no repeat.
-                postings[into]["sources"] = sorted({*postings[into]["sources"], *postings[new]["sources"]})
+                # The survivor now carries the merged boards, and may show the merged posting, so later openings are
+                # compared with it as it is now.
+                postings |= _postings(conn, [into])
             index_store.mark_dedup_checked(conn, [new])
         totals["dedup_checked"] += 1
     with db(control=True) as conn:

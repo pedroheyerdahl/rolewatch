@@ -21,7 +21,7 @@ from psycopg_pool import ConnectionPool
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
 from .boards.facts import board_facts
-from .boards.common import public_url, registrable_domain, url_parts
+from .boards.common import employer_brand, public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
@@ -844,9 +844,8 @@ def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
                if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
     if "company" in content:
-        # A better name for the same employer is no new content.
-        content["company"] = posting_employer_key(content)
-        content.pop("employer_key", None)
+        # A better spelling of the same name, as the registry's `CVS Health` for the slug `cvshealth`, is no new content.
+        content["company"] = employer_brand(content["company"] or "")
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})

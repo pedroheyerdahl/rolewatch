@@ -1624,9 +1624,6 @@ def _refresh_openings(conn, opening_ids):
         UPDATE rolewatch_index.openings o SET
             current_version=COALESCE(latest.version,o.current_version),
             title=COALESCE(latest.posting->>'title',o.title),
-            -- A new current version is signed again by the next dedup step.
-            role_key=CASE WHEN latest.version IS DISTINCT FROM o.current_version AND latest.version IS NOT NULL
-                          THEN NULL ELSE o.role_key END,
             state=CASE WHEN latest.present THEN 'open' ELSE 'closed' END,
             closed_at=CASE WHEN latest.present IS NOT TRUE THEN COALESCE(o.closed_at,now()) END
         FROM rolewatch_index.openings old LEFT JOIN latest ON latest.opening_id=old.id AND (
@@ -1682,36 +1679,44 @@ def dedup_merges(conn):
     """Each merge dedup made that still stands, newest first, with the merged posting's latest version and the
     survivor's own current posting, in the fields dedup compares. A survivor merged on since has no posting here."""
     fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',v.board_facts->'work_options'),
+                'unread_posting',unread_posting,'kind',kind,
                 'posting',jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
                                              'location',v.posting->'location','description',v.posting->'description'))"""
     return conn.execute(f"""
         SELECT m.opening_id,m.into_id,m.method,
-               (SELECT {fields} FROM rolewatch_index.posting_versions v
-                WHERE v.opening_id=m.into_id AND v.posting->>'key'=ANY(m.posting_keys)
-                ORDER BY v.seen_at DESC LIMIT 1) AS merged,
-               (SELECT {fields} FROM rolewatch_index.posting_versions v
-                WHERE v.opening_id=m.into_id AND NOT v.posting->>'key'=ANY(m.posting_keys)
-                ORDER BY v.seen_at DESC LIMIT 1) AS survivor
+               (SELECT {fields} FROM (SELECT v.*,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
+                    JOIN rolewatch_index.sources s ON s.id=v.source_id
+                    WHERE v.opening_id=m.into_id AND v.posting->>'key'=ANY(m.posting_keys)
+                    ORDER BY v.seen_at DESC LIMIT 1) v) AS merged,
+               (SELECT {fields} FROM (SELECT v.*,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
+                    JOIN rolewatch_index.sources s ON s.id=v.source_id
+                    WHERE v.opening_id=m.into_id AND NOT v.posting->>'key'=ANY(m.posting_keys)
+                    ORDER BY v.seen_at DESC LIMIT 1) v) AS survivor
         FROM rolewatch_index.opening_merges m JOIN rolewatch_index.openings i ON i.id=m.into_id AND i.state<>'merged'
         WHERE m.reversed_at IS NULL AND m.method<>'identity_key' ORDER BY m.id DESC""").fetchall()
+
+
+# The payload the board reader reads a version's work options from when the version saved none.
+_UNREAD_POSTING = """CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_build_object(
+    'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind"""
 
 
 def unsigned_openings(conn, after, limit):
     """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
     company and any employer name the payload states, the account its source is listed under, and the work
     options, or the payload the board reader reads them from when the version saved none."""
-    return conn.execute("""
-        SELECT o.id,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
-               CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_build_object(
-                   'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind,
+    return conn.execute(f"""
+        SELECT o.id,o.current_version AS version,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+               {_UNREAD_POSTING},
                jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
                                   'raw',jsonb_strip_nulls(jsonb_build_object(
-                                      'company_name',v.posting#>'{raw,company_name}','company',v.posting#>'{raw,company}'
+                                      'company_name',v.posting#>'{{raw,company_name}}','company',v.posting#>'{{raw,company}}'
                                   ))) AS posting
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         JOIN rolewatch_index.sources s ON s.id=v.source_id
-        WHERE o.role_key IS NULL AND o.state<>'merged' AND o.id>%s ORDER BY o.id LIMIT %s""", (after, limit)).fetchall()
+        WHERE o.signed_version IS DISTINCT FROM o.current_version AND o.state<>'merged' AND o.id>%s
+        ORDER BY o.id LIMIT %s""", (after, limit)).fetchall()
 
 
 def opening_descriptions(conn, opening_ids):
@@ -1726,10 +1731,12 @@ def opening_descriptions(conn, opening_ids):
 
 def sign_openings(conn, signatures):
     conn.execute("""UPDATE rolewatch_index.openings o
-                    SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries
-                    FROM jsonb_to_recordset(%s) AS r(id bigint,employer_key text,role_key text,cities text[],
-                                                    countries text[])
-                    WHERE o.id=r.id""", (Jsonb(signatures),))
+                    SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries,
+                        signed_version=r.version
+                    FROM jsonb_to_recordset(%s) AS r(id bigint,version text,employer_key text,role_key text,
+                                                    cities text[],countries text[])
+                    -- A version published while signing waits for the next pass rather than taking another's keys.
+                    WHERE o.id=r.id AND o.current_version=r.version""", (Jsonb(signatures),))
 
 
 def dedup_pending(conn, after, limit):
@@ -1779,10 +1786,9 @@ def dedup_pairs(conn, opening_ids, closed_within):
 
 def dedup_postings(conn, opening_ids):
     """The fields dedup compares from each opening's current posting, with the sources that list it now."""
-    return conn.execute("""
+    return conn.execute(f"""
         SELECT o.id,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
-               CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_build_object(
-                   'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind,
+               {_UNREAD_POSTING},
                jsonb_build_object('title',v.posting->'title','company',COALESCE(to_jsonb(e.name),v.posting->'company'),
                                   'location',v.posting->'location','description',v.posting->'description') AS posting,
                ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence

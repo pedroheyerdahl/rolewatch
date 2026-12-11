@@ -19,12 +19,14 @@ def migrate(conn, _version):
         ALTER TABLE rolewatch_index.openings DROP COLUMN employer,
             ADD COLUMN employer_key text,
             ADD COLUMN role_key text,
+            ADD COLUMN signed_version text,
             ADD COLUMN city_keys text[] NOT NULL DEFAULT '{}',
             ADD COLUMN country_keys text[] NOT NULL DEFAULT '{}';
         CREATE INDEX openings_role ON rolewatch_index.openings (employer_key, role_key, id) WHERE state<>'merged';
         CREATE INDEX openings_role_places ON rolewatch_index.openings (employer_key, role_key, city_keys, country_keys, id)
             WHERE state<>'merged';
-        CREATE INDEX openings_unsigned ON rolewatch_index.openings (id) WHERE role_key IS NULL AND state<>'merged';
+        CREATE INDEX openings_unsigned ON rolewatch_index.openings (id)
+            WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged';
 
         CREATE TABLE rolewatch_index.dedup_decisions (
             opening_id bigint NOT NULL REFERENCES rolewatch_index.openings(id),
@@ -46,8 +48,9 @@ def migrate(conn, _version):
                     WHERE (j.workspace_id,j.id)=(r.workspace_id,r.id)""",
                  (Jsonb([{"workspace_id": str(row["workspace_id"]), "id": row["id"],
                           "key": employer_key(row["company"])} for row in jobs]),))
-    # Each blocked name was saved lowercased. It becomes the label shown in Settings.
-    blocked = conn.execute("SELECT workspace_id,key AS name FROM employer_exclusions").fetchall()
+    # Each blocked name was saved lowercased. It becomes the label shown in Settings. A `domain:` rule matched a
+    # posting's host, which blocks no longer do, so it is dropped rather than kept as a rule that matches nothing.
+    blocked = conn.execute("SELECT workspace_id,key AS name FROM employer_exclusions WHERE key NOT LIKE 'domain:%'").fetchall()
     conn.execute("DELETE FROM employer_exclusions")
     for row in blocked:
         conn.execute("""INSERT INTO employer_exclusions(workspace_id,key,label) VALUES (%s,%s,%s)

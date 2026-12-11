@@ -1,7 +1,7 @@
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 
-from rolewatch import employers, index_dedup, index_version
+from rolewatch import employers, index_dedup, index_version, store
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
@@ -130,7 +130,9 @@ def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can
     ("Data Engineer | Hybrid, Lisbon", "data engineer", {"lisbon"}, set()),
     ("Platform Engineer - DK", "platform engineer", set(), {"DK"}),
     ("Registered Nurse - ICU", "registered nurse icu", set(), set()),
-], ids=["gender tag", "abbreviation and mode", "requisition", "cohort year", "city part", "country part", "unit"])
+    ("C# Developer", "c# developer", set(), set()),
+], ids=["gender tag", "abbreviation and mode", "requisition", "cohort year", "city part", "country part", "unit",
+        "language sign"])
 def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
     assert index_dedup.title_role(title) == (role, cities, countries)
 
@@ -141,6 +143,11 @@ def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
 ], ids=["legal suffix", "comma suffix", "spaces", "slug", "only a legal form", "blank"])
 def test_every_spelling_of_an_employer_shares_one_key(name, key):
     assert employers.employer_key(name) == key
+
+
+def test_the_registry_spelling_of_a_slug_is_no_new_screening_content():
+    assert store.screening_content({"company": "cvshealth"}) == store.screening_content({"company": "CVS Health"})
+    assert store.screening_content({"company": "acmeinc"}) == store.screening_content({"company": "Acme, Inc."})
 
 
 @pytest.mark.parametrize("fields, board, claim", [
