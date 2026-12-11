@@ -10,7 +10,7 @@ from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from . import description_facts, index_store, paid_usage, store
+from . import ai_steps, description_facts, index_store, paid_usage, store
 from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
@@ -120,10 +120,11 @@ def submit(client, step_digest, backlogs, claim_id):
         index_store.renew_description_facts(conn, claim_id)
         hold = paid_usage.reserve_call("openai", maximum, count=len(items), conn=conn)
         job = conn.execute("""INSERT INTO rolewatch_index.description_batches
-                     (input_file_id,hold_day,hold_dollars,step_digest,items,endpoint) VALUES (%s,%s,%s,%s,%s,%s)
-                     RETURNING *""",
-                           (file_id, hold[1], maximum, step_digest, Jsonb(items),
-                            description_facts.LOCATION_ENDPOINT)).fetchone()
+                     (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                           (file_id, hold[1], maximum, step_digest,
+                            ai_steps.reading_digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP],
+                            Jsonb(items), description_facts.LOCATION_ENDPOINT)).fetchone()
     dispatch(client, job, claim_id)
     event("index_location_batch_submitted", reads=len(items), hold_usd=float(maximum))
     return len(items)
@@ -249,7 +250,7 @@ def collect(client, job, claim_id):
                     reading = description_facts.LocationReading.model_validate_json(text)
                 except ValidationError:
                     continue
-                facts[key], _ = description_facts.ground(reading, posting["description"])
+                facts[key] = description_facts.ground(reading, posting["description"])[0], reading.model_dump(mode="json")
     # Validation failure runs zero requests. Else assume the hold for missing or unpriced usage.
     total = Decimal(0)
     assumed_reads = 0
@@ -271,8 +272,10 @@ def collect(client, job, claim_id):
 def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        for key, posting in facts.items():
-            store.save_posting_facts(job["step_digest"], key, posting, conn=conn)
+        for key, (posting, reading) in facts.items():
+            # A batch submitted before readings were kept saves its facts alone.
+            store.save_posting_facts(job["step_digest"], key, posting,
+                                     (job["reading_digest"], reading) if job["reading_digest"] else None, conn=conn)
         call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], (BUDGET, job["hold_dollars"])
         paid_usage.record_usage(call, estimated_dollars=cost, input_tokens=input_tokens, output_tokens=output_tokens,
                                 conn=conn)

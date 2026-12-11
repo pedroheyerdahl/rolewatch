@@ -73,7 +73,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
         return graph.result("needs_review", "Relevant experience is unclear."), None, 0
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
-    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)

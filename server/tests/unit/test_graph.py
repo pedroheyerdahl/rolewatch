@@ -5,6 +5,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from rolewatch import application_facts, description_facts, employer, graph
+from rolewatch.ai_steps import reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
@@ -60,11 +61,11 @@ def reads(monkeypatch):
         location = step == description_facts.LOCATION_STEP
         if isinstance(seen["facts"], Exception):
             if location:
-                return PostingFacts()
+                return PostingFacts(), {}
             raise seen["facts"]
         values = seen["facts"].model_dump()
         return PostingFacts.model_validate({name: fact for name, fact in values.items()
-                                            if (name == "work_options") == location})
+                                            if (name == "work_options") == location}), {}
 
     monkeypatch.setattr(description_facts, "extract", extract)
     return seen
@@ -282,7 +283,7 @@ def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, r
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     saved = {}
     store = graph.FactStore(lambda step, key: saved.get((step, key)),
-                            lambda step, key, facts: saved.setdefault((step, key), facts))
+                            lambda step, key, facts, _reading: saved.setdefault((step, key), facts))
     reads["facts"] = PostingFacts.model_validate({"role_level": claim("senior", DUTY)})
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
     first = screen(posting, saved_facts=store)
@@ -305,6 +306,18 @@ def test_a_read_another_assessment_saved_while_this_one_waited_is_not_paid_for_a
     store = graph.FactStore(lambda step, key: saved.get((step, key)), lambda *_: pytest.fail("Read again"), claim_read)
     result = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), saved_facts=store)
     assert (reads["description"], result["result"]["role_level"]["level"]) == (0, "senior")
+
+
+def test_an_earlier_read_that_still_holds_is_carried_instead_of_paid_for(model, reads):
+    saved, carried = {}, PostingFacts.model_validate({"role_level": claim("senior", DUTY)})
+    store = graph.FactStore(lambda step, key: saved.get((step, key)),
+                            lambda step, key, facts, reading: saved.setdefault((step, key), (facts, reading)),
+                            carry=lambda step, _key, _posting: carried if step == description_facts.STEP else None)
+    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), saved_facts=store)
+    # Only the location step reads, and it saves the reading under the step's reading digest.
+    assert (reads["description"], result["result"]["role_level"]["level"]) == (1, "senior")
+    step = description_facts.LOCATION_STEP
+    assert [reading for _, reading in saved.values()] == [(reading_digests([step])[step], {})]
 
 
 @pytest.mark.parametrize(("grounded", "already_answered"), [(True, False), (False, False), (True, True)])

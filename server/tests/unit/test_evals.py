@@ -47,7 +47,7 @@ def on_board(posting, kind="web", payload=None):
 
 def read_description(monkeypatch, facts=None):
     """The description step reads the given facts without a model call."""
-    monkeypatch.setattr(description_facts, "extract", lambda posting, _step: facts or PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda posting, _step: (facts or PostingFacts(), {}))
 
 
 def observed_reply(reply):
@@ -465,7 +465,7 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
     duty = case["posting"]["description"].split(". ", 1)[0] + "."
     restriction = "Remote applicants must live in the United States."
     read = PostingFacts()
-    monkeypatch.setattr(description_facts, "extract", lambda posting, _step: read)
+    monkeypatch.setattr(description_facts, "extract", lambda posting, _step: (read, {}))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kw: object())
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, step: {"raw": None, "parsed": {

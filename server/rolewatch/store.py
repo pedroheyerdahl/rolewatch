@@ -52,7 +52,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
-              (44, jsonld_sites.retry_pages))
+              (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -227,13 +227,19 @@ def claim_posting_facts(step_digest: str, read_digest: str):
         yield
 
 
-def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, *, conn=None) -> None:
-    """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
+def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
+                       reading: tuple[str, dict] | None = None, *, conn=None) -> None:
+    """Save the facts under both digests, for every workspace and the job index, with the reading digest and model
+    reading they were grounded from when the step keeps it. A later save replaces the earlier one."""
+    reading_digest, reply = reading or (None, None)
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
+                        VALUES (%s,%s,%s,%s,%s)
                         ON CONFLICT (step_digest, read_digest)
-                        DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
-                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
+                        DO UPDATE SET facts=EXCLUDED.facts, reading_digest=EXCLUDED.reading_digest,
+                                      reading=EXCLUDED.reading, saved_at=now()""",
+                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json")), reading_digest,
+                      None if reply is None else Jsonb(reply)))
 
 
 def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:

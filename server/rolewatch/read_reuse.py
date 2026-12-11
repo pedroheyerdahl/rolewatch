@@ -1,0 +1,169 @@
+"""Saved description reads that stay valid when a description step changes, so a change buys again only the reads it
+can change.
+
+A read keeps the model's reading beside the facts code grounded from it. When only the grounding refs change, such as a
+new country name, the reading digest stays the same and the saved readings are grounded again for free. A change to
+what the model replies (its prompt, reply schema, model, or settings) names in KEPT the postings it reads differently,
+and every other posting keeps its earlier read. Reads saved before readings were kept carry their facts as saved,
+across changes that name the places they could ground differently."""
+import re
+from typing import Any, NamedTuple
+
+from psycopg.types.json import Jsonb
+
+from . import ai_steps, description_facts, index_store, index_version, store
+from .countries import COUNTRIES, folded, spellings
+from .posting_facts import PostingFacts, own_quote
+
+
+class Kept(NamedTuple):
+    """Reads saved under `step_digest` stay valid under the digest that replaced it, except for the postings the change
+    reads differently. `text` names a reply change's postings, matched in the title and description. `places` names
+    the places a grounding change maps differently, which only a read saved without its reading needs: it is matched
+    in each option's own quote and, for a remote option with no hiring area, in the whole description, where a separate
+    passage may state its area. A change without `places` grounds as before."""
+    step_digest: str
+    text: re.Pattern | None = None
+    places: re.Pattern | None = None
+
+
+class Saved(NamedTuple):
+    step_digest: str
+    facts: PostingFacts
+    reading_digest: str | None
+    reading: dict | None
+
+
+class Carried(NamedTuple):
+    facts: PostingFacts
+    reading_digest: str | None
+    reading: dict | None
+
+
+def _names(names, codes=()):
+    """Whole names in any case, with or without accents, and codes in capitals as written."""
+    alternatives = "|".join(sorted({re.escape(spelled) for name in names for spelled in (name, folded(name))},
+                                   key=len, reverse=True))
+    pattern = rf"(?<!\w)(?i:{alternatives})(?!\w)"
+    if codes:
+        pattern += rf"|(?<![\w-])(?:{'|'.join(sorted(map(re.escape, codes), key=len, reverse=True))})(?![\w-])"
+    return re.compile(pattern)
+
+
+# PR 444 (2026-12-10) mapped official and former country names, names others write with `and` or `Saint`, the UAE, and
+# US states and Canadian provinces by name or code. A place written any other way grounded the same before it.
+_SUBDIVISIONS = [subdivision for subdivisions in COUNTRIES["subdivisions"].values()
+                 for subdivision in subdivisions.items()]
+PR_444_PLACES = _names(
+    [*COUNTRIES["aliases"], "UAE", *(name for _, name in _SUBDIVISIONS),
+     *(spelled for name in COUNTRIES["names"].values() for spelled in spellings(name) if spelled != name)],
+    [code for code, _ in _SUBDIVISIONS])
+# Each step's earlier digests whose reads stay valid, oldest first. An entry covers the change from its digest to the
+# next entry's digest, or to the current one after the last entry, so a change appends the digest it replaces, and a
+# change that every read must face again empties its step's entries.
+KEPT = {
+    description_facts.LOCATION_STEP: (
+        Kept("21d945e81a7d3bfb58daf173eb31e5536366733f7a522d85dc6653d36137922b", places=PR_444_PLACES),
+    ),
+}
+
+
+def lookup(step):
+    """The step digests whose saved reads may carry, and the reading digest a saved reading must have to be grounded
+    again as it is."""
+    return [kept.step_digest for kept in KEPT.get(step, ())], ai_steps.reading_digests([step])[step]
+
+
+def regrounded(step, reading, description):
+    model = description_facts.READINGS[step]
+    return description_facts.ground(model.model_validate(reading), description)[0]
+
+
+def touched(facts, description, places):
+    """Whether a grounding change that maps `places` differently could change these saved facts."""
+    for claim in facts.work_options.claims:
+        if places.search(own_quote(claim.quote)) or places.search(folded(own_quote(claim.quote))):
+            return True
+        if claim.value.mode == "remote" and claim.value.hiring_area is None and places.search(description):
+            return True
+    return False
+
+
+def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None:
+    """The facts the step's current digest takes from an earlier saved read of this posting, or None to read it."""
+    digests, reading_digest = lookup(step)
+    description = posting["description"]
+    for row in saved:
+        if row.reading is not None and row.reading_digest == reading_digest:
+            return Carried(regrounded(step, row.reading, description), reading_digest, row.reading)
+    by_digest = {row.step_digest: row for row in saved}
+    text = f"{posting['title']}\n{description}"
+    kept = KEPT.get(step, ())
+    # The newest valid read wins. An older read faces every change a newer one does, so one change that reads this
+    # posting differently ends the search.
+    for index in reversed(range(len(kept))):
+        if (row := by_digest.get(kept[index].step_digest)) is None:
+            continue
+        later = kept[index:]
+        if any(change.text and change.text.search(text) for change in later):
+            return None
+        if row.reading is not None:
+            # No later change reads this posting differently, so the reading is the current reply.
+            return Carried(regrounded(step, row.reading, description), reading_digest, row.reading)
+        if any(change.places and touched(row.facts, description, change.places) for change in later):
+            return None
+        return Carried(row.facts, None, None)
+    return None
+
+
+# The earlier reads of the given read keys that the step's current digest may carry.
+EARLIER = """FROM rolewatch_index.saved_facts
+    WHERE read_digest=ANY(%(keys)s) AND step_digest<>%(step)s AND (step_digest=ANY(%(digests)s) OR reading_digest=%(reading)s)"""
+
+
+def earlier(step, keys):
+    digests, reading_digest = lookup(step)
+    return {"keys": list(keys), "step": ai_steps.digests([step])[step], "digests": digests, "reading": reading_digest}
+
+
+def saved(conn, step, keys) -> dict[str, list[Saved]]:
+    found = {}
+    for row in conn.execute(f"SELECT read_digest,step_digest,facts,reading_digest,reading {EARLIER}",
+                            earlier(step, keys)):
+        if (facts := index_version.saved_facts(row["facts"])) is not None:
+            found.setdefault(row["read_digest"], []).append(
+                Saved(row["step_digest"], facts, row["reading_digest"], row["reading"]))
+    return found
+
+
+def carry(conn, step, postings: dict[str, dict], *, save=True) -> dict[str, PostingFacts]:
+    """Save the facts the step's current digest takes from earlier reads of these postings, keyed by read key, and
+    return them. A read saved meanwhile stays. With save off, nothing is saved."""
+    step_digest = ai_steps.digests([step])[step]
+    rows = saved(conn, step, postings)
+    kept = {key: result for key, found in rows.items() if (result := carried(step, found, postings[key])) is not None}
+    if save and kept:
+        conn.cursor().executemany("""
+            INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,reading)
+            VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest,read_digest) DO NOTHING""",
+            [(step_digest, key, Jsonb(result.facts.model_dump(mode="json")), result.reading_digest,
+              None if result.reading is None else Jsonb(result.reading)) for key, result in kept.items()])
+    return {key: result.facts for key, result in kept.items()}
+
+
+def carry_posting(step, read_digest, posting) -> PostingFacts | None:
+    """The facts an earlier read of one posting still holds at the step's current digest, saved, or None."""
+    with store.db(control=True) as conn:
+        return carry(conn, step, {read_digest: posting}).get(read_digest)
+
+
+def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str, PostingFacts]:
+    """Carry earlier reads to these index versions, keyed by read key. Only versions with an earlier read load their
+    text."""
+    candidates = {row["read_digest"]: refs[row["read_digest"]]
+                  for row in conn.execute(f"SELECT DISTINCT read_digest {EARLIER}", earlier(step, refs))}
+    if not candidates:
+        return {}
+    postings = index_store.postings_for_facts(conn, candidates.values(), active=True)
+    return carry(conn, step, {key: postings[ref] for key, ref in candidates.items()
+                              if ref in postings and description_facts.read_key(postings[ref]) == key}, save=save)
