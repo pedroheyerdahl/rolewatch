@@ -595,7 +595,11 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions
                                   (opening_id,version,posting,source_id,board_facts,board_facts_revision,embedding_key,
                                    read_digest)
-                                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                                  -- Retention trims a closed opening's text; seen again, the posting has it back.
+                                  ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting,
+                                      board_facts=EXCLUDED.board_facts,board_facts_revision=EXCLUDED.board_facts_revision
+                                  WHERE posting_versions.posting ? 'trimmed'""",
                                (opening["id"], version, Jsonb(posting), source_id, Jsonb(facts),
                                 index_version.BOARD_FACTS_REVISION, index_version.embedding_key(posting),
                                 description_facts.read_key(posting))).rowcount > 0
