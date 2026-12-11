@@ -1004,7 +1004,9 @@ def _enterprise_routes():
         "/jobs/20736/job": f'<script type="application/ld+json">{json.dumps(ENTERPRISE["icims_detail_ld"])}</script>',
         "/jobs/18242/job": 410,
         "jobsearch.ftl?lang=en": taleo_page, "/rest/jobboard/searchjobs": ENTERPRISE["taleo_listing"],
-        "jobdetail.ftl?job=10034215": f"<script>{ENTERPRISE['taleo_detail']}</script>",
+        # Some sections list the job number after a description field too, so the title is the plain value before it.
+        "jobdetail.ftl?job=10034215": "<script>{}</script>".format(ENTERPRISE["taleo_detail"].replace(
+            "['235666',", "['235666','!*!%3Cp%3EAbout us%3C/p%3E','10034215',", 1)),
         "jobdetail.ftl?job=10036733": f"<script>{ENTERPRISE['taleo_closed']}</script>",
         "career_ns=job_listing_summary": ENTERPRISE["successfactors_listing"],
     }

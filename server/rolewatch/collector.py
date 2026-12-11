@@ -264,6 +264,9 @@ def _job_url(value):
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
 
 
+TITLE_CHARS = 300  # Real titles we hold run to about 200 characters.
+
+
 def _normalize_board_rows(source, rows):
     postings = {}
     fallback = UNDISCLOSED_EMPLOYER if ADAPTERS[source["kind"]].feed else source["name"]
@@ -298,7 +301,9 @@ def without_body(raw: dict) -> dict:
 def _normalize(source: dict, raw: dict) -> dict:
     kind = source["kind"]
     adapter = ADAPTERS[kind]
-    title = plain(raw.get("title") or raw.get("text") or "")
+    # A title is one line. Some sites put the ad's body in it, which no search reads as a title and which is too long
+    # for the openings' employer and title index, so a save would fail.
+    title = plain(raw.get("title") or raw.get("text") or "").partition("\n")[0][:TITLE_CHARS]
     url = _job_url(raw.get("jobUrl") or raw.get("absolute_url") or raw.get("hostedUrl") or raw.get("url") or "")
     try:
         application_url = _job_url(raw.get("applyUrl") or raw.get("applicationUrl") or raw.get("application_url"))
