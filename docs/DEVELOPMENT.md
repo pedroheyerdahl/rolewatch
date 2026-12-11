@@ -202,6 +202,7 @@ npm --prefix web run build
 ```
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
+For a standalone TypeScript check, run `npm --prefix web run typecheck`. It generates Next.js route types before running TypeScript.
 
 The structure checks fail on new problems only:
 
