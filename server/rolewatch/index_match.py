@@ -350,9 +350,10 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
     candidates, versions, rejected = [], {}, {}
     with db(control=True, read_snapshot=True) as conn:
         ranked = [opening for opening, _ in rank(conn, brief, vectors, settings, excluded=excluded)]
-        # An embedding backlog must not hide verified openings.
+        # An embedding backlog must not hide verified openings. Dense ranking returns only embedded openings, so only
+        # a fused ranking's keyword leg can already hold an unembedded one.
         embedded = len(ranked)
-        ranked.extend(unranked(conn, settings, [*excluded, *ranked]))
+        ranked.extend(unranked(conn, settings, [*excluded, *ranked] if RANKING_ENGINE == "fused" else excluded))
         pending = set(watched) if audit else set()
         checked = 0
         for page in batched(ranked, MATCH_PAGE):

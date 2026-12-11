@@ -1,7 +1,7 @@
 """Shared board adapter configuration, URL matching, and posting fields."""
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
@@ -140,6 +140,14 @@ def employment_terms(label):
 
 
 @dataclass(frozen=True)
+class ListedRow:
+    """A listing row as a detail target. It compares and hashes by its requisition, so a crawl can look up the postings
+    it holds, while the detail read keeps the row's own data."""
+    requisition: str
+    row: dict = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True)
 class Adapter:
     route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str]]
     opening: tuple[str, str, str | None] | None = None
@@ -157,7 +165,7 @@ class Adapter:
     detail_targets: Callable | None = None
     fetch_detail: Callable | None = None
     # Maps a detail target to its requisition, so a crawl can reuse details it already holds.
-    target_requisition: Callable = lambda _source, target: target
+    target_requisition: Callable = lambda _source, target: target.requisition if isinstance(target, ListedRow) else target
     # Caps details read for requisitions the crawl does not hold, so a large site is read over several crawls.
     new_detail_limit: int | None = None
     # A held posting this returns True for is read again instead of reused.
@@ -293,4 +301,8 @@ def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
         yield from rows
         offset += len(rows)
         if offset >= total:
+            # Listings that shift between pages repeat some rows and skip others, so a read is complete only when it
+            # saw as many distinct rows as the board reports.
+            if len(seen) < total:
+                raise ValueError("ATS pagination stopped before the listing was complete")
             return

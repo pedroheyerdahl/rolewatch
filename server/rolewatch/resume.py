@@ -22,6 +22,7 @@ from .text import text_key
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
+TEXT_LIMIT_MESSAGE = f"Use up to {MAX_RESUME_TEXT:,} characters of résumé text."
 MAX_LANGUAGE_LENGTH = 100
 REASONING_EFFORT = "none"
 
@@ -262,12 +263,19 @@ def docx_text(content: bytes) -> str:
                 raise ValueError("This document is too large.")
             root = ElementTree.fromstring(archive.read(info))
             word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-            separators = {word + "tab": "\t", word + "br": "\n", word + "cr": "\n"}
-            text = "\n".join(
-                "".join((node.text or "") if node.tag == word + "t" else separators.get(node.tag, "")
-                        for node in paragraph.iter())
-                for paragraph in root.iter(word + "p")
-            )
+            pieces = {word + "p": "\n", word + "tab": "\t", word + "br": "\n", word + "cr": "\n"}
+            # One pass over the tree reads each text node once, so nested paragraphs can't repeat
+            # their text, and the length cap applies while reading instead of after.
+            parts, length = [], 0
+            for node in root.iter():
+                piece = (node.text or "") if node.tag == word + "t" else pieces.get(node.tag, "")
+                if not piece or node.tag == word + "p" and not parts:
+                    continue
+                length += len(piece)
+                if length > MAX_RESUME_TEXT:
+                    raise ValueError(TEXT_LIMIT_MESSAGE)
+                parts.append(piece)
+            text = "".join(parts)
     except (BadZipFile, KeyError, ElementTree.ParseError, OSError) as exc:
         raise ValueError("Could not read this DOCX file.") from exc
     if not text.strip():
@@ -336,7 +344,7 @@ def preview(profile: dict, text: str, filename: str) -> dict:
     if not text.strip():
         raise ValueError("This résumé has no readable text.")
     if len(text) > MAX_RESUME_TEXT:
-        raise ValueError("Use up to 40,000 characters of résumé text.")
+        raise ValueError(TEXT_LIMIT_MESSAGE)
     sections, work_source_quotes, skills, languages = model_suggestions(text)
     normalized = " ".join(text.split())
     retained_skills = [name for fact in profile["facts"] if fact["id"].startswith("skill-resume-")

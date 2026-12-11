@@ -81,6 +81,10 @@ export const apiMessages = {
     'Você não pode bloquear seu próprio espaço de trabalho.',
     'No puedes bloquear tu propio espacio de trabajo.',
   ],
+  'The pilot is full. Free a seat or raise the signup limit to unblock this workspace.': [
+    'O piloto está cheio. Libere uma vaga ou aumente o limite de cadastros para desbloquear este espaço de trabalho.',
+    'El piloto está lleno. Libera un lugar o aumenta el límite de registros para desbloquear este espacio de trabajo.',
+  ],
   'Remove this company from Companies to avoid in Search preferences before watching it.': [
     'Remova esta empresa da lista de empresas a evitar nas Preferências de busca para poder acompanhá-la.',
     'Quita esta empresa de la lista de empresas que quieres evitar en Preferencias de búsqueda para poder seguirla.',

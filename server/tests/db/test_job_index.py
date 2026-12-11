@@ -1553,12 +1553,21 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     assert index_rows("SELECT url,feed_read_at FROM rolewatch_index.sources WHERE kind=%s ORDER BY url", "workday") == [
         {"url": WVU_SITES[1], "feed_read_at": snapshot}, {"url": WVU_SITES[0], "feed_read_at": snapshot}]
 
-    # The next day's file sights the postings our reads saved again, still without writing over their text.
+    # Our crawl lists the pharmacist and reuses the file's posting without reading its details again.
+    (pharmacist,) = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+                                  JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Pharmacist'""")
+    pharmacist = pharmacist["posting"]
+    index_store.record_source_read(claim(SLOT), site, [pharmacist], complete=False, fetched=set())
+
+    # The next day's file sights the postings our reads saved again, still without writing over their text. It still
+    # updates the pharmacist, whose text no read of ours has fetched.
     later = snapshot + timedelta(days=1)
-    workday_feed.import_file(write_feed(tmp_path / "day2.parquet", [{**row, "fetched_at": later.isoformat()}
-                                                                    for row in rows]))
+    day2 = [{**row, "fetched_at": later.isoformat()} for row in rows]
+    day2[-1] |= {"description": "Care for patients. Remote from Brazil.",
+                 "fetched_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}
+    workday_feed.import_file(write_feed(tmp_path / "day2.parquet", day2))
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 3
     # The porter stays closed though the file still lists it: only our reads reopen a posting.
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
     assert openings()["Porter"] == "closed"
 
     # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.

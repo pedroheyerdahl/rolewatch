@@ -237,6 +237,11 @@ def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypat
                               json={"blocked": True, "reason": "Pilot abuse"}).status_code == 200
     # The blocked seat is reclaimed, so a new account can take its place.
     assert pilot_client.get("/api/session", headers=chris).status_code == 200
+    # Bob's seat is taken now, so unblocking him would exceed the cap.
+    unblock = pilot_client.patch(f"/api/admin/workspaces/{bob_id}", headers=token(),
+                                 json={"blocked": False, "reason": "Appeal"})
+    assert unblock.status_code == 409 and "pilot is full" in unblock.json()["detail"]
+    assert pilot_client.get("/api/session", headers=token("user_bob", "bob@example.test")).status_code == 423
 
 
 def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, monkeypatch):
