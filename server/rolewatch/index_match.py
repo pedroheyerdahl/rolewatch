@@ -135,8 +135,10 @@ CONFIRMED_SCORES = """
 """
 # How far ahead a confirmed opening ranks: as if it were this much closer, in cosine similarity, to the brief. Facts
 # that leave the location open mostly belong to on-site jobs elsewhere, so they rank behind equally close confirmed
-# ones, never in place of them. Set on the 2026-12-10 recall forensics: 0.06 to 0.08 kept the most strong positives.
-CONFIRMED_BOOST = .07
+# ones, never in place of them. Set on the 2026-12-11 recall check over the 2.1M-opening index (193 strong positives,
+# 5 accounts): 0.14 kept the most at the cut while the confirmed openings scored below the candidates it reads still
+# rank behind them.
+CONFIRMED_BOOST = .14
 # The first nearest depth per vector, as a multiple of the candidates the match fills. Each deeper pass reads
 # DEEPEN times as far, while the check still needs candidates.
 FIRST_DEPTH = 2
