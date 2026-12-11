@@ -541,9 +541,8 @@ def job_detail(conn, job_id):
                     -- stays visible, flagged, until a read settles it.
                     HAVING bool_and(p.feed_missing_since IS NOT NULL OR {STALE_BOARD})
                     ORDER BY 1 DESC LIMIT 1) AS may_be_closed,
-                   CASE WHEN {POSTING_STATUS} IS NOT NULL THEN (
-                       SELECT max(o.closed_at) FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
-                       WHERE x.job_id=j.id) END AS posting_closed_at,
+                   (SELECT max(o.closed_at) FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+                    WHERE x.job_id=j.id) AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
@@ -558,6 +557,8 @@ def job_detail(conn, job_id):
     if not job:
         return None
     result = job.pop("result")
+    if not job["posting_status"]:
+        job["posting_closed_at"] = None  # Only an application whose posting closed shows the date.
     fingerprint = job.pop("review_fingerprint")
     if fingerprint:
         ads = conn.execute(f"""WITH ads AS ({review_ads(same_fingerprint=True)})
