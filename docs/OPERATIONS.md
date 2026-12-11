@@ -403,10 +403,9 @@ python -m rolewatch.pilot hand-over-postings
 
 The report shows how many inbox jobs stay open or leave the inbox and how
 many applications gain or lose their Closed label, with reasons and examples.
-The preview rolls back all
-changes, including the copy of verified requisitions from discovery history
-to application identity keys. With the owner's approval, rerun with `--apply`
-outside crawl windows. Repeat after the next boards crawl and its Workday and
+The preview rolls back all changes, including the copy of verified requisitions
+from discovery history to application identity keys. With the owner's approval,
+rerun with `--apply` outside crawl windows. Repeat after the next boards crawl and its Workday and
 slow-site runs publish so newly indexed openings can link. The command keeps
 existing links and checks that confirmed a page was gone. Repeating it is safe.
 The applied changes persist across release rollbacks.
@@ -421,6 +420,7 @@ revision at startup. The worker refreshes
 older verified facts in background batches from saved posting payloads, starting
 with the current versions of open postings. Stale facts stay unread until the
 batch refreshes them. This uses no source requests or paid reads.
+
 ## Release-specific migration procedures
 
 Use these procedures only for their named schema transitions. For an archive
@@ -478,21 +478,22 @@ the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
 
-Before starting the API and worker, compare the restored schema with the
-release you plan to start. Run [the upgrade](#schema-upgrades-and-backfills) if
-the archive is older. For a per-workspace archive, follow the
-[shared storage procedure](#release-specific-migration-procedures).
-
-When restoring onto a new cluster and crossing migration 8, have the same
-database administrator give the application login temporary authority to grant
-`rolewatch_workspace`. Migration 8 grants that role to the login running it.
+Compare the restored schema with the release you plan to start. For a
+per-workspace archive, check the
+[shared storage procedure](#release-specific-migration-procedures). Before
+running an upgrade that crosses migration 8 on a new cluster, have the same
+database administrator give the application login temporary grant authority.
+Migration 8 grants `rolewatch_workspace` to the login running it.
 
 ```sql
 GRANT rolewatch_workspace TO rolewatch_app WITH ADMIN TRUE;
 ```
 
-After the migration commits, remove the temporary authority and the grant made
-by the migration. The original membership still lets the application switch roles.
+If the archive is older than the target release, run
+[the upgrade](#schema-upgrades-and-backfills) before starting the API and worker.
+After migration 8 commits, remove any temporary authority granted above and the
+grant made by the migration. The original membership still lets the application
+switch roles.
 
 ```sql
 REVOKE ADMIN OPTION FOR rolewatch_workspace FROM rolewatch_app CASCADE;
